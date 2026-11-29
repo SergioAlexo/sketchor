@@ -1,6 +1,6 @@
 import { useMemo, Fragment, lazy, Suspense, useEffect, useState } from "react";
 import { CONSTRAINT_LABELS, freeEndpointEntityIds, setFieldContext } from "@sketchor/core";
-import { bus, doc, entityMeasurement, getSessions, isModelSession, measurementText, toggleEditLock, TOOL_HINTS, useApp, type ToolId } from "./state/store";
+import { bus, doc, entityMeasurement, getSessions, isModelSession, measurementText, toggleEditLock, useApp, type ToolId } from "./state/store";
 import { useTouchMode } from "./touchMode";
 import { SnapPopover } from "./SnapPopover";
 import { SelectByPopover } from "./SelectByPopover";
@@ -1478,7 +1478,6 @@ export function App() {
             {showThemeMenu && <ThemePicker onClose={() => setShowThemeMenu(false)} />}
           </div>
         </div>
-        <div className="hint" title={TOOL_HINTS[tool]}>{TOOL_HINTS[tool]}</div>
       </header>
 
       <UpdateBanner />
