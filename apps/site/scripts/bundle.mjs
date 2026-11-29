@@ -42,7 +42,6 @@ rmSync(embedOut, { recursive: true, force: true });
 mkdirSync(embedOut, { recursive: true });
 cpSync(join(embed, "dist"), embedOut, { recursive: true });
 cpSync(join(embed, "dist"), join(embedOut, "v", embedVersion), { recursive: true });
-writeFileSync(join(embedOut, "version.json"), JSON.stringify({ version: embedVersion, pinned: `/embed/v/${embedVersion}/sketchor-embed.js` }) + "
-");
+writeFileSync(join(embedOut, "version.json"), JSON.stringify({ version: embedVersion, pinned: `/embed/v/${embedVersion}/sketchor-embed.js` }) + "\n");
 
 console.log(`\nbundled web app v${version} -> public/app, embed -> public/embed`);
