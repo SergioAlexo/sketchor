@@ -24,7 +24,8 @@ import {
 } from "@sketchor/core";
 import { beginBlockEdit, bus, doc, useApp } from "../state/store";
 import { downloadText } from "./download";
-import { addToLibrary, loadLibrary, removeFromLibrary } from "./libraryStore";
+import { addToLibrary, loadLibrary, removeFromLibrary, setLibraryTags } from "./libraryStore";
+import { filterLibrary, libraryTags, parseTags } from "@sketchor/core";
 import { installBlockPack, loadContributedBlocks } from "./packStore";
 import { endBlockDrag, startBlockDrag, type DraggedBlock } from "./blockDrag";
 
@@ -54,7 +55,9 @@ export function BlockLibraryPanel({ onClose }: { onClose: () => void }) {
   );
   const counts = useMemo(() => instanceCounts(doc), [revision]); // eslint-disable-line react-hooks/exhaustive-deps
   const q = query.toLowerCase();
-  const libs = library.filter((e) => e.def.name.toLowerCase().includes(q));
+  const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const libs = filterLibrary(library, q, tagFilter);
+  const tagList = libraryTags(library);
   // B-23: the shipped library, grouped by category (a dynamic block's thumbnail is its default state).
   const [packVersion, setPackVersion] = useState(0);
   const packRef = useRef<HTMLInputElement>(null);
@@ -164,6 +167,15 @@ export function BlockLibraryPanel({ onClose }: { onClose: () => void }) {
       <div style={{ padding: 8 }}>
         <input type="search" placeholder="Search" value={query} data-testid="blocklib-search" style={{ width: "100%" }} onChange={(e) => setQuery(e.target.value)} />
       </div>
+      {source === "library" && tagList.length > 0 && (
+        <div style={{ display: "flex", gap: 4, padding: "0 8px 4px", flexWrap: "wrap" }} data-testid="blocklib-tags">
+          {tagList.map(({ tag, count }) => (
+            <button key={tag} className={`btn ghost sm ${tagFilter?.toLowerCase() === tag.toLowerCase() ? "active" : ""}`} data-testid={`blocklib-tag-${tag}`} onClick={() => setTagFilter(tagFilter?.toLowerCase() === tag.toLowerCase() ? null : tag)}>
+              {tag} <span className="straighten-hint">{count}</span>
+            </button>
+          ))}
+        </div>
+      )}
       {source === "drawing" && (
         <div style={{ display: "flex", gap: 4, padding: "0 8px 4px", flexWrap: "wrap" }}>
           <button className="btn ghost sm" data-testid="blocklib-purge" title="Remove unused blocks, layers, linetypes, styles and patterns" onClick={purge}>Purge</button>
@@ -234,8 +246,22 @@ export function BlockLibraryPanel({ onClose }: { onClose: () => void }) {
                 <div style={{ width: 56, height: 56, flex: "none", cursor: "grab" }} {...draggable({ name: e.def.name, entry: e })} dangerouslySetInnerHTML={{ __html: entitiesToSvg(e.def.entities.filter((x) => x.type !== "insert"), { size: 56 }) }} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{e.def.name}</div>
+                  {e.tags && e.tags.length > 0 && <div className="straighten-hint">{e.tags.join(", ")}</div>}
                   <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
                     <button className="btn ghost sm" onClick={() => insertFromLibrary(e)}>Insert</button>
+                    <button
+                      className="btn ghost sm"
+                      title="Labels for finding this block again, separated by commas"
+                      data-testid={`blocklib-edit-tags-${e.def.name}`}
+                      onClick={() => {
+                        const typed = window.prompt(`Tags for ${e.def.name} (comma separated)`, (e.tags ?? []).join(", "));
+                        if (typed === null) return;
+                        if (!setLibraryTags(e.def.name, parseTags(typed))) setNote("The browser refused to store the library (full?)");
+                        setLibrary(loadLibrary());
+                      }}
+                    >
+                      Tags
+                    </button>
                     {here && (
                       <button className="btn ghost sm" title="Replace this drawing's block with the library version" onClick={() => insertFromLibrary(e, true)}>
                         Redefine
