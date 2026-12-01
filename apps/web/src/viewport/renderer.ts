@@ -882,6 +882,14 @@ function drawHandles(ctx: CanvasRenderingContext2D, view: View, entity: Entity):
       ctx.beginPath();
       ctx.arc(s.x, s.y, 4, 0, Math.PI * 2);
       ctx.fill();
+    } else if (g.kind === "choice") {
+      // B-22: a downward triangle opens a list instead of being dragged.
+      ctx.beginPath();
+      ctx.moveTo(s.x - 5, s.y - 3.5);
+      ctx.lineTo(s.x + 5, s.y - 3.5);
+      ctx.lineTo(s.x, s.y + 4.5);
+      ctx.closePath();
+      ctx.fill();
     } else if (g.kind === "cv") {
       ctx.strokeRect(s.x - 3, s.y - 3, 6, 6); // a hollow, smaller square: pulls the curve, is not on it
     } else if (g.kind === "mid" || g.kind === "center") ctx.strokeRect(s.x - 3.5, s.y - 3.5, 7, 7);

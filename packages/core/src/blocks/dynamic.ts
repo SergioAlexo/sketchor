@@ -77,12 +77,16 @@ export interface FlipParam extends ParamBase {
 export interface VisibilityParam extends ParamBase {
   kind: "visibility";
   default?: string;
+  /** Where its drop-down handle sits (definition coordinates); absent = below the block's lower-left corner. */
+  at?: Point;
 }
 /** Value = a row label of the lookup table `table`; the lookup action copies that row onto the other params. */
 export interface LookupParam extends ParamBase {
   kind: "lookup";
   table: string;
   default?: string;
+  /** Where its drop-down handle sits (definition coordinates); absent = below the block's lower-left corner. */
+  at?: Point;
 }
 /** Parametric route: a named handle on a distance/radius/angle constraint of the definition. */
 export interface DimensionParam extends ParamBase {
@@ -610,11 +614,42 @@ export function paramGrips(def: BlockDefinition, insert: InsertEntity): ParamGri
   const v = resolveParamValues(def, spec, insert.params);
   const m = insertMatrix(insert, def.basePoint);
   const out: ParamGrip[] = [];
+  let choices = 0;
   for (const p of spec.params) {
-    const l = localGrip(p, v);
+    const l = p.kind === "visibility" || p.kind === "lookup" ? (p.at ?? choiceCorner(def, choices++)) : localGrip(p, v);
     if (l) out.push({ param: p.name, kind: p.kind, point: mapPoint(m, l) });
   }
   return out;
+}
+
+/**
+ * The default place of the `n`th drop-down handle: just under the lower-left corner of everything the definition
+ * holds (every state's geometry, so the handle stays put when the state changes), further ones to its right.
+ */
+function choiceCorner(def: BlockDefinition, n: number): Point {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const e of def.entities) {
+    const b = kindBounds(e);
+    if (!b) continue;
+    minX = Math.min(minX, b.minX);
+    minY = Math.min(minY, b.minY);
+    maxX = Math.max(maxX, b.maxX);
+    maxY = Math.max(maxY, b.maxY);
+  }
+  if (!(maxX >= minX)) return { x: def.basePoint.x, y: def.basePoint.y };
+  const step = Math.max(maxX - minX, maxY - minY, 1) * 0.12;
+  return { x: minX + n * step, y: minY - step };
+}
+
+/** The list a drop-down handle offers: the `index`th of {@link paramGrips}. Null when that handle is dragged instead. */
+export function paramChoices(def: BlockDefinition, insert: InsertEntity, index: number): ParamField | null {
+  const grip = paramGrips(def, insert)[index];
+  if (!grip || (grip.kind !== "visibility" && grip.kind !== "lookup")) return null;
+  const field = paramFields(def, insert).find((f) => f.key === grip.param);
+  return field?.options?.length ? field : null;
 }
 
 function invert(m: Affine): Affine | null {

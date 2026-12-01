@@ -121,9 +121,10 @@ export const insertKind: EntityKind<InsertEntity> = {
     const host = activeBlocks();
     const def = host ? getBlock(host, e.block) : undefined;
     if (!def || !dynamicSpecOf(def)) return base;
-    return [...base, ...paramGrips(def, e).map((p, i) => ({ point: p.point, kind: "param" as const, index: i }))];
+    return [...base, ...paramGrips(def, e).map((p, i) => ({ point: p.point, kind: p.kind === "visibility" || p.kind === "lookup" ? ("choice" as const) : ("param" as const), index: i }))];
   },
   applyGrip: (e, g, to) => {
+    if (g.kind === "choice") return e; // a drop-down, not a drag (paramChoices)
     if (g.kind === "param") {
       const host = activeBlocks();
       const def = host ? getBlock(host, e.block) : undefined;

@@ -151,8 +151,8 @@ export class SelectTool implements Tool {
     const view = host.view();
     const hit = findGrip(ctx, useApp.getState().selection, worldToScreen(view, pick.world), view, false);
     const entity = hit ? ctx.doc.get(hit.entityId) : undefined;
-    if (hit && entity?.type === "polyline" && hit.grip.kind === "vertex" && gripMenuActions(entity, hit.grip.index).length > 0) {
-      host.setGripMenu({ entityId: entity.id, index: hit.grip.index, point: hit.grip.point });
+    if (hit && (hit.grip.kind === "choice" || (entity?.type === "polyline" && hit.grip.kind === "vertex" && gripMenuActions(entity, hit.grip.index).length > 0))) {
+      host.setGripMenu({ entityId: hit.entityId, index: hit.grip.index, point: hit.grip.point });
     } else {
       host.setGripMenu(null);
     }
@@ -203,6 +203,12 @@ export class SelectTool implements Tool {
     // A grip of a selected entity under the cursor beats everything else.
     const gripHit = findGrip(ctx, app.selection, screen, view, touch);
     if (gripHit) {
+      // B-22: a visibility / lookup handle opens its list; there is nothing to drag.
+      if (gripHit.grip.kind === "choice") {
+        host.setGripMenu({ entityId: gripHit.entityId, index: gripHit.grip.index, point: gripHit.grip.point });
+        this.g = { kind: "idle" };
+        return;
+      }
       this.g = { kind: "grip", entityId: gripHit.entityId, grip: gripHit.grip, startScreen: screen, preview: [] };
       return;
     }

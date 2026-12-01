@@ -18,6 +18,7 @@ import {
   dynamicSpecOf,
   evaluateDynamic,
   paramFields,
+  paramChoices,
   paramGrips,
   resetParams,
   resolveParamValues,
@@ -284,5 +285,32 @@ describe("grips and panel fields", () => {
     expect(i.params!.w).toBe(10);
     expect(withParamValue(sd, i, "v", "B").params!.v).toBe("B");
     expect(resetParams(i).params).toBeUndefined();
+  });
+});
+
+/** The drop-down handle is the only way to switch a door or bolt on the canvas; a handle that moves or drags the geometry loses the user's choice. */
+describe("drop-down grips", () => {
+  const spec: DynamicSpec = { params: [{ kind: "visibility", name: "Type" }], actions: [], visibilityStates: [{ name: "Open", hidden: [] }, { name: "Closed", hidden: [] }] } as unknown as DynamicSpec;
+  const d = def(rect(), spec);
+
+  it("sits below the definition's corner in every state, follows the instance, and offers the states", () => {
+    const i = insert({}, { insert: { x: 100, y: 50 } });
+    const [g] = paramGrips(d, i);
+    expect(g.kind).toBe("visibility");
+    expect(g.point.x).toBeCloseTo(paramGrips(d, insert({}))[0].point.x + 100, 6);
+    expect(g.point.y).toBeLessThan(50);
+    expect(paramGrips(d, insert({ Type: "Closed" }, { insert: { x: 100, y: 50 } }))[0].point).toEqual(g.point);
+    expect(paramChoices(d, i, 0)).toMatchObject({ key: "Type", value: "Open", options: ["Open", "Closed"] });
+    expect(paramChoices(d, i, 5)).toBeNull();
+  });
+
+  it("dragging it changes nothing, and a stored position wins", () => {
+    expect(applyParamGrip(d, insert({}), 0, { x: 999, y: 999 })).toEqual(insert({}));
+    const placed = def(rect(), { ...spec, params: [{ kind: "visibility", name: "Type", at: { x: 3, y: 4 } }] } as DynamicSpec);
+    expect(paramGrips(placed, insert({}))[0].point).toEqual({ x: 3 - placed.basePoint.x, y: 4 - placed.basePoint.y });
+  });
+
+  it("a linear handle offers no list", () => {
+    expect(paramChoices(def(rect(), widthSpec()), insert({}), 0)).toBeNull();
   });
 });

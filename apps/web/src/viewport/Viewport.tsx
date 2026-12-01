@@ -30,6 +30,9 @@ import {
   type DimensionEntity,
   drawOrderOf,
   fromAnnotated,
+  getBlock,
+  paramChoices,
+  withParamValue,
   gripsOf,
   type Grip,
   explodeCommands,
@@ -2062,6 +2065,34 @@ export function Viewport() {
           })}
         </div>
       )}
+      {gripMenu && (() => {
+        const insert = doc.get(gripMenu.entityId);
+        if (insert?.type !== "insert") return null;
+        const def = getBlock(doc, insert.block);
+        const field = def && paramChoices(def, insert, gripMenu.index);
+        if (!def || !field) return null;
+        // The handle is where the entity is drawn, which for an annotative insert is not where it is stored.
+        const at = worldToScreen(viewRef.current, gripMenu.point);
+        return (
+          <div className="grip-menu" style={{ left: at.x - 4, top: at.y - 4 }} data-testid="grip-choices" onPointerLeave={() => setGripMenu(null)} onPointerDown={(ev) => ev.stopPropagation()}>
+            <div className="grip-menu-head">{field.label}</div>
+            {field.options!.map((option) => (
+              <button
+                key={String(option)}
+                data-testid={`grip-choice-${option}`}
+                style={option === field.value ? { fontWeight: 600 } : undefined}
+                onClick={() => {
+                  setGripMenu(null);
+                  if (option !== field.value) bus.execute({ type: "update-entity", entity: withParamValue(def, insert, field.key, option) });
+                  redraw();
+                }}
+              >
+                {option === field.value ? "\u2713 " : ""}{option}
+              </button>
+            ))}
+          </div>
+        );
+      })()}
       {gripMenu && (() => {
         const pl = doc.get(gripMenu.entityId);
         if (!pl || pl.type !== "polyline") return null;
