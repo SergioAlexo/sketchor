@@ -85,6 +85,17 @@ export interface SnapOptions {
   settings?: SnapSettings;
   /** L-01: only entities passing this are snap targets (the space - model or one layout - being drawn in). */
   entityFilter?: (e: Entity) => boolean;
+  /** D-08: the entity as drawn (annotative objects at the view's scale); null = not shown, so not a target. */
+  shapeOf?: (e: Entity) => Entity | null;
+}
+
+function shapes(entities: readonly Entity[], shapeOf: (e: Entity) => Entity | null): Entity[] {
+  const out: Entity[] = [];
+  for (const e of entities) {
+    const shown = shapeOf(e);
+    if (shown) out.push(shown);
+  }
+  return out;
 }
 
 /** Pick aperture, in pixels — also what object snap tracking uses for "lines up with". */
@@ -107,7 +118,8 @@ export function findSnap(doc: SketchDocument, view: View, cursor: Point, options
   // While dragging a selection, its own geometry must not act as a snap target
   // — it moves with the cursor, so it would snap to itself and pin the drag.
   const inSpace = opts.entityFilter;
-  const entities = excludeIds?.length || inSpace ? doc.all().filter((e) => (!inSpace || inSpace(e)) && !excludeIds?.includes(e.id)) : doc.all();
+  const targets = excludeIds?.length || inSpace ? doc.all().filter((e) => (!inSpace || inSpace(e)) && !excludeIds?.includes(e.id)) : doc.all();
+  const entities = opts.shapeOf ? shapes(targets, opts.shapeOf) : targets;
 
   const bestOf = (candidates: Snap[]): Snap | null => {
     let best: Snap | null = null;
@@ -326,9 +338,9 @@ export function snapRotation(radians: number, free: boolean): number {
  * Corner / endpoint / centre points of every entity except `excludeIds`, plus
  * the world origin — the anchors a dragged selection can align to.
  */
-function featureAnchors(doc: SketchDocument, excludeIds: readonly string[]): Point[] {
+function featureAnchors(doc: SketchDocument, excludeIds: readonly string[], shapeOf?: (e: Entity) => Entity | null): Point[] {
   const out: Point[] = [{ x: 0, y: 0 }];
-  for (const e of doc.all()) {
+  for (const e of shapeOf ? shapes(doc.all(), shapeOf) : doc.all()) {
     if (excludeIds.includes(e.id)) continue;
     if (e.type === "line") {
       out.push(e.a, e.b);
@@ -380,9 +392,10 @@ export function snapMovingSelection(
   rawDx: number,
   rawDy: number,
   excludeIds: readonly string[],
+  shapeOf?: (e: Entity) => Entity | null,
 ): { dx: number; dy: number } {
   const tol = SNAP_PX / view.scale;
-  const anchors = featureAnchors(doc, excludeIds);
+  const anchors = featureAnchors(doc, excludeIds, shapeOf);
   let dxAdj = 0;
   let dyAdj = 0;
   let bestX = tol;

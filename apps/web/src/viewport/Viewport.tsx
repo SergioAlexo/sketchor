@@ -27,6 +27,7 @@ import {
   withDimValue,
   PARAMS_TABLE,
   type DimensionEntity,
+  fromAnnotated,
   gripsOf,
   type Grip,
   explodeCommands,
@@ -84,6 +85,8 @@ import {
   hiddenLayerSet,
   lockedLayerSet,
   selectableEntities,
+  selectableShapes,
+  shownEntity,
   measurementText,
   referenceEdgeAngleDeg,
   setSessionView,
@@ -251,7 +254,7 @@ function hitCandidates(view: View, world: Point): EntityId[] {
   if (activeMspaceVp && !pointInViewport(activeMspaceVp, modelToPaper(activeMspaceVp, world))) return [];
   const tol = 6 / view.scale;
   const found: { id: EntityId; d: number }[] = [];
-  for (const e of selectableEntities()) {
+  for (const e of selectableShapes()) {
     // Per-kind distance (kinds/builtin.ts): filled shapes are clickable anywhere inside.
     const d = kindHitDistance(e, world);
     if (d <= tol) found.push({ id: e.id, d });
@@ -268,7 +271,7 @@ function hitCandidates(view: View, world: Point): EntityId[] {
  */
 function closedEntityAt(world: Point): Entity | null {
   let found: Entity | null = null;
-  for (const e of selectableEntities()) {
+  for (const e of selectableShapes()) {
     if (e.type === "circle") {
       if (dist(world, e.center) <= e.radius) found = e;
     } else if (e.type === "polyline" && e.closed && pointInPolygon(world, e.points)) {
@@ -463,7 +466,7 @@ export function Viewport() {
     // A whole-group selection gets a dashed bbox + rotate handle (select tool only).
     const groupId = state.tool === "select" ? wholeGroupSelected(doc, state.selection) : null;
     const groupBounds = groupId
-      ? boundsOf(state.selection.map((id) => doc.get(id)).filter((e): e is Entity => !!e))
+      ? boundsOf(state.selection.map((id) => doc.get(id)).flatMap((e) => (e ? (shownEntity(e) ?? []) : [])))
       : null;
     const overlay = activeTool?.overlay?.();
     const rotating = overlay?.rotating ?? null;
@@ -669,7 +672,7 @@ export function Viewport() {
     const view = viewRef.current;
     const app = useApp.getState();
     const t = getTool(app.tool);
-    const raw = findSnap(doc, view, world, { anchor: t?.anchor() ?? null, settings: useSnapSettings.getState().settings, entityFilter: inActiveSpace });
+    const raw = findSnap(doc, view, world, { anchor: t?.anchor() ?? null, settings: useSnapSettings.getState().settings, entityFilter: inActiveSpace, shapeOf: shownEntity });
     const tracking = useTracking.getState();
     // Hovering a feature point makes it trackable, as in AutoCAD — no
     // separate gesture, and the acquired list is short enough to stay
@@ -746,7 +749,9 @@ export function Viewport() {
    * sketch feel alive rather than stuck (roadmap T-40).
    */
   const gripPreviewFor = (entity: Entity, grip: Grip, target: Point): Entity[] => {
-    const plain = [applyGrip(entity, grip, target)];
+    // D-08: the grip was grabbed on the entity as drawn; the edit goes back to its stored paper size.
+    const shown = shownEntity(entity) ?? entity;
+    const plain = [fromAnnotated(applyGrip(shown, grip, target), entity, shown)];
     if (doc.constraints().length === 0) return plain;
     const ref = gripPointRef(entity, grip);
     if (!ref) return plain;
@@ -1049,7 +1054,7 @@ export function Viewport() {
     const targets = ids && ids.length ? visible.filter((e) => ids.includes(e.id)) : visible;
     const sheet = getActiveLayoutRecord();
     // In a layout "zoom extents" frames the sheet, as in AutoCAD.
-    const bb = sheet && !(ids && ids.length) ? sheetBounds(sheet) : boundsOf(targets);
+    const bb = sheet && !(ids && ids.length) ? sheetBounds(sheet) : boundsOf(targets.flatMap((e) => shownEntity(e) ?? []));
     if (!bb) return;
     rememberView();
     viewRef.current = fitToBounds(bb, canvas.clientWidth, canvas.clientHeight);
@@ -1760,7 +1765,7 @@ export function Viewport() {
         return "zoom selected";
       case "relativeZero": {
         const cursor = lastScreenRef.current ? screenToWorld(viewRef.current, lastScreenRef.current) : null;
-        relativeZeroRef.current = cursor ? findSnap(doc, viewRef.current, cursor, { settings: useSnapSettings.getState().settings }).point : null;
+        relativeZeroRef.current = cursor ? findSnap(doc, viewRef.current, cursor, { settings: useSnapSettings.getState().settings, shapeOf: shownEntity }).point : null;
         redraw();
         return relativeZeroRef.current ? "relative zero set" : "move the cursor onto the drawing first";
       }

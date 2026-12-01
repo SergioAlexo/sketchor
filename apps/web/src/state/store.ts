@@ -12,10 +12,13 @@ import {
   saveDisplayUnit,
   type DisplayUnit,
 } from "../units";
-import { inActiveSpace } from "../layouts/layoutState";
+import { getSpaceState, inActiveSpace } from "../layouts/layoutState";
 import { formatOf, magnitudeBucket, reportError, track } from "../metrics/metrics";
 import {
   CommandBus,
+  annotationViewOf,
+  shownIn,
+  type AnnotationView,
   DEFAULT_DUPLICATE_OPTIONS,
   DEFAULT_HEAL_OPTIONS,
   DEFAULT_LAYER,
@@ -850,7 +853,26 @@ export function isPickable(entity: Entity, hidden: Set<string>, locked: Set<stri
 export function selectableEntities(): Entity[] {
   const hidden = hiddenLayerSet();
   const locked = lockedLayerSet();
-  return doc.all().filter((e) => isPickable(e, hidden, locked) && inActiveSpace(e));
+  const view = activeAnnotationView();
+  return doc.all().filter((e) => isPickable(e, hidden, locked) && inActiveSpace(e) && shownIn(e, view) !== null);
+}
+
+/** D-08: the annotation scale the space being worked in is drawn at (null on a layout's paper). */
+export function activeAnnotationView(): AnnotationView | null {
+  const { layout, mspace } = getSpaceState();
+  const vp = mspace ? doc.get(mspace) : undefined;
+  return annotationViewOf(doc.settings, { layout, viewport: vp?.type === "viewport" ? vp : null });
+}
+
+/** D-08: `entity` at the size it is drawn - what picking, snapping and grips must measure. `null` when it is not shown. */
+export function shownEntity(entity: Entity): Entity | null {
+  return shownIn(entity, activeAnnotationView());
+}
+
+/** {@link selectableEntities} at their drawn size (same ids), for geometric picking. Never write these back to the document. */
+export function selectableShapes(): Entity[] {
+  const view = activeAnnotationView();
+  return selectableEntities().map((e) => shownIn(e, view) ?? e);
 }
 
 /** Create-block tool settings (B-03): the definition's name/options and what happens to the selected objects. */

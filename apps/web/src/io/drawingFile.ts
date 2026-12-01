@@ -1,5 +1,5 @@
 import { emitFileSaved } from "./savedFiles";
-import { type BlockDefinition, importPdf, type ForeignRecord, type TextStyle, decodeDxfBytes, sizeWarning, entitiesToDxf, entitiesToDxf2018, entitiesToEps, entitiesToEpsFile, entitiesToSvgDocument, flattenInserts, modelEntities, layoutList, layoutEntities, sheetSetAttributes } from "@sketchor/core";
+import { type BlockDefinition, importPdf, type ForeignRecord, type TextStyle, decodeDxfBytes, sizeWarning, entitiesToDxf, entitiesToDxf2018, entitiesToEps, entitiesToEpsFile, entitiesToSvgDocument, flattenInserts, modelEntities, layoutList, layoutEntities, sheetSetAttributes, annotationViewOf, shownIn } from "@sketchor/core";
 import { DWG_UNREADABLE, dwgToDxfText } from "../browser/dwgImport";
 import { isModelFile, loadModel } from "../model3d/stepImport";
 import { acceptList, allExtensions, formatOf } from "./formats";
@@ -114,13 +114,17 @@ function serialize(format: SaveFormat): string | Uint8Array {
   const r12 = format === "dxf-r12" || format === "dxf-r12-blocks" || (format === "dxf" && dxfSourceVersions.get(activeSessionId()) === "r12");
   const keepBlocks = blocks.length > 0 && (!r12 || format === "dxf-r12-blocks") && format !== "svg-laser" && format !== "eps" && format !== "eps-preview";
   const model = modelEntities(doc); // paper-space entities live in layouts (L-01); DXF layouts are L-07
-  const entities = keepBlocks ? model : flattenInserts(doc, model);
+  // D-08: DXF keeps paper sizes plus the annotative flags; SVG and EPS have neither, so they get the drawn size.
+  const dxf = format === "dxf" || format === "dxf-r12" || format === "dxf-r12-blocks";
+  const view = dxf ? null : annotationViewOf(doc.settings, { layout: null });
+  const drawn = view ? model.flatMap((e) => shownIn(e, view) ?? []) : model;
+  const entities = keepBlocks ? drawn : flattenInserts(doc, drawn);
   if (format === "eps" || format === "eps-preview") {
     // EPS has no blocks (flattened above). Text-only for plain EPS; the preview variant is a binary DOS-EPS file.
     const title = defaultSaveName(format).replace(/\.eps$/i, "");
     return format === "eps" ? entitiesToEps(entities, { title }) : entitiesToEpsFile(entities, { title, tiffPreview: true });
   }
-  if (format === "dxf" || format === "dxf-r12" || format === "dxf-r12-blocks") {
+  if (dxf) {
     const displayUnit = useApp.getState().displayUnit;
     // Stored coordinates are always millimeters — rescale to match the
     // declared unit so the file's numbers represent real-world size.

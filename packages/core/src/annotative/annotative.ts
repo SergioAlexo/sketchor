@@ -84,9 +84,20 @@ export function supportsScale(e: Entity, scale: string): boolean {
   return !l || l.length === 0 || l.some((s) => sameAnnotationScale(s, scale));
 }
 
+/** Resized copies by source entity and factor: the canvas, picking and snapping ask on every frame, and per-object caches (hatch fill, block evaluation) need the same object back. */
+const scaledCache = new WeakMap<Entity, Map<number, Entity>>();
+
 /** The entity grown by `factor` (model units per paper unit) about its own anchor. Entities that cannot be annotative come back unchanged. */
 export function scaledForAnnotation<T extends Entity>(e: T, factor: number): T {
   if (!(factor > 0) || !Number.isFinite(factor) || factor === 1) return e;
+  let byFactor = scaledCache.get(e);
+  if (!byFactor) scaledCache.set(e, (byFactor = new Map()));
+  let out = byFactor.get(factor) as T | undefined;
+  if (!out) byFactor.set(factor, (out = resized(e, factor)));
+  return out;
+}
+
+function resized<T extends Entity>(e: T, factor: number): T {
   const x = e as Entity;
   switch (x.type) {
     case "text":
@@ -119,6 +130,70 @@ export function annotatedFor(e: Entity, scale: string, opts: AnnotatedForOptions
   if (!opts.allVisible) return null;
   const own = (e as Annotatable).annoScales?.[0];
   return scaledForAnnotation(e, annotationFactor(own));
+}
+
+/** Which annotation scale a view shows, and whether objects that do not support it are shown anyway. */
+export interface AnnotationView extends AnnotatedForOptions {
+  scale: string;
+}
+
+/**
+ * The annotation view of a space, matching what the canvas draws: an entered viewport uses its own scale
+ * (unsupported objects hidden unless ANNOALLVISIBLE is on), model space the current scale (shown unless it is
+ * off). `null` on a layout's own paper space, where entities show as stored.
+ */
+export function annotationViewOf(settings: DocSettings, space: { layout: string | null; viewport?: { annotationScale?: string; scale: number } | null }): AnnotationView | null {
+  if (space.viewport) return { scale: viewportAnnotationScale(space.viewport), allVisible: settings.annoAllVisible === true };
+  if (space.layout !== null) return null;
+  return { scale: currentAnnotationScale(settings), allVisible: settings.annoAllVisible !== false };
+}
+
+/** `e` as `view` draws it: `null` when hidden, `e` itself without a view or when it is not annotative. */
+export function shownIn(e: Entity, view: AnnotationView | null): Entity | null {
+  return view ? annotatedFor(e, view.scale, view) : e;
+}
+
+/**
+ * Takes an edit made on the shown (resized) copy of an entity back to its stored paper size - what a grip drag at
+ * an annotation scale commits. A size the edit did not touch is restored exactly (no multiply-then-divide drift).
+ */
+export function fromAnnotated(edited: Entity, stored: Entity, shown: Entity): Entity {
+  if (shown === stored || edited.type !== stored.type || shown.type !== stored.type) return edited;
+  const back = (now: number, drawn: number, own: number) => (now === drawn ? own : drawn !== 0 ? (now * own) / drawn : now);
+  switch (edited.type) {
+    case "text": {
+      const d = shown as typeof edited;
+      const own = stored as typeof edited;
+      return { ...edited, height: back(edited.height, d.height, own.height) };
+    }
+    case "mtext": {
+      const d = shown as typeof edited;
+      const own = stored as typeof edited;
+      // Width 0 means "no wrapping" and stays 0 when scaled, so the height gives the ratio for a width dragged out of nothing.
+      const width = d.width !== 0 ? back(edited.width, d.width, own.width) : (edited.width * own.height) / d.height;
+      return { ...edited, height: back(edited.height, d.height, own.height), width };
+    }
+    case "hatch": {
+      const d = shown as typeof edited;
+      const own = stored as typeof edited;
+      if (edited.paint.kind !== "pattern" || d.paint.kind !== "pattern" || own.paint.kind !== "pattern") return edited;
+      return { ...edited, paint: { ...edited.paint, scale: back(edited.paint.scale, d.paint.scale, own.paint.scale) } };
+    }
+    case "insert": {
+      const d = shown as typeof edited;
+      const own = stored as typeof edited;
+      return { ...edited, scale: { x: back(edited.scale.x, d.scale.x, own.scale.x), y: back(edited.scale.y, d.scale.y, own.scale.y) } };
+    }
+    case "dimension": {
+      const d = shown as typeof edited;
+      const own = stored as typeof edited;
+      if (edited.scale !== d.scale) return { ...edited, scale: back(edited.scale ?? 1, d.scale ?? 1, own.scale ?? 1) };
+      const { scale: _scale, ...rest } = edited;
+      return own.scale === undefined ? rest : { ...rest, scale: own.scale };
+    }
+    default:
+      return edited;
+  }
 }
 
 /** The annotation scale a viewport shows: its own name, else the name of its paper/model ratio. */
