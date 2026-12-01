@@ -290,7 +290,7 @@ describe("grips and panel fields", () => {
 
 /** The drop-down handle is the only way to switch a door or bolt on the canvas; a handle that moves or drags the geometry loses the user's choice. */
 describe("drop-down grips", () => {
-  const spec: DynamicSpec = { params: [{ kind: "visibility", name: "Type" }], actions: [], visibilityStates: [{ name: "Open", hidden: [] }, { name: "Closed", hidden: [] }] } as unknown as DynamicSpec;
+  const spec: DynamicSpec = { params: [{ kind: "visibility", name: "Type" }], actions: [], visibilityStates: [{ name: "Open", visible: [] }, { name: "Closed", visible: [] }] };
   const d = def(rect(), spec);
 
   it("sits below the definition's corner in every state, follows the instance, and offers the states", () => {
