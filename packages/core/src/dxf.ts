@@ -1344,7 +1344,7 @@ export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseR
     }
   }
   const entities = scaleToMm(converted, insUnits);
-  const paper = importPaperSpace(allPairs, paperRaws, blocks, { blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, foreign: [], dynImport: dynPlan }, MM_PER_INSUNIT[insUnits] || 1, (code) => scaleToMmFactor(code));
+  const paper = importPaperSpace(allPairs, paperRaws, blocks, { blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, foreign: [], dynImport: dynPlan }, MM_PER_INSUNIT[insUnits] || 1, sheetInDrawingUnits(allPairs));
   const blockDefs = keep ? buildBlockDefinitions(blocks, { blocks, warnings, depth: 0, stack: new Set(), keep, handleToId: bodyHandles, dynImport: dynPlan }, insUnits) : [];
   if (dynPlan) {
     for (const [name, spec] of dynPlan.specs(bodyHandles)) {
@@ -1464,10 +1464,6 @@ function keepForeign(raws: RawEntity[], pairs: Pair[], insUnits: number): Foreig
  * each non-anonymous DXF GROUP with 2+ importable members becomes a group.
  * Members are checked against `entityIds`, so a group never names a ghost.
  */
-/** Millimetres per file unit for a `$INSUNITS`-style code (the same table model space uses). */
-function scaleToMmFactor(code: number): number {
-  return MM_PER_INSUNIT[code] || 1;
-}
 
 /** The value of the last `code` pair (LAYOUT objects repeat group 1/330: plot settings first, the layout itself after). */
 function lastStr(raw: RawEntity, code: number, fallback = ""): string {
@@ -1479,6 +1475,7 @@ function lastStr(raw: RawEntity, code: number, fallback = ""): string {
  * L-07: LAYOUT objects -> layout records, and the paper-space records of each (ENTITIES `67 1` for the layout that owns
  * `*Paper_Space`, the `*Paper_Space<n>` BLOCKS bodies for the rest) -> entities with `space` set, VIEWPORTs -> viewport entities.
  * Paper numbers are in the layout's plot units (group 72) and come out in mm; a viewport's model numbers use the file's units.
+ * `drawingUnitPaper`: a file from Sketchor's older writer, which put the sheet itself in the file's units.
  */
 function importPaperSpace(
   pairs: Pair[],
@@ -1486,7 +1483,7 @@ function importPaperSpace(
   blocks: Map<string, BlockDef>,
   ctx: ConvertContext,
   modelK: number,
-  _unused: (code: number) => number,
+  drawingUnitPaper: boolean,
 ): { layouts: LayoutRecord[]; entities: Entity[] } {
   const tables = collectSectionRecords(pairs, "TABLES");
   const recordName = new Map<string, string>();
@@ -1519,7 +1516,8 @@ function importPaperSpace(
     for (let i = 2; taken.has(name); i++) name = `${info.name} (${i})`;
     taken.add(name);
     const inch = num(info.raw, 72, 1) === 0;
-    const kp = inch ? 25.4 : 1;
+    const kp = inch ? 25.4 : 1; // PLOTSETTINGS numbers
+    const ke = drawingUnitPaper ? modelK : kp; // what is drawn on the sheet
     const rotated = num(info.raw, 73, 0) % 2 === 1;
     let w = num(info.raw, 44, 0);
     let h = num(info.raw, 45, 0);
@@ -1569,12 +1567,18 @@ function importPaperSpace(
       else content.push(r);
     }
     const converted = convertRecords(content, ctx);
-    for (const e of kp === 1 ? converted : converted.map((x) => scaleImported(x, kp))) entities.push({ ...e, space: name } as Entity);
+    for (const raw of converted) {
+      let e = ke === 1 ? raw : scaleImported(raw, ke);
+      // The definition was scaled by the model's factor and the placement by the sheet's: the insert's scale carries the difference.
+      const k = ke / modelK;
+      if (e.type === "insert" && Math.abs(k - 1) > 1e-12) e = { ...e, scale: { x: e.scale.x * k, y: e.scale.y * k } };
+      entities.push({ ...e, space: name } as Entity);
+    }
     for (const r of source) {
       if (r.type !== "VIEWPORT") continue;
       const id = num(r, 69, 0);
       if (id === 1) continue; // the sheet's own overall viewport
-      const vp = viewportFromRaw(r, kp, modelK, layerName, clipRaw, ctx, name);
+      const vp = viewportFromRaw(r, ke, modelK, layerName, clipRaw, ctx, name);
       if (vp) entities.push(vp);
     }
   });
@@ -1621,6 +1625,36 @@ function viewportFromRaw(raw: RawEntity, kp: number, modelK: number, layerName: 
   return e;
 }
 
+/** The SKETCHOR_DATA record of the OBJECTS section (X-08), if the file has a readable one. */
+function readSketchorData(objs: readonly RawEntity[], nameOf: ReadonlyMap<string, string>, warnings: string[]): SketchorDocData | null {
+  let data: SketchorDocData | null = null;
+  for (const r of objs) {
+    if (r.type !== "XRECORD" || nameOf.get(str(r, 5, "").toUpperCase()) !== SKETCHOR_DICT_KEY) continue;
+    data = decodeDocData(r.pairs.filter((p) => p.code === 1).map((p) => p.value));
+    if (!data) warnings.push("the SKETCHOR data record is unreadable — groups and constraints were not restored");
+  }
+  return data;
+}
+
+/** Object handle -> the key a DICTIONARY files it under. */
+function dictionaryNames(objs: readonly RawEntity[]): Map<string, string> {
+  const nameOf = new Map<string, string>();
+  for (const r of objs) {
+    if (r.type !== "DICTIONARY") continue;
+    for (let i = 0; i < r.pairs.length - 1; i++) {
+      if (r.pairs[i].code === 3 && r.pairs[i + 1].code === 350) nameOf.set(r.pairs[i + 1].value.trim().toUpperCase(), r.pairs[i].value);
+    }
+  }
+  return nameOf;
+}
+
+/** L-07: written by Sketchor before paper space moved to plot units, so the sheet's numbers are in the file's units. */
+function sheetInDrawingUnits(pairs: Pair[]): boolean {
+  const objs = collectSectionRecords(pairs, "OBJECTS");
+  const data = readSketchorData(objs, dictionaryNames(objs), []);
+  return !!data?.layouts && data.paperUnits !== "plot";
+}
+
 function readObjects(
   pairs: Pair[],
   handleToId: Map<string, string>,
@@ -1628,19 +1662,8 @@ function readObjects(
   entityIds: Set<string>,
 ): { data: SketchorDocData | null; groups: Group[] } {
   const objs = collectSectionRecords(pairs, "OBJECTS");
-  const nameOf = new Map<string, string>(); // object handle -> dictionary key
-  for (const r of objs) {
-    if (r.type !== "DICTIONARY") continue;
-    for (let i = 0; i < r.pairs.length - 1; i++) {
-      if (r.pairs[i].code === 3 && r.pairs[i + 1].code === 350) nameOf.set(r.pairs[i + 1].value.trim().toUpperCase(), r.pairs[i].value);
-    }
-  }
-  let data: SketchorDocData | null = null;
-  for (const r of objs) {
-    if (r.type !== "XRECORD" || nameOf.get(str(r, 5, "").toUpperCase()) !== SKETCHOR_DICT_KEY) continue;
-    data = decodeDocData(r.pairs.filter((p) => p.code === 1).map((p) => p.value));
-    if (!data) warnings.push("the SKETCHOR data record is unreadable — groups and constraints were not restored");
-  }
+  const nameOf = dictionaryNames(objs);
+  const data = readSketchorData(objs, nameOf, warnings);
   if (data?.groups) {
     const groups = data.groups
       .map((g) => ({ ...g, members: g.members.filter((m) => entityIds.has(m) || data!.groups!.some((o) => o.id === m)) }))

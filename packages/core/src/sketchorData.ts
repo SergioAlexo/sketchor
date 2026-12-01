@@ -46,6 +46,8 @@ export interface SketchorDocData {
   dimStyles?: TableRecord[];
   /** L-07: the exact `layouts` records (plot style, attributes, margins in paper units). */
   layouts?: TableRecord[];
+  /** L-07: set when paper space was written in plot units; absent in older files, whose sheets are in drawing units. */
+  paperUnits?: "plot";
   /** L-07: each viewport's own fields (mm, exact), by entity id. */
   viewports?: Record<string, Record<string, unknown>>;
   /** D-08: annotative flag + supported scales by entity id (`[]` = every scale), and the drawing's annotation scale settings. */
