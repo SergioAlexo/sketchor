@@ -1,6 +1,7 @@
 import { getSimplifyTolerance, parseSimplifyTolerance, setSimplifyTolerance } from "../simplifySettings";
 import { settingsFromHatch } from "../tools/hatchTool";
 import { runDimEdit } from "../tools/dimEditCommands";
+import { setPendingTable } from "../tools/tableTool";
 import { dropBlockCommand, endBlockDrag, isBlockDrag } from "../blocks/blockDrag";
 import { layerProp } from "../tools/tool";
 import { useTextStyleUi } from "../textstyles/textStyleUi";
@@ -29,8 +30,6 @@ import {
   onHatchFillReady,
   explodeTextCommands,
   partsListSpec,
-  spaceOf,
-  placeTableCommands,
   paramEnv,
   parseDimValue,
   withDimValue,
@@ -1826,15 +1825,13 @@ export function Viewport() {
         return r.message;
       }
       case "partsTable": {
-        // D-12: a parts list of the selected block instances (else all of them), placed to the right of the drawing.
+        // D-12: a parts list of the selected block instances (else all of them), placed where the user clicks.
         const picked = app.selection.map((i) => doc.get(i)).filter((e): e is InsertEntity => e?.type === "insert");
         const spec = partsListSpec(doc, picked.length ? { inserts: picked } : {});
         if (!spec) return "no block instances to list";
-        const b = boundsOf(doc.all().filter((e) => !spaceOf(e)));
-        const placed = placeTableCommands(doc, spec, b ? { x: b.maxX + 10, y: b.maxY } : { x: 0, y: 0 });
-        for (const c of placed.commands) bus.execute(c);
-        app.setSelection([placed.id]);
-        return `parts list ${placed.name}: ${spec.rows.length} row${spec.rows.length === 1 ? "" : "s"}`;
+        setPendingTable(spec);
+        app.setTool("table");
+        return `parts list: ${spec.rows.length} row${spec.rows.length === 1 ? "" : "s"} - click its top-left corner`;
       }
       case "textExplode": {
         const r = explodeTextCommands(doc, app.selection);
