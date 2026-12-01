@@ -1517,6 +1517,11 @@ export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseR
       if (!scales || !("annotative" in e || e.type === "text" || e.type === "mtext" || e.type === "hatch" || e.type === "insert" || e.type === "dimension")) continue;
       (e as { annotative?: boolean }).annotative = true;
       if (scales.length) (e as { annoScales?: string[] }).annoScales = [...scales];
+      const offs = sketchor.data.annoOffsets?.[e.id];
+      if (offs && typeof offs === "object") {
+        const clean = Object.entries(offs).filter(([, v]) => v && Number.isFinite(v.x) && Number.isFinite(v.y));
+        if (clean.length) (e as { annoOffsets?: Record<string, { x: number; y: number }> }).annoOffsets = Object.fromEntries(clean.map(([k, v]) => [k, { x: v.x, y: v.y }]));
+      }
     }
   }
   // L-07: a Sketchor-written file restores each layout record and viewport exactly (plot style, attributes, overrides, mm-precise numbers).

@@ -4,7 +4,7 @@ import { dynamicSpecOf, paramFields, resetParams, withParamValue } from "@sketch
 import type { BlockDefinition, BlockTreeNode, Command, Entity, HatchEntity, InsertEntity, PolylineEntity, SplineEntity } from "@sketchor/core";
 import { parseLin, resetAttributePositions } from "@sketchor/core";
 import { GRADIENT_NAMES, blockTree, editableAttributes, isMirroredInsert, withAttributeValues, withInsertArray, withInsertScale, explodeHatchCommands, recreateBoundaryCommands, drawOrderCommands, sameVariantIds, entityArea, entityLength, arcPointAt, arcSweep, bulgeToArc, BUILTIN_LINETYPES, dist, ellipseSweep, nurbsDomain, nurbsPointAt, findClosedRegions, isFullEllipse, layerOf, polylineLength, addSplinePoint, polylineToSpline, rebuildSpline, refitSpline, removeSplinePoint, splineToControlPoints, splineToPolyline } from "@sketchor/core";
-import { canBeAnnotative, isAnnotative, withAnnotative, withScaleAdded, withScaleRemoved } from "@sketchor/core";
+import { canBeAnnotative, isAnnotative, scaleOffsetOf, withAnnotative, withScaleAdded, withScaleOffset, withScaleOffsetsReset, withScaleRemoved } from "@sketchor/core";
 import { cannotDrive, dimEditValue, dimValueKind, drivingCheck, withDriving, type DimensionEntity } from "@sketchor/core";
 import { dimStyleFor, FCF_MODIFIERS, fcfToggleTolerance, fcfWithSymbol, GDT_SYMBOLS, gdtSymbolSvgPath, parseFcf, toleranceWithTextHeight } from "@sketchor/core";
 import { bus, doc, selectableEntities, useApp } from "../state/store";
@@ -169,7 +169,7 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
             </div>
           </Section>
           <CustomBlockParams entities={entities} applyAll={applyAll} />
-          <AnnotativeSection entities={entities} applyAll={applyAll} />
+          <AnnotativeSection entities={entities} applyAll={applyAll} unit={unit} />
           {entities.length === 1 && entities[0].type === "dimension" && entities[0].kind === "tolerance" && <ToleranceFrame key={entities[0].id} dim={entities[0]} />}
           {entities.length === 1 && entities[0].type === "dimension" && <DimensionDriving key={entities[0].id} dim={entities[0]} unit={unit} />}
           {entities.length === 1 && <Geometry entity={entities[0]} unit={unit} />}
@@ -558,7 +558,7 @@ function InsertGeometry({ entity, unit }: { entity: InsertEntity; unit: DisplayU
  * D-08/L-05: the "Annotative" section: a flag on text, mtext, dimensions, leaders, hatches and block inserts, the scales the
  * object supports, and "Add current scale" (the model-space annotation scale). Applies to the whole selection.
  */
-function AnnotativeSection({ entities, applyAll }: { entities: Entity[]; applyAll: (patch: (e: Entity) => Entity) => void }) {
+function AnnotativeSection({ entities, applyAll, unit }: { entities: Entity[]; applyAll: (patch: (e: Entity) => Entity) => void; unit: DisplayUnit }) {
   const able = entities.filter(canBeAnnotative);
   if (able.length === 0) return null;
   const current = workingAnnotationScale();
@@ -590,6 +590,26 @@ function AnnotativeSection({ entities, applyAll }: { entities: Entity[]; applyAl
                 Remove {current}
               </button>
             </div>
+            {able.length === 1 && able[0].type !== "hatch" && (
+              // D-08: where this object sits at the current scale only (a per-scale position override).
+              <PointRow
+                label={`Offset at ${current}`}
+                p={scaleOffsetOf(able[0], current) ?? { x: 0, y: 0 }}
+                unit={unit}
+                testId="prop-annotative-offset"
+                onCommit={(p) => {
+                  const was = scaleOffsetOf(able[0], current) ?? { x: 0, y: 0 };
+                  only((en) => withScaleOffset(en, current, { x: p.x - was.x, y: p.y - was.y }));
+                }}
+              />
+            )}
+            {able.some((e) => isAnnotative(e) && e.annoOffsets) && (
+              <div className="propspanel-row propspanel-actions">
+                <button className="btn ghost sm" data-testid="prop-annotative-reset" title="ANNORESET: every scale back to the stored position" onClick={() => only(withScaleOffsetsReset)}>
+                  Reset scale positions
+                </button>
+              </div>
+            )}
           </>
         )}
       </div>

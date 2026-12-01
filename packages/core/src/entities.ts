@@ -316,6 +316,12 @@ export interface PolylineEntity extends DrawOrdered {
 export interface AnnotativeFields {
   annotative?: boolean;
   annoScales?: string[];
+  /**
+   * D-08: per-scale position overrides - by scale name, how far (model units) the object sits from its stored
+   * place when drawn at that scale: a text / mtext / insert anchor, a dimension's line location and text.
+   * Absent = the same place at every scale.
+   */
+  annoOffsets?: Record<string, { x: number; y: number }>;
 }
 
 export interface TextEntity extends AnnotativeFields, DrawOrdered {

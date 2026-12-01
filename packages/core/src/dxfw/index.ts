@@ -607,6 +607,9 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
     const anno: Record<string, string[]> = {};
     for (const e of entitiesIn) if ("annotative" in e && e.annotative) anno[e.id] = e.annoScales ? [...e.annoScales] : [];
     if (Object.keys(anno).length) docData.annotative = anno;
+    const offs: Record<string, Record<string, { x: number; y: number }>> = {};
+    for (const e of entitiesIn) if ("annotative" in e && e.annotative && e.annoOffsets && Object.keys(e.annoOffsets).length) offs[e.id] = { ...e.annoOffsets };
+    if (Object.keys(offs).length) docData.annoOffsets = offs;
     if (options.annotation && Object.keys(options.annotation).length) docData.annotation = { ...options.annotation };
   }
   if (options.sheetSet && Object.keys(options.sheetSet).length) docData.sheetSet = { ...options.sheetSet };

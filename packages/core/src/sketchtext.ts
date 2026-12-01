@@ -1004,9 +1004,10 @@ export function diffToCommands(doc: SketchDocument, parsed: ParsedEntity[], para
         if (existing.construction !== undefined) updated.construction = existing.construction;
         if (existing.drawOrder !== undefined) updated.drawOrder = existing.drawOrder;
         // D-08: the annotative flag and its scale list have no code word.
-        if ("annotative" in existing && existing.annotative && "annotative" in updated) {
+        if ("annotative" in existing && existing.annotative && updated.type === existing.type) {
           (updated as { annotative?: boolean }).annotative = true;
           if (existing.annoScales) (updated as { annoScales?: string[] }).annoScales = existing.annoScales;
+          if (existing.annoOffsets) (updated as { annoOffsets?: Record<string, { x: number; y: number }> }).annoOffsets = existing.annoOffsets;
         }
         { const sp = spaceOf(existing); if (sp) (updated as { space?: string }).space = sp; } // L-01: sketch code has no word for the sheet an entity is on
         if (existing.type === "line" && existing.infinite && updated.type === "line") updated.infinite = true;
