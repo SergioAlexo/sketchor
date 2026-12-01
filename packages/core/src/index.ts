@@ -97,6 +97,7 @@ export * from "./blocks/dynamic";
 export * from "./blocks/authoring";
 export * from "./blocks/dynamicFixtures";
 export * from "./blocks/ops";
+export * from "./blocks/attributeTexts";
 export * from "./blocks/edit";
 export * from "./blocks/fields";
 export * from "./blocks/attributes";

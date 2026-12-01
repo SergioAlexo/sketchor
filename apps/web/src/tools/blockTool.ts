@@ -54,6 +54,7 @@ export class BlockTool implements Tool {
       mode: s.mode,
       explodable: s.explodable,
       scaleUniformly: s.scaleUniformly,
+      attributeTexts: s.attributeTexts,
       ...(s.description.trim() ? { description: s.description.trim() } : {}),
     });
     useApp.getState().setBlockSettings({ name: "" });

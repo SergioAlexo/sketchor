@@ -4,6 +4,7 @@ import type { Entity, EntityId, InsertEntity } from "../entities";
 import { kindTransform } from "../kinds/registry";
 import { applyAffine, attributeTexts, blockWouldCycle, getBlock, insertMatrix, referencedBlocks } from "./evaluate";
 import type { BlockDefinition } from "./types";
+import { splitAttributeTexts } from "./attributeTexts";
 import { registerEntityRefRewriter, registerRecordRefRewriter } from "../tables";
 
 /**
@@ -33,12 +34,14 @@ export function planDefineBlock(doc: SketchDocument, c: DefineBlock): Command[] 
   const sources = c.ids.map((id) => doc.get(id)).filter((e): e is Entity => !!e);
   if (sources.length === 0) return null;
   if (blockWouldCycle(doc, name, sources)) return null;
+  const given = c.attributeDefs ?? [];
+  const found = c.attributeTexts ? splitAttributeTexts(sources, given.map((a) => a.tag)) : { entities: sources, attributeDefs: [] };
   const definition: BlockDefinition = {
     name,
     basePoint: { x: c.basePoint.x, y: c.basePoint.y },
     // Entities keep the coordinates they had; the base point is where instances anchor.
-    entities: sources,
-    attributeDefs: c.attributeDefs ?? [],
+    entities: found.entities,
+    attributeDefs: [...given, ...found.attributeDefs],
     explodable: c.explodable ?? true,
     scaleUniformly: c.scaleUniformly ?? false,
     ...(c.description ? { description: c.description } : {}),

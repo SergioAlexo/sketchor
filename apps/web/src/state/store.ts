@@ -883,6 +883,8 @@ export interface BlockSettings {
   description: string;
   explodable: boolean;
   scaleUniformly: boolean;
+  /** `<TAG>` texts in the selection become attributes. */
+  attributeTexts: boolean;
 }
 
 /** Insert tool settings (B-05/B-06): which block, how it is placed, and the attribute values typed into the prompt. */
@@ -923,7 +925,7 @@ export const DEFAULT_ATTDEF_SETTINGS: AttdefSettings = {
   multiline: false,
 };
 
-export const DEFAULT_BLOCK_SETTINGS: BlockSettings = { name: "", mode: "convert", description: "", explodable: true, scaleUniformly: false };
+export const DEFAULT_BLOCK_SETTINGS: BlockSettings = { name: "", mode: "convert", description: "", explodable: true, scaleUniformly: false, attributeTexts: true };
 
 /** Hatch tool settings: the paint, island style and how boundaries are found. */
 export interface HatchSettings {
