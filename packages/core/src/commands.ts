@@ -8,6 +8,7 @@ import type { Point } from "./geometry";
 import type { SketchDocument } from "./document";
 import { setActiveBlocks } from "./blocks/context";
 import { setActiveDimHost } from "./dimensions/context";
+import { setActiveLinetypes } from "./linetypes";
 import { planDefineBlock, planDeleteBlock, planExplode, planRenameBlock, planUpdateBlock } from "./blocks/ops";
 import type { AttributeDef, BlockDefinition } from "./blocks/types";
 import { planAddLayout, planDeleteLayout, planMoveToSpace, planRenameLayout, planReorderLayouts } from "./layouts/ops";
@@ -136,6 +137,7 @@ export class CommandBus {
   constructor(readonly doc: SketchDocument) {
     setActiveBlocks(doc);
     setActiveDimHost(doc);
+    setActiveLinetypes(doc);
   }
 
   onChange(fn: () => void): () => void {
@@ -147,6 +149,7 @@ export class CommandBus {
   notify(): void {
     setActiveBlocks(this.doc);
     setActiveDimHost(this.doc);
+    setActiveLinetypes(this.doc);
     this.emit();
   }
 
@@ -159,6 +162,7 @@ export class CommandBus {
     if (this.activeSpace) command = stampSpace(command, this.activeSpace);
     setActiveBlocks(this.doc);
     setActiveDimHost(this.doc);
+    setActiveLinetypes(this.doc);
     const assoc = associationState(this.doc);
     const inverse = this.apply(command);
     // The solver runs as a middleware here (roadmap T-40): whatever the
@@ -238,6 +242,7 @@ export class CommandBus {
     if (this.locked) return this.onBlocked?.();
     setActiveBlocks(this.doc);
     setActiveDimHost(this.doc);
+    setActiveLinetypes(this.doc);
     const entry = this.undoStack.pop();
     if (!entry) return;
     for (const inv of entry.inverse) this.apply(inv);
@@ -259,6 +264,7 @@ export class CommandBus {
     if (this.locked) return this.onBlocked?.();
     setActiveBlocks(this.doc);
     setActiveDimHost(this.doc);
+    setActiveLinetypes(this.doc);
     const entry = this.redoStack.pop();
     if (!entry) return;
     // Redo re-solves for the same reason execute does: the command alone

@@ -19,7 +19,7 @@ import { scaleBlockDefinition, scaleEntityKeepingInserts } from "../dxf";
 import { planDynamicExport } from "../blocks/dynamicExport";
 import { blockDefinitions2018, insertEntity2018, planBlockHandles, type BlockHandles } from "./blocks";
 import { boundsOf } from "../dxf";
-import { CONTINUOUS, builtinLinetype } from "../linetypes";
+import { BUILTIN_LINETYPES, CONTINUOUS, builtinLinetype } from "../linetypes";
 import { HandleAllocator } from "./handles";
 import { entityDxf2018, entityHead, mtextEntity2018 } from "./entities";
 import { entityXdataText } from "../sketchorData";
@@ -112,13 +112,17 @@ function symbolRecordHead(type: string, handle: string, owner: string, subclass:
 }
 
 /** Z-04: an AC1032 `LTYPE` table entry for `name` — the same pattern data as R12's `ltypeEntry` (dxfExport.ts), just with a handle/owner/subclass marker instead of R12's bare groups. */
-function ltypeEntry(h: string, owner: string, name: string): string {
+function ltypeEntry(h: string, owner: string, name: string, scale = 1): string {
   const def = builtinLinetype(name);
-  const total = def.pattern.reduce((a, b) => a + Math.abs(b), 0);
-  const elements = def.pattern.map((v) => pair(49, v)).join("");
+  // A custom (document) pattern is in mm like the geometry, so it goes to file units with it; built-ins keep their historic output.
+  const k = name.toUpperCase() in BUILTIN_LINETYPES ? 1 : scale;
+  const pattern = def.pattern.map((v) => v * k);
+  const total = pattern.reduce((a, b) => a + Math.abs(b), 0);
+  const elements = pattern.map((v) => pair(49, v)).join("");
+  // The entity's own name, even when the pattern is unknown here (solid): the reference must stay resolvable.
   return (
     symbolRecordHead("LTYPE", h, owner, "AcDbLinetypeTableRecord") +
-    `2\n${def.name}\n70\n0\n3\n${def.description}\n72\n65\n73\n${def.pattern.length}\n40\n${n(total)}\n${elements}`
+    `2\n${name}\n70\n0\n3\n${def.description}\n72\n65\n73\n${def.pattern.length}\n40\n${n(total)}\n${elements}`
   );
 }
 
@@ -179,10 +183,10 @@ function header(insUnits: number, bounds: { minX: number; minY: number; maxX: nu
   );
 }
 
-function tablesSection(plan: Plan, layers: string[], blockDefs: readonly BlockDefinition[], textStyles: readonly TextStyle[] = [], dimStyles: readonly { name: string; vars: [number, number | string][] }[] = [], layoutPlans: readonly LayoutWritePlan[] = []): string {
+function tablesSection(plan: Plan, layers: string[], blockDefs: readonly BlockDefinition[], textStyles: readonly TextStyle[] = [], dimStyles: readonly { name: string; vars: [number, number | string][] }[] = [], layoutPlans: readonly LayoutWritePlan[] = [], scale = 1): string {
   const { h, layerHandles, linetypeHandles } = plan;
   const layerEntries = layers.map((name) => layerEntry(layerHandles.get(name)!, h.layerTable, name));
-  const ltypeEntries = [...linetypeHandles].map(([name, handle]) => ltypeEntry(handle, h.ltypeTable, name));
+  const ltypeEntries = [...linetypeHandles].map(([name, handle]) => ltypeEntry(handle, h.ltypeTable, name, scale));
   return (
     `0\nSECTION\n2\nTABLES\n` +
     table("VPORT", h.vportTable, []) +
@@ -602,7 +606,7 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
   const objects = objectsSection(plan, groupsPart, Object.keys(docData).length > 1 ? docData : null, mleader, layoutPlans, paperInch, foreignObjects);
 
   // Tables allocate handles for their extra records, so build them before $HANDSEED is read.
-  const tablesText = tablesSection(plan, layers, blockDefs, options.textStyles, dimStyleVars, layoutPlans);
+  const tablesText = tablesSection(plan, layers, blockDefs, options.textStyles, dimStyleVars, layoutPlans, scale);
   return (
     header(insUnits, bounds, plan.alloc.seed(), options.currentDimStyle || "Standard", customPropertiesHeader(documentCustomProperties(options.params, options.sheetSet))) +
     `0\nSECTION\n2\nCLASSES\n${[...new Map([...foreign, ...blockForeign].filter((f) => f.cls).map((f) => [f.type.toUpperCase(), f] as const)).values()].map(foreignClassText).join("")}0\nENDSEC\n` +

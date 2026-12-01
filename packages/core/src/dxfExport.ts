@@ -16,7 +16,7 @@ import { kindTessellate } from "./kinds/registry";
 import { nearestAci } from "./aci";
 import { escapeDxfText } from "./dxfText";
 import { unitsAndExtentsHeader } from "./dxfw/write";
-import { CONTINUOUS, builtinLinetype } from "./linetypes";
+import { BUILTIN_LINETYPES, CONTINUOUS, builtinLinetype } from "./linetypes";
 
 /**
  * Writes a minimal but broadly-compatible ASCII DXF (AC1009 / R12), the
@@ -49,19 +49,22 @@ function layerTable(layers: string[]): string {
  * repeated once per element (the DXF group-49 convention this module's own
  * `pattern` arrays already follow — positive dash, negative gap).
  */
-function ltypeEntry(name: string): string {
+function ltypeEntry(name: string, scale = 1): string {
   const def = builtinLinetype(name);
-  const total = def.pattern.reduce((a, b) => a + Math.abs(b), 0);
-  const elements = def.pattern.map((v) => `49\n${n(v)}\n`).join("");
+  // Custom (document) patterns are in mm and follow the geometry into file units; built-ins keep their historic output.
+  const k = name.toUpperCase() in BUILTIN_LINETYPES ? 1 : scale;
+  const pattern = def.pattern.map((v) => v * k);
+  const total = pattern.reduce((a, b) => a + Math.abs(b), 0);
+  const elements = pattern.map((v) => `49\n${n(v)}\n`).join("");
   return (
-    `0\nLTYPE\n2\n${def.name}\n70\n0\n3\n${def.description}\n72\n65\n` +
-    `73\n${def.pattern.length}\n40\n${n(total)}\n${elements}`
+    `0\nLTYPE\n2\n${name}\n70\n0\n3\n${def.description}\n72\n65\n` +
+    `73\n${pattern.length}\n40\n${n(total)}\n${elements}`
   );
 }
 
-function ltypeTable(linetypes: readonly string[]): string {
+function ltypeTable(linetypes: readonly string[], scale = 1): string {
   const names = [CONTINUOUS, ...linetypes.filter((l) => l !== CONTINUOUS)];
-  const rows = names.map(ltypeEntry).join("");
+  const rows = names.map((name) => ltypeEntry(name, scale)).join("");
   return `0\nTABLE\n2\nLTYPE\n70\n${names.length}\n${rows}0\nENDTAB\n`;
 }
 
@@ -344,7 +347,7 @@ export function entitiesToDxf(entitiesIn: Entity[], insUnits = 0, scale = 1, blo
     unitsAndExtentsHeader(insUnits, bounds) +
     `0\nENDSEC\n`;
 
-  const tables = `0\nSECTION\n2\nTABLES\n${ltypeTable(linetypes)}${layerTable(layers)}0\nENDSEC\n`;
+  const tables = `0\nSECTION\n2\nTABLES\n${ltypeTable(linetypes, scale)}${layerTable(layers)}0\nENDSEC\n`;
 
   // Infinite construction lines are drawing aids, not geometry: they stay out of the file.
   const exported = scaled.filter((e) => !(e.type === "line" && e.infinite));

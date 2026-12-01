@@ -1,8 +1,8 @@
 import { TEXT_STYLE_PRESETS } from "@sketchor/core";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { dynamicSpecOf, paramFields, resetParams, withParamValue } from "@sketchor/core";
 import type { BlockDefinition, BlockTreeNode, Command, Entity, HatchEntity, InsertEntity, PolylineEntity, SplineEntity } from "@sketchor/core";
-import { resetAttributePositions } from "@sketchor/core";
+import { parseLin, resetAttributePositions } from "@sketchor/core";
 import { GRADIENT_NAMES, blockTree, editableAttributes, isMirroredInsert, withAttributeValues, withInsertArray, withInsertScale, explodeHatchCommands, recreateBoundaryCommands, drawOrderCommands, sameVariantIds, entityArea, entityLength, arcPointAt, arcSweep, bulgeToArc, BUILTIN_LINETYPES, dist, ellipseSweep, nurbsDomain, nurbsPointAt, findClosedRegions, isFullEllipse, layerOf, polylineLength, addSplinePoint, polylineToSpline, rebuildSpline, refitSpline, removeSplinePoint, splineToControlPoints, splineToPolyline } from "@sketchor/core";
 import { canBeAnnotative, isAnnotative, withAnnotative, withScaleAdded, withScaleRemoved } from "@sketchor/core";
 import { cannotDrive, dimEditValue, dimValueKind, drivingCheck, withDriving, type DimensionEntity } from "@sketchor/core";
@@ -118,7 +118,13 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
                     {lt.name}
                   </option>
                 ))}
+                {doc.records("linetypes").map((lt) => (
+                  <option key={`custom-${lt.name}`} value={lt.name}>
+                    {lt.name}
+                  </option>
+                ))}
               </select>
+              <LoadLinButton />
             </Row>
             <Row label="Lineweight (mm)">
               <TextField
@@ -952,6 +958,41 @@ function ToleranceFrame({ dim }: { dim: DimensionEntity }) {
         />
       </Row>
     </Section>
+  );
+}
+
+/**
+ * Z-04: "Load .lin..." - an AutoCAD linetype file's simple linetypes join the drawing's `linetypes` table (one undo
+ * step; existing names are kept). acad.lin is in inches: a file named acad*.lin without "iso" is scaled by 25.4.
+ */
+function LoadLinButton() {
+  const ref = useRef<HTMLInputElement>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const load = async (file: File) => {
+    const inch = /^acad(?!iso)/i.test(file.name);
+    const { linetypes, issues } = parseLin(await file.text(), inch ? 25.4 : 1);
+    const fresh = linetypes.filter((l) => !doc.hasRecord("linetypes", l.name) && !(l.name.toUpperCase() in BUILTIN_LINETYPES));
+    if (fresh.length > 0) bus.execute({ type: "batch", commands: fresh.map((record) => ({ type: "put-table-record" as const, table: "linetypes", record })) });
+    setNote(`${fresh.length} linetype${fresh.length === 1 ? "" : "s"} loaded${issues.length ? ` (${issues.length} note${issues.length === 1 ? "" : "s"}: ${issues[0]})` : ""}`);
+  };
+  return (
+    <>
+      <button className="btn ghost sm" title="Load linetypes from an AutoCAD .lin file" data-testid="prop-linetype-load" onClick={() => ref.current?.click()}>
+        .lin…
+      </button>
+      <input
+        ref={ref}
+        type="file"
+        accept=".lin,text/plain"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void load(f);
+          e.target.value = "";
+        }}
+      />
+      {note && <span className="straighten-hint">{note}</span>}
+    </>
   );
 }
 

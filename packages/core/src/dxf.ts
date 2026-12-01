@@ -7,6 +7,7 @@ import type { AttributeDef, BlockDefinition } from "./blocks/types";
 import { blockWouldCycle, insertMatrix } from "./blocks/evaluate";
 import { invertAffine } from "./blocks/refedit";
 import { readCustomProperties } from "./dxfCustomProps";
+import { BUILTIN_LINETYPES, type LinetypeRecord } from "./linetypes";
 import { imageCorners, newEntityId, polylineSegments, textCorners, transformed } from "./entities";
 import type { Point } from "./geometry";
 import { kindBounds, kindTessellate, kindTransform } from "./kinds/registry";
@@ -691,6 +692,8 @@ export interface DxfParseResult {
   params: TableRecord[];
   /** X-09: unmodelled entities kept verbatim for re-save. */
   foreign: ForeignRecord[];
+  /** Z-04: LTYPE table records that are not built in (patterns in mm), for the `linetypes` table. */
+  linetypes: LinetypeRecord[];
   /**
    * L-07: the file's paper-space layouts (mm, in tab order) and what is drawn on them (`space` set, viewports included).
    * `entities` is model space only, so thumbnails, fit and every caller that has no sheets are unaffected.
@@ -735,6 +738,24 @@ function collectDimStyles(pairs: Pair[], k: number): TableRecord[] {
 }
 
 /** The STYLE table (TABLES section) as {@link TextStyle}s, scaled by `k` (mm per file unit). */
+/** Z-04: the LTYPE table's custom linetypes (not the built-ins, BYLAYER/BYBLOCK or complex records without dashes), patterns scaled to mm. */
+function collectLinetypes(pairs: Pair[], k: number): LinetypeRecord[] {
+  const out: LinetypeRecord[] = [];
+  const seen = new Set<string>();
+  for (const r of collectSectionRecords(pairs, "TABLES")) {
+    if (r.type !== "LTYPE") continue;
+    const name = str(r, 2, "").trim();
+    const upper = name.toUpperCase();
+    if (!name || upper in BUILTIN_LINETYPES || upper === "BYLAYER" || upper === "BYBLOCK" || seen.has(upper)) continue;
+    const pattern = r.pairs.filter((p) => p.code === 49).map((p) => parseFloat(p.value) * k).filter(Number.isFinite);
+    if (pattern.length === 0) continue;
+    seen.add(upper);
+    const description = str(r, 3, "");
+    out.push({ name, ...(description ? { description } : {}), pattern });
+  }
+  return out;
+}
+
 function collectTextStyles(pairs: Pair[], k: number): TextStyle[] {
   const out: TextStyle[] = [];
   for (const r of collectSectionRecords(pairs, "TABLES")) {
@@ -1486,6 +1507,7 @@ export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseR
     insUnits,
     unitSource: resolved.source,
     textStyles: collectTextStyles(allPairs, MM_PER_INSUNIT[insUnits] || 1),
+    linetypes: collectLinetypes(allPairs, MM_PER_INSUNIT[insUnits] || 1),
     foreign: [...keepForeign(foreignRaws, allPairs, insUnits), ...keepForeignObjects(allPairs)],
     groups: sketchor.groups,
     constraints: sketchor.data?.constraints ?? [],
