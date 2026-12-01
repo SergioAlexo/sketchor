@@ -82,13 +82,5 @@ export function explodeHatchCommands(h: HatchEntity): Command[] | null {
   return commands;
 }
 
-/** Draw order: lower numbers are drawn first (behind). Hatches default to 0, so -1 sends one behind its boundary. */
-export function setHatchDrawOrder(h: HatchEntity, order: number): HatchEntity {
-  const { drawOrder: _o, ...rest } = h;
-  void _o;
-  return order === 0 ? rest : { ...rest, drawOrder: order };
-}
 
-export function drawOrderOf(e: Entity): number {
-  return (e as { drawOrder?: number }).drawOrder ?? 0;
-}
+

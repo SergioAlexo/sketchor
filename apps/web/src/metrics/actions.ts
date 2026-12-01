@@ -40,6 +40,8 @@ export const TRACKED_BUTTONS: Record<string, string> = {
   // Top bar: files
   "open-file": "file.open",
   "overlay-file": "file.overlay",
+  "prop-draw-front": "edit.drawOrder",
+  "prop-draw-back": "edit.drawOrder",
   "save-file": "file.saveMenu",
   "save-now": "file.save",
   "save-as-dxf": "file.saveAs.dxf",
@@ -277,6 +279,9 @@ export const COMMAND_LINE_ACTIONS: Record<AppCommandId, string> = {
   leaderRemove: "dim.leaderRemove",
   leaderAlign: "dim.leaderAlign",
   leaderCollect: "dim.leaderCollect",
+  drawOrder: "edit.drawOrder",
+  textToFront: "edit.textToFront",
+  hatchToBack: "edit.hatchToBack",
 };
 
 /** "palette"/"command-line" are sent by their own components; the listeners here only see the other two. */

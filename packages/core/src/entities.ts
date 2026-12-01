@@ -5,7 +5,12 @@ import { kindPoints, kindTransform } from "./kinds/registry";
 
 export type EntityId = string;
 
-export interface LineEntity {
+/** H-08: paint order, lower first; absent = 0. A negative number sends an entity behind ordinary geometry (see drawOrder.ts). */
+export interface DrawOrdered {
+  drawOrder?: number;
+}
+
+export interface LineEntity extends DrawOrdered {
   id: EntityId;
   type: "line";
   /** Human-readable handle used in the sketch code view (e.g. "L1"). */
@@ -45,7 +50,7 @@ export interface LineEntity {
   infinite?: boolean;
 }
 
-export interface CircleEntity {
+export interface CircleEntity extends DrawOrdered {
   id: EntityId;
   type: "circle";
   /** Human-readable handle used in the sketch code view (e.g. "C1"). */
@@ -79,7 +84,7 @@ export interface CircleEntity {
   radius: number;
 }
 
-export interface ArcEntity {
+export interface ArcEntity extends DrawOrdered {
   id: EntityId;
   type: "arc";
   /** Human-readable handle used in the sketch code view (e.g. "A1"). */
@@ -118,7 +123,7 @@ export interface ArcEntity {
   ccw: boolean;
 }
 
-export interface PointEntity {
+export interface PointEntity extends DrawOrdered {
   id: EntityId;
   type: "point";
   /** Human-readable handle used in the sketch code view (e.g. "P1"). */
@@ -151,7 +156,7 @@ export interface PointEntity {
   p: Point;
 }
 
-export interface EllipseEntity {
+export interface EllipseEntity extends DrawOrdered {
   id: EntityId;
   type: "ellipse";
   /** Human-readable handle used in the sketch code view (e.g. "E1"). */
@@ -199,7 +204,7 @@ export interface EllipseEntity {
 }
 
 
-export interface SplineEntity {
+export interface SplineEntity extends DrawOrdered {
   id: EntityId;
   type: "spline";
   /** Human-readable handle used in the sketch code view (e.g. "S1"). */
@@ -253,7 +258,7 @@ export interface SplineEntity {
   closed: boolean;
 }
 
-export interface PolylineEntity {
+export interface PolylineEntity extends DrawOrdered {
   id: EntityId;
   type: "polyline";
   /** Human-readable handle used in the sketch code view (e.g. "PL1"). */
@@ -313,7 +318,7 @@ export interface AnnotativeFields {
   annoScales?: string[];
 }
 
-export interface TextEntity extends AnnotativeFields {
+export interface TextEntity extends AnnotativeFields, DrawOrdered {
   id: EntityId;
   type: "text";
   name?: string;
@@ -356,7 +361,7 @@ export interface TextEntity extends AnnotativeFields {
  * inline (its IMAGE entity references an external file via a separate
  * IMAGEDEF object), so that direction is necessarily lossy — see dxfExport.ts.
  */
-export interface ImageEntity {
+export interface ImageEntity extends DrawOrdered {
   id: EntityId;
   type: "image";
   name?: string;
@@ -440,7 +445,7 @@ export type HatchPaint =
  * A hatched region (H-01): boundary loops plus a paint. Named `paint`, not
  * `fill`, because generic code reads `entity.fill` as a colour string on closed shapes.
  */
-export interface HatchEntity extends AnnotativeFields {
+export interface HatchEntity extends AnnotativeFields, DrawOrdered {
   id: EntityId;
   type: "hatch";
   /** Human-readable handle used in the sketch code view (e.g. "H1"). */
@@ -462,8 +467,6 @@ export interface HatchEntity extends AnnotativeFields {
   associative?: boolean;
   /** Boundary entity ids, when associative. */
   sources?: EntityId[];
-  /** Draw order, lower first (H-08); absent = 0. A negative number sends the hatch behind its boundary. */
-  drawOrder?: number;
   /** An associative hatch whose boundary could no longer be formed keeps its last loops and is flagged (H-05). */
   boundaryLost?: boolean;
   backgroundColor?: string;
@@ -485,7 +488,7 @@ export interface InsertArray {
  * translate(insert) · rotate · scale · translate(-basePoint), so editing the
  * definition updates every instance. Selected, moved and deleted as one entity.
  */
-export interface InsertEntity extends AnnotativeFields {
+export interface InsertEntity extends AnnotativeFields, DrawOrdered {
   id: EntityId;
   type: "insert";
   /** Human-readable handle used in the sketch code view (e.g. "I1"). */
@@ -522,7 +525,7 @@ export interface InsertEntity extends AnnotativeFields {
  * rectangle with a polygon; `frozenLayers` hides layers in this window only.
  * No rotation (a viewport window is axis-aligned on the sheet).
  */
-export interface ViewportEntity {
+export interface ViewportEntity extends DrawOrdered {
   id: EntityId;
   type: "viewport";
   name?: string;
@@ -579,7 +582,7 @@ export type DimKind = "linear" | "aligned" | "angular2l" | "angular3p" | "radial
  * A driving dimension IS the solver constraint (`dimensions/driving.ts`):
  * `value` is its target (mm, or radians for angles) and the geometry follows.
  */
-export interface DimensionEntity extends AnnotativeFields {
+export interface DimensionEntity extends AnnotativeFields, DrawOrdered {
   id: EntityId;
   type: "dimension";
   name?: string;
@@ -645,7 +648,7 @@ export interface DimensionEntity extends AnnotativeFields {
  * (0 = never wrap); `attachment` is DXF's 1-9 (1 top-left .. 9 bottom-right) and
  * says which corner/edge of the box `at` is.
  */
-export interface MTextEntity extends AnnotativeFields {
+export interface MTextEntity extends AnnotativeFields, DrawOrdered {
   id: EntityId;
   type: "mtext";
   name?: string;

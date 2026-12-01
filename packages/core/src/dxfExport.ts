@@ -1,4 +1,5 @@
 import { explodeDimensions } from "./dimensions/explode";
+import { inDrawOrder } from "./drawOrder";
 import { activeDimHost, styleOnlyHost } from "./dimensions/context";
 import { H_ALIGN_CODE, V_ALIGN_CODE } from "./textStyle";
 import { explodeHatchEntities } from "./hatch/ops";
@@ -322,7 +323,7 @@ function entityDxf(e: Entity): string {
  */
 export function entitiesToDxf(entitiesIn: Entity[], insUnits = 0, scale = 1, blocksIn: readonly BlockDefinition[] = []): string {
   // D-02a: R12 has no DIMENSION worth writing; dimensions become their parts.
-  const entities = explodeDimensions(entitiesIn);
+  const entities = explodeDimensions(inDrawOrder(entitiesIn));
   const blockHost = styleOnlyHost(activeDimHost());
   // B-25: non-default instances of dynamic blocks reference anonymous *U blocks holding what they show.
   const dynExport = planDynamicExport(blocksIn, entities);

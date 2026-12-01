@@ -971,7 +971,6 @@ export function diffToCommands(doc: SketchDocument, parsed: ParsedEntity[]): Com
           if (existing.associative !== undefined) updated.associative = existing.associative;
           if (existing.sources) updated.sources = existing.sources;
           if (existing.boundaryLost) updated.boundaryLost = existing.boundaryLost;
-          if (existing.drawOrder !== undefined) updated.drawOrder = existing.drawOrder;
           if (existing.backgroundColor !== undefined) updated.backgroundColor = existing.backgroundColor;
           if (existing.transparency !== undefined) updated.transparency = existing.transparency;
         }
@@ -986,6 +985,7 @@ export function diffToCommands(doc: SketchDocument, parsed: ParsedEntity[]): Com
         if (existing.lineweight !== undefined) updated.lineweight = existing.lineweight;
         if (existing.linetypeScale !== undefined) updated.linetypeScale = existing.linetypeScale;
         if (existing.construction !== undefined) updated.construction = existing.construction;
+        if (existing.drawOrder !== undefined) updated.drawOrder = existing.drawOrder;
         // D-08: the annotative flag and its scale list have no code word.
         if ("annotative" in existing && existing.annotative && "annotative" in updated) {
           (updated as { annotative?: boolean }).annotative = true;

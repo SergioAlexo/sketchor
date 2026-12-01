@@ -12,7 +12,8 @@ import "../kinds/builtin";
 import { hatchFill } from "./fillLines";
 import "./library";
 import { loopFromCircle, loopFromPoints } from "./loops";
-import { drawOrderOf, explodeHatchCommands, hatchBoundaryEntities, recreateBoundaryCommands, setHatchDrawOrder } from "./ops";
+import { drawOrderOf, withDrawOrder } from "../drawOrder";
+import { explodeHatchCommands, hatchBoundaryEntities, recreateBoundaryCommands } from "./ops";
 
 const square = loopFromPoints([{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 20 }, { x: 0, y: 20 }]);
 const hatch = (over: Partial<HatchEntity> = {}): HatchEntity => ({
@@ -84,8 +85,8 @@ describe("explode", () => {
 
 describe("draw order", () => {
   it("-1 sends behind, 0 clears the field", () => {
-    const back = setHatchDrawOrder(hatch(), -1);
+    const back = withDrawOrder(hatch(), -1);
     expect(drawOrderOf(back)).toBe(-1);
-    expect("drawOrder" in setHatchDrawOrder(back, 0)).toBe(false);
+    expect("drawOrder" in withDrawOrder(back, 0)).toBe(false);
   });
 });

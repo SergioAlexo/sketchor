@@ -10,7 +10,7 @@ import {
   resolveLinetype,
   transformed,
   translated,
-  drawOrderOf,
+  inDrawOrder,
   spaceOf,
   kindBounds,
   type HighlightMark,
@@ -188,7 +188,7 @@ export function render(
   /** Sub-pixel entities, one batch per colour/alpha, drawn as single pixels after the loop. */
   const specks = new Map<string, Point[]>();
   // H-08: lower drawOrder first (stable), so a hatch can sit behind its boundary.
-  const drawList = everything.some((e) => drawOrderOf(e) !== 0) ? [...everything].sort((a, b) => drawOrderOf(a) - drawOrderOf(b)) : everything;
+  const drawList = inDrawOrder(everything);
   for (const entity of drawList) {
     if (ui.hiddenLayers.has(layerOf(entity))) continue;
     const locked = ui.lockedLayers.has(layerOf(entity));
@@ -328,7 +328,7 @@ function drawViewportContents(ctx: CanvasRenderingContext2D, paper: View, doc: S
   const minY = (mv.oy - (a.y + vp.height * paper.scale)) / mv.scale;
   // L-05: annotative objects take the window's own annotation scale; unsupported ones are hidden (unless ANNOALLVISIBLE is on).
   const annoScale = viewportAnnotationScale(vp);
-  for (const raw of doc.all()) {
+  for (const raw of inDrawOrder(doc.all())) {
     if (spaceOf(raw)) continue;
     const layer = layerOf(raw);
     if (ui.hiddenLayers.has(layer) || !viewportShowsLayer(vp, layer)) continue;

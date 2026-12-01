@@ -1273,6 +1273,7 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
       if (x.name) target.name = x.name;
       if (x.fill) target.fill = x.fill;
       if (x.construction) target.construction = true;
+      if (x.drawOrder !== undefined) target.drawOrder = x.drawOrder;
       // X-08: the entity's own id comes back, so constraints/groups saved by id still resolve. A duplicate (an entity copied in another CAD app carries the same XDATA) keeps its fresh id.
       if (x.id && ctx.usedIds && !ctx.usedIds.has(x.id)) {
         ctx.usedIds.add(x.id);

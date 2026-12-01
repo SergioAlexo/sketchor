@@ -1,4 +1,5 @@
 import { explodeDimensions } from "./dimensions/explode";
+import { inDrawOrder, layerRuns } from "./drawOrder";
 import { activeDimHost, styleOnlyHost } from "./dimensions/context";
 import { hatchArt } from "./hatch/render";
 import type { HatchEntity, TextEntity, ArcEntity, CircleEntity, EllipseEntity, Entity, SplineEntity, ImageEntity, LineEntity, PolylineEntity } from "./entities";
@@ -157,7 +158,7 @@ function polylinePathD(e: PolylineEntity, toSvg: (p: Point) => Point): string {
  */
 export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOptions = {}): string {
   // D-02a: dimensions are drawn as their parts (lines, arrow fills, centred text) so SVG matches the canvas.
-  const entities = explodeDimensions(entitiesIn);
+  const entities = explodeDimensions(inDrawOrder(entitiesIn));
   const blockHost = styleOnlyHost(activeDimHost());
   const opts: SvgExportOptions = optsIn.blocks?.some((d) => d.entities.some((e) => e.type === "dimension" || e.type === "mtext"))
     ? { ...optsIn, blocks: optsIn.blocks.map((d) => ({ ...d, entities: explodeDimensions(d.entities, blockHost) })) }
@@ -180,14 +181,10 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
   const height = Math.max(b.maxY - b.minY + padding * 2, 1e-6);
   const toSvg = (p: Point): Point => ({ x: p.x - minX, y: minY + height - p.y });
 
-  const byLayer = new Map<string, Entity[]>();
-  for (const e of entities) {
-    if (e.type === "line" && e.infinite) continue; // construction aid, not geometry
-    if (laser && (e.type === "text" || e.type === "point" || e.type === "hatch" || ("construction" in e && e.construction))) continue;
-    const l = layerOf(e);
-    if (!byLayer.has(l)) byLayer.set(l, []);
-    byLayer.get(l)!.push(e);
-  }
+  const visible = entities.filter((e) => {
+    if (e.type === "line" && e.infinite) return false; // construction aid, not geometry
+    return !(laser && (e.type === "text" || e.type === "point" || e.type === "hatch" || ("construction" in e && e.construction)));
+  });
 
   // Per-entity overrides of the document-level stroke/fill: `color` becomes a
   // stroke, and `fill` (closed shapes only) a low-opacity fill so the geometry
@@ -342,13 +339,13 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
   };
 
   const groups: string[] = [];
-  let layerIndex = 0;
-  for (const [layer, ents] of byLayer) {
+  const layerNames: string[] = [];
+  for (const { layer, entities: ents } of layerRuns(visible)) {
     const body: string[] = [];
     for (const e of ents) emitEntity(e, toSvg, body, true);
     // An Inkscape-compatible layer (groupmode + label), plus Sketchor's own data-layer for exact re-import.
-    const colour = laser ? ` stroke="${LASER_LAYER_COLORS[layerIndex % LASER_LAYER_COLORS.length]}"` : "";
-    layerIndex++;
+    if (!layerNames.includes(layer)) layerNames.push(layer);
+    const colour = laser ? ` stroke="${LASER_LAYER_COLORS[layerNames.indexOf(layer) % LASER_LAYER_COLORS.length]}"` : "";
     groups.push(`<g data-layer="${escapeXml(layer)}" inkscape:groupmode="layer" inkscape:label="${escapeXml(layer)}"${colour}>${body.join("")}</g>`);
   }
 
@@ -363,7 +360,7 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
       done.add(name);
       progress = true;
       const body: string[] = [];
-      for (const e of blockDefs.get(name)!.entities) {
+      for (const e of inDrawOrder(blockDefs.get(name)!.entities)) {
         if (e.type === "line" && e.infinite) continue;
         if (laser && (e.type === "text" || e.type === "point" || e.type === "hatch" || ("construction" in e && e.construction))) continue;
         emitEntity(e, flipY, body, false);

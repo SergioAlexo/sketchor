@@ -1,4 +1,5 @@
 import { withBlocks } from "../blocks/context";
+import { inDrawOrder } from "../drawOrder";
 import type { SketchDocument } from "../document";
 import type { Entity, ViewportEntity } from "../entities";
 import { drawEntitiesToPdf } from "../entitiesPdf";
@@ -76,7 +77,8 @@ export function drawLayoutPage(pdf: PdfBuilder, doc: SketchDocument, layout: Lay
   };
   const common = { strokeColor: plotColor("#000000", style) ?? "#000000", strokeWidth: 0.5, widthOf };
 
-  const model = modelEntities(doc).filter((e) => !hidden.has(layerOf(e)));
+  // H-08: each window paints the model back to front.
+  const model = inDrawOrder(modelEntities(doc)).filter((e) => !hidden.has(layerOf(e)));
   const paper = layoutEntities(doc, layout.name).filter((e) => !hidden.has(layerOf(e)));
   const viewports = paper.filter((e): e is ViewportEntity => e.type === "viewport");
 

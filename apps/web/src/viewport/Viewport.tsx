@@ -1,6 +1,7 @@
 import { getSimplifyTolerance, parseSimplifyTolerance, setSimplifyTolerance } from "../simplifySettings";
 import { settingsFromHatch } from "../tools/hatchTool";
 import { runDimEdit } from "../tools/dimEditCommands";
+import { runAnnotationOrder, runDrawOrder } from "../tools/drawOrderCommands";
 import { hatchesTinted } from "./hatchRender";
 import { useEffect, useRef, useState } from "react";
 import { runCommand as runPluginCommand } from "../plugins/host/registries";
@@ -27,6 +28,7 @@ import {
   withDimValue,
   PARAMS_TABLE,
   type DimensionEntity,
+  drawOrderOf,
   fromAnnotated,
   gripsOf,
   type Grip,
@@ -253,15 +255,15 @@ function hitCandidates(view: View, world: Point): EntityId[] {
   // MSPACE: only what shows through the entered window can be picked (model entities clipped away are invisible).
   if (activeMspaceVp && !pointInViewport(activeMspaceVp, modelToPaper(activeMspaceVp, world))) return [];
   const tol = 6 / view.scale;
-  const found: { id: EntityId; d: number }[] = [];
+  const found: { id: EntityId; d: number; order: number }[] = [];
   for (const e of selectableShapes()) {
     // Per-kind distance (kinds/builtin.ts): filled shapes are clickable anywhere inside.
     const d = kindHitDistance(e, world);
-    if (d <= tol) found.push({ id: e.id, d });
+    if (d <= tol) found.push({ id: e.id, d, order: drawOrderOf(e) });
   }
-  // Nearest first; ties (two entities exactly under the cursor) keep
-  // document order, so the topmost-drawn one leads.
-  return found.sort((a, b) => a.d - b.d).map((f) => f.id);
+  // Nearest first; ties (two entities exactly under the cursor) go to the one
+  // painted higher (H-08), else keep document order.
+  return found.sort((a, b) => a.d - b.d || b.order - a.order).map((f) => f.id);
 }
 
 /**
@@ -1793,6 +1795,13 @@ export function Viewport() {
       case "leaderCollect":
       case "dimReassoc": {
         const r = runDimEdit(doc, app.selection, id, argument);
+        if (r.command) bus.execute(r.command);
+        return r.message;
+      }
+      case "drawOrder":
+      case "textToFront":
+      case "hatchToBack": {
+        const r = id === "drawOrder" ? runDrawOrder(doc, app.selection, argument) : runAnnotationOrder(doc, id, bus.activeSpace);
         if (r.command) bus.execute(r.command);
         return r.message;
       }

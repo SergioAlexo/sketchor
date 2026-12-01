@@ -6,7 +6,7 @@ import type { TableRecord } from "./tables";
  * X-08: the Sketchor-only data a DXF carries so Sketchor -> DXF -> Sketchor
  * is lossless. Two carriers, both under the `SKETCHOR` APPID/name:
  *  - per entity: `1001 SKETCHOR` XDATA with `1000` strings (name untagged for
- *    older readers, then `id=`, `fill=`, `construction=1`);
+ *    older readers, then `id=`, `fill=`, `construction=1`, `draworder=`);
  *  - per document: one XRECORD (`SKETCHOR_DATA` in the root dictionary) with
  *    a JSON blob split over group-1 chunks (groups, constraints, params,
  *    per-block extras). Ids in it are the entity ids restored from XDATA.
@@ -17,6 +17,8 @@ export interface EntityXdata {
   id?: string;
   fill?: string;
   construction?: boolean;
+  /** H-08: file order already paints correctly elsewhere; this restores the number itself. */
+  drawOrder?: number;
   /** B-25: on an INSERT of an anonymous `*U<n>` block, the dynamic block it is an instance of… */
   block?: string;
   /** …and that instance's parameter values. */
@@ -55,19 +57,20 @@ export interface SketchorDocData {
 
 export const SKETCHOR_DICT_KEY = "SKETCHOR_DATA";
 const CHUNK = 1000;
-const TAG = /^(id|fill|construction|name|block|params\+?)=([\s\S]*)$/;
+const TAG = /^(id|fill|construction|draworder|name|block|params\+?)=([\s\S]*)$/;
 const PARAM_CHUNK = 200;
 
 /**
  * `1001 SKETCHOR` block for one entity, or "" when it has nothing Sketchor-specific.
  * `dynamic` (B-25): the dynamic block an anonymous `*U` INSERT stands for and its values (JSON, split over `params=` / `params+=` lines because one XDATA string holds 250 characters).
  */
-export function entityXdataText(e: { id?: string; name?: string; fill?: string; construction?: boolean }, dynamic?: { block: string; params: Record<string, number | string> }): string {
+export function entityXdataText(e: { id?: string; name?: string; fill?: string; construction?: boolean; drawOrder?: number }, dynamic?: { block: string; params: Record<string, number | string> }): string {
   const lines: string[] = [];
   if (e.name) lines.push(e.name);
   if (e.id) lines.push(`id=${e.id}`);
   if (e.fill) lines.push(`fill=${e.fill}`);
   if (e.construction) lines.push("construction=1");
+  if (e.drawOrder) lines.push(`draworder=${e.drawOrder}`);
   if (dynamic) {
     lines.push(`block=${dynamic.block}`);
     const json = JSON.stringify(dynamic.params).replace(/[^\x21-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
@@ -94,6 +97,10 @@ export function parseEntityXdata(pairs: readonly { code: number; value: string }
     if (m[1] === "id") out.id = m[2];
     else if (m[1] === "fill") out.fill = m[2];
     else if (m[1] === "construction") out.construction = m[2] === "1";
+    else if (m[1] === "draworder") {
+      const n = Number(m[2]);
+      if (Number.isFinite(n) && n !== 0) out.drawOrder = n;
+    }
     else if (m[1] === "name") out.name = m[2];
     else if (m[1] === "block") out.block = m[2];
     else if (m[1] === "params") paramsJson = m[2];

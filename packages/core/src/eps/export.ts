@@ -1,4 +1,5 @@
 import { explodeDimensions } from "../dimensions/explode";
+import { inDrawOrder, layerRuns } from "../drawOrder";
 /**
  * F-02 / SV-08 — EPS writer. DSC-conformant (`%!PS-Adobe-3.0 EPSF-3.0`,
  * `%%BoundingBox`/`%%HiResBoundingBox`, LanguageLevel 2) plain PostScript that
@@ -175,7 +176,7 @@ function extent(entities: Entity[]): { minX: number; minY: number; maxX: number;
 
 /** The EPS text for `entities` (inserts must already be flattened — see `flattenInserts`). */
 export function entitiesToEps(entitiesIn: Entity[], opts: EpsExportOptions = {}): string {
-  const entities = explodeDimensions(entitiesIn);
+  const entities = explodeDimensions(inDrawOrder(entitiesIn));
   const ext = extent(entities) ?? { minX: 0, minY: 0, maxX: 10, maxY: 10 };
   const margin = opts.margin ?? 0;
   const ox = ext.minX - margin;
@@ -205,12 +206,6 @@ export function entitiesToEps(entitiesIn: Entity[], opts: EpsExportOptions = {})
   P("%%Page: 1 1");
   P("0 setlinecap 0 setlinejoin 10 setmiterlimit");
 
-  const layers = new Map<string, Entity[]>();
-  for (const e of entities) {
-    const l = layerOf(e);
-    if (!layers.has(l)) layers.set(l, []);
-    layers.get(l)!.push(e);
-  }
   const defLw = opts.defaultLineweight ?? 0.1;
   const setStroke = (e: Entity) => {
     const c = hexRgb((e as { color?: string }).color) ?? [0, 0, 0];
@@ -234,7 +229,7 @@ export function entitiesToEps(entitiesIn: Entity[], opts: EpsExportOptions = {})
     return t.join("\n");
   };
 
-  for (const [layer, list] of layers) {
+  for (const { layer, entities: list } of layerRuns(entities)) {
     P(`%%Sketchor layer: ${layer.replace(/[\r\n]/g, " ")}`);
     for (const e of list) {
       if (e.type === "hatch") {

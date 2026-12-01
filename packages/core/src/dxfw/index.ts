@@ -1,4 +1,5 @@
 import { foreignClassText, foreignEntityText, type ForeignRecord } from "../foreign";
+import { inDrawOrder } from "../drawOrder";
 import { explodeDimension, explodeDimensions } from "../dimensions/explode";
 import { layoutOf } from "../dimensions/resolve";
 import { dimensionRecordText, hasDimensionRecord } from "../dimensions/dxfDim";
@@ -335,7 +336,8 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
   // D-06: a feature control frame is a real TOLERANCE record (the value is the DIMSTYLE it names).
   const tolStyle = new Map<string, string>();
   const entities: Entity[] = [];
-  for (const e of entitiesIn) {
+  // H-08: file order is what other CAD paints by (handles ascend with it).
+  for (const e of inDrawOrder(entitiesIn)) {
     if (e.type !== "dimension") {
       entities.push(e);
       continue;
@@ -379,7 +381,7 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
   // L-07: paper-space entities, in file units like model space (a dimension on a sheet is written as its parts; a viewport keeps its mm values and is converted where it is written).
   const paperSheets = (options.layouts ?? []).map((l) => ({
     layout: l.layout,
-    entities: l.entities.flatMap((e) => (e.type === "dimension" ? explodeDimension(e, dimHost) : [e])).map((e) => (e.type === "viewport" || scale === 1 ? e : scaleEntityKeepingInserts(e, scale))),
+    entities: inDrawOrder(l.entities).flatMap((e) => (e.type === "dimension" ? explodeDimension(e, dimHost) : [e])).map((e) => (e.type === "viewport" || scale === 1 ? e : scaleEntityKeepingInserts(e, scale))),
   }));
   const paperAll = paperSheets.flatMap((s) => s.entities);
   const everyEntity = [...scaled, ...paperAll, ...blockDefs.flatMap((d) => d.entities)];

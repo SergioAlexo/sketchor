@@ -68,6 +68,12 @@ D-05: leaders, multileaders and balloons are `DimensionEntity` kind `leader` (`d
 
 D-06: GD&T feature control frames are `DimensionEntity` kind `tolerance` (`defPoints[0]` = left edge of the first row, `angle`, content in `textOverride` as `position|Ø0.5(M)|A|B` rows); `dimensions/gdt.ts` is the pure parse/layout (strokes only)/DXF-string code, AC1032 writes a real TOLERANCE, tool `tolerance` (`tol`/`gdt`) takes the typed content.
 
+## Draw order (`drawOrder.ts`, H-08)
+
+Every entity may carry `drawOrder` (absent = 0, lower paints first, ties in document order). Anything new that
+paints or writes a list of entities must sort it with `inDrawOrder` (or group with `layerRuns` when it groups by
+layer), and anything picking at a point should prefer the higher one.
+
 ## MTEXT (`packages/core/src/mtext/`, plan D-04)
 
 `MTextEntity.text` holds the MTEXT inline codes verbatim; `parse.ts` (`parseMtext`/`serializeMtext`, never throws) is the grammar, `layout.ts` (`layoutMText`) the one pure word-wrap layout (text measured by `setMTextMetrics`, default = stroke-font estimate) that the canvas draws and `explode.ts` turns into TEXT runs + rules + solid HATCH background. `explodeDimensions` also explodes MTEXT, which is how R12 DXF, SVG, PDF and EPS show it; AC1032 writes a real MTEXT (`dxfw/entities.ts`). The web editor (`apps/web/src/mtext/`) is a contentEditable bridged by `domCodec.ts` - the DOM is a view of the codes, never the source of truth.
