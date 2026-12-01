@@ -55,6 +55,8 @@ export interface SketchorDocData {
   annotation?: { scale?: string; scales?: string[]; allVisible?: boolean };
   /** L-04: the sheet set's shared title-block attributes. */
   sheetSet?: Record<string, string>;
+  /** X-08: the boundary entities an associative hatch follows, by hatch id (the writer emits HATCH as non-associative). */
+  hatches?: Record<string, string[]>;
 }
 
 export const SKETCHOR_DICT_KEY = "SKETCHOR_DATA";

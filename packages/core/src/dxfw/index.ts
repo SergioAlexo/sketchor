@@ -578,6 +578,9 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
     if (options.annotation && Object.keys(options.annotation).length) docData.annotation = { ...options.annotation };
   }
   if (options.sheetSet && Object.keys(options.sheetSet).length) docData.sheetSet = { ...options.sheetSet };
+  const hatches: Record<string, string[]> = {};
+  for (const e of entities) if (e.type === "hatch" && e.associative && e.sources?.length) hatches[e.id] = [...e.sources];
+  if (Object.keys(hatches).length) docData.hatches = hatches;
   const objects = objectsSection(plan, groupsPart, Object.keys(docData).length > 1 ? docData : null, mleader, layoutPlans, paperInch);
 
   // Tables allocate handles for their extra records, so build them before $HANDSEED is read.

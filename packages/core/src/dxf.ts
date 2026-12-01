@@ -15,6 +15,7 @@ import { unescapeDxfText } from "./dxfText";
 import { binaryDxfToText } from "./dxfBinary";
 import { STANDARD_TEXT_STYLE, hAlignFromCode, vAlignFromCode, type TextStyle } from "./textStyle";
 import { overridesFromDstyle, readDstyleXdata } from "./dimensions/dxfOverrides";
+import { readSortents, sortByDrawOrderTable } from "./dxfDrawOrder";
 import { SKETCHOR_DICT_KEY, decodeDocData, parseEntityXdata, type SketchorDocData } from "./sketchorData";
 import { newGroupId, type Group } from "./groups";
 import type { Constraint } from "./constraints";
@@ -1270,7 +1271,6 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
     // just one of them, so all are dropped there, same as the name).
     if (entities.length === beforeCount + 1) {
       const handle = str(raw, 5, "");
-      if (handle && ctx.handleToId && ctx.depth === 0) ctx.handleToId.set(handle.toUpperCase(), entities[entities.length - 1].id);
       const target = entities[entities.length - 1];
       const x = parseEntityXdata(raw.pairs);
       if (x.name) target.name = x.name;
@@ -1282,6 +1282,8 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
         ctx.usedIds.add(x.id);
         target.id = x.id;
       }
+      // After the id is settled: hatch sources, groups and the draw-order table look entities up by handle.
+      if (handle && ctx.handleToId && ctx.depth === 0) ctx.handleToId.set(handle.toUpperCase(), target.id);
       const color = rawColor(raw);
       if (color) entities[entities.length - 1].color = color;
       const linetype = rawLinetype(raw);
@@ -1406,6 +1408,17 @@ export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseR
       if (Object.keys(over).length) e.overrides = { ...e.overrides, ...over };
     }
   }
+  // X-08: an associative hatch gets its boundary back when every boundary entity is still in the file.
+  if (sketchor.data?.hatches) {
+    const present = new Set(entities.map((e) => e.id));
+    for (const e of entities) {
+      const sources = e.type === "hatch" ? sketchor.data.hatches[e.id] : undefined;
+      if (e.type === "hatch" && Array.isArray(sources) && sources.length && sources.every((s) => present.has(s))) {
+        e.associative = true;
+        e.sources = [...sources];
+      }
+    }
+  }
   // D-08: annotative flags by entity id.
   if (sketchor.data?.annotative) {
     for (const e of entities) {
@@ -1427,8 +1440,11 @@ export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseR
     }
   }
 
+  // H-08: another program's DRAWORDER.
+  const sortents = readSortents(collectSectionRecords(allPairs, "OBJECTS"));
+
   return {
-    entities,
+    entities: sortByDrawOrderTable(entities, handleToId, sortents),
     blocks: blockDefs,
     dimStyles: dimStyles.filter((r) => !(r.name === "Standard" && Object.keys(r).length === 1)),
     warnings: dedupe(warnings),
@@ -1441,7 +1457,7 @@ export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseR
     constraints: sketchor.data?.constraints ?? [],
     params: sketchor.data?.params ?? [],
     layouts: paper.layouts,
-    paperEntities: paper.entities,
+    paperEntities: sortByDrawOrderTable(paper.entities, handleToId, sortents),
     ...(sketchor.data?.sheetSet ? { sheetSet: sketchor.data.sheetSet } : {}),
     ...(sketchor.data?.annotation ? { annotation: sketchor.data.annotation } : {}),
   };
