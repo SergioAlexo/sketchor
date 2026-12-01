@@ -5,6 +5,7 @@ import {
   parseColor,
   resolveTheme,
   themeBundleFor,
+  themeBundleToZip,
   themeFromTokens,
   themeTokenKeys,
   toHex,
@@ -31,8 +32,8 @@ const GROUPS: { id: Group; title: string }[] = [
   { id: "code", title: "Code" },
 ];
 
-function download(name: string, text: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+function download(name: string, text: string | Uint8Array, type = "application/json"): void {
+  const url = URL.createObjectURL(new Blob([typeof text === "string" ? text : new Uint8Array(text)], { type }));
   const a = document.createElement("a");
   a.href = url;
   a.download = name;
@@ -93,6 +94,12 @@ export function ThemeEditor({ onClose }: { onClose: () => void }) {
   const exportFile = () => {
     const f = valid();
     if (f) download(`${f.id}.sketchor-theme.json`, JSON.stringify(f, null, 2));
+  };
+
+  // TH-04: the installable package (manifest + theme) as one file to share; dropping it on Sketchor installs it.
+  const exportZip = async () => {
+    const f = valid();
+    if (f) download(`${f.id}.sketchor-theme.zip`, await themeBundleToZip(themeBundleFor(f)), "application/zip");
   };
 
   const reset = (mode: ThemeMode) => {
@@ -169,6 +176,9 @@ export function ThemeEditor({ onClose }: { onClose: () => void }) {
         </button>
         <button className="btn ghost" onClick={exportFile} data-testid="theme-editor-export">
           Export .json
+        </button>
+        <button className="btn ghost" onClick={() => void exportZip()} data-testid="theme-editor-export-zip" title="The theme as an installable package (manifest + theme), to share or attach">
+          Export .zip
         </button>
       </div>
     </div>
