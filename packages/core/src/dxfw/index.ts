@@ -1,3 +1,4 @@
+import { customPropertiesHeader, documentCustomProperties } from "../dxfCustomProps";
 import { foreignClassText, foreignEntityText, foreignObjectsText, type ForeignObjects, type ForeignRecord } from "../foreign";
 import { inDrawOrder } from "../drawOrder";
 import { explodeDimension, explodeDimensions } from "../dimensions/explode";
@@ -160,7 +161,7 @@ function blockRecordEntry(h: string, owner: string, name: string): string {
   return symbolRecordHead("BLOCK_RECORD", h, owner, "AcDbBlockTableRecord") + `2\n${name}\n`;
 }
 
-function header(insUnits: number, bounds: { minX: number; minY: number; maxX: number; maxY: number }, seed: string, dimStyle = "Standard"): string {
+function header(insUnits: number, bounds: { minX: number; minY: number; maxX: number; maxY: number }, seed: string, dimStyle = "Standard", extra = ""): string {
   return (
     `0\nSECTION\n2\nHEADER\n` +
     `9\n$ACADVER\n1\nAC1032\n` +
@@ -173,6 +174,7 @@ function header(insUnits: number, bounds: { minX: number; minY: number; maxX: nu
     `9\n$TEXTSTYLE\n7\nStandard\n` +
     `9\n$CMLSTYLE\n2\nStandard\n` +
     `9\n$DIMSTYLE\n2\n${dimStyle}\n` +
+    extra +
     `0\nENDSEC\n`
   );
 }
@@ -599,7 +601,7 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
   // Tables allocate handles for their extra records, so build them before $HANDSEED is read.
   const tablesText = tablesSection(plan, layers, blockDefs, options.textStyles, dimStyleVars, layoutPlans);
   return (
-    header(insUnits, bounds, plan.alloc.seed(), options.currentDimStyle || "Standard") +
+    header(insUnits, bounds, plan.alloc.seed(), options.currentDimStyle || "Standard", customPropertiesHeader(documentCustomProperties(options.params, options.sheetSet))) +
     `0\nSECTION\n2\nCLASSES\n${foreign.map(foreignClassText).join("")}0\nENDSEC\n` +
     tablesText +
     blocksSection(plan, userBlocks, layoutPlans, layoutBodies) +

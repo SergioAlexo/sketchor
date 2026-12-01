@@ -6,6 +6,7 @@ import { newLayout, normalizeLayout, paperKeyFor, type LayoutRecord } from "./la
 import type { AttributeDef, BlockDefinition } from "./blocks/types";
 import { blockWouldCycle, insertMatrix } from "./blocks/evaluate";
 import { invertAffine } from "./blocks/refedit";
+import { readCustomProperties } from "./dxfCustomProps";
 import { imageCorners, newEntityId, polylineSegments, textCorners, transformed } from "./entities";
 import type { Point } from "./geometry";
 import { kindBounds, kindTessellate, kindTransform } from "./kinds/registry";
@@ -322,6 +323,12 @@ function scaleKept(e: Entity, k: number): Entity {
     ...(e.array ? { array: { ...e.array, colSpacing: e.array.colSpacing * k, rowSpacing: e.array.rowSpacing * k } } : {}),
     ...(e.attributePositions ? { attributePositions: Object.fromEntries(Object.entries(e.attributePositions).map(([t, p]) => [t, { x: p.x * k, y: p.y * k }])) } : {}),
   };
+}
+
+/** T-45 / L-04: another CAD's drawing custom properties become sheet-set attributes (what its title-block fields read). */
+function foreignSheetSet(pairs: Pair[]): { sheetSet?: Record<string, string> } {
+  const props = readCustomProperties(pairs);
+  return Object.keys(props).length > 0 ? { sheetSet: props } : {};
 }
 
 /** B-10: the ATTRIBs of an INSERT that do not sit where the block's ATTDEF puts them, mapped back into block coordinates. */
@@ -1485,7 +1492,7 @@ export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseR
     params: sketchor.data?.params ?? [],
     layouts: paper.layouts,
     paperEntities: sortByDrawOrderTable(paper.entities, handleToId, sortents),
-    ...(sketchor.data?.sheetSet ? { sheetSet: sketchor.data.sheetSet } : {}),
+    ...(sketchor.data?.sheetSet ? { sheetSet: sketchor.data.sheetSet } : !sketchor.data ? foreignSheetSet(allPairs) : {}),
     ...(sketchor.data?.annotation ? { annotation: sketchor.data.annotation } : {}),
   };
 }
