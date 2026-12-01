@@ -6,6 +6,7 @@ import type { HatchEntity, TextEntity, ArcEntity, CircleEntity, EllipseEntity, E
 import { layerOf, newEntityId, polylineSegments, textWidth } from "./entities";
 import { newGroupId, type Group } from "./groups";
 import { textAsStrokes } from "./textOutline";
+import { STANDARD_TEXT_STYLE, type TextStyle } from "./textStyle";
 import type { Point } from "./geometry";
 import { arcPointAt, arcSweep, bulgeToArc, dist } from "./geometry";
 import { boundsOf } from "./dxf";
@@ -13,7 +14,7 @@ import { builtinLinetype, effectiveLtscale } from "./linetypes";
 import { kindTessellate } from "./kinds/registry";
 import { bezierPieces, tessellateNurbs } from "./nurbs";
 import type { Declarations, StyleRule } from "./svgStyle";
-import { INHERITED_PROPS, STYLE_PROPS, isBlack, nearestLinetype, paintColor, parseDashArray, parseDeclarations, parseFontSize, parseStyleSheet, parseUserLength } from "./svgStyle";
+import { INHERITED_PROPS, STYLE_PROPS, fontFamilyStyle, isBlack, nearestLinetype, paintColor, parseDashArray, parseDeclarations, parseFontSize, parseStyleSheet, parseUserLength } from "./svgStyle";
 import type { BlockDefinition } from "./blocks/types";
 import { attributeTexts, evaluateInsert, insertMatrix } from "./blocks/evaluate";
 import { planDynamicExport } from "./blocks/dynamicExport";
@@ -840,6 +841,8 @@ export interface SvgImportResult {
   units: SvgUnits;
   /** SV-04: one definition per `<symbol>` used with `{ blocks: "keep" }`; the matching `insert` entities are in `entities`. */
   blocks: BlockDefinition[];
+  /** SV-04: one text style per `font-family` the imported texts use (system font, named after the family). */
+  textStyles: TextStyle[];
 }
 
 export interface SvgImportOptions {
@@ -886,11 +889,12 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
   const blockDefs: BlockDefinition[] = [];
   const blockCache = new Map<string, string>();
   const entities: Entity[] = [];
+  const textStyles = new Map<string, TextStyle>();
   const warnings: string[] = [];
   const doc = new DOMParser().parseFromString(text, "image/svg+xml");
   if (doc.querySelector("parsererror")) {
     warnings.push("the SVG could not be parsed (malformed XML)");
-    return { entities, warnings, units: { mmPerUserUnit: SVG_MM_PER_PX, source: "assumed" }, blocks: [] };
+    return { entities, warnings, units: { mmPerUserUnit: SVG_MM_PER_PX, source: "assumed" }, blocks: [], textStyles: [] };
   }
 
   const numAttr = (el: Element, name: string, fallback = 0): number => {
@@ -1061,6 +1065,8 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
     visit(el, 0);
     const rotation = -Math.atan2(m[1], m[0]) || 0;
     const fill = paintColor(cs.fill, cs.color);
+    const family = fontFamilyStyle(cs["font-family"]);
+    if (family && !textStyles.has(family.name)) textStyles.set(family.name, { ...STANDARD_TEXT_STYLE, name: family.name, font: family.font });
     for (const line of lines) {
       const t = line.text.replace(/\s+/g, " ").trim();
       if (!t) continue;
@@ -1076,6 +1082,7 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
         text: t,
         height: h,
         rotation,
+        ...(family ? { style: family.name } : {}),
       } as TextEntity);
     }
   };
@@ -1362,7 +1369,7 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
   if (hiddenCount) warnings.push(`${hiddenCount} hidden or invisible element${hiddenCount === 1 ? "" : "s"} (display:none, visibility:hidden, or no stroke and no fill) skipped`);
   const finite = entities.filter(allFinite);
   if (finite.length !== entities.length) warnings.push(`${entities.length - finite.length} element${entities.length - finite.length === 1 ? "" : "s"} with non-finite coordinates were skipped`);
-  return { entities: finite, warnings: [...new Set(warnings)], units: viewport.units, blocks: blockDefs, ...(options.groups === "keep" ? { groups: usefulGroups(groups, finite) } : {}) };
+  return { entities: finite, warnings: [...new Set(warnings)], units: viewport.units, blocks: blockDefs, textStyles: [...textStyles.values()].filter((st) => finite.some((e) => e.type === "text" && e.style === st.name)), ...(options.groups === "keep" ? { groups: usefulGroups(groups, finite) } : {}) };
 }
 
 /** Drops members that did not survive, and a wrapper that would put the whole drawing in one group. */
