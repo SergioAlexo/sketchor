@@ -160,12 +160,13 @@ function polylinePathD(e: PolylineEntity, toSvg: (p: Point) => Point): string {
  */
 export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOptions = {}): string {
   // D-02a: dimensions are drawn as their parts (lines, arrow fills, centred text) so SVG matches the canvas.
-  // SV-05: laser / CAM output has no text, so a drawn text goes in as strokes (dimension and paragraph text stay out).
-  const drawn = optsIn.mode === "laser" ? entitiesIn.flatMap((e) => (e.type === "text" ? (textAsStrokes(e) ?? [e]) : [e])) : entitiesIn;
-  const entities = explodeDimensions(inDrawOrder(drawn));
+  // SV-05: laser / CAM output has no text, so every text goes in as strokes - after dimensions and MTEXT have been
+  // exploded into TEXT runs, so dimension values and paragraph text are engraved with the lines they belong to.
+  const strokeTexts = (es: Entity[]): Entity[] => (optsIn.mode === "laser" ? es.flatMap((e) => (e.type === "text" ? (textAsStrokes(e) ?? [e]) : [e])) : es);
+  const entities = strokeTexts(explodeDimensions(inDrawOrder(entitiesIn)));
   const blockHost = styleOnlyHost(activeDimHost());
-  const opts: SvgExportOptions = optsIn.blocks?.some((d) => d.entities.some((e) => e.type === "dimension" || e.type === "mtext"))
-    ? { ...optsIn, blocks: optsIn.blocks.map((d) => ({ ...d, entities: explodeDimensions(d.entities, blockHost) })) }
+  const opts: SvgExportOptions = optsIn.blocks?.some((d) => d.entities.some((e) => e.type === "dimension" || e.type === "mtext" || (optsIn.mode === "laser" && e.type === "text")))
+    ? { ...optsIn, blocks: optsIn.blocks.map((d) => ({ ...d, entities: strokeTexts(explodeDimensions(d.entities, blockHost)) })) }
     : optsIn;
   const padding = opts.padding ?? 5;
   const laser = opts.mode === "laser";
@@ -283,7 +284,7 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
         }
       }
       let n = 0;
-      for (const t of attributeTexts(host, e, () => `attr-${n++}`)) emitEntity(t, toSvg, body, useSymbols);
+      for (const t of strokeTexts(attributeTexts(host, e, () => `attr-${n++}`))) emitEntity(t, toSvg, body, useSymbols);
       return;
     }
       if (e.type === "line") {

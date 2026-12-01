@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import "./kinds/builtin";
+import type { BlockDefinition } from "./blocks/types";
 import type { Entity, TextEntity } from "./entities";
 import { entitiesToSvgDocument } from "./svg";
 import { textAsStrokes } from "./textOutline";
@@ -41,5 +42,22 @@ describe("text as strokes", () => {
     expect(laser).not.toContain("<text");
     expect((laser.match(/<path /g) ?? []).length).toBeGreaterThan(2);
     expect(entitiesToSvgDocument([text()])).toContain("<text");
+  });
+
+  // A laser file with dimension lines but no numbers, or a block label missing,
+  // is a part engraved wrong: every kind of lettering must arrive as strokes.
+  it("laser SVG strokes dimension values, MTEXT paragraphs, block body text and attributes", () => {
+    const dim: Entity = { id: "d", type: "dimension", kind: "aligned", defPoints: [{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 20, y: 10 }], driving: false };
+    const mtext: Entity = { id: "m", type: "mtext", at: { x: 0, y: 40 }, height: 3, width: 50, attachment: 1, text: "Engrave this paragraph", rotation: 0 };
+    const block: BlockDefinition = { name: "TAG", basePoint: { x: 0, y: 0 }, entities: [{ id: "bt", type: "text", at: { x: 0, y: 0 }, text: "AB", height: 2, rotation: 0 }], attributeDefs: [{ tag: "NO", prompt: "No", default: "7", at: { x: 0, y: -4 }, height: 2, rotation: 0 }] } as unknown as BlockDefinition;
+    const ins: Entity = { id: "i", type: "insert", block: "TAG", insert: { x: 60, y: 0 }, scale: { x: 1, y: 1 }, rotation: 0, attributes: { NO: "42" } } as Entity;
+    for (const [name, es, blocks] of [["dimension", [dim], undefined], ["mtext", [mtext], undefined], ["block", [ins], [block]]] as const) {
+      const laser = entitiesToSvgDocument([...es], { mode: "laser", ...(blocks ? { blocks: [...blocks] } : {}) });
+      const doc = entitiesToSvgDocument([...es], blocks ? { blocks: [...blocks] } : {});
+      expect(laser, name).not.toContain("<text");
+      expect(doc, name).toContain("<text");
+      // More paths than the document version: the lettering became strokes.
+      expect((laser.match(/<path /g) ?? []).length, name).toBeGreaterThan((doc.match(/<path /g) ?? []).length);
+    }
   });
 });
