@@ -2,8 +2,12 @@ import type { Entity, PolylineEntity, TextEntity } from "./entities";
 import { newEntityId } from "./entities";
 import { textToStrokes } from "./font";
 import type { Point } from "./geometry";
-import { alignOffset } from "./textStyle";
-import { ttfTextOutlines, type TtfFont } from "./ttf";
+import { alignOffset, textStyleOf } from "./textStyle";
+import type { Command } from "./commands";
+import type { SketchDocument } from "./document";
+import { explodeMText } from "./mtext/explode";
+import { spaceOf } from "./layouts/types";
+import { ttfFontFor, ttfTextOutlines, type TtfFont } from "./ttf";
 
 /**
  * SV-05: a text as single-stroke polylines, for output that cannot carry text (laser / CAM SVG). Alignment, width
@@ -70,4 +74,43 @@ export function textAsOutlines(e: TextEntity, font: TtfFont): Entity[] | null {
       closed: true,
     }),
   );
+}
+
+/**
+ * D-01 TXTEXP: the selected texts (and paragraph texts, line by line) replaced by geometry - the letter outlines of
+ * their style's loaded TrueType font, else single-stroke lettering. One undo step. A text with a character neither
+ * font can draw is left alone and counted in `skipped`, so nothing is silently lost.
+ */
+export function explodeTextCommands(doc: SketchDocument, ids: readonly string[]): { command: Command | null; exploded: number; skipped: number } {
+  const out: Command[] = [];
+  const gone: string[] = [];
+  let exploded = 0;
+  let skipped = 0;
+  for (const id of ids) {
+    const e = doc.get(id);
+    if (!e || (e.type !== "text" && e.type !== "mtext")) continue;
+    const texts = e.type === "text" ? [e] : explodeMText(e).filter((p): p is TextEntity => p.type === "text");
+    const others = e.type === "mtext" ? explodeMText(e).filter((p) => p.type !== "text") : [];
+    const parts: Entity[] = [];
+    let ok = true;
+    for (const t of texts) {
+      const font = ttfFontFor(textStyleOf(t.style ? doc.getRecord("textStyles", t.style) : undefined).font);
+      const geo = (font && textAsOutlines(t, font)) || textAsStrokes(t);
+      if (!geo) {
+        ok = false;
+        break;
+      }
+      parts.push(...geo);
+    }
+    if (!ok) {
+      skipped++;
+      continue;
+    }
+    exploded++;
+    gone.push(id);
+    const space = spaceOf(e);
+    for (const p of [...parts, ...others.map((o) => ({ ...o, id: newEntityId() }))]) out.push({ type: "add-entity", entity: space ? ({ ...p, space } as Entity) : p });
+  }
+  if (gone.length === 0) return { command: null, exploded, skipped };
+  return { command: { type: "batch", commands: [{ type: "delete-entities", ids: gone }, ...out] }, exploded, skipped };
 }

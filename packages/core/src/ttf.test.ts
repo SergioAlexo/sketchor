@@ -248,3 +248,33 @@ describe("text as TrueType outlines", () => {
     expect(ttfFontFor("ttf:Testy")).toBeUndefined();
   });
 });
+
+describe("TXTEXP", () => {
+  it("replaces texts with outlines (registered font) or strokes in one undo step, and leaves a text no font can draw", async () => {
+    const { SketchDocument } = await import("./document");
+    const { CommandBus } = await import("./commands");
+    const { explodeTextCommands } = await import("./textOutline");
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    bus.execute({ type: "put-table-record", table: "textStyles", record: { name: "Cut", font: "ttf:Testy" } });
+    const base = { type: "text" as const, at: { x: 0, y: 0 }, height: 7, rotation: 0 };
+    bus.execute({ type: "add-entity", entity: { ...base, id: "a", text: "IO", style: "Cut" } });
+    bus.execute({ type: "add-entity", entity: { ...base, id: "b", text: "AB" } });
+    bus.execute({ type: "add-entity", entity: { ...base, id: "c", text: "\u4e2d", style: "Cut" } });
+    registerTtfFont(font());
+    try {
+      const r = explodeTextCommands(doc, ["a", "b", "c"]);
+      expect([r.exploded, r.skipped]).toEqual([2, 1]);
+      bus.execute(r.command!);
+      const all = doc.all();
+      expect(all.some((e) => e.id === "a" || e.id === "b")).toBe(false);
+      expect(all.find((e) => e.id === "c")?.type).toBe("text");
+      const closed = all.filter((e) => e.type === "polyline" && e.closed).length;
+      expect(closed).toBe(3); // I, O, O's hole; the stroke font's A and B are open strokes
+      bus.undo();
+      expect(doc.all().map((e) => e.id).sort()).toEqual(["a", "b", "c"]);
+    } finally {
+      unregisterTtfFont("Testy");
+    }
+  });
+});

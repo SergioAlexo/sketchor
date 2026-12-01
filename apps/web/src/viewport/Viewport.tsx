@@ -27,6 +27,7 @@ import {
   drivingCheck,
   layoutOf,
   onHatchFillReady,
+  explodeTextCommands,
   paramEnv,
   parseDimValue,
   withDimValue,
@@ -1820,6 +1821,12 @@ export function Viewport() {
         const r = id === "drawOrder" ? runDrawOrder(doc, app.selection, argument) : runAnnotationOrder(doc, id, bus.activeSpace);
         if (r.command) bus.execute(r.command);
         return r.message;
+      }
+      case "textExplode": {
+        const r = explodeTextCommands(doc, app.selection);
+        if (r.command) bus.execute(r.command);
+        if (r.exploded === 0) return r.skipped ? "the selected text has characters no loaded font can draw" : "select one or more texts first";
+        return `${r.exploded} text${r.exploded === 1 ? "" : "s"} exploded${r.skipped ? `, ${r.skipped} left (characters no font can draw)` : ""}`;
       }
       case "textStyles":
         useTextStyleUi.getState().setOpen(true);
