@@ -1,5 +1,5 @@
 import type { TableRecord } from "./tables";
-import { registerEntityRefRewriter } from "./tables";
+import { registerEntityRefRewriter, registerRecordRefRewriter } from "./tables";
 
 /**
  * D-01: text styles. A `textStyles` table record names a font and the shape
@@ -118,7 +118,22 @@ export function alignOffset(h: TextHAlign | undefined, v: TextVAlign | undefined
   };
 }
 
-// Renaming a text style rewrites every text that names it.
+// Renaming a text style rewrites every text and paragraph text that names it...
 registerEntityRefRewriter("textStyles", (entity, from, to) =>
-  entity.type === "text" && entity.style === from ? { ...entity, style: to } : null,
+  (entity.type === "text" || entity.type === "mtext") && entity.style === from ? { ...entity, style: to } : null,
 );
+// ...the dimension styles that letter with it...
+registerRecordRefRewriter("textStyles", "dimStyles", (record, from, to) =>
+  (record as TableRecord).textStyle === from ? { ...record, textStyle: to } : null,
+);
+// ...and block definitions: their own texts and their attributes.
+registerRecordRefRewriter("textStyles", "blocks", (record, from, to) => {
+  const block = record as unknown as { entities?: { type: string; style?: string }[]; attributeDefs?: { textStyle?: string }[] };
+  const named = (e: { type: string; style?: string }) => (e.type === "text" || e.type === "mtext") && e.style === from;
+  if (!block.entities?.some(named) && !block.attributeDefs?.some((a) => a.textStyle === from)) return null;
+  return {
+    ...record,
+    ...(block.entities ? { entities: block.entities.map((e) => (named(e) ? { ...e, style: to } : e)) } : {}),
+    ...(block.attributeDefs ? { attributeDefs: block.attributeDefs.map((a) => (a.textStyle === from ? { ...a, textStyle: to } : a)) } : {}),
+  } as TableRecord;
+});

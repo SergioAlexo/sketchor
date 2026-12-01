@@ -37,6 +37,7 @@ export type AppCommandId =
   | "attEdit"
   | "attExport"
   | "dimStyles"
+  | "textStyles"
   | "dimTextReset"
   | "dimTextLeader"
   | "dimFlip"
@@ -234,6 +235,8 @@ export const APP_ALIASES: Record<string, AppCommandId> = {
   ate: "attEdit",
   attout: "attExport",
   eattext: "attExport",
+  style: "textStyles",
+  textstyle: "textStyles",
   dimstyle: "dimStyles",
   ddim: "dimStyles",
   dimstyles: "dimStyles",

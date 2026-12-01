@@ -269,6 +269,7 @@ export const COMMAND_LINE_ACTIONS: Record<AppCommandId, string> = {
   attEdit: "block.attedit",
   attExport: "block.attout",
   dimStyles: "dim.styles",
+  textStyles: "text.styles",
   dimTextReset: "dim.textReset",
   dimTextLeader: "dim.textLeader",
   dimFlip: "dim.flipArrows",

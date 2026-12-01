@@ -9,6 +9,7 @@ import { bus, doc, useApp } from "../state/store";
 import { workingAnnotationScale } from "../layouts/annotationScale";
 import { settingsFromHatch } from "../tools/hatchTool";
 import { parseLength } from "../tools/typedInput";
+import { useTextStyleUi } from "../textstyles/textStyleUi";
 import { factorFromMm, formatArea, formatLength, type DisplayUnit } from "../units";
 
 /**
@@ -400,6 +401,9 @@ function Geometry({ entity, unit }: { entity: Entity; unit: DisplayUnit }) {
                 <option key={n} value={n}>{n}</option>
               ))}
             </select>
+            <button className="btn ghost sm" data-testid="prop-text-styles" title="Add and edit text styles (command: style)" onClick={() => useTextStyleUi.getState().setOpen(true)}>
+              Manage...
+            </button>
           </Row>
           <Row label="Align">
             <select

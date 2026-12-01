@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { newEntityId } from "@sketchor/core";
+import { currentTextStyleFields, newEntityId } from "@sketchor/core";
 import { bus, doc, useApp } from "../state/store";
 import { nextEntityName } from "@sketchor/core";
 import { htmlToMtext, mtextToHtml } from "./domCodec";
@@ -98,8 +98,8 @@ function Editor({ draft, close }: { draft: NonNullable<ReturnType<typeof useMTex
           width: w,
           attachment,
           text: code,
-          height: h,
           rotation: draft.rotation,
+          ...currentTextStyleFields(doc, h),
         },
       });
     }

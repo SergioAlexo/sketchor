@@ -30,6 +30,7 @@ import { printDrawing } from "./print/printDrawing";
 import { PluginCommandPalette } from "./plugins/PluginCommandPalette";
 import { ShortcutsPanel } from "./ShortcutsPanel";
 import { DimStyleManager } from "./dimstyles/DimStyleManager";
+import { TextStyleManager } from "./textstyles/TextStyleManager";
 import { MTextEditor } from "./mtext/MTextEditor";
 import { RebindPopover } from "./RebindPopover";
 import { bindingLabel, matchesBinding, useKeybindings } from "./keybindings";
@@ -1726,6 +1727,7 @@ export function App() {
 
       <PluginCommandPalette open={showPalette} onClose={() => setShowPalette(false)} />
       <DimStyleManager />
+      <TextStyleManager />
       <MTextEditor />
       <ShortcutsPanel open={showShortcuts} onClose={() => setShowShortcuts(false)} />
       {rebindTarget && (

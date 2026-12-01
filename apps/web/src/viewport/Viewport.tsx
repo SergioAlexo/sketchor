@@ -1,6 +1,7 @@
 import { getSimplifyTolerance, parseSimplifyTolerance, setSimplifyTolerance } from "../simplifySettings";
 import { settingsFromHatch } from "../tools/hatchTool";
 import { runDimEdit } from "../tools/dimEditCommands";
+import { useTextStyleUi } from "../textstyles/textStyleUi";
 import { runAnnotationOrder, runDrawOrder } from "../tools/drawOrderCommands";
 import { hatchesTinted } from "./hatchRender";
 import { useEffect, useRef, useState } from "react";
@@ -29,6 +30,7 @@ import {
   PARAMS_TABLE,
   type DimensionEntity,
   drawOrderOf,
+  currentTextStyleFields,
   fromAnnotated,
   getBlock,
   paramChoices,
@@ -1500,8 +1502,9 @@ export function Viewport() {
           layer: app.activeLayer,
           at: edit.world,
           text: value,
-          height: edit.height,
           rotation: edit.rotation,
+          // D-01: the current text style, and its height when it fixes one.
+          ...currentTextStyleFields(doc, edit.height),
         },
       });
     }
@@ -1808,6 +1811,9 @@ export function Viewport() {
         if (r.command) bus.execute(r.command);
         return r.message;
       }
+      case "textStyles":
+        useTextStyleUi.getState().setOpen(true);
+        return "text styles";
       case "dimStyles":
         useDimStyleUi.getState().setOpen(true);
         return "dimension styles";
