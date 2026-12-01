@@ -1386,7 +1386,7 @@ export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseR
   }
   const entities = scaleToMm(converted, insUnits);
   const paper = importPaperSpace(allPairs, paperRaws, blocks, { blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, foreign: [], dynImport: dynPlan }, MM_PER_INSUNIT[insUnits] || 1, sheetInDrawingUnits(allPairs));
-  const blockDefs = keep ? buildBlockDefinitions(blocks, { blocks, warnings, depth: 0, stack: new Set(), keep, handleToId: bodyHandles, dynImport: dynPlan }, insUnits) : [];
+  const blockDefs = keep ? buildBlockDefinitions(blocks, { blocks, warnings, depth: 0, stack: new Set(), keep, handleToId: bodyHandles, dynImport: dynPlan }, insUnits, allPairs) : [];
   if (dynPlan) {
     for (const [name, spec] of dynPlan.specs(bodyHandles)) {
       const d = blockDefs.find((x) => x.name === name);
@@ -1760,7 +1760,7 @@ function readObjects(
 }
 
 /** Named (non-`*`) BLOCKs → definitions in mm: ATTDEFs become attribute defs, nested INSERTs stay inserts, self-nesting is cut with a warning. */
-function buildBlockDefinitions(blocks: Map<string, BlockDef>, ctx: ConvertContext, insUnits: number): BlockDefinition[] {
+function buildBlockDefinitions(blocks: Map<string, BlockDef>, ctx: ConvertContext, insUnits: number, pairs: Pair[] = []): BlockDefinition[] {
   const k = MM_PER_INSUNIT[insUnits] || 1;
   const defs = new Map<string, BlockDefinition>();
   for (const [name, raw] of blocks) {
@@ -1784,7 +1784,9 @@ function buildBlockDefinitions(blocks: Map<string, BlockDef>, ctx: ConvertContex
       })
       .filter((a) => a.tag !== "");
     const body = raw.body.filter((r) => r.type !== "ATTDEF");
-    const entities = convertRecords(body, { ...ctx, stack: new Set([name]) }).map((e) => (k === 1 ? e : scaleImported(e, k)));
+    const unknown: RawEntity[] = [];
+    const entities = convertRecords(body, { ...ctx, stack: new Set([name]), depth: 0, foreign: unknown }).map((e) => (k === 1 ? e : scaleImported(e, k)));
+    const foreign = keepForeign(unknown, pairs, insUnits);
     defs.set(name, {
       name,
       basePoint: { x: raw.base.x * k, y: raw.base.y * k },
@@ -1792,6 +1794,7 @@ function buildBlockDefinitions(blocks: Map<string, BlockDef>, ctx: ConvertContex
       attributeDefs,
       explodable: true,
       scaleUniformly: false,
+      ...(foreign.length > 0 ? { foreign } : {}),
     });
   }
   // A cyclic or absurdly deep nesting would make the evaluator draw nothing for it: drop the nested references and say so.

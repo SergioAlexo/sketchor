@@ -410,10 +410,13 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
   }));
   const paperAll = paperSheets.flatMap((s) => s.entities);
   const everyEntity = [...scaled, ...paperAll, ...blockDefs.flatMap((d) => d.entities)];
-  const foreign = (options.foreign ?? []).filter((f) => !f.objects && (f.units === insUnits || f.units === 0 || insUnits === 0));
+  const unitOk = (f: ForeignRecord) => f.units === insUnits || f.units === 0 || insUnits === 0;
+  const foreign = (options.foreign ?? []).filter((f) => !f.objects && unitOk(f));
   // X-09: other applications' document data; no coordinates, so written whatever the unit.
   const foreignObjects = (options.foreign ?? []).flatMap((f) => (f.objects ? [f.objects] : []));
-  const layers = [...new Set([...everyEntity.map((e) => layerOf(e)), ...foreign.map((f) => f.layer)])];
+  // X-09: unknown records inside block bodies ride their definition (same unit rule as top-level ones).
+  const blockForeign = blockDefs.flatMap((d) => (d.foreign ?? []).filter(unitOk));
+  const layers = [...new Set([...everyEntity.map((e) => layerOf(e)), ...foreign.map((f) => f.layer), ...blockForeign.map((f) => f.layer)])];
   if (layers.length === 0) layers.push("0");
   const linetypes = [...new Set(everyEntity.map((e) => e.linetype).filter((l): l is string => !!l))];
   const bounds = boundsOf(scaled.filter((e) => !(e.type === "line" && e.infinite))) ?? { minX: 0, minY: 0, maxX: 0, maxY: 0 };
@@ -528,7 +531,7 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
     styleRecords.push(preset ? dimStyleRecord(preset) : { ...dimStyleRecord(DEFAULT_DIM_STYLE), name: info.style });
   }
   const dimStyleVars = styleRecords.map((r) => ({ name: r.name, vars: dimStyleToDxf(dimStyleOf(r), scale) }));
-  const userBlocks = blockDefinitions2018(blockDefs, plan.blocks, next, write);
+  const userBlocks = blockDefinitions2018(blockDefs, plan.blocks, next, write, (d) => (d.foreign ?? []).filter(unitOk));
 
   // Infinite construction lines are drawing aids, not geometry: they stay out of the file (same rule as R12).
   const exported = scaled.filter((e) => !(e.type === "line" && e.infinite));
@@ -602,7 +605,7 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
   const tablesText = tablesSection(plan, layers, blockDefs, options.textStyles, dimStyleVars, layoutPlans);
   return (
     header(insUnits, bounds, plan.alloc.seed(), options.currentDimStyle || "Standard", customPropertiesHeader(documentCustomProperties(options.params, options.sheetSet))) +
-    `0\nSECTION\n2\nCLASSES\n${foreign.map(foreignClassText).join("")}0\nENDSEC\n` +
+    `0\nSECTION\n2\nCLASSES\n${[...new Map([...foreign, ...blockForeign].filter((f) => f.cls).map((f) => [f.type.toUpperCase(), f] as const)).values()].map(foreignClassText).join("")}0\nENDSEC\n` +
     tablesText +
     blocksSection(plan, userBlocks, layoutPlans, layoutBodies) +
     `0\nSECTION\n2\nENTITIES\n${entitiesTextAll}0\nENDSEC\n` +

@@ -154,3 +154,53 @@ describe("unknown OBJECTS data survives a re-save", () => {
     expect(objectsOf(parseDxf(pairs("0", "SECTION", "2", "OBJECTS", "0", "XRECORD", "5", "A", "0", "ENDSEC", "0", "EOF")))).toEqual([]);
   });
 });
+
+// X-09 block bodies: a block holding a 3D solid or a proxy (a bolt from a
+// vendor library) must not lose it when the drawing is saved again.
+describe("unknown records inside block bodies survive a re-save", () => {
+  const BLK =
+    pairs("0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70", 4, "0", "ENDSEC") +
+    pairs("0", "SECTION", "2", "CLASSES", "0", "CLASS", "1", "ACAD_PROXY_ENTITY", "2", "AcDbProxyEntity", "3", "ObjectDBX Classes", "90", 127, "0", "ENDSEC") +
+    pairs("0", "SECTION", "2", "BLOCKS",
+      "0", "BLOCK", "8", "0", "2", "BOLT", "70", 0, "10", 0, "20", 0, "30", 0, "3", "BOLT",
+      "0", "LINE", "8", "0", "10", 0, "20", 0, "11", 5, "21", 0,
+      "0", "3DSOLID", "5", "2A", "8", "Solids", "100", "AcDb3dSolid", "1", "ACIS BOLT BODY",
+      "0", "ACAD_PROXY_ENTITY", "5", "2B", "8", "0", "100", "AcDbProxyEntity", "90", 499, "310", "CAFE",
+      "0", "ENDBLK", "8", "0",
+      "0", "ENDSEC") +
+    pairs("0", "SECTION", "2", "ENTITIES", "0", "INSERT", "8", "0", "2", "BOLT", "10", 10, "20", 10, "0", "ENDSEC", "0", "EOF");
+
+  const bodyOf = (out: string, name: string) => {
+    const at = out.indexOf(`\n2\n${name}\n`, out.indexOf("BLOCKS"));
+    return out.slice(at, out.indexOf("ENDBLK", at));
+  };
+
+  it("keeps them on the block definition, not as drawing entities", () => {
+    const r = parseDxf(BLK);
+    const bolt = r.blocks.find((b) => b.name === "BOLT")!;
+    expect(bolt.entities.map((e) => e.type)).toEqual(["line"]);
+    expect(bolt.foreign?.map((f) => f.type)).toEqual(["3DSOLID", "ACAD_PROXY_ENTITY"]);
+    expect(r.foreign).toEqual([]);
+  });
+
+  it("writes them back inside their block, once per class, stable over generations", () => {
+    const first = parseDxf(BLK);
+    const out = entitiesToDxf2018(first.entities, { insUnits: 4, blocks: first.blocks });
+    const body = bodyOf(out, "BOLT");
+    expect(body).toContain("1\nACIS BOLT BODY\n");
+    expect(body).toContain("310\nCAFE\n");
+    expect(out.split("0\nCLASS\n1\nACAD_PROXY_ENTITY\n").length - 1).toBe(1);
+    expect(out).toContain("2\nSolids\n"); // the record's layer is in the layer table
+    const again = parseDxf(out);
+    const strip = (r: ReturnType<typeof parseDxf>) => r.blocks.find((b) => b.name === "BOLT")!.foreign!.map((f) => [f.type, f.pairs.filter(([c]) => c !== 5 && c !== 330)]);
+    expect(strip(again)).toEqual(strip(parseDxf(entitiesToDxf2018(again.entities, { insUnits: 4, blocks: again.blocks }))));
+    expect(strip(again)).toEqual(strip(first));
+  });
+
+  it("drops them, not rescales them, when the drawing is saved in another unit", () => {
+    const first = parseDxf(BLK);
+    const out = entitiesToDxf2018(first.entities, { insUnits: 1, scale: 1 / 25.4, blocks: first.blocks });
+    expect(out).not.toContain("ACIS BOLT BODY");
+    expect(bodyOf(out, "BOLT")).toContain("0\nLINE\n");
+  });
+});
