@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { CommandBus } from "./commands";
 import { SketchDocument } from "./document";
 import { parseDxf } from "./dxf";
+import { entitiesToDxf } from "./dxfExport";
 import { entitiesToDxf2018 } from "./dxfw";
 import type { LineEntity } from "./entities";
 import "./kinds/builtin";
@@ -63,5 +64,21 @@ describe("DXF LAYER table", () => {
     expect(byName.White).toBeUndefined();
     expect(byName.Off).toMatchObject({ visible: false, color: "#00ff00" });
     expect(byName.Frozen).toMatchObject({ visible: false, color: "#0000ff" });
+  });
+});
+
+describe("DXF R12 LAYER table (X-04)", () => {
+  it("keeps colour (nearest ACI), on/off, locked and default linetype", () => {
+    const records: LayerRecord[] = [
+      { name: "Walls", visible: true, color: "#ff0000" },
+      { name: "Hidden", visible: false, color: "#0000ff" },
+      { name: "Locked", visible: true, locked: true, linetype: "DASHED" },
+    ];
+    const text = entitiesToDxf([line("a", "Walls"), line("b", "Hidden"), line("c", "Locked")], 4, 1, [], records);
+    const byName = Object.fromEntries(parseDxf(text).layers.map((l) => [l.name, l]));
+    expect(byName.Walls).toEqual({ name: "Walls", visible: true, color: "#ff0000" });
+    expect(byName.Hidden).toEqual({ name: "Hidden", visible: false, color: "#0000ff" });
+    expect(byName.Locked).toEqual({ name: "Locked", visible: true, locked: true, linetype: "DASHED" });
+    expect(text).toMatch(/0\nLTYPE\n2\nDASHED\n/);
   });
 });

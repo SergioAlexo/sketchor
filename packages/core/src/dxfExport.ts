@@ -14,6 +14,7 @@ import { dist } from "./geometry";
 import { boundsOf } from "./dxf";
 import { kindTessellate } from "./kinds/registry";
 import { nearestAci } from "./aci";
+import type { LayerRecord } from "./tables";
 import { escapeDxfText } from "./dxfText";
 import { unitsAndExtentsHeader } from "./dxfw/write";
 import { BUILTIN_LINETYPES, CONTINUOUS, builtinLinetype } from "./linetypes";
@@ -36,9 +37,14 @@ function pair(code: number, value: string | number): string {
   return `${code}\n${typeof value === "number" ? n(value) : escapeDxfText(value)}\n`;
 }
 
-function layerTable(layers: string[]): string {
+function layerTable(layers: string[], records: readonly LayerRecord[] = []): string {
+  // X-04: colour (nearest ACI; R12 has no true colour), off = negative ACI, locked = flag 4, default linetype.
   const rows = layers
-    .map((name) => `0\nLAYER\n2\n${escapeDxfText(name)}\n70\n0\n62\n7\n6\nCONTINUOUS\n`)
+    .map((name) => {
+      const rec = records.find((r) => r.name === name);
+      const aci = rec?.color ? nearestAci(rec.color) : 7;
+      return `0\nLAYER\n2\n${escapeDxfText(name)}\n70\n${rec?.locked ? 4 : 0}\n62\n${rec && rec.visible === false ? -aci : aci}\n6\n${rec?.linetype ?? "CONTINUOUS"}\n`;
+    })
     .join("");
   return `0\nTABLE\n2\nLAYER\n70\n${layers.length}\n${rows}0\nENDTAB\n`;
 }
@@ -325,7 +331,7 @@ function entityDxf(e: Entity): string {
  * under an inches tag would silently produce a file 25.4x the wrong size.
  * Defaults to 1 (no rescaling, i.e. the file's numbers stay millimeters).
  */
-export function entitiesToDxf(entitiesIn: Entity[], insUnits = 0, scale = 1, blocksIn: readonly BlockDefinition[] = []): string {
+export function entitiesToDxf(entitiesIn: Entity[], insUnits = 0, scale = 1, blocksIn: readonly BlockDefinition[] = [], layerRecords: readonly LayerRecord[] = []): string {
   // D-02a: R12 has no DIMENSION worth writing; dimensions become their parts.
   const entities = explodeDimensions(inDrawOrder(entitiesIn));
   const blockHost = styleOnlyHost(activeDimHost());
@@ -338,7 +344,7 @@ export function entitiesToDxf(entitiesIn: Entity[], insUnits = 0, scale = 1, blo
   const everyEntity = [...scaled, ...blockDefs.flatMap((d) => d.entities)];
   const layers = [...new Set(everyEntity.map((e) => layerOf(e)))];
   if (layers.length === 0) layers.push("0");
-  const linetypes = [...new Set(everyEntity.map((e) => e.linetype).filter((l): l is string => !!l))];
+  const linetypes = [...new Set([...everyEntity.map((e) => e.linetype), ...layerRecords.filter((r) => layers.includes(r.name)).map((r) => r.linetype)].filter((l): l is string => !!l))];
   const bounds = boundsOf(scaled.filter((e) => !(e.type === "line" && e.infinite))) ?? { minX: 0, minY: 0, maxX: 0, maxY: 0 };
 
   const header =
@@ -347,7 +353,7 @@ export function entitiesToDxf(entitiesIn: Entity[], insUnits = 0, scale = 1, blo
     unitsAndExtentsHeader(insUnits, bounds) +
     `0\nENDSEC\n`;
 
-  const tables = `0\nSECTION\n2\nTABLES\n${ltypeTable(linetypes, scale)}${layerTable(layers)}0\nENDSEC\n`;
+  const tables = `0\nSECTION\n2\nTABLES\n${ltypeTable(linetypes, scale)}${layerTable(layers, layerRecords)}0\nENDSEC\n`;
 
   // Infinite construction lines are drawing aids, not geometry: they stay out of the file.
   const exported = scaled.filter((e) => !(e.type === "line" && e.infinite));

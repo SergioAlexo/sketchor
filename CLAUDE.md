@@ -233,7 +233,7 @@ layer default it has no way to resolve at parse time. X-04: `LayerRecord.color`
 is the BYLAYER colour (`resolveColor`; the canvas and `withByLayerStyle` use
 it), and the AC1032 writer / reader round-trip the LAYER table (colour, off =
 negative ACI, locked, default linetype and lineweight) via `layerRecords` /
-`ParseResult.layers`; R12 still writes plain layers.
+`ParseResult.layers`; R12 writes the same state with nearest ACI (`entitiesToDxf(..., layerRecords)`).
 
 `linetypeScale` (N-43) is AutoCAD's per-entity "Linetype scale" (DXF group
 48, absent = 1). Every pattern-to-dashes conversion goes through
