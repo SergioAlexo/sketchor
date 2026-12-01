@@ -257,8 +257,8 @@ export function surfaceFinishBlock(): BlockDefinition {
 export function datumFeatureBlock(): BlockDefinition {
   // The triangle sits on the feature at the insertion point. "Filled" is closed with strokes, so it stays in the
   // drawing's own ink (a solid fill would carry a fixed colour).
-  const strokes = Array.from({ length: 11 }, (_, i) => {
-    const y = (i + 1) * 0.36;
+  const strokes = Array.from({ length: 42 }, (_, i) => {
+    const y = (i + 1) * 0.1; // 0.1 mm apart: solid at any print weight
     const half = 2.5 * (1 - y / 4.33);
     return line(`fill${i}`, -half, y, half, y);
   });
