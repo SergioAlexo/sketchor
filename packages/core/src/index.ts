@@ -138,3 +138,4 @@ export * from "./projection/outline";
 export * from "./projection/view";
 export * from "./render2d/index";
 export * from "./dxfCustomProps";
+export * from "./constraintValue";
