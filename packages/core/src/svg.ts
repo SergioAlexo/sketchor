@@ -74,6 +74,8 @@ export interface SvgExportOptions {
   frame?: { minX: number; minY: number; maxX: number; maxY: number };
   /** Prefix for generated ids (gradients), so several documents can be merged into one file without clashes. */
   idPrefix?: string;
+  /** SV-04: the drawing's text styles; a text whose style is a system font (`ttf:<family>`) is written with that `font-family`. */
+  textStyles?: readonly TextStyle[];
 }
 
 /** Distinct, well-separated layer colours for laser mode (the first few match LightBurn's default layer palette). */
@@ -313,8 +315,10 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
         const col = e.color ? escapeXml(e.color) : stroke;
         const anchor = e.halign === "center" ? ' text-anchor="middle"' : e.halign === "right" ? ' text-anchor="end"' : "";
         const baseline = e.valign === "middle" ? ' dominant-baseline="central"' : e.valign === "top" ? ' dominant-baseline="hanging"' : "";
+        const ttf = e.style ? opts.textStyles?.find((s) => s.name === e.style)?.font : undefined;
+        const family = ttf?.startsWith("ttf:") && ttf.length > 4 ? ` font-family="${escapeXml(ttf.slice(4))}"` : "";
         body.push(
-          `<text x="${fmt(p.x)}" y="${fmt(p.y)}" font-size="${fmt(e.height)}" fill="${col}" stroke="none"${anchor}${baseline}${rot}>${escapeXml(e.text)}</text>`,
+          `<text x="${fmt(p.x)}" y="${fmt(p.y)}" font-size="${fmt(e.height)}"${family} fill="${col}" stroke="none"${anchor}${baseline}${rot}>${escapeXml(e.text)}</text>`,
         );
       } else if (e.type === "image") {
         // The un-rotated top-left corner (insert + (0, height) in world,

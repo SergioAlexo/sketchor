@@ -170,3 +170,16 @@ describe("parseSvgText: font family (SV-04)", () => {
     expect(parseSvgText("").textStyles).toEqual([]);
   });
 });
+
+describe("SVG export: font family (SV-04)", () => {
+  it("a text in a system-font style is written with its font-family and reads back into the same style", () => {
+    const r = parseSvgText(svgOf('<text x="0" y="10" font-size="4" font-family="DejaVu Sans">Hi</text><text x="0" y="20" font-size="4">Plain</text>'));
+    const out = entitiesToSvgDocument(r.entities, { textStyles: r.textStyles });
+    expect(out).toContain('font-family="DejaVu Sans"');
+    expect((out.match(/font-family=/g) ?? []).length).toBe(1);
+    const back = parseSvgText(out);
+    expect(back.entities.filter((e): e is TextEntity => e.type === "text").map((t) => [t.text, t.style])).toEqual([["Hi", "DejaVu Sans"], ["Plain", undefined]]);
+    // Without the style table (or for stroke-font styles) nothing extra is written.
+    expect(entitiesToSvgDocument(r.entities)).not.toContain("font-family");
+  });
+});
