@@ -6,7 +6,7 @@ import { parsePalletPlan } from "./validate";
 
 const DATA_TAG = '<script type="application/json" id="sketchor-pallet-plan">';
 const reportClock = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "America/Winnipeg", year: "numeric", month: "2-digit", day: "2-digit",
+  year: "numeric", month: "2-digit", day: "2-digit",
   hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3, hourCycle: "h23",
 });
 

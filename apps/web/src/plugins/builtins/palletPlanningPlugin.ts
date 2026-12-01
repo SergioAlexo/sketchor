@@ -12,7 +12,6 @@ const STORAGE_KEY = "current-plan-v1";
 const HISTORY_LIMIT = 20;
 const MAX_IMPORT_LENGTH = 12_000_000;
 const MM: DisplayUnitInfo = { unit: "mm", perMm: 1, label: "mm" };
-const REPORT_DIRECTORY = "K:\\01 PROD FILES\\Pallet Configurations";
 
 function pushHistory(history: PalletPlan[], plan: PalletPlan) {
   history.push(plan);
@@ -283,8 +282,8 @@ const plugin: PluginModule = {
           return;
         }
         case "save-report": {
-          if (!reportFolder.supported) throw new Error("Use Chrome or Edge to save reports to the shared folder.");
-          if (!reportFolder.folder) throw new Error("Choose " + REPORT_DIRECTORY + " with Report folder… first.");
+          if (!reportFolder.supported) throw new Error("Use Chrome or Edge to save reports to a selected folder.");
+          if (!reportFolder.folder) throw new Error("Choose where to save HTML reports with Report folder… first.");
           let reportPlan = plan;
           const model = await sketchor.document.read();
           if (!palletSceneMatchesPlan(reportPlan, model)) {

@@ -28,7 +28,7 @@ function editGeometry(
 
 it("draws padding before forming a pallet and preserves positions when padded outlines touch", () => {
   const IN = 25.4;
-  const product = { ...row, quantity: 2, lengthMm: 26 * IN, widthMm: 6.5 * IN };
+  const product = { ...row, quantity: 2, lengthMm: 24 * IN, widthMm: 7.5 * IN };
   const rules = DEFAULT_PALLET_RULES;
   const version = { id: "padding", revisionId: "stage", parentRevisionId: null };
   const plan = stagePalletProducts({ products: [product], rules }, null, version);
@@ -37,22 +37,22 @@ it("draws padding before forming a pallet and preserves positions when padded ou
   expect(guide?.type).toBe("polyline");
   if (guide?.type !== "polyline") throw new Error("Missing padding outline");
   expect(guide.points[0]).toEqual({ x: -IN, y: -IN });
-  expect(guide.points[2].x - guide.points[0].x).toBeCloseTo(28 * IN);
-  expect(guide.points[2].y - guide.points[0].y).toBeCloseTo(8.5 * IN);
-  expect(plan.products[0]).toMatchObject({ lengthMm: 26 * IN, widthMm: 6.5 * IN });
+  expect(guide.points[2].x - guide.points[0].x).toBeCloseTo(26 * IN);
+  expect(guide.points[2].y - guide.points[0].y).toBeCloseTo(9.5 * IN);
+  expect(plan.products[0]).toMatchObject({ lengthMm: 24 * IN, widthMm: 7.5 * IN });
 
   const vertices = model.entities.filter(e => e.type === "polyline" && /^Product unit\//.test(e.name ?? ""));
   const moved = editGeometry(model, "unit/2", points => points.map(p =>
-    ({ ...p, x: p.x - plan.looseStacks![1].origin.x + 28 * IN })));
+    ({ ...p, x: p.x - plan.looseStacks![1].origin.x + 26 * IN })));
   const formed = planFromPalletScene(plan, moved, vertices.map(e => e.id), { type: "group-selection" }, "formed");
   const [first, second] = formed.pallets[0].placements;
-  expect(second.xMm - first.xMm).toBeCloseTo(28 * IN);
-  expect(formed.pallets[0].base.lengthMm).toBeCloseTo(57 * IN);
+  expect(second.xMm - first.xMm).toBeCloseTo(26 * IN);
+  expect(formed.pallets[0].base.lengthMm).toBeCloseTo(53 * IN);
 
   const touching = editGeometry(moved, "unit/2", points => points.map(p => ({ ...p, x: p.x - 2 * IN })));
   const regrouped = planFromPalletScene(plan, touching, [], { type: "group" }, "regrouped");
   expect(regrouped.pallets).toHaveLength(1);
-  expect(regrouped.pallets[0].placements[1].xMm - regrouped.pallets[0].placements[0].xMm).toBeCloseTo(28 * IN);
+  expect(regrouped.pallets[0].placements[1].xMm - regrouped.pallets[0].placements[0].xMm).toBeCloseTo(26 * IN);
 
   const noPadding = stagePalletProducts({ products: [product], rules: { ...rules, productMarginMm: 0 } }, plan, version);
   expect(draw(noPadding).entities.some(e => e.name?.startsWith("Product padding "))).toBe(false);
@@ -104,12 +104,12 @@ it("moves the top unit of the selected 2D stack onto the Shift-selected support"
 it("starts 17 separate products, stacks by drop, and forms only the selected pallet", () => {
   const IN = 25.4;
   const products: ProductRow[] = [
-    ["A", 6, 26, 6.5, 36],
-    ["B", 3, 72, 27.11, 38.32],
-    ["C", 6, 72, 24, 25.38],
-    ["D", 2, 82, 36, 30.75],
+    ["A", 6, 24, 7.5, 32],
+    ["B", 3, 68, 26.25, 34.5],
+    ["C", 6, 68, 23, 22.5],
+    ["D", 2, 76, 34, 28.5],
   ].map(([productId, quantity, length, width, height]) => ({
-    id: String(productId), jobId: "24514", productId: String(productId), quantity: Number(quantity),
+    id: String(productId), jobId: "DEMO-01", productId: String(productId), quantity: Number(quantity),
     lengthMm: Number(length) * IN, widthMm: Number(width) * IN, heightMm: Number(height) * IN, canRotate: true,
   }));
   const rules = { ...DEFAULT_PALLET_RULES, maxLayers: 4 };
@@ -135,7 +135,7 @@ it("starts 17 separate products, stacks by drop, and forms only the selected pal
   drop("B/3", "B/1");
   drop("C/6", "C/5");
   const group = ["B/1", "C/5", "A/1", "A/3", "A/5"];
-  const positions = [0, 27.11, 51.11, 57.61, 64.11];
+  const positions = [0, 26.25, 49.25, 56.75, 64.25];
   let model = draw(plan);
   for (const [i, id] of group.entries()) {
     const x = positions[i] * IN;
@@ -151,7 +151,7 @@ it("starts 17 separate products, stacks by drop, and forms only the selected pal
     .toThrow(/B and C overlap/);
   plan = planFromPalletScene(plan, model, selection, { type: "group-selection" }, "first-pallet");
   expect(plan.pallets).toHaveLength(1);
-  expect(plan.pallets[0].base).toEqual({ lengthMm: 82 * IN, widthMm: 75 * IN });
+  expect(plan.pallets[0].base).toEqual({ lengthMm: 83 * IN, widthMm: 71 * IN });
   expect(plan.pallets[0].placements).toHaveLength(11);
   expect(plan.unplaced).toHaveLength(6);
   expect(plan.looseStacks).toHaveLength(6);
@@ -190,11 +190,11 @@ it("starts 17 separate products, stacks by drop, and forms only the selected pal
   }
   const recovered = planFromPalletScene(plan, model, [], { type: "sync" }, "save-draft");
   expect(recovered.pallets).toEqual(twoPallets);
-  expect(recovered.looseStacks?.map(stack => stack.origin.y)).toEqual([expect.closeTo(200 * IN), expect.closeTo(224 * IN)]);
+  expect(recovered.looseStacks?.map(stack => stack.origin.y)).toEqual([expect.closeTo(200 * IN), expect.closeTo(223 * IN)]);
   expect(readPalletReport(buildPalletReportHtml(recovered, "in"))).toEqual(recovered);
   plan = planFromPalletScene(plan, model, ["C/1", "C/3"].map(id => select(model, id)), { type: "group-selection" }, "third-pallet");
   expect(plan.pallets.slice(0, 2)).toEqual(twoPallets);
-  expect(plan.pallets[2].base).toEqual({ lengthMm: 75 * IN, widthMm: 53 * IN });
+  expect(plan.pallets[2].base).toEqual({ lengthMm: 71 * IN, widthMm: 51 * IN });
   expect(plan.pallets.map(pallet => pallet.placements.length)).toEqual([11, 2, 4]);
   expect(plan.unplaced).toEqual([]);
   expect(palletSceneMatchesPlan(plan, draw(plan))).toBe(true);
@@ -203,11 +203,11 @@ it("starts 17 separate products, stacks by drop, and forms only the selected pal
 
 it("fixes inch values entered as millimetres while keeping an existing pallet and loose stack", () => {
   const products: ProductRow[] = [
-    { ...row, id: "D", productId: "D", quantity: 2, lengthMm: 82, widthMm: 36, heightMm: 30.75, sourceUnit: "mm" },
-    { ...row, id: "C", productId: "C", quantity: 2, lengthMm: 72, widthMm: 24, sourceUnit: "mm" },
+    { ...row, id: "D", productId: "D", quantity: 2, lengthMm: 76, widthMm: 34, heightMm: 28.5, sourceUnit: "mm" },
+    { ...row, id: "C", productId: "C", quantity: 2, lengthMm: 68, widthMm: 23, sourceUnit: "mm" },
   ];
   let plan = stagePalletProducts({ products, rules: DEFAULT_PALLET_RULES }, null,
-    { id: "24514", revisionId: "entered-mm", parentRevisionId: null });
+    { id: "demo-plan", revisionId: "entered-mm", parentRevisionId: null });
   const select = (model: DocumentReadModel, id: string) => model.entities.find(entity => entity.name === `Product ${id}`)!.id;
   for (const id of ["D", "C"]) {
     const model = draw(plan);
@@ -219,8 +219,8 @@ it("fixes inch values entered as millimetres while keeping an existing pallet an
   plan = planFromPalletScene(plan, model, [select(model, "D/1")], { type: "group-selection" }, "pallet-D");
   const fixed = planFromPalletScene(plan, draw(plan), [], { type: "interpret-inches" }, "correct-units");
   expect(fixed.rules).toEqual(plan.rules);
-  expect(fixed.products[0]).toMatchObject({ sourceUnit: "in", lengthMm: 82 * 25.4, heightMm: 30.75 * 25.4 });
-  expect(fixed.pallets[0]).toMatchObject({ id: plan.pallets[0].id, base: { lengthMm: 85 * 25.4, widthMm: 39 * 25.4 } });
+  expect(fixed.products[0]).toMatchObject({ sourceUnit: "in", lengthMm: 76 * 25.4, heightMm: 28.5 * 25.4 });
+  expect(fixed.pallets[0]).toMatchObject({ id: plan.pallets[0].id, base: { lengthMm: 79 * 25.4, widthMm: 37 * 25.4 } });
   expect(fixed.pallets[0].placements.map(unit => [unit.id, unit.layer, unit.supportId])).toEqual([
     ["D/1", 1, undefined], ["D/2", 2, "D/1"],
   ]);
