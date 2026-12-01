@@ -34,3 +34,17 @@ describe("multiline attributes", () => {
     });
   }
 });
+
+describe("attribute text style", () => {
+  const styled: BlockDefinition = { ...def, attributeDefs: [{ tag: "N", at: { x: 0, y: 0 }, height: 2, rotation: 0, default: "x", textStyle: "ISO" }] };
+
+  it("letters the shown value and survives both DXF writers", () => {
+    const doc = new SketchDocument();
+    new CommandBus(doc).execute({ type: "put-table-record", table: "blocks", record: styled });
+    let n = 0;
+    expect((attributeTexts(doc, { ...insert, attributes: {} }, () => `s${n++}`)[0] as TextEntity).style).toBe("ISO");
+    for (const text of [entitiesToDxf2018([], { blocks: [styled] }), entitiesToDxf([], 4, 1, [styled])]) {
+      expect(parseDxf(text).blocks[0].attributeDefs[0].textStyle).toBe("ISO");
+    }
+  });
+});

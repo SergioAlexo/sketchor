@@ -68,6 +68,7 @@ function attdef2018(a: BlockDefinition["attributeDefs"][number], handle: string,
     pair(10, a.at.x) + pair(20, a.at.y) + pair(30, 0) +
     pair(40, a.height) +
     `1\n${attributeToDxf(a.default ?? "")}\n` +
+    (a.textStyle ? `7\n${a.textStyle}\n` : "") +
     pair(50, a.rotation * RAD_TO_DEG) +
     `100\nAcDbAttributeDefinition\n` +
     `3\n${a.prompt ?? a.tag}\n2\n${a.tag}\n70\n${attribFlags(a)}\n`

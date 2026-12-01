@@ -269,7 +269,7 @@ function blockR12(d: BlockDefinition, write: (e: Entity) => string): string {
   const attdefs = d.attributeDefs
     .map(
       (a) =>
-        `0\nATTDEF\n` + pair(8, "0") + pair(10, a.at.x) + pair(20, a.at.y) + pair(30, 0) + pair(40, a.height) + pair(1, attributeToDxf(a.default ?? "")) + pair(50, a.rotation * RAD_TO_DEG) +
+        `0\nATTDEF\n` + pair(8, "0") + pair(10, a.at.x) + pair(20, a.at.y) + pair(30, 0) + pair(40, a.height) + pair(1, attributeToDxf(a.default ?? "")) + (a.textStyle ? pair(7, a.textStyle) : "") + pair(50, a.rotation * RAD_TO_DEG) +
         pair(3, a.prompt ?? a.tag) + pair(2, a.tag) + `70\n${attribFlags(a)}\n`,
     )
     .join("");

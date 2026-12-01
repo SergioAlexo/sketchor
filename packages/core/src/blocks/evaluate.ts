@@ -257,6 +257,7 @@ export function attributeTexts(host: BlocksHost, insert: InsertEntity, newId: ()
           text: line,
           height: a.height * Math.hypot(m[2], m[3]),
           rotation: a.rotation + rot,
+          ...(a.textStyle ? { style: a.textStyle } : {}),
         });
       });
     }

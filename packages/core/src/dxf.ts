@@ -1733,6 +1733,7 @@ function buildBlockDefinitions(blocks: Map<string, BlockDef>, ctx: ConvertContex
           rotation: (num(r, 50, 0) * Math.PI) / 180,
           ...(prompt ? { prompt } : {}),
           ...(def ? { default: def } : {}),
+          ...(str(r, 7, "") && str(r, 7, "").toLowerCase() !== "standard" ? { textStyle: str(r, 7, "") } : {}),
           flags: { invisible: (flags & 1) !== 0, constant: (flags & 2) !== 0, verify: (flags & 4) !== 0, preset: (flags & 8) !== 0, ...(def.includes("\n") ? { multiline: true } : {}) },
         } satisfies AttributeDef;
       })
