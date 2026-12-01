@@ -9,11 +9,13 @@ import {
   renameTextStyleCommand,
   textStyleList,
   textStyleUsage,
+  ttfFontFor,
   type Command,
   type TextStyle,
 } from "@sketchor/core";
 import { bus, doc, useApp } from "../state/store";
 import { useTextStyleUi } from "./textStyleUi";
+import { addFontFile } from "./fontStore";
 
 /**
  * D-01: the text style manager - the drawing's styles, the properties of the selected one with a sample, and
@@ -148,6 +150,29 @@ export function TextStyleManager() {
                   onBlur={(e) => e.target.value.trim() && edit({ font: `ttf:${e.target.value.trim()}` })}
                   onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
                 />
+              )}
+              {ttf && (
+                // D-01: a loaded .ttf gives the canvas the real face and laser SVG the real letter outlines.
+                <button
+                  className="btn ghost sm"
+                  data-testid="textstyle-load-font"
+                  title={ttfFontFor(style.font) ? "Loaded: laser SVG cuts these texts along the font's outlines" : "Load the font file so laser SVG can cut its outlines"}
+                  onClick={() => {
+                    const input = document.createElement("input");
+                    input.type = "file";
+                    input.accept = ".ttf,.ttc,font/ttf";
+                    input.onchange = async () => {
+                      const file = input.files?.[0];
+                      if (!file) return;
+                      const got = await addFontFile(file);
+                      if ("error" in got) window.alert(got.error);
+                      else edit({ font: `ttf:${got.family}` });
+                    };
+                    input.click();
+                  }}
+                >
+                  {ttfFontFor(style.font) ? "Font loaded" : "Load .ttf..."}
+                </button>
               )}
             </label>
             {number("Height", "height", "0 = set on each text")}
