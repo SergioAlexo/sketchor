@@ -68,12 +68,20 @@ function runs(e: DimensionEntity): Point[][] {
   const l = layoutOf(e);
   const out = [...l.lines, ...l.fills];
   if (l.text) out.push(...dimTextStrokes(l.text));
+  for (const t of l.more ?? []) out.push(...dimTextStrokes(t));
   return out;
 }
 
 function textBox(e: DimensionEntity): Point[] | null {
   const l = layoutOf(e);
-  return l.text && l.text.text ? dimTextBox(l.text) : null;
+  if (!l.text || !l.text.text) return null;
+  if (!l.more?.length) return dimTextBox(l.text);
+  // D-05: a multi-line note (always upright): the rectangle around every line's box.
+  const pts = [l.text, ...l.more].flatMap((t) => dimTextBox(t));
+  const xs = pts.map((p) => p.x);
+  const ys = pts.map((p) => p.y);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  return [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
 }
 
 export const dimensionKind: EntityKind<DimensionEntity> = {

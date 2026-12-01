@@ -36,16 +36,17 @@ export function explodeDimension(e: DimensionEntity, host: DimHost | null = acti
     const edges = ring.map((a, i) => ({ type: "line" as const, a, b: ring[(i + 1) % ring.length] }));
     out.push({ id: `${e.id}:${n++}`, type: "hatch", ...base, lineweight: 0, loops: [{ edges }], paint: { kind: "solid", color: e.color ?? "#000000" }, style: "normal" } as HatchEntity);
   }
-  if (layout.text && layout.text.text) {
+  for (const dt of layout.text ? [layout.text, ...(layout.more ?? [])] : []) {
+    if (!dt.text) continue;
     const t: TextEntity = {
       id: `${e.id}:${n++}`,
       type: "text",
       ...(e.layer !== undefined ? { layer: e.layer } : {}),
       ...(e.color !== undefined ? { color: e.color } : {}),
-      at: layout.text.at,
-      text: layout.text.text,
-      height: layout.text.height,
-      rotation: layout.text.rotation,
+      at: dt.at,
+      text: dt.text,
+      height: dt.height,
+      rotation: dt.rotation,
       halign: "center",
       valign: "middle",
     };

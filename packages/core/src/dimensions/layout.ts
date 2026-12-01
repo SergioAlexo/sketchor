@@ -29,6 +29,8 @@ export interface DimLayout {
   lines: Point[][];
   fills: Point[][];
   text: DimText | null;
+  /** D-05: further lines of a multi-line note (leaders), below `text`; every renderer draws them like `text`. */
+  more?: DimText[];
   /** Measured value: mm, or radians for angular kinds; NaN if degenerate. */
   measure: number;
   /** Where a leader to a moved text starts (middle of the dimension line / arc, tip of a radial leader). */

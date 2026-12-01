@@ -165,15 +165,16 @@ export function drawEntity(
       tracePath(ctx, view, poly, true);
       ctx.fill();
     }
-    if (layout.text && layout.text.text) {
-      const p = worldToScreen(view, layout.text.at);
+    for (const t of layout.text ? [layout.text, ...(layout.more ?? [])] : []) {
+      if (!t.text) continue;
+      const p = worldToScreen(view, t.at);
       ctx.save();
       ctx.translate(p.x, p.y);
-      ctx.rotate(-layout.text.rotation);
+      ctx.rotate(-t.rotation);
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.font = `${Math.max(1, layout.text.height * view.scale)}px ui-sans-serif, system-ui, sans-serif`;
-      ctx.fillText(layout.text.text, 0, 0);
+      ctx.font = `${Math.max(1, t.height * view.scale)}px ui-sans-serif, system-ui, sans-serif`;
+      ctx.fillText(t.text, 0, 0);
       ctx.restore();
     }
     return;
