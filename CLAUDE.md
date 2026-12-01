@@ -205,8 +205,10 @@ switch repaints immediately.
 `dashed: boolean` is gone — split into `linetype?: string` (a name into
 `packages/core/src/linetypes.ts`'s nine built-ins: CONTINUOUS, DASHED,
 HIDDEN, CENTER, PHANTOM, DOT, DASHDOT, BORDER, DIVIDE, authored clean-room
-from ISO 128; a custom/imported name is kept verbatim and just renders solid
-via `builtinLinetype`'s fallback), `lineweight?: number` (mm), and
+from ISO 128; a custom name is a record of the `linetypes` table (`.lin`
+import via `parseLin`, or a DXF LTYPE record) that `builtinLinetype` resolves
+through the active document - `setActiveLinetypes`, set by `CommandBus` like
+the block/dim-style contexts - and an unknown name renders solid), `lineweight?: number` (mm), and
 `construction?: boolean` (excluded-from-export-weight, independent of
 linetype now). Absent `linetype`/`lineweight` means BYLAYER:
 `layerTable.ts`'s `resolveLinetype`/`resolveLineweight` walk entity → the
