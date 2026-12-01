@@ -14,6 +14,7 @@ import { clampedUniformKnots as clampedKnots, interpolateNurbs, isValidNurbs, ty
 import { unescapeDxfText } from "./dxfText";
 import { binaryDxfToText } from "./dxfBinary";
 import { STANDARD_TEXT_STYLE, hAlignFromCode, vAlignFromCode, type TextStyle } from "./textStyle";
+import { overridesFromDstyle, readDstyleXdata } from "./dimensions/dxfOverrides";
 import { SKETCHOR_DICT_KEY, decodeDocData, parseEntityXdata, type SketchorDocData } from "./sketchorData";
 import { newGroupId, type Group } from "./groups";
 import type { Constraint } from "./constraints";
@@ -896,6 +897,8 @@ interface ConvertContext {
   foreign?: RawEntity[];
   /** B-26: AutoCAD dynamic blocks found in the file; an INSERT of one of their `*U` states becomes a live instance. */
   dynImport?: DynamicImportPlan;
+  /** D-10: the records of dimensions carrying `ACAD` XDATA (style overrides), by entity id; applied once the styles are known. */
+  dstyle?: Map<string, RawEntity["pairs"]>;
 }
 
 /**
@@ -1287,6 +1290,7 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
       if (lineweight !== undefined) entities[entities.length - 1].lineweight = lineweight;
       const linetypeScale = rawLinetypeScale(raw);
       if (linetypeScale !== undefined) entities[entities.length - 1].linetypeScale = linetypeScale;
+      if (target.type === "dimension" && raw.pairs.some((p) => p.code === 1001 && p.value.trim().toUpperCase() === "ACAD")) ctx.dstyle?.set(target.id, raw.pairs);
     }
   }
 
@@ -1332,7 +1336,8 @@ export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseR
   // B-26: AutoCAD dynamic blocks. The plan only needs the tables and objects to say which `*U` states are live; the specs are finished once the definitions (and their entity ids) exist.
   const dynPlan = keep ? planDynamicImport(collectSectionRecords(allPairs, "TABLES"), collectSectionRecords(allPairs, "OBJECTS"), MM_PER_INSUNIT[insUnits] || 1) : undefined;
   const bodyHandles = new Map<string, string>();
-  const converted = convertRecords(raws, { blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, foreign: foreignRaws, dynImport: dynPlan });
+  const dstyle = new Map<string, RawEntity["pairs"]>();
+  const converted = convertRecords(raws, { blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, foreign: foreignRaws, dynImport: dynPlan, dstyle });
   // H-09: an associative HATCH follows its boundary objects only when every one of them came through as an entity.
   for (const e of converted) {
     const handles = e.type === "hatch" ? hatchSources.get(e.id) : undefined;
@@ -1389,6 +1394,17 @@ export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseR
     const i = dimStyles.findIndex((r) => r.name === exact.name);
     if (i >= 0) dimStyles[i] = exact;
     else dimStyles.push(exact);
+  }
+  // D-10: another program's per-dimension overrides. A Sketchor record for the dimension is the exact truth and wins.
+  if (dstyle.size > 0) {
+    const blockRecords = new Map(collectSectionRecords(allPairs, "TABLES").filter((r) => r.type === "BLOCK_RECORD").map((r) => [str(r, 5, "").toUpperCase(), str(r, 2, "")] as const));
+    for (const e of entities) {
+      const raw = e.type === "dimension" && !sketchor.data?.dims?.[e.id] ? dstyle.get(e.id) : undefined;
+      if (e.type !== "dimension" || !raw) continue;
+      const base = dimStyles.find((r) => r.name === (e.style || "Standard"));
+      const over = overridesFromDstyle(base, readDstyleXdata(raw, (h) => blockRecords.get(h)), MM_PER_INSUNIT[insUnits] || 1);
+      if (Object.keys(over).length) e.overrides = { ...e.overrides, ...over };
+    }
   }
   // D-08: annotative flags by entity id.
   if (sketchor.data?.annotative) {

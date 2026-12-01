@@ -22,6 +22,7 @@ import { CONTINUOUS, builtinLinetype } from "../linetypes";
 import { HandleAllocator } from "./handles";
 import { entityDxf2018, entityHead, mtextEntity2018 } from "./entities";
 import { entityXdataText } from "../sketchorData";
+import { dstyleXdata } from "../dimensions/dxfOverrides";
 import { n, pair, unitsAndExtentsHeader } from "./write";
 import type { Group } from "../groups";
 import type { Constraint } from "../constraints";
@@ -449,6 +450,11 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
       id++;
     }
   }
+  /** The style a dimension is written against, for the variables its overrides change. */
+  const baseStyle = (name: string): TableRecord | undefined => {
+    const preset = DIM_STYLE_PRESETS.find((p) => p.name === name);
+    return options.dimStyles?.find((r) => r.name === name) ?? (preset ? dimStyleRecord(preset) : undefined);
+  };
   const write = (e: Entity, owner: string): string => {
     const h = next();
     handleOf.set(e.id, h);
@@ -486,13 +492,13 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
             owner,
           );
         }
-        text = `0\nLEADER\n` + entityHead(h, owner, e) + leaderRecordText(e, info, annotation) + entityXdataText(e) + textRecord;
+        text = `0\nLEADER\n` + entityHead(h, owner, e) + leaderRecordText(e, info, annotation) + dstyleXdata(baseStyle(info.style), e.overrides, scale) + entityXdataText(e) + textRecord;
       } else {
         text = `0\nMULTILEADER\n` + entityHead(h, owner, e) + mleaderRecordText(e, info, mleader!.style) + entityXdataText(e);
       }
     } else if (e.type === "dimension") {
       const info = dimInfo.get(e.id);
-      text = info ? `0\nDIMENSION\n` + entityHead(h, owner, e) + dimensionRecordText(e, { blockName: info.block, style: info.style, textAt: info.textAt, measure: info.measure }) + entityXdataText(e) : "";
+      text = info ? `0\nDIMENSION\n` + entityHead(h, owner, e) + dimensionRecordText(e, { blockName: info.block, style: info.style, textAt: info.textAt, measure: info.measure }) + dstyleXdata(baseStyle(info.style), e.overrides, scale) + entityXdataText(e) : "";
     } else {
       text = entityDxf2018(e, h, owner, next);
     }

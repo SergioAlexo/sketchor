@@ -146,6 +146,7 @@ function corpus(): Drawing[] {
     { name: "10-r12-flat", what: "R12 flat geometry", entities: [l1, c1], r12: true },
     { name: "11-points-polys", what: "point, closed polyline, open polyline", entities: [{ id: id(), type: "point", ...base, p: P(1, 1) } as Entity, { id: id(), ...square(0, 0, 10), ...base } as Entity] },
     { name: "12-layout-cm", what: "sheet with a viewport in a centimetre drawing", entities: [line([0, 0], [1000, 0])], insUnits: 5, scale: 0.1, layouts: sheet() },
+    { name: "13-dim-overrides", what: "dimensions with per-dimension style overrides", entities: [{ id: id(), type: "dimension", ...base, kind: "linear", angle: 0, defPoints: [P(0, 0), P(100, 0), P(50, 20)], overrides: { textHeight: 7, decimals: 3, tolMode: "deviation", tolPlus: 0.2, tolMinus: 0.1, suffix: " mm" } } as unknown as Entity] },
   ];
 }
 
