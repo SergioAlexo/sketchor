@@ -1,13 +1,14 @@
 import type { HatchEntity, HatchPaint, PatternFamily } from "../entities";
 import type { Point } from "../geometry";
-import { hatchPolygons, paintedAtDepth } from "./loops";
+import { hatchPolygonsTagged, paintedAtDepth, type BoundaryConic } from "./loops";
 import { lookupPattern } from "./registry";
 
 /**
  * The hatch fill engine (H-02): the strokes a pattern hatch is made of.
  *
  * For each line family the infinite set of parallel lines is clipped to the
- * boundary loops (tessellated to {@link FILL_TOL}), the crossings are combined
+ * boundary loops (tessellated to {@link FILL_TOL}; a crossing on a chord of an
+ * arc or ellipse edge is then moved onto the exact curve), the crossings are combined
  * under the island style, and the dash pattern is laid along each line with a
  * phase anchored to the family's origin — so a dash never restarts where an
  * island interrupts the line, and neighbouring hatches with the same origin
@@ -55,6 +56,34 @@ interface Edge {
   tlo: number;
   thi: number;
   loop: number;
+  /** Index into the conics when the edge is a chord of an arc/ellipse, else -1. */
+  curve: number;
+}
+
+/**
+ * The along-line coordinate where the line `x·n = v` crosses the conic, taking
+ * the root nearest the chord's crossing `tChord`; `tChord` itself when the line
+ * misses (a near-tangent chord, rounding only).
+ */
+function exactCrossing(k: BoundaryConic, u: Point, n: Point, v: number, tChord: number): number {
+  const det = k.m1.x * k.m2.y - k.m1.y * k.m2.x;
+  if (!(Math.abs(det) > 1e-300)) return tChord;
+  // Line point P(t) = v·n + t·u in the conic's frame: (a, b) = M⁻¹ (P − c), on the curve when a² + b² = 1.
+  const px = v * n.x - k.c.x;
+  const py = v * n.y - k.c.y;
+  const alpha = (px * k.m2.y - py * k.m2.x) / det;
+  const beta = (u.x * k.m2.y - u.y * k.m2.x) / det;
+  const gamma = (k.m1.x * py - k.m1.y * px) / det;
+  const delta = (k.m1.x * u.y - k.m1.y * u.x) / det;
+  const A = beta * beta + delta * delta;
+  const B = alpha * beta + gamma * delta;
+  const C = alpha * alpha + gamma * gamma - 1;
+  const disc = B * B - A * C;
+  if (!(A > 0) || disc < 0) return tChord;
+  const r = Math.sqrt(disc);
+  const t1 = (-B - r) / A;
+  const t2 = (-B + r) / A;
+  return Math.abs(t1 - tChord) <= Math.abs(t2 - tChord) ? t1 : t2;
 }
 
 function periodOf(dashes: number[]): number {
@@ -111,7 +140,7 @@ export function hatchFill(h: HatchEntity, opts: { maxSegments?: number; tol?: nu
   const families = paintFamilies(paint);
   if (!families) return { ...EMPTY, unknownPattern: true };
   if (!(paint.scale > 0) || !Number.isFinite(paint.scale)) return EMPTY;
-  const polys = hatchPolygons(h, opts.tol ?? FILL_TOL);
+  const { polys, curve, conics } = hatchPolygonsTagged(h, opts.tol ?? FILL_TOL);
   if (polys.length === 0) return EMPTY;
   const max = opts.maxSegments ?? MAX_SEGMENTS;
 
@@ -158,7 +187,8 @@ export function hatchFill(h: HatchEntity, opts: { maxSegments?: number; tol?: nu
         vmin = Math.min(vmin, pv, qv);
         vmax = Math.max(vmax, pv, qv);
         if (pv === qv) continue; // parallel to the lines: never crossed (half-open rule)
-        edges.push(pv < qv ? { vlo: pv, vhi: qv, tlo: pt, thi: qt, loop: li } : { vlo: qv, vhi: pv, tlo: qt, thi: pt, loop: li });
+        const c = curve[li][i];
+        edges.push(pv < qv ? { vlo: pv, vhi: qv, tlo: pt, thi: qt, loop: li, curve: c } : { vlo: qv, vhi: pv, tlo: qt, thi: pt, loop: li, curve: c });
       }
     });
     edges.sort((a, b) => a.vlo - b.vlo);
@@ -174,7 +204,10 @@ export function hatchFill(h: HatchEntity, opts: { maxSegments?: number; tol?: nu
       active = active.filter((e) => e.vhi > v);
       // Half-open crossing rule: an edge spans v when vlo <= v < vhi.
       const xs: { t: number; loop: number }[] = [];
-      for (const e of active) xs.push({ t: e.tlo + ((v - e.vlo) / (e.vhi - e.vlo)) * (e.thi - e.tlo), loop: e.loop });
+      for (const e of active) {
+        const t = e.tlo + ((v - e.vlo) / (e.vhi - e.vlo)) * (e.thi - e.tlo);
+        xs.push({ t: e.curve >= 0 ? exactCrossing(conics[e.curve], u, n, v, t) : t, loop: e.loop });
+      }
       if (xs.length < 2) continue;
       xs.sort((a, b) => a.t - b.t);
       inside.fill(0);

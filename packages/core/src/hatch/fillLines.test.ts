@@ -183,3 +183,55 @@ describe("hatchFill", () => {
     expect(ms).toBeLessThan(1000);
   });
 });
+
+// Strokes must end on the true boundary, not on its tessellation: with a coarse
+// chord tolerance a tessellated circle is a visible polygon, and lines stopping
+// on the chords leave a gap (or overshoot) a plotter shows at the arc.
+describe("hatchFill exact curve crossings (H-02)", () => {
+  const ends = (f: HatchFill): { x: number; y: number }[] => {
+    const out: { x: number; y: number }[] = [];
+    for (let i = 0; i < f.segments.length; i += 4) out.push({ x: f.segments[i], y: f.segments[i + 1] }, { x: f.segments[i + 2], y: f.segments[i + 3] });
+    return out;
+  };
+
+  it("stroke ends lie on the circle even with a 1 mm chord tolerance", () => {
+    const h = hatch([fam({ angle: 30 })], { loops: [loopFromCircle({ x: 3, y: -2 }, 10)] });
+    const f = hatchFill(h, { tol: 1 });
+    expect(segmentCount(f)).toBeGreaterThan(10);
+    // Float32 storage: ~1e-6 relative at radius 10.
+    for (const p of ends(f)) expect(Math.hypot(p.x - 3, p.y + 2)).toBeCloseTo(10, 4);
+  });
+
+  it("stroke ends lie on a rotated ellipse", () => {
+    const loop = { edges: [{ type: "ellipse" as const, center: { x: 1, y: 1 }, majorAxis: { x: 6, y: 8 }, ratio: 0.4, start: 0, end: Math.PI * 2 }] };
+    const f = hatchFill(hatch([fam({ angle: 0 })], { loops: [loop] }), { tol: 0.5 });
+    expect(segmentCount(f)).toBeGreaterThan(5);
+    // Back to the unit circle of the ellipse frame: major 10 along (0.6, 0.8), minor 4 across.
+    for (const p of ends(f)) {
+      const dx = p.x - 1, dy = p.y - 1;
+      const a = (dx * 0.6 + dy * 0.8) / 10;
+      const b = (-dx * 0.8 + dy * 0.6) / 4;
+      expect(Math.hypot(a, b)).toBeCloseTo(1, 4);
+    }
+  });
+
+  it("a straight edge whose ends lie on the circle is not bent onto it (half disc)", () => {
+    const loop = { edges: [
+      { type: "arc" as const, center: { x: 0, y: 0 }, radius: 10, startAngle: 0, endAngle: Math.PI, ccw: true },
+      { type: "line" as const, a: { x: -10, y: 0 }, b: { x: 10, y: 0 } },
+    ] };
+    const f = hatchFill(hatch([fam({ angle: 90 })], { loops: [loop] }), { tol: 1 });
+    expect(segmentCount(f)).toBeGreaterThan(10);
+    for (const p of ends(f)) {
+      const onArc = Math.abs(Math.hypot(p.x, p.y) - 10) < 1e-4 && p.y > 0;
+      const onLine = Math.abs(p.y) < 1e-6;
+      expect(onArc || onLine).toBe(true);
+    }
+  });
+
+  it("ink length matches the exact area / spacing, not the polygon's", () => {
+    // A coarse 16-gon under-fills a circle by ~2.6 %; exact crossings recover the disc.
+    const f = hatchFill(hatch([fam({ offset: { x: 0, y: 0.05 } })], { loops: [loopFromCircle({ x: 0, y: 0 }, 10)] }), { tol: 0.2 });
+    expect(length(f) / (Math.PI * 100 / 0.05)).toBeCloseTo(1, 2);
+  });
+});

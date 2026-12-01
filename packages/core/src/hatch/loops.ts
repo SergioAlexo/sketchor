@@ -35,24 +35,103 @@ export function edgeRun(edge: HatchEdge, tol: number): Point[] {
 
 /** A loop as a closed polygon (the first point is not repeated). Edges are joined by proximity, so each may run either way. */
 export function loopPolygon(loop: HatchLoop, tol = 0.01): Point[] {
+  return loopPolygonRuns(loop, tol).points;
+}
+
+/**
+ * {@link loopPolygon} plus, per point `j`, the index into `loop.edges` of the
+ * edge the segment *arriving* at `j` (from `j-1`, wrapping) was cut from, or -1
+ * when that segment only bridges a gap between edges.
+ */
+function loopPolygonRuns(loop: HatchLoop, tol: number): { points: Point[]; arriving: number[] } {
   const out: Point[] = [];
-  const runs = loop.edges.map((e) => edgeRun(e, tol)).filter((r) => r.length > 0);
-  runs.forEach((raw, i) => {
+  const arriving: number[] = [];
+  const runs = loop.edges.map((e, k) => ({ k, pts: edgeRun(e, tol) })).filter((r) => r.pts.length > 0);
+  runs.forEach(({ k, pts: raw }, i) => {
     let run = raw;
     if (i === 0 && runs.length > 1) {
       // The first edge may be stored backwards: it should END where the next one starts.
-      const n = runs[1];
+      const n = runs[1].pts;
       const end = (p: Point): number => Math.min(dist(p, n[0]), dist(p, n[n.length - 1]));
       if (end(run[0]) < end(run[run.length - 1])) run = [...run].reverse();
     }
     if (out.length > 0) {
       const last = out[out.length - 1];
       if (dist(last, run[0]) > dist(last, run[run.length - 1])) run = [...run].reverse();
-      out.push(...run.slice(dist(last, run[0]) < 1e-6 ? 1 : 0));
-    } else out.push(...run);
+      const joined = dist(last, run[0]) < 1e-6;
+      const add = run.slice(joined ? 1 : 0);
+      add.forEach((p, j) => {
+        out.push(p);
+        arriving.push(j === 0 && !joined ? -1 : k);
+      });
+    } else
+      run.forEach((p, j) => {
+        out.push(p);
+        arriving.push(j === 0 ? -1 : k);
+      });
   });
-  while (out.length > 1 && dist(out[0], out[out.length - 1]) < 1e-9) out.pop();
-  return out;
+  let closedBy = -1;
+  while (out.length > 1 && dist(out[0], out[out.length - 1]) < 1e-9) {
+    out.pop();
+    closedBy = arriving.pop() ?? -1;
+  }
+  if (arriving.length > 0) arriving[0] = closedBy;
+  return { points: out, arriving };
+}
+
+/**
+ * An exact conic a boundary chord was cut from (H-02): `P(θ) = c + cosθ·m1 + sinθ·m2`
+ * (a circle has `m1 = (r,0)`, `m2 = (0,r)`). The fill engine moves a crossing
+ * found on the chord onto this curve, so strokes end on the true arc or ellipse
+ * instead of on its tessellation.
+ */
+export interface BoundaryConic {
+  c: Point;
+  m1: Point;
+  m2: Point;
+}
+
+/** The conic an arc or ellipse edge lies on; null for lines and splines. */
+export function edgeConic(edge: HatchEdge): BoundaryConic | null {
+  if (edge.type === "arc") {
+    if (!(edge.radius > 0)) return null;
+    return { c: edge.center, m1: { x: edge.radius, y: 0 }, m2: { x: 0, y: edge.radius } };
+  }
+  if (edge.type === "ellipse") {
+    const m1 = edge.majorAxis;
+    const m2 = { x: -m1.y * edge.ratio, y: m1.x * edge.ratio };
+    if (!(Math.hypot(m1.x, m1.y) > 0) || !(Math.abs(edge.ratio) > 0)) return null;
+    return { c: edge.center, m1, m2 };
+  }
+  return null;
+}
+
+/** Polygons of a hatch plus, per polygon segment `i → i+1`, the conic it is a chord of (-1 = a straight edge or a spline chord). */
+export interface TaggedPolygons {
+  polys: Point[][];
+  curve: Int32Array[];
+  conics: BoundaryConic[];
+}
+
+/** {@link hatchPolygons} that also says which segments are chords of an arc or ellipse edge. */
+export function hatchPolygonsTagged(h: HatchEntity, tol = 0.01): TaggedPolygons {
+  const polys: Point[][] = [];
+  const curve: Int32Array[] = [];
+  const conics: BoundaryConic[] = [];
+  for (const loop of h.loops) {
+    const { points, arriving } = loopPolygonRuns(loop, tol);
+    if (points.length < 3) continue;
+    const ofEdge = new Map<number, number>();
+    loop.edges.forEach((e, k) => {
+      const c = edgeConic(e);
+      if (c) ofEdge.set(k, conics.push(c) - 1);
+    });
+    const tags = new Int32Array(points.length);
+    for (let i = 0; i < points.length; i++) tags[i] = ofEdge.get(arriving[(i + 1) % points.length]) ?? -1;
+    polys.push(points);
+    curve.push(tags);
+  }
+  return { polys, curve, conics };
 }
 
 /** Every loop of a hatch as a polygon, skipping degenerate ones. */
