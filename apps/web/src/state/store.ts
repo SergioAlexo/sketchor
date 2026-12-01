@@ -210,7 +210,7 @@ export function lastImportedEntities(): Entity[] {
   return lastImportedIds.map((id) => doc.get(id)).filter((e): e is Entity => !!e);
 }
 
-function applyImportedEntities(entities: Entity[], replace: boolean, blocks: BlockDefinition[] = [], textStyles: TextStyle[] = [], extras: { groups?: Group[]; constraints?: Constraint[]; params?: TableRecord[]; foreign?: TableRecord[]; dimStyles?: TableRecord[]; linetypes?: TableRecord[]; layouts?: TableRecord[]; paperEntities?: Entity[]; sheetSet?: Record<string, string>; annotation?: { scale?: string; scales?: string[]; allVisible?: boolean } } = {}): void {
+function applyImportedEntities(entities: Entity[], replace: boolean, blocks: BlockDefinition[] = [], textStyles: TextStyle[] = [], extras: { groups?: Group[]; constraints?: Constraint[]; params?: TableRecord[]; foreign?: TableRecord[]; dimStyles?: TableRecord[]; linetypes?: TableRecord[]; layers?: TableRecord[]; layouts?: TableRecord[]; paperEntities?: Entity[]; sheetSet?: Record<string, string>; annotation?: { scale?: string; scales?: string[]; allVisible?: boolean } } = {}): void {
   const commands: Command[] = [];
   if (!replace) {
     // Ids restored from SKETCHOR XDATA may already exist here: an add-import gets fresh ids, and the id-keyed extras are dropped.
@@ -233,6 +233,8 @@ function applyImportedEntities(entities: Entity[], replace: boolean, blocks: Blo
   }
   // D-01: the file's text styles; an add-import never overwrites an existing style of the same name.
   for (const s of textStyles) if (replace || !doc.hasRecord("textStyles", s.name)) commands.push({ type: "put-table-record", table: "textStyles", record: s });
+  // X-04: the file's layer table (colour, on/off, locked, defaults) - only when it replaces the drawing.
+  if (replace) for (const record of extras.layers ?? []) commands.push({ type: "put-table-record", table: "layers", record });
   // Z-04: the file's custom linetypes (an add-import never overwrites one of the same name).
   for (const r of extras.linetypes ?? []) if (replace || !doc.hasRecord("linetypes", r.name)) commands.push({ type: "put-table-record", table: "linetypes", record: r });
   // D-10: the file's dimension styles, before the dimensions that name them; an add-import never overwrites one of the same name.
@@ -323,7 +325,7 @@ export function importDxfText(text: string, replace = true): { count: number; wa
 /** {@link importDxfText} for an already-parsed file. */
 function importParsedDxf(result: DxfParseResult, replace: boolean): { count: number; warnings: string[] } {
   const { entities, warnings, report, insUnits, unitSource } = result;
-  applyImportedEntities(entities, replace, result.blocks, result.textStyles, { groups: result.groups, constraints: result.constraints, params: result.params, foreign: result.foreign, dimStyles: result.dimStyles, linetypes: result.linetypes as unknown as TableRecord[], layouts: result.layouts, paperEntities: result.paperEntities, ...(result.sheetSet ? { sheetSet: result.sheetSet } : {}), ...(result.annotation ? { annotation: result.annotation } : {}) });
+  applyImportedEntities(entities, replace, result.blocks, result.textStyles, { groups: result.groups, constraints: result.constraints, params: result.params, foreign: result.foreign, dimStyles: result.dimStyles, linetypes: result.linetypes as unknown as TableRecord[], layers: result.layers, layouts: result.layouts, paperEntities: result.paperEntities, ...(result.sheetSet ? { sheetSet: result.sheetSet } : {}), ...(result.annotation ? { annotation: result.annotation } : {}) });
   useApp.getState().setImportReport(report);
   useApp.getState().setFileWarnings(warnings.filter((w) => !w.startsWith("unsupported entity")));
   useApp.getState().setImportUnits({ code: insUnits, source: unitSource });

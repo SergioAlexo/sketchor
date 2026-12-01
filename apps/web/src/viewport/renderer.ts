@@ -7,6 +7,7 @@ import {
   dist,
   gripsOf,
   layerOf,
+  resolveColor,
   resolveLinetype,
   transformed,
   translated,
@@ -213,7 +214,7 @@ export function render(
           ? COLORS.hover
           : isFreeEndpoint
             ? COLORS.connectivityHint
-            : dofColour(ui, entity.id) ?? (shown.color ?? COLORS.entity);
+            : dofColour(ui, entity.id) ?? (resolveColor(doc, shown) ?? COLORS.entity);
     if (vis.vis === "speck" && !selected && !isReference && !isHovered) {
       const key = `${locked ? 0.45 : 1}|${color}`;
       const list = specks.get(key);
@@ -338,7 +339,7 @@ function drawViewportContents(ctx: CanvasRenderingContext2D, paper: View, doc: S
     if (bb && (bb.maxX < minX || bb.minX > maxX || bb.maxY < minY || bb.minY > maxY)) continue;
     const over = vp.layerOverrides?.[layer];
     const selected = active && ui.selection.has(raw.id);
-    const color = selected ? COLORS.selected : (over?.color ?? e.color ?? COLORS.entity);
+    const color = selected ? COLORS.selected : (over?.color ?? resolveColor(doc, e) ?? COLORS.entity);
     if (ui.lockedLayers.has(layer)) ctx.globalAlpha = 0.45;
     if (e.fill) drawHatch(ctx, mv, e, e.fill);
     drawEntity(ctx, mv, e, color, selected ? 2 : 1.25, over?.linetype ?? resolveLinetype(doc, e), ltscale);

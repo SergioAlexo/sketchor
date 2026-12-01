@@ -8,6 +8,7 @@ import { blockWouldCycle, insertMatrix } from "./blocks/evaluate";
 import { invertAffine } from "./blocks/refedit";
 import { readCustomProperties } from "./dxfCustomProps";
 import { BUILTIN_LINETYPES, type LinetypeRecord } from "./linetypes";
+import type { LayerRecord } from "./tables";
 import { imageCorners, newEntityId, polylineSegments, textCorners, transformed } from "./entities";
 import type { Point } from "./geometry";
 import { kindBounds, kindTessellate, kindTransform } from "./kinds/registry";
@@ -692,6 +693,8 @@ export interface DxfParseResult {
   params: TableRecord[];
   /** X-09: unmodelled entities kept verbatim for re-save. */
   foreign: ForeignRecord[];
+  /** X-04: the LAYER table as layer records (colour, on/off, locked, default linetype and lineweight); layers with only defaults are left out. */
+  layers: LayerRecord[];
   /** Z-04: LTYPE table records that are not built in (patterns in mm), for the `linetypes` table. */
   linetypes: LinetypeRecord[];
   /**
@@ -738,6 +741,39 @@ function collectDimStyles(pairs: Pair[], k: number): TableRecord[] {
 }
 
 /** The STYLE table (TABLES section) as {@link TextStyle}s, scaled by `k` (mm per file unit). */
+/**
+ * X-04: the LAYER table. Colour: true colour (420) over ACI (62); ACI 7 (white/black) is the automatic colour and
+ * stays absent. A negative 62 or the frozen flag means hidden, flag 4 locked; linetype (6) unless CONTINUOUS, and
+ * lineweight (370, hundredths of a mm) when positive. A layer with nothing but defaults is not returned.
+ */
+function collectLayers(pairs: Pair[]): LayerRecord[] {
+  const out: LayerRecord[] = [];
+  const seen = new Set<string>();
+  for (const r of collectSectionRecords(pairs, "TABLES")) {
+    if (r.type !== "LAYER") continue;
+    const name = str(r, 2, "");
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    const aci = Math.round(num(r, 62, 7));
+    const flags = Math.round(num(r, 70, 0));
+    const tc = r.pairs.find((p) => p.code === 420);
+    const tcn = tc ? parseInt(tc.value, 10) : NaN;
+    const color = Number.isFinite(tcn) && tcn >= 0 ? `#${(tcn & 0xffffff).toString(16).padStart(6, "0")}` : Math.abs(aci) >= 1 && Math.abs(aci) <= 255 && Math.abs(aci) !== 7 ? aciToHex(Math.abs(aci)) : undefined;
+    const lt = str(r, 6, "");
+    const lw = num(r, 370, -3);
+    const rec: LayerRecord = {
+      name,
+      visible: !(aci < 0 || (flags & 1) !== 0),
+      ...((flags & 4) !== 0 ? { locked: true } : {}),
+      ...(color ? { color } : {}),
+      ...(lt && !/^(continuous|bylayer|byblock)$/i.test(lt) ? { linetype: lt } : {}),
+      ...(lw > 0 ? { lineweight: lw / 100 } : {}),
+    };
+    if (Object.keys(rec).length > 2 || !rec.visible) out.push(rec);
+  }
+  return out;
+}
+
 /** Z-04: the LTYPE table's custom linetypes (not the built-ins, BYLAYER/BYBLOCK or complex records without dashes), patterns scaled to mm. */
 function collectLinetypes(pairs: Pair[], k: number): LinetypeRecord[] {
   const out: LinetypeRecord[] = [];
@@ -1508,6 +1544,7 @@ export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseR
     unitSource: resolved.source,
     textStyles: collectTextStyles(allPairs, MM_PER_INSUNIT[insUnits] || 1),
     linetypes: collectLinetypes(allPairs, MM_PER_INSUNIT[insUnits] || 1),
+    layers: collectLayers(allPairs),
     foreign: [...keepForeign(foreignRaws, allPairs, insUnits), ...keepForeignObjects(allPairs)],
     groups: sketchor.groups,
     constraints: sketchor.data?.constraints ?? [],

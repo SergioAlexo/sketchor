@@ -229,8 +229,11 @@ each format's own units. Both DXF writers (`dxfExport.ts`, `dxfw/`) write a
 real `LTYPE` table (CONTINUOUS + every linetype actually used) and groups 6
 (name, BYLAYER when absent)/370 (lineweight, hundredths of a mm); `dxf.ts`
 reads both back (`rawLinetype`/`rawLineweight`), preferring neither over a
-layer default it has no way to resolve at parse time. Layer *colour* is
-still unmodeled (X-04 is entity colour only).
+layer default it has no way to resolve at parse time. X-04: `LayerRecord.color`
+is the BYLAYER colour (`resolveColor`; the canvas and `withByLayerStyle` use
+it), and the AC1032 writer / reader round-trip the LAYER table (colour, off =
+negative ACI, locked, default linetype and lineweight) via `layerRecords` /
+`ParseResult.layers`; R12 still writes plain layers.
 
 `linetypeScale` (N-43) is AutoCAD's per-entity "Linetype scale" (DXF group
 48, absent = 1). Every pattern-to-dashes conversion goes through

@@ -27,7 +27,8 @@ import { dstyleXdata } from "../dimensions/dxfOverrides";
 import { n, pair, unitsAndExtentsHeader } from "./write";
 import type { Group } from "../groups";
 import type { Constraint } from "../constraints";
-import type { TableRecord } from "../tables";
+import type { LayerRecord, TableRecord } from "../tables";
+import { hexToRgb, nearestAci } from "../aci";
 import { SKETCHOR_DICT_KEY, encodeDocData, type BlockExtras, type SketchorDocData } from "../sketchorData";
 
 /**
@@ -154,10 +155,17 @@ function dimstyleEntry(h: string, owner: string, name: string, vars: [number, nu
   );
 }
 
-function layerEntry(h: string, owner: string, name: string): string {
+function layerEntry(h: string, owner: string, name: string, rec?: LayerRecord): string {
+  // X-04: colour (nearest ACI + exact true colour), off = negative ACI, locked = flag 4, default linetype / lineweight.
+  const aci = rec?.color ? nearestAci(rec.color) : 7;
+  const rgb = rec?.color ? hexToRgb(rec.color) : null;
+  const flags = rec?.locked ? 4 : 0;
   return (
     symbolRecordHead("LAYER", h, owner, "AcDbLayerTableRecord") +
-    `2\n${name}\n70\n0\n62\n7\n6\nContinuous\n`
+    `2\n${name}\n70\n${flags}\n62\n${rec && rec.visible === false ? -aci : aci}\n` +
+    (rgb ? `420\n${(rgb[0] << 16) | (rgb[1] << 8) | rgb[2]}\n` : "") +
+    `6\n${rec?.linetype ?? "Continuous"}\n` +
+    (rec?.lineweight !== undefined && rec.lineweight >= 0 ? `370\n${Math.round(rec.lineweight * 100)}\n` : "")
   );
 }
 
@@ -183,9 +191,9 @@ function header(insUnits: number, bounds: { minX: number; minY: number; maxX: nu
   );
 }
 
-function tablesSection(plan: Plan, layers: string[], blockDefs: readonly BlockDefinition[], textStyles: readonly TextStyle[] = [], dimStyles: readonly { name: string; vars: [number, number | string][] }[] = [], layoutPlans: readonly LayoutWritePlan[] = [], scale = 1): string {
+function tablesSection(plan: Plan, layers: string[], blockDefs: readonly BlockDefinition[], textStyles: readonly TextStyle[] = [], dimStyles: readonly { name: string; vars: [number, number | string][] }[] = [], layoutPlans: readonly LayoutWritePlan[] = [], scale = 1, layerRecords?: readonly LayerRecord[]): string {
   const { h, layerHandles, linetypeHandles } = plan;
-  const layerEntries = layers.map((name) => layerEntry(layerHandles.get(name)!, h.layerTable, name));
+  const layerEntries = layers.map((name) => layerEntry(layerHandles.get(name)!, h.layerTable, name, layerRecords?.find((r) => r.name === name)));
   const ltypeEntries = [...linetypeHandles].map(([name, handle]) => ltypeEntry(handle, h.ltypeTable, name, scale));
   return (
     `0\nSECTION\n2\nTABLES\n` +
@@ -323,6 +331,8 @@ export interface DxfWriteOptions2018 {
   currentDimStyle?: string;
   /** X-09: unmodelled entities from an imported DXF, written back unchanged (new handles). Only those read in the output unit are written. */
   foreign?: readonly ForeignRecord[];
+  /** X-04: the drawing's layer records (colour, on/off, locked, default linetype / lineweight) for the LAYER table. */
+  layerRecords?: readonly LayerRecord[];
   /** X-05/X-08: the drawing's groups (written as DXF GROUP objects and, exactly, in the SKETCHOR record), constraints and `params` table. Not scaled: constraint values stay in mm. */
   groups?: readonly Group[];
   constraints?: readonly Constraint[];
@@ -422,7 +432,7 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
   const blockForeign = blockDefs.flatMap((d) => (d.foreign ?? []).filter(unitOk));
   const layers = [...new Set([...everyEntity.map((e) => layerOf(e)), ...foreign.map((f) => f.layer), ...blockForeign.map((f) => f.layer)])];
   if (layers.length === 0) layers.push("0");
-  const linetypes = [...new Set(everyEntity.map((e) => e.linetype).filter((l): l is string => !!l))];
+  const linetypes = [...new Set([...everyEntity.map((e) => e.linetype), ...(options.layerRecords ?? []).filter((r) => layers.includes(r.name)).map((r) => r.linetype)].filter((l): l is string => !!l))];
   const bounds = boundsOf(scaled.filter((e) => !(e.type === "line" && e.infinite))) ?? { minX: 0, minY: 0, maxX: 0, maxY: 0 };
 
   const plan = buildPlan(layers, linetypes, blockDefs);
@@ -606,7 +616,7 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
   const objects = objectsSection(plan, groupsPart, Object.keys(docData).length > 1 ? docData : null, mleader, layoutPlans, paperInch, foreignObjects);
 
   // Tables allocate handles for their extra records, so build them before $HANDSEED is read.
-  const tablesText = tablesSection(plan, layers, blockDefs, options.textStyles, dimStyleVars, layoutPlans, scale);
+  const tablesText = tablesSection(plan, layers, blockDefs, options.textStyles, dimStyleVars, layoutPlans, scale, options.layerRecords);
   return (
     header(insUnits, bounds, plan.alloc.seed(), options.currentDimStyle || "Standard", customPropertiesHeader(documentCustomProperties(options.params, options.sheetSet))) +
     `0\nSECTION\n2\nCLASSES\n${[...new Map([...foreign, ...blockForeign].filter((f) => f.cls).map((f) => [f.type.toUpperCase(), f] as const)).values()].map(foreignClassText).join("")}0\nENDSEC\n` +

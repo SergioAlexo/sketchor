@@ -54,9 +54,17 @@ export function withByLayerStyle(doc: SketchDocument, entities: readonly Entity[
     if (insideBlock && layerOf(e) === DEFAULT_LAYER) return e;
     const linetype = !e.linetype ? resolveLinetype(doc, e) : CONTINUOUS;
     const lineweight = e.lineweight === undefined ? resolveLineweight(doc, e) : undefined;
-    if (linetype === CONTINUOUS && lineweight === undefined) return e;
-    return { ...e, ...(linetype !== CONTINUOUS ? { linetype } : {}), ...(lineweight !== undefined ? { lineweight } : {}) } as Entity;
+    const color = e.color === undefined ? resolveColor(doc, e) : undefined;
+    if (linetype === CONTINUOUS && lineweight === undefined && color === undefined) return e;
+    return { ...e, ...(linetype !== CONTINUOUS ? { linetype } : {}), ...(lineweight !== undefined ? { lineweight } : {}), ...(color !== undefined ? { color } : {}) } as Entity;
   });
+}
+
+/** X-04: an entity's effective colour - its own if set, else its layer's, else undefined (the renderer's automatic colour). */
+export function resolveColor(doc: SketchDocument, entity: Entity): string | undefined {
+  if (entity.color !== undefined) return entity.color;
+  const layer = doc.getRecord("layers", layerOf(entity)) as LayerRecord | undefined;
+  return typeof layer?.color === "string" && layer.color ? layer.color : undefined;
 }
 
 /** Z-04: an entity's effective lineweight (mm) — its own if set, else its layer's default, else undefined (draw at the renderer's own default width). */
