@@ -26,6 +26,7 @@ export * from "./connectivity";
 export * from "./document";
 export * from "./tables";
 export * from "./textStyle";
+export * from "./textOutline";
 export * from "./textStyleOps";
 export * from "./dimensions/style";
 export * from "./dimensions/layout";

@@ -5,6 +5,7 @@ import { hatchArt } from "./hatch/render";
 import type { HatchEntity, TextEntity, ArcEntity, CircleEntity, EllipseEntity, Entity, SplineEntity, ImageEntity, LineEntity, PolylineEntity } from "./entities";
 import { layerOf, newEntityId, polylineSegments, textWidth } from "./entities";
 import { newGroupId, type Group } from "./groups";
+import { textAsStrokes } from "./textOutline";
 import type { Point } from "./geometry";
 import { arcPointAt, arcSweep, bulgeToArc, dist } from "./geometry";
 import { boundsOf } from "./dxf";
@@ -159,7 +160,9 @@ function polylinePathD(e: PolylineEntity, toSvg: (p: Point) => Point): string {
  */
 export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOptions = {}): string {
   // D-02a: dimensions are drawn as their parts (lines, arrow fills, centred text) so SVG matches the canvas.
-  const entities = explodeDimensions(inDrawOrder(entitiesIn));
+  // SV-05: laser / CAM output has no text, so a drawn text goes in as strokes (dimension and paragraph text stay out).
+  const drawn = optsIn.mode === "laser" ? entitiesIn.flatMap((e) => (e.type === "text" ? (textAsStrokes(e) ?? [e]) : [e])) : entitiesIn;
+  const entities = explodeDimensions(inDrawOrder(drawn));
   const blockHost = styleOnlyHost(activeDimHost());
   const opts: SvgExportOptions = optsIn.blocks?.some((d) => d.entities.some((e) => e.type === "dimension" || e.type === "mtext"))
     ? { ...optsIn, blocks: optsIn.blocks.map((d) => ({ ...d, entities: explodeDimensions(d.entities, blockHost) })) }
