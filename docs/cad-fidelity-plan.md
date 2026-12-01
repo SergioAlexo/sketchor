@@ -150,6 +150,7 @@ Written 2026-09-28 against `main` @ `8bafb82` (v0.28.0). Intended to be executed
 | 2026-11-30 | L-02 (template menu) | A layout tab's right-click menu adds a sheet from an installed template in one click (up to 8 listed; with none installed, "New from template..." opens the wizard). The menu now opens upward from the pointer whatever its length. Open: live check of the layout tabs in a real browser session. |
 | 2026-11-30 | B-22 (select same values) | Properties "Select same values" on dynamic block instances selects every instance of that block whose resolved parameter values match (`sameVariantIds`). Fixed: Select similar on a block instance picked up instances of every other block; it now stays with the same block. |
 | 2026-11-30 | B-05 (preset, multiline) | Preset attributes are no longer asked for at insert (the panel says how many use their default; ATTEDIT still edits them). Multiline attributes get a several-line box in the Insert panel and ATTEDIT, draw one line under another, and round-trip through both DXF writers as `\\P`. Verify needs no extra step here (the value is on screen while typed). Open: attribute text style. |
+| 2026-11-30 | D-06 (datum feature symbol) | The Sketchor block library has `SK_DATUM` (Symbols): datum feature triangle (filled or open) with a framed letter attribute. Surface finish and fillet weld symbols were already shipped under B-23. Open: symbol-picker UI, per-frame text-height editing. |
 
 ### Open items checklist (status 2026-10-07: SV-01, SV-02, Z-01, Z-02, X-01, X-02, Z-03, X-04 (partial), Z-04, X-06, X-07, F-09, TH-01, TH-02, TH-03, TH-06, C-01, C-02, C-03, C-04, C-05, C-06, C-07, C-08, C-09, SV-03, H-01, H-03, H-04, B-01, B-02, H-05, H-07, H-09, F-01, F-03, SV-08, F-02, X-05, X-08 done; X-09 partial, X-11 done; X-03, X-12 partial; B-03, B-04, B-05, B-06, B-07 (done), B-08 (done), H-06, H-08 partial; SV-04, H-02, SV-05, SV-09, SV-06, SV-10 partial, D-01 (partial), D-02a (done), D-02b (partial) — the rest open)
 
@@ -235,7 +236,7 @@ Tick `[x]` and add a progress-log row as items land. Order = recommended executi
 - [x] D-03 Dimension styles + manager + presets (ISO, ANSI, DIN, JIS, GOST, Architectural) — import-from-file and per-dimension override diff open
 - [x] D-04 MTEXT + rich editor
 - [x] D-05 Leaders / multileaders / balloons (open: MTEXT/block content, MLeaderStyle table, parts-list link)
-- [~] D-06 GD&T frames + symbols (open: datum feature symbols, surface finish / weld symbols as shipped blocks (Phase 6), symbol-picker UI, per-frame text-height editing)
+- [~] D-06 GD&T frames + symbols (open: symbol-picker UI, per-frame text-height editing)
 - [x] D-07 Center marks + centerlines
 - [~] D-08 Annotative scaling - done: `annotative`/`annoScales` on text, mtext, dimensions/leaders, hatches, inserts; scale list + current scale in settings; model space, viewports (L-05 core), print and layout PDF draw at the view's scale; Properties section + scale dropdown; DXF/JSON round trip. Open: per-scale position overrides, annotative block *definitions* contents
 - [x] D-09 Dimension editing

@@ -118,6 +118,15 @@ describe("shipped dynamic block library", () => {
     expect(a.maxY - a.minY).toBeCloseTo(o.maxY - o.minY, 4);
   });
 
+  it("datum symbol: the triangle touches the insertion point, filled or open, with its letter attribute", () => {
+    const filled = size("SK_DATUM", {});
+    const open = evaluateDynamic(byName("SK_DATUM"), { Triangle: "Open" });
+    expect(filled.minY).toBeCloseTo(0, 6);
+    expect(open.map((e) => e.id).sort()).toEqual(["frame", "stem", "tri"]);
+    expect(evaluateDynamic(byName("SK_DATUM"), {}).length).toBeGreaterThan(open.length);
+    expect(byName("SK_DATUM").attributeDefs.map((a) => [a.tag, a.default])).toEqual([["DATUM", "A"]]);
+  });
+
   it("window width stretches and the mullion stays centred", () => {
     const body = evaluateDynamic(byName("SK_WINDOW"), { Type: "With mullion", Width: 1500 });
     const mull = body.find((e) => e.id === "mullion")!;

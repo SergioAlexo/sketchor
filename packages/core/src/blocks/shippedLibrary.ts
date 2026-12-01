@@ -254,6 +254,28 @@ export function surfaceFinishBlock(): BlockDefinition {
   });
 }
 
+export function datumFeatureBlock(): BlockDefinition {
+  // The triangle sits on the feature at the insertion point. "Filled" is closed with strokes, so it stays in the
+  // drawing's own ink (a solid fill would carry a fixed colour).
+  const strokes = Array.from({ length: 11 }, (_, i) => {
+    const y = (i + 1) * 0.36;
+    const half = 2.5 * (1 - y / 4.33);
+    return line(`fill${i}`, -half, y, half, y);
+  });
+  return make({
+    name: "SK_DATUM",
+    description: "Datum feature symbol (ISO 5459 / ASME Y14.5): triangle on the feature, letter in a frame. Attribute DATUM.",
+    entities: [poly("tri", [[-2.5, 0], [2.5, 0], [0, 4.33]]), line("stem", 0, 4.33, 0, 10), poly("frame", [[-3.5, 10], [3.5, 10], [3.5, 17], [-3.5, 17]]), ...strokes],
+    params: [{ kind: "visibility", name: "Triangle", label: "Triangle" }],
+    actions: [],
+    visibilityStates: [
+      { name: "Filled", visible: strokes.map((s) => s.id) },
+      { name: "Open", visible: [] },
+    ],
+    attributeDefs: [attr("DATUM", -1.4, 11.6, 4, "Datum letter", "A")],
+  });
+}
+
 export function weldFilletBlock(): BlockDefinition {
   return make({
     name: "SK_WELD_FILLET",
@@ -439,6 +461,7 @@ export function shippedBlocks(): BlockDefinition[] {
     revisionTriangleBlock(),
     surfaceFinishBlock(),
     weldFilletBlock(),
+    datumFeatureBlock(),
     beamIBlock(),
     hssBlock(),
     angleBlock(),
@@ -461,6 +484,7 @@ export const SHIPPED_CATEGORY: Record<string, string> = {
   SK_REVISION_TRIANGLE: "Symbols",
   SK_SURFACE_FINISH: "Symbols",
   SK_WELD_FILLET: "Symbols",
+  SK_DATUM: "Symbols",
   SK_BEAM_I: "Structural",
   SK_HSS: "Structural",
   SK_ANGLE: "Structural",
