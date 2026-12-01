@@ -141,11 +141,14 @@ const plugin: PluginModule = {
       enqueue(() => applyScene({ type: "release" }), true));
     await sketchor.commands.register("pallet-planning.drop-product", ({ input }) =>
       enqueue(async () => {
-        const selection = input ?? await sketchor.selection.read();
-        if (!Array.isArray(selection) || selection.length !== 2 || selection.some(id => typeof id !== "string")) {
-          throw new Error("Select the product first, then Shift-select the support.");
+        if (input === undefined) {
+          await applyScene({ type: "stack-selection" });
+          return;
         }
-        await applyScene({ type: "drop", sourceId: selection[0], targetId: selection[1] }, selection);
+        if (!Array.isArray(input) || input.length !== 2 || input.some(id => typeof id !== "string")) {
+          throw new Error("Select a product and a supporting outline from the drawing.");
+        }
+        await applyScene({ type: "drop", sourceId: input[0], targetId: input[1] }, input);
       }, true));
     for (const layer of [1, 2, 3, 4] as const) {
       await sketchor.commands.register(`pallet-planning.layer-${layer}`, () =>

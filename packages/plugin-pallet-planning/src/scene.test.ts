@@ -101,6 +101,46 @@ it("moves the top unit of the selected 2D stack onto the Shift-selected support"
   expect(palletSceneMatchesPlan(next, draw(next))).toBe(true);
 });
 
+it("stacks different selected products in either order and forms a pallet from the stack", () => {
+  const inch = 25.4;
+  const plan = stagePalletProducts({
+    products: [
+      { id: "A", jobId: "example", productId: "A", quantity: 1, canRotate: true,
+        lengthMm: 24 * inch, widthMm: 7.5 * inch, heightMm: 32 * inch },
+      { id: "D", jobId: "example", productId: "D", quantity: 1, canRotate: true,
+        lengthMm: 76 * inch, widthMm: 34 * inch, heightMm: 28.5 * inch },
+    ],
+    rules: DEFAULT_PALLET_RULES,
+  }, null, { id: "mixed", revisionId: "start", parentRevisionId: null });
+  const model = draw(plan);
+  const select = (drawing: DocumentReadModel, product: string) =>
+    drawing.entities.find(entity => entity.name === `Product ${product}`)!.id;
+  const a = select(model, "A/1");
+  const d = select(model, "D/1");
+  const stacked = planFromPalletScene(plan, model, [d, a], { type: "stack-selection" }, "stacked");
+  expect(planFromPalletScene(plan, model, [a, d], { type: "stack-selection" }, "stacked")).toEqual(stacked);
+  expect(stacked.looseStacks).toHaveLength(1);
+  expect(draw(stacked).entities.some(e => e.type === "text" && e.text === "D1 / A1")).toBe(true);
+
+  const drawing = draw(stacked);
+  const formed = planFromPalletScene(stacked, drawing, [select(drawing, "D/1")], { type: "group-selection" }, "pallet");
+  expect(formed.pallets).toHaveLength(1);
+  expect(formed.unplaced).toEqual([]);
+  const [lower, upper] = formed.pallets[0].placements;
+  expect(lower).toMatchObject({ id: "D/1", layer: 1 });
+  expect(upper).toMatchObject({ id: "A/1", layer: 2, supportId: lower.id });
+  expect((upper.xMm - lower.xMm) / inch).toBeCloseTo(26);
+  expect((upper.yMm - lower.yMm) / inch).toBeCloseTo(13.25);
+  expect(formed.pallets[0].packedHeightMm! / inch).toBeCloseTo(60.5);
+  expect(readPalletReport(buildPalletReportHtml(formed, "in"))).toEqual(formed);
+
+  expect(() => planFromPalletScene(plan, model, [], { type: "drop", sourceId: d, targetId: a }, "overhang"))
+    .toThrow(/overhang the support/);
+  expect(() => planFromPalletScene(
+    { ...plan, rules: { ...plan.rules, maxLayers: 1 } }, model, [d, a], { type: "stack-selection" }, "limit",
+  )).toThrow(/1-layer limit/);
+});
+
 it("starts 17 separate products, stacks by drop, and forms only the selected pallet", () => {
   const IN = 25.4;
   const products: ProductRow[] = [
