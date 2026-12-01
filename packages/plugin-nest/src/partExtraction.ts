@@ -1,3 +1,4 @@
+import { mergeIntoOnePart } from "./compoundPart";
 import { curveEnd, curveLength, curveStart, curvesToPolylines, dist, insertContents, joinEntities, pathOf, type Entity, type HighlightMark } from "@sketchor/core";
 import { area as polygonArea, polygonContainsPolygon } from "./geometry";
 import { DEFAULT_CHORD_TOLERANCE, flattenCircle, flattenClosedPolyline } from "./flatten";
@@ -288,8 +289,44 @@ export function extractPartsWithDiagnostics(
       part.sourceIds = back(part.sourceIds);
     }
     for (const c of openChains) c.entityIds = [...new Set(c.entityIds.map((id) => owner.get(id) ?? id))];
+    return { parts: mergeInsertPieces(parts, new Set(owner.values())), openChains, notes };
   }
   return { parts, openChains, notes };
+}
+
+/**
+ * B-10: a block whose body is several separate outlines is still one instance, so its pieces become one rigid
+ * compound part (NT-01's convex-hull envelope, holes kept) instead of one part per outline - otherwise the nester
+ * would place, and materialise, the insert once per outline. No `pieces` list: every piece maps back to the same
+ * insert, which the cut plan already treats as a whole.
+ */
+function mergeInsertPieces(parts: ExtractedPart[], inserts: ReadonlySet<string>): ExtractedPart[] {
+  const groups = new Map<string, ExtractedPart[]>();
+  for (const p of parts) {
+    const id = p.outerSourceIds.length === 1 ? p.outerSourceIds[0]! : undefined;
+    if (id === undefined || !inserts.has(id)) continue;
+    const g = groups.get(id);
+    if (g) g.push(p);
+    else groups.set(id, [p]);
+  }
+  if (![...groups.values()].some((g) => g.length > 1)) return parts;
+  const out: ExtractedPart[] = [];
+  const done = new Set<string>();
+  for (const p of parts) {
+    const id = p.outerSourceIds.length === 1 ? p.outerSourceIds[0]! : undefined;
+    const g = id !== undefined ? groups.get(id) : undefined;
+    if (!g || g.length < 2) {
+      out.push(p);
+      continue;
+    }
+    if (done.has(id!)) continue;
+    done.add(id!);
+    const merged = mergeIntoOnePart(g, g[0]!.name)!;
+    delete merged.pieces;
+    const uniq = (ids: string[]) => [...new Set(ids)];
+    out.push({ ...merged, sourceIds: uniq(merged.sourceIds), outerSourceIds: uniq(merged.outerSourceIds) });
+  }
+  return out;
 }
 
 /** Every closed loop in the selection (already-closed circles/polylines, plus open chains that close via `joinEntities`), plus every candidate boundary that stayed open (NF-03). */
