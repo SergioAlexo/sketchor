@@ -291,7 +291,7 @@ Tick `[x]` and add a progress-log row as items land. Order = recommended executi
 - [~] X-03 Import coverage sweep over `PROD_FILES` (see `docs/local-samples.md`) — done 2026-10-09: 11,653 files, 0 errors, SOLID/TRACE/3DFACE added; open: DIMENSION (dimensions track), re-run after each phase
 - [x] X-05 DXF GROUP objects
 - [x] X-08 Lossless SKETCHOR XDATA round-trip
-- [~] X-09 Preserve unknown DXF data on re-save — done: unknown model-space ENTITIES records (+ CLASSES entry) kept in the `foreign` table and written back by the AC1032 writer; other applications' OBJECTS data (XRECORD/DICTIONARY trees under the root dictionary) done 2026-12-01; block-body records done 2026-12-01, R12 save-back, rescale on unit change (dropped instead)
+- [~] X-09 Preserve unknown DXF data on re-save — done: unknown model-space ENTITIES records (+ CLASSES entry) kept in the `foreign` table and written back by the AC1032 writer; other applications' OBJECTS data (XRECORD/DICTIONARY trees under the root dictionary) done 2026-12-01; block-body records done 2026-12-01; open: R12 save-back, rescale on unit change (dropped instead)
 - [ ] X-10 DWG save via ODA converter (optional)
 - [x] X-11 Binary DXF read
 - [~] X-12 Fidelity scorecard vs LibreCAD — done: `npm run dxf:scorecard` (11 drawings, ezdxf audit + Sketchor re-import) and `docs/dxf-fidelity-scorecard.md`; open: LibreCAD/ODA columns (manual), corpus for dimensions/leaders/MTEXT/layouts/images
