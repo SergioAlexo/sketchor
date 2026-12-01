@@ -174,3 +174,29 @@ describe("SHX on the canvas", () => {
     expect(b.calls.fillText).toBe(1);
   });
 });
+
+describe("loaded fonts in PDF and EPS", () => {
+  it("a text in a loaded shx: style is written as its lettering; other texts stay real text", async () => {
+    const { entitiesToEps } = await import("./eps/export");
+    const { drawEntitiesToPdf } = await import("./entitiesPdf");
+    const { PdfBuilder } = await import("./pdf");
+    const styles = [{ name: "Romans", font: "shx:romans" }];
+    const t: TextEntity = { id: "t", type: "text", at: { x: 0, y: 0 }, text: "LO", height: 5, rotation: 0, style: "Romans" };
+    const plain: TextEntity = { ...t, id: "p", text: "plain", style: undefined, at: { x: 0, y: 20 } };
+    registerShxFont("romans", font());
+    try {
+      const eps = entitiesToEps([t, plain], { textStyles: styles });
+      expect(eps).not.toContain("(LO)");
+      expect(eps).toContain("(plain)");
+      const pdf = new PdfBuilder();
+      drawEntitiesToPdf(pdf, [t, plain], { x: 0, y: 0, width: 300, height: 300 }, { textStyles: styles });
+      const raw = new TextDecoder("latin1").decode(pdf.bytes());
+      expect(raw).not.toContain("(LO) Tj");
+      expect(raw).toContain("(plain) Tj");
+    } finally {
+      unregisterShxFont("romans");
+    }
+    // Font not loaded: the text stays text.
+    expect(entitiesToEps([t], { textStyles: styles })).toContain("(LO)");
+  });
+});

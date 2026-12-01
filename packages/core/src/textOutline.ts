@@ -117,6 +117,22 @@ export function textAsGeometry(e: TextEntity, styleFont: string | undefined): En
 }
 
 /**
+ * D-01: texts whose style names a *loaded* font (TrueType outlines / SHX strokes) replaced by that lettering, the
+ * rest untouched - for writers that otherwise set every text in their own standard font (PDF Helvetica, EPS).
+ */
+export function withLoadedFontLettering(entities: Entity[], styles: readonly { name: string; font: string }[] | undefined): Entity[] {
+  if (!styles || styles.length === 0 || !entities.some((e) => e.type === "text" && e.style)) return entities;
+  return entities.flatMap((e) => {
+    if (e.type !== "text" || !e.style) return [e];
+    const font = styles.find((s) => s.name === e.style)?.font;
+    const ttf = ttfFontFor(font);
+    const shx = !ttf && font?.startsWith("shx:") ? shxFontFor(font) : undefined;
+    const geo = (ttf && textAsOutlines(e, ttf)) || (shx && textAsShxStrokes(e, shx)) || null;
+    return geo ?? [e];
+  });
+}
+
+/**
  * D-01 TXTEXP: the selected texts (and paragraph texts, line by line) replaced by geometry - the letter outlines of
  * their style's loaded TrueType font, else single-stroke lettering. One undo step. A text with a character neither
  * font can draw is left alone and counted in `skipped`, so nothing is silently lost.

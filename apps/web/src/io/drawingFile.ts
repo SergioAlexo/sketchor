@@ -124,7 +124,8 @@ function serialize(format: SaveFormat): string | Uint8Array {
   if (format === "eps" || format === "eps-preview") {
     // EPS has no blocks (flattened above). Text-only for plain EPS; the preview variant is a binary DOS-EPS file.
     const title = defaultSaveName(format).replace(/\.eps$/i, "");
-    return format === "eps" ? entitiesToEps(entities, { title }) : entitiesToEpsFile(entities, { title, tiffPreview: true });
+    const textStyles = doc.records("textStyles") as TextStyle[];
+    return format === "eps" ? entitiesToEps(entities, { title, textStyles }) : entitiesToEpsFile(entities, { title, tiffPreview: true, textStyles });
   }
   if (dxf) {
     const displayUnit = useApp.getState().displayUnit;

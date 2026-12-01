@@ -10,6 +10,7 @@ import { boundsOf } from "./dxf";
 import { kindTessellate } from "./kinds/registry";
 import type { PdfBuilder, PdfPoint } from "./pdf";
 import { builtinLinetype, effectiveLtscale } from "./linetypes";
+import { withLoadedFontLettering } from "./textOutline";
 
 /**
  * Draws entities onto a {@link PdfBuilder} page, scaled to fit a box — the PDF
@@ -44,6 +45,8 @@ export interface PdfDrawOptions {
   fixed?: { scale: number; ox: number; oy: number };
   /** L-06: stroke width in points for an entity (true lineweights); undefined keeps `strokeWidth`. */
   widthOf?: (e: Entity) => number | undefined;
+  /** D-01: the drawing's text styles; a text whose style names a loaded TrueType / SHX font is drawn in that lettering instead of Helvetica. */
+  textStyles?: readonly { name: string; font: string }[];
 }
 
 export interface PdfDrawResult {
@@ -61,7 +64,7 @@ export function drawEntitiesToPdf(
   box: PdfDrawBox,
   opts: PdfDrawOptions = {},
 ): PdfDrawResult {
-  const entities = explodeDimensions(inDrawOrder(entitiesIn as Entity[]));
+  const entities = withLoadedFontLettering(explodeDimensions(inDrawOrder(entitiesIn as Entity[])), opts.textStyles);
   const stroke = opts.strokeColor ?? "#111111";
   const drawable = entities.filter((e) => !(e.type === "line" && e.infinite) && e.type !== "image");
   const fixed = opts.fixed;

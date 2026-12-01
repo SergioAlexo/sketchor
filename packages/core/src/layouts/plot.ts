@@ -126,7 +126,7 @@ export function drawLayoutPage(pdf: PdfBuilder, doc: SketchDocument, layout: Lay
     const mm = resolveLineweight(doc, e);
     return mm === undefined ? undefined : Math.max(0.1, mm * k);
   };
-  const common = { strokeColor: plotColor("#000000", style) ?? "#000000", strokeWidth: 0.5, widthOf };
+  const common = { strokeColor: plotColor("#000000", style) ?? "#000000", strokeWidth: 0.5, widthOf, textStyles: doc.records("textStyles") as { name: string; font: string }[] };
 
   // H-08: each window paints the model back to front.
   const model = inDrawOrder(modelEntities(doc)).filter((e) => !hidden.has(layerOf(e)));
