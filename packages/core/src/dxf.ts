@@ -1,3 +1,4 @@
+import { attributeFromDxf } from "./blocks/evaluate";
 import { parseDxfHatch } from "./hatch/hatchDxf";
 import { hatchArt } from "./hatch/render";
 import type { DimensionEntity, Entity, InsertEntity, SplineEntity, ViewportEntity } from "./entities";
@@ -1134,7 +1135,7 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
             for (let k = ri + 1; k < raws.length; k++) {
               if (raws[k].type === "ATTRIB") {
                 claimed.add(k);
-                attributes[str(raws[k], 2, "")] = unescapeDxfText(str(raws[k], 1, ""));
+                attributes[str(raws[k], 2, "")] = attributeFromDxf(unescapeDxfText(str(raws[k], 1, "")));
               } else {
                 if (raws[k].type === "SEQEND") claimed.add(k);
                 break;
@@ -1724,7 +1725,7 @@ function buildBlockDefinitions(blocks: Map<string, BlockDef>, ctx: ConvertContex
       .map((r) => {
         const flags = num(r, 70, 0);
         const prompt = str(r, 3, "");
-        const def = unescapeDxfText(str(r, 1, ""));
+        const def = attributeFromDxf(unescapeDxfText(str(r, 1, "")));
         return {
           tag: str(r, 2, ""),
           at: { x: num(r, 10) * k, y: num(r, 20) * k },
@@ -1732,7 +1733,7 @@ function buildBlockDefinitions(blocks: Map<string, BlockDef>, ctx: ConvertContex
           rotation: (num(r, 50, 0) * Math.PI) / 180,
           ...(prompt ? { prompt } : {}),
           ...(def ? { default: def } : {}),
-          flags: { invisible: (flags & 1) !== 0, constant: (flags & 2) !== 0, verify: (flags & 4) !== 0, preset: (flags & 8) !== 0 },
+          flags: { invisible: (flags & 1) !== 0, constant: (flags & 2) !== 0, verify: (flags & 4) !== 0, preset: (flags & 8) !== 0, ...(def.includes("\n") ? { multiline: true } : {}) },
         } satisfies AttributeDef;
       })
       .filter((a) => a.tag !== "");

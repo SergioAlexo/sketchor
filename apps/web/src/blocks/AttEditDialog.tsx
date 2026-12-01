@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { attributeValue, editableAttributes, withAttributeValues } from "@sketchor/core";
 import { bus, doc, useApp } from "../state/store";
+import { AttributeInput } from "./AttributeInput";
 
 /** ATTEDIT (B-05): one field per editable tag of the chosen insert; OK applies them as a single undoable update. */
 export function AttEditDialog() {
@@ -30,17 +31,14 @@ export function AttEditDialog() {
         <div className="fill-row" key={a.tag}>
           <label style={{ flex: 1 }}>
             {a.prompt || a.tag}{" "}
-            <input
-              type="text"
+            <AttributeInput
+              multiline={!!a.flags?.multiline}
               value={values[a.tag] ?? ""}
               placeholder={attributeValue(a, { attributes: {} })}
-              data-testid={`attedit-${a.tag}`}
-              style={{ width: "55%" }}
-              onChange={(e) => setValues({ ...values, [a.tag]: e.target.value })}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") apply();
-                if (e.key === "Escape") close(null);
-              }}
+              testId={`attedit-${a.tag}`}
+              onChange={(value) => setValues({ ...values, [a.tag]: value })}
+              onEnter={apply}
+              onEscape={() => close(null)}
             />
           </label>
         </div>
