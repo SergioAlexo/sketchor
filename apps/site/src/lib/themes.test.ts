@@ -22,7 +22,8 @@ describe("shipped theme copies", () => {
     for (const t of BUILTIN_THEMES) {
       const path = join(root, `${t.id}.sketchor-theme.json`);
       if (process.env.UPDATE_THEMES) writeFileSync(path, fileText(t));
-      expect(readFileSync(path, "utf8"), `${t.id}: run with UPDATE_THEMES=1`).toBe(fileText(t));
+      // A Windows checkout with core.autocrlf rewrites the shipped files' line endings; the content is what matters.
+      expect(readFileSync(path, "utf8").replace(/\r\n/g, "\n"), `${t.id}: run with UPDATE_THEMES=1`).toBe(fileText(t));
     }
     const files = readdirSync(root).filter((n) => n.endsWith(".sketchor-theme.json"));
     expect(files.sort()).toEqual(BUILTIN_THEMES.map((t) => `${t.id}.sketchor-theme.json`).sort());
