@@ -702,6 +702,20 @@ export function resetParams(insert: InsertEntity): InsertEntity {
   return rest;
 }
 
+/**
+ * The instances showing the same thing as one of `samples`: same block, and every parameter value the same once
+ * resolved (so an instance left at its defaults matches one that set them explicitly).
+ */
+export function sameVariantIds(def: BlockDefinition, entities: readonly Entity[], samples: readonly Entity[]): EntityId[] {
+  const spec = dynamicSpecOf(def);
+  const valuesOf = (e: InsertEntity): ParamValues => (spec ? resolveParamValues(def, spec, e.params) : {});
+  const same = (a: ParamValues, b: ParamValues): boolean =>
+    Object.keys(a).length === Object.keys(b).length &&
+    Object.entries(a).every(([k, v]) => (typeof v === "number" ? Math.abs(v - Number(b[k])) < 1e-6 : v === b[k]));
+  const wanted = samples.flatMap((e) => (e.type === "insert" && e.block === def.name ? [valuesOf(e)] : []));
+  return entities.flatMap((e) => (e.type === "insert" && e.block === def.name && wanted.some((w) => same(w, valuesOf(e))) ? [e.id] : []));
+}
+
 /** One entry of the Properties panel's "Custom" section. */
 export interface ParamField {
   /** Key in `insert.params` the control edits. */

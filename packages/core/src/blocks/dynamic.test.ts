@@ -20,6 +20,7 @@ import {
   paramFields,
   paramChoices,
   paramGrips,
+  sameVariantIds,
   resetParams,
   resolveParamValues,
   snapToValueSet,
@@ -312,5 +313,19 @@ describe("drop-down grips", () => {
 
   it("a linear handle offers no list", () => {
     expect(paramChoices(def(rect(), widthSpec()), insert({}), 0)).toBeNull();
+  });
+});
+
+/** "Select same values" feeds Delete and layer changes: picking up a different size is a silent wrong edit. */
+describe("same variant", () => {
+  const d = def(rect(), widthSpec());
+  const at = (id: string, params?: Record<string, number>, block = d.name): Entity => ({ ...insert(params ?? {}), id, block });
+
+  it("matches resolved values, defaults included, within the same block", () => {
+    const all = [at("a"), at("b", { width: 10 }), at("c", { width: 12 }), at("x", undefined, "OTHER")];
+    expect(sameVariantIds(d, all, [all[0]])).toEqual(["a", "b"]);
+    expect(sameVariantIds(d, all, [all[2]])).toEqual(["c"]);
+    expect(sameVariantIds(d, all, [all[0], all[2]])).toEqual(["a", "b", "c"]);
+    expect(sameVariantIds(d, all, [all[3]])).toEqual([]);
   });
 });
