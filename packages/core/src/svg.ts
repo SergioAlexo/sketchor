@@ -69,6 +69,10 @@ export interface SvgExportOptions {
    * laser software's colour→operation mapping equals the drawing's layers).
    */
   mode?: "document" | "laser";
+  /** L-06: the world rectangle the document shows (a sheet), instead of the drawing's bounds plus `padding`. */
+  frame?: { minX: number; minY: number; maxX: number; maxY: number };
+  /** Prefix for generated ids (gradients), so several documents can be merged into one file without clashes. */
+  idPrefix?: string;
 }
 
 /** Distinct, well-separated layer colours for laser mode (the first few match LightBurn's default layer palette). */
@@ -179,11 +183,12 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
   const blockDefs = new Map([...(opts.blocks ?? []), ...dynExport.blocks].map((d) => [d.name, d] as const));
   const host = { getRecord: (_t: string, name: string) => blockDefs.get(name), tablesRevision: 0 };
   const flatForBounds = blockDefs.size === 0 ? entities : entities.flatMap((e) => (e.type === "insert" ? evaluateInsert(host, e) : [e]));
-  const b = boundsOf(flatForBounds) ?? { minX: 0, minY: 0, maxX: 100, maxY: 100 };
-  const minX = b.minX - padding;
-  const minY = b.minY - padding;
-  const width = Math.max(b.maxX - b.minX + padding * 2, 1e-6);
-  const height = Math.max(b.maxY - b.minY + padding * 2, 1e-6);
+  const pad = opts.frame ? 0 : padding;
+  const b = opts.frame ?? boundsOf(flatForBounds) ?? { minX: 0, minY: 0, maxX: 100, maxY: 100 };
+  const minX = b.minX - pad;
+  const minY = b.minY - pad;
+  const width = Math.max(b.maxX - b.minX + pad * 2, 1e-6);
+  const height = Math.max(b.maxY - b.minY + pad * 2, 1e-6);
   const toSvg = (p: Point): Point => ({ x: p.x - minX, y: minY + height - p.y });
 
   const visible = entities.filter((e) => {
@@ -229,7 +234,7 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
     const a = art.paint;
     if (a.kind === "solid") parts.push(`<path d="${d}" fill="${escapeXml(a.color)}" fill-rule="evenodd" stroke="none"/>`);
     else if (a.kind === "gradient") {
-      const id = `hatchgrad${++gradientIndex}`;
+      const id = `${opts.idPrefix ?? ""}hatchgrad${++gradientIndex}`;
       const s = a.spec;
       const stops = s.stops.map((st) => `<stop offset="${fmt(st.t)}" stop-color="${escapeXml(st.color)}"/>`).join("");
       if (s.kind === "linear") {

@@ -6,7 +6,8 @@ import { drawEntitiesToPdf } from "../entitiesPdf";
 import { layerList, resolveLineweight, resolveLinetype } from "../layerTable";
 import { layerOf } from "../entities";
 import { insertContents } from "../kinds/insert";
-import { kindBounds } from "../kinds/registry";
+import { kindBounds, kindTransform, type Affine } from "../kinds/registry";
+import { entitiesToSvgDocument } from "../svg";
 import { PdfBuilder, type PdfPageSize, type PdfPoint } from "../pdf";
 import { getLayout, modelEntities, paperSizeMm, layoutEntities, type LayoutRecord, type PlotStyle } from "./types";
 import { annotatedFor, viewportAnnotationScale } from "../annotative/annotative";
@@ -83,6 +84,36 @@ function prepare(doc: SketchDocument, entities: readonly Entity[], style: PlotSt
   return out;
 }
 
+/**
+ * What a viewport window shows, in model coordinates and ready to draw: the model entities on layers the window
+ * shows, at its annotation scale (L-05), culled to the window, inserts expanded, inked by the plot style and the
+ * window's layer overrides. Shared by the PDF and SVG plots so both print the same sheet.
+ */
+export function viewportContents(doc: SketchDocument, vp: ViewportEntity, model: readonly Entity[], style: PlotStyle): Entity[] {
+  const s = vp.scale;
+  const o = viewportOutline(vp);
+  const bb = { minX: Math.min(...o.map((p) => p.x)), maxX: Math.max(...o.map((p) => p.x)), minY: Math.min(...o.map((p) => p.y)), maxY: Math.max(...o.map((p) => p.y)) };
+  // The model rectangle the window shows, for culling.
+  const mMinX = (bb.minX - vp.center.x) / s + vp.viewCenter.x;
+  const mMaxX = (bb.maxX - vp.center.x) / s + vp.viewCenter.x;
+  const mMinY = (bb.minY - vp.center.y) / s + vp.viewCenter.y;
+  const mMaxY = (bb.maxY - vp.center.y) / s + vp.viewCenter.y;
+  // L-05: annotative objects are drawn at the window's annotation scale; unsupported ones are left out.
+  const annoScale = viewportAnnotationScale(vp);
+  const shown = model.flatMap((raw) => {
+    if (!viewportShowsLayer(vp, layerOf(raw))) return [];
+    const e = annotatedFor(raw, annoScale, { allVisible: doc.settings.annoAllVisible === true });
+    if (!e) return [];
+    const b = kindBounds(e);
+    return !b || !(b.maxX < mMinX || b.minX > mMaxX || b.maxY < mMinY || b.minY > mMaxY) ? [e] : [];
+  });
+  const colorOf = (layer: string) => vp.layerOverrides?.[layer]?.color;
+  return prepare(doc, shown, style, colorOf).map((e) => {
+    const over = vp.layerOverrides?.[layerOf(e)];
+    return over?.linetype ? ({ ...e, linetype: over.linetype } as Entity) : e;
+  });
+}
+
 /** Draws one layout onto the page in progress. */
 export function drawLayoutPage(pdf: PdfBuilder, doc: SketchDocument, layout: LayoutRecord, opts: PlotOptions = {}): void {
   const style = opts.plotStyle ?? layout.plotSettings.plotStyle;
@@ -105,29 +136,7 @@ export function drawLayoutPage(pdf: PdfBuilder, doc: SketchDocument, layout: Lay
   // Windows first, so the sheet's own annotation and the frame print on top of the model.
   for (const vp of viewports) {
     const s = vp.scale;
-    const bb = (() => {
-      const o = viewportOutline(vp);
-      return { minX: Math.min(...o.map((p) => p.x)), maxX: Math.max(...o.map((p) => p.x)), minY: Math.min(...o.map((p) => p.y)), maxY: Math.max(...o.map((p) => p.y)) };
-    })();
-    // The model rectangle the window shows, for culling.
-    const mMinX = (bb.minX - vp.center.x) / s + vp.viewCenter.x;
-    const mMaxX = (bb.maxX - vp.center.x) / s + vp.viewCenter.x;
-    const mMinY = (bb.minY - vp.center.y) / s + vp.viewCenter.y;
-    const mMaxY = (bb.maxY - vp.center.y) / s + vp.viewCenter.y;
-    // L-05: annotative objects are drawn at the window's annotation scale; unsupported ones are left out.
-    const annoScale = viewportAnnotationScale(vp);
-    const shown = model.flatMap((raw) => {
-      if (!viewportShowsLayer(vp, layerOf(raw))) return [];
-      const e = annotatedFor(raw, annoScale, { allVisible: doc.settings.annoAllVisible === true });
-      if (!e) return [];
-      const b = kindBounds(e);
-      return !b || !(b.maxX < mMinX || b.minX > mMaxX || b.maxY < mMinY || b.minY > mMaxY) ? [e] : [];
-    });
-    const colorOf = (layer: string) => vp.layerOverrides?.[layer]?.color;
-    const entities = prepare(doc, shown, style, colorOf).map((e) => {
-      const over = vp.layerOverrides?.[layerOf(e)];
-      return over?.linetype ? ({ ...e, linetype: over.linetype } as Entity) : e;
-    });
+    const entities = viewportContents(doc, vp, model, style);
     const clip: PdfPoint[] = viewportOutline(vp).map((p) => ({ x: p.x * k, y: H - p.y * k }));
     pdf.beginClip(clip);
     drawEntitiesToPdf(pdf, entities, { x: 0, y: 0, width: 0, height: 0 }, { ...common, fixed: { scale: s * k, ox: (vp.center.x - vp.viewCenter.x * s) * k, oy: H + (vp.viewCenter.y * s - vp.center.y) * k } });
@@ -152,4 +161,73 @@ export function plotLayoutsToPdf(doc: SketchDocument, names: readonly string[], 
     });
     return pdf.bytes();
   });
+}
+
+export interface LayoutSvgOptions extends PlotOptions {
+  /** Unit of the root width/height (the viewBox is always paper mm). Default "mm". */
+  unit?: "mm" | "in";
+  /** SV-05: "laser" gives hairlines, one colour per layer and lettering as strokes, as for model-space laser SVG. */
+  mode?: "document" | "laser";
+}
+
+/**
+ * L-06 / SV-05: one layout as an SVG sheet at true paper size — the sheet's own entities in paper mm, and each
+ * viewport as a clipped group holding the model mapped through its scale and centre (the same contents the PDF
+ * plot prints). Null for an unknown layout name.
+ */
+export function layoutToSvg(doc: SketchDocument, name: string, opts: LayoutSvgOptions = {}): string | null {
+  const layout = getLayout(doc, name);
+  if (!layout) return null;
+  return withBlocks(doc, () => {
+    const style = opts.plotStyle ?? layout.plotSettings.plotStyle;
+    const hidden = opts.hiddenLayers ?? new Set(layerList(doc).filter((l) => !l.visible).map((l) => l.name));
+    const { w, h } = paperSizeMm(layout.paper);
+    const frame = { minX: 0, minY: 0, maxX: w, maxY: h };
+    const base = { frame, unit: opts.unit ?? "mm", strokeWidth: 0.25, ...(opts.mode ? { mode: opts.mode } : {}), ...(style !== "as displayed" ? { strokeColor: "#000000" } : {}) } as const;
+    const model = inDrawOrder(modelEntities(doc)).filter((e) => !hidden.has(layerOf(e)));
+    const paper = layoutEntities(doc, layout.name).filter((e) => !hidden.has(layerOf(e)));
+    const inner = (svg: string): { defs: string; body: string } => {
+      const defs = /<defs>([\s\S]*?)<\/defs>/.exec(svg)?.[1] ?? "";
+      const start = svg.indexOf(">", svg.indexOf("<svg")) + 1;
+      const body = svg.slice(start, svg.lastIndexOf("</svg>")).replace(/<defs>[\s\S]*?<\/defs>/, "").trim();
+      return { defs, body };
+    };
+    const defs: string[] = [];
+    const parts: string[] = [];
+    paper
+      .filter((e): e is ViewportEntity => e.type === "viewport")
+      .forEach((vp, i) => {
+        const s = vp.scale;
+        const m: Affine = [s, 0, 0, s, vp.center.x - vp.viewCenter.x * s, vp.center.y - vp.viewCenter.y * s];
+        const onSheet = viewportContents(doc, vp, model, style).flatMap((e) => kindTransform(e, m) ?? []);
+        if (onSheet.length === 0) return;
+        const clip = viewportOutline(vp).map((p) => `${fmtMm(p.x)},${fmtMm(h - p.y)}`).join(" ");
+        defs.push(`<clipPath id="vp${i + 1}"><polygon points="${clip}"/></clipPath>`);
+        const part = inner(entitiesToSvgDocument(onSheet, { ...base, idPrefix: `vp${i + 1}-` }));
+        if (part.defs) defs.push(part.defs);
+        parts.push(`<g clip-path="url(#vp${i + 1})" data-viewport="${i + 1}">${part.body}</g>`);
+      });
+    // The sheet itself; viewport frames are not drawn (as in the PDF plot), title blocks and notes are.
+    const sheetEntities = prepare(doc, paper.filter((e) => e.type !== "viewport"), style);
+    const sheet = inner(entitiesToSvgDocument(sheetEntities, { ...base, idPrefix: "sheet-" }));
+    if (sheet.defs) defs.push(sheet.defs);
+    parts.push(sheet.body);
+    const size = (mm: number) => (opts.unit === "in" ? `${fmtMm(mm / 25.4)}in` : `${fmtMm(mm)}mm`);
+    return (
+      `<?xml version="1.0" encoding="UTF-8"?>\n` +
+      `<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="${size(w)}" height="${size(h)}" viewBox="0 0 ${fmtMm(w)} ${fmtMm(h)}" stroke="#000000" stroke-width="${opts.mode === "laser" ? 0.01 : 0.25}" fill="none" data-layout="${escapeAttr(layout.name)}">\n` +
+      (defs.length > 0 ? `<defs>${defs.join("")}</defs>\n` : "") +
+      parts.join("\n") +
+      `\n</svg>\n`
+    );
+  });
+}
+
+function fmtMm(x: number): string {
+  const r = Math.round(x * 1e4) / 1e4;
+  return String(Object.is(r, -0) ? 0 : r);
+}
+
+function escapeAttr(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
