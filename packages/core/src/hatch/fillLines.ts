@@ -325,5 +325,96 @@ export function hatchFillCached(h: HatchEntity): HatchFill {
   return hit;
 }
 
+/* ------------------------- H-02 / H-10: worker offload ------------------------- */
+
+/** Runs {@link hatchFill} somewhere else (a Web Worker); must resolve with what `hatchFill(h)` would return. */
+export type HatchFillOffload = (h: HatchEntity) => Promise<HatchFill>;
+
+/** Strokes above which a fill is generated off the main thread when an offload is installed. */
+export const OFFLOAD_THRESHOLD = 20_000;
+
+let offload: { run: HatchFillOffload; threshold: number } | null = null;
+const pending = new WeakSet<HatchEntity>();
+const readyListeners = new Set<() => void>();
+
+/** Installs (or with null removes) the off-thread generator. Fills already cached stay. */
+export function setHatchFillOffload(run: HatchFillOffload | null, threshold = OFFLOAD_THRESHOLD): void {
+  offload = run ? { run, threshold } : null;
+}
+
+/** Called after an off-thread fill lands in the cache (the canvas repaints). Returns the unsubscribe. */
+export function onHatchFillReady(fn: () => void): () => void {
+  readyListeners.add(fn);
+  return () => readyListeners.delete(fn);
+}
+
+/**
+ * The density guard's numbers without generating anything: the stroke estimate the guard compares with its cap,
+ * the average tone and the finest spacing. Null for a paint with no strokes (solid, gradient, unknown pattern).
+ */
+export function hatchFillEstimate(h: HatchEntity): { estimate: number; inkPerArea: number; minSpacing: number } | null {
+  const paint = h.paint;
+  if (paint.kind !== "pattern" || !(paint.scale > 0) || !Number.isFinite(paint.scale)) return null;
+  const families = paintFamilies(paint);
+  if (!families) return null;
+  const { polys } = hatchPolygonsTagged(h, FILL_TOL);
+  if (polys.length === 0) return null;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const poly of polys) for (const p of poly) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  const diag = Math.hypot(maxX - minX, maxY - minY);
+  let estimate = 0;
+  let inkPerArea = 0;
+  let minSpacing = Infinity;
+  for (const fr of families.map((f) => familyFrame(f, paint))) {
+    if (!fr) continue;
+    const per = periodOf(fr.dashes);
+    const perLine = per > 0 ? Math.max(1, (diag / per) * Math.max(1, fr.dashes.length / 2)) : 1;
+    estimate += (diag / fr.dv + 1) * perLine;
+    inkPerArea += inkFraction(fr.dashes, 1) / fr.dv;
+    minSpacing = Math.min(minSpacing, fr.dv);
+  }
+  return { estimate, inkPerArea, minSpacing };
+}
+
+/**
+ * What the canvas draws for a pattern hatch: the cached fill, else - when an offload is installed and the fill is
+ * big (estimate above its threshold, but not so big that the guard stops it anyway) - a stand-in drawn as a tint
+ * (`truncated`, `pending: true`) while a worker generates the real strokes; on arrival they are cached and every
+ * {@link onHatchFillReady} listener runs. Everything else is generated here, as {@link hatchFillCached} does.
+ * The pattern definition is resolved on this side (the worker has no pattern registry).
+ */
+export function hatchFillForDisplay(h: HatchEntity): HatchFill & { pending?: true } {
+  const hit = cache.get(h);
+  if (hit) return hit;
+  const o = offload;
+  const est = o ? hatchFillEstimate(h) : null;
+  if (!o || !est || est.estimate <= o.threshold || est.estimate > MAX_SEGMENTS) return hatchFillCached(h);
+  const stand = { ...EMPTY, inkPerArea: est.inkPerArea, minSpacing: est.minSpacing, truncated: true, pending: true as const };
+  if (pending.has(h)) return stand;
+  pending.add(h);
+  const paint = h.paint as Extract<HatchPaint, { kind: "pattern" }>;
+  const def = paint.def ?? lookupPattern(paint.name)?.families;
+  const sent: HatchEntity = def && !paint.def ? { ...h, paint: { ...paint, def } } : h;
+  const land = (f: HatchFill) => {
+    pending.delete(h);
+    cache.set(h, f);
+    for (const fn of [...readyListeners]) fn();
+  };
+  let job: Promise<HatchFill>;
+  try {
+    job = o.run(sent);
+  } catch {
+    job = Promise.reject(new Error("offload failed"));
+  }
+  // A worker that fails (or returns nonsense) falls back to generating here, once.
+  job.then((f) => (f && f.segments instanceof Float32Array && f.dots instanceof Float32Array ? f : hatchFill(h))).catch(() => hatchFill(h)).then(land);
+  return stand;
+}
+
 /** Number of strokes in a result. */
 export const segmentCount = (f: HatchFill): number => f.segments.length / 4;

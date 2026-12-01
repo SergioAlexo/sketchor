@@ -88,7 +88,7 @@ is a list of `.pat`-style line families (`pat.ts` parse/write); `fillLines.ts`
 (`hatchFill`) clips them to the loops under the island style with dash phase
 anchored to the family origin, and returns a density-guard result
 (`truncated`/`inkPerArea`) instead of strokes when a region would need more than
-200k — the renderer then draws a tint (`viewport/hatchRender.ts`). The built-in
+200k — the renderer then draws a tint (`viewport/hatchRender.ts`). The canvas asks `hatchFillForDisplay`, which hands fills estimated over 20k strokes to `viewport/hatchFill.worker.ts` (installed by `hatchOffload.ts`) and draws the tint until they land. The built-in
 library (`hatch/library/*.ts`, 70 patterns) is authored clean-room through the
 `fam()`/`dots()` DSL — never paste acad.pat/LibreCAD pattern numbers (licence,
 plan §0.9). `boundary.ts` (`detectBoundary`, `boundaryFromObjects`) finds the

@@ -26,6 +26,7 @@ import {
   dimValueKind,
   drivingCheck,
   layoutOf,
+  onHatchFillReady,
   paramEnv,
   parseDimValue,
   withDimValue,
@@ -111,6 +112,7 @@ import { factorFromMm, formatArea, formatLength } from "../units";
 import { CONSTRAINT_GLYPH_OFFSET, CONSTRAINT_GLYPH_SIZE, render } from "./renderer";
 import { CONSTRAINT_GLYPHS } from "../constraints/ConstraintPanel";
 import { setImageDecodeCallback } from "./imageCache";
+import { installHatchOffload } from "./hatchOffload";
 import { findSnap, snapMovingSelection, snapRotation, SNAP_PX, type Snap } from "./snapping";
 import { acquireLine, acquirePoint, parallelTrack, trackAlignment, trackingAngles, type TrackLine } from "./objectTracking";
 import { fitToBounds, gridStep, screenToWorld, wheelZoomFactor, worldToScreen, zoomAt, type View } from "./view";
@@ -842,7 +844,13 @@ export function Viewport() {
   // once a decode finishes so the placeholder box is replaced by the picture.
   useEffect(() => {
     setImageDecodeCallback(redraw);
-    return () => setImageDecodeCallback(null);
+    // H-02: a hatch fill generated in the worker repaints when it lands.
+    installHatchOffload();
+    const offHatch = onHatchFillReady(requestRedraw);
+    return () => {
+      setImageDecodeCallback(null);
+      offHatch();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
