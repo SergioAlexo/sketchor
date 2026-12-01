@@ -5,6 +5,7 @@ import type { BlockDefinition, BlockTreeNode, Command, Entity, HatchEntity, Inse
 import { GRADIENT_NAMES, blockTree, editableAttributes, isMirroredInsert, withAttributeValues, withInsertArray, withInsertScale, explodeHatchCommands, recreateBoundaryCommands, drawOrderCommands, sameVariantIds, entityArea, entityLength, arcPointAt, arcSweep, bulgeToArc, BUILTIN_LINETYPES, dist, ellipseSweep, nurbsDomain, nurbsPointAt, findClosedRegions, isFullEllipse, layerOf, polylineLength, addSplinePoint, polylineToSpline, rebuildSpline, refitSpline, removeSplinePoint, splineToControlPoints, splineToPolyline } from "@sketchor/core";
 import { canBeAnnotative, isAnnotative, withAnnotative, withScaleAdded, withScaleRemoved } from "@sketchor/core";
 import { cannotDrive, dimEditValue, dimValueKind, drivingCheck, withDriving, type DimensionEntity } from "@sketchor/core";
+import { dimStyleFor, FCF_MODIFIERS, fcfToggleTolerance, fcfWithSymbol, GDT_SYMBOLS, gdtSymbolSvgPath, parseFcf, toleranceWithTextHeight } from "@sketchor/core";
 import { bus, doc, selectableEntities, useApp } from "../state/store";
 import { workingAnnotationScale } from "../layouts/annotationScale";
 import { settingsFromHatch } from "../tools/hatchTool";
@@ -162,6 +163,7 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
           </Section>
           <CustomBlockParams entities={entities} applyAll={applyAll} />
           <AnnotativeSection entities={entities} applyAll={applyAll} />
+          {entities.length === 1 && entities[0].type === "dimension" && entities[0].kind === "tolerance" && <ToleranceFrame key={entities[0].id} dim={entities[0]} />}
           {entities.length === 1 && entities[0].type === "dimension" && <DimensionDriving key={entities[0].id} dim={entities[0]} unit={unit} />}
           {entities.length === 1 && <Geometry entity={entities[0]} unit={unit} />}
         </div>
@@ -865,6 +867,84 @@ function toggleLegArc(pl: PolylineEntity, i: number): PolylineEntity {
   const bulges = bulgesOf(pl);
   bulges[i] = bulges[i] !== 0 ? 0 : 0.3;
   return withBulges(pl, bulges);
+}
+
+/**
+ * D-06: a feature control frame's content and lettering height. The symbol
+ * picker and modifier toggles edit the row being shown (composite frames have
+ * one per line); everything goes through one `update-entity`.
+ */
+function ToleranceFrame({ dim }: { dim: DimensionEntity }) {
+  const [row, setRow] = useState(0);
+  const content = dim.textOverride ?? "";
+  const rows = Math.max(1, content.split(/\r?\n/).length);
+  const r = Math.min(row, rows - 1);
+  const current = parseFcf(content)[r]?.symbol ?? "";
+  const update = (next: DimensionEntity) => bus.execute({ type: "update-entity", entity: next });
+  const styleHeight = dimStyleFor({ ...dim, overrides: undefined }, doc).textHeight;
+  return (
+    <Section title="Feature control frame">
+      <Row label="Content">
+        <TextField
+          value={content.replace(/\r?\n/g, " / ")}
+          testId="prop-fcf-content"
+          placeholder="position|Ø0.5(M)|A|B"
+          onCommit={(v) => update({ ...dim, textOverride: v.split(/\s+\/\s+/).join("\n") })}
+        />
+      </Row>
+      {rows > 1 && (
+        <Row label="Row">
+          <select className="propspanel-input" data-testid="prop-fcf-row" value={r} onChange={(e) => setRow(Number(e.target.value))}>
+            {Array.from({ length: rows }, (_, i) => (
+              <option key={i} value={i}>
+                {i + 1}
+              </option>
+            ))}
+          </select>
+        </Row>
+      )}
+      <div className="propspanel-row fcf-picker" role="group" aria-label="Characteristic symbol">
+        {GDT_SYMBOLS.map((s) => (
+          <button
+            key={s.key}
+            className={`btn ghost sm fcf-symbol${current === s.key ? " active" : ""}`}
+            title={s.label}
+            aria-pressed={current === s.key}
+            data-testid={`prop-fcf-symbol-${s.key}`}
+            onClick={() => update({ ...dim, textOverride: fcfWithSymbol(content, s.key, r) })}
+          >
+            <svg viewBox="-1 -1 2 2" width="16" height="16" aria-hidden="true">
+              <path d={gdtSymbolSvgPath(s.key)} fill="none" stroke="currentColor" strokeWidth="0.14" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        ))}
+      </div>
+      <div className="propspanel-row fcf-picker" role="group" aria-label="Tolerance modifiers">
+        {["Ø", ...FCF_MODIFIERS].map((m) => (
+          <button
+            key={m}
+            className="btn ghost sm"
+            title={m === "Ø" ? "Diameter zone" : `Modifier (${m})`}
+            data-testid={`prop-fcf-mod-${m === "Ø" ? "dia" : m}`}
+            onClick={() => update({ ...dim, textOverride: fcfToggleTolerance(content, m, r) })}
+          >
+            {m === "Ø" ? "Ø" : `(${m})`}
+          </button>
+        ))}
+      </div>
+      <Row label="Text height">
+        <TextField
+          value={dim.overrides?.textHeight !== undefined ? String(dim.overrides.textHeight) : ""}
+          placeholder={`${styleHeight} (style)`}
+          testId="prop-fcf-height"
+          onCommit={(v) => {
+            const n = v.trim() === "" ? null : Number(v);
+            update(toleranceWithTextHeight(dim, n !== null && Number.isFinite(n) && n > 0 ? n : null));
+          }}
+        />
+      </Row>
+    </Section>
+  );
 }
 
 /* --------------------------------- fields -------------------------------- */

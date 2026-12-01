@@ -18,7 +18,7 @@ import "../kinds/builtin";
 import { diffToCommands, parseCode, toCode } from "../sketchtext";
 import { entitiesToSvgDocument } from "../svg";
 import { explodeDimension } from "./explode";
-import { buildTolerance, fcfFromDxf, fcfFromTyped, fcfLocalStrokes, fcfText, fcfToDxf, GDT_SYMBOLS, gdtSymbolKey, gdtSymbolStrokes, layoutFcf, parseFcf, toleranceFromRecord } from "./gdt";
+import { buildTolerance, fcfFromDxf, fcfFromTyped, fcfLocalStrokes, fcfText, fcfToDxf, fcfToggleTolerance, fcfWithSymbol, GDT_SYMBOLS, gdtSymbolSvgPath, toleranceWithTextHeight, gdtSymbolKey, gdtSymbolStrokes, layoutFcf, parseFcf, toleranceFromRecord } from "./gdt";
 import { layoutOf } from "./resolve";
 
 const P = (x: number, y: number) => ({ x, y });
@@ -219,6 +219,56 @@ describe("frames without a TOLERANCE record", () => {
   it("SVG carries the frame as paths", () => {
     const svg = entitiesToSvgDocument([mk()]);
     expect((svg.match(/<(path|polyline|line)\b/g) ?? []).length).toBeGreaterThan(10);
+  });
+});
+
+// The Properties picker edits frames through these: a wrong edit silently
+// drops a datum or leaves two material modifiers on one tolerance.
+describe("frame editing (picker)", () => {
+  it("replaces only the symbol of the chosen row and keeps every other cell", () => {
+    expect(fcfWithSymbol(FRAME, "profile-surface")).toBe("profile-surface|Ø0.5(M)|A|B(M)|C");
+    expect(fcfWithSymbol(FRAME + "\n|Ø0.2|A", "flatness", 1)).toBe(FRAME + "\nflatness|Ø0.2|A");
+    expect(fcfWithSymbol("", "flatness")).toBe("flatness|");
+    expect(fcfWithSymbol(FRAME, "flatness", 5)).toBe(FRAME);
+  });
+
+  it("toggles Ø at the front and modifiers at the end; M/L/S exclude each other", () => {
+    expect(fcfToggleTolerance(FRAME, "Ø")).toBe("position|0.5(M)|A|B(M)|C");
+    expect(fcfToggleTolerance("position|0.5(M)|A", "Ø")).toBe("position|Ø0.5(M)|A");
+    expect(fcfToggleTolerance(FRAME, "L")).toBe("position|Ø0.5(L)|A|B(M)|C");
+    expect(fcfToggleTolerance(FRAME, "M")).toBe("position|Ø0.5|A|B(M)|C");
+    expect(fcfToggleTolerance("flatness|0.05", "F")).toBe("flatness|0.05(F)");
+    expect(fcfToggleTolerance("flatness", "P")).toBe("flatness|(P)");
+    expect(fcfToggleTolerance(FRAME, "Q")).toBe(FRAME);
+    // Toggling twice is the identity.
+    for (const m of ["Ø", "M", "L", "S", "F", "P", "T", "U"]) expect(fcfToggleTolerance(fcfToggleTolerance("pos|0.1|A", m), m)).toBe("pos|0.1|A");
+  });
+
+  it("a per-frame text height scales the frame and clears back to the style", () => {
+    const base = layoutOf(mk());
+    const big = toleranceWithTextHeight(mk(), 7);
+    expect(big.overrides?.textHeight).toBe(7);
+    const span = (lines: { x: number; y: number }[][]) => {
+      const ys = lines.flat().map((p) => p.y);
+      return Math.max(...ys) - Math.min(...ys);
+    };
+    const h0 = mk().overrides?.textHeight;
+    expect(h0).toBeUndefined();
+    expect(span(layoutOf(big).lines)).toBeGreaterThan(span(base.lines) * 1.5);
+    const cleared = toleranceWithTextHeight(big, null);
+    expect(cleared.overrides).toBeUndefined();
+    expect(layoutOf(cleared).lines).toEqual(base.lines);
+    // Other overrides survive the clear.
+    expect(toleranceWithTextHeight({ ...big, overrides: { ...big.overrides!, arrowSize: 3 } }, null).overrides).toEqual({ arrowSize: 3 });
+  });
+
+  it("the per-frame height survives an AC1032 round trip", () => {
+    const [d] = back([toleranceWithTextHeight(mk(), 5)]) as DimensionEntity[];
+    expect(d.overrides?.textHeight).toBeCloseTo(5, 6);
+  });
+
+  it("every characteristic symbol has a picker icon", () => {
+    for (const s of GDT_SYMBOLS) expect(gdtSymbolSvgPath(s.key)).toMatch(/^M-?\d/);
   });
 });
 
