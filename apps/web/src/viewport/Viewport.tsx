@@ -1,6 +1,8 @@
 import { getSimplifyTolerance, parseSimplifyTolerance, setSimplifyTolerance } from "../simplifySettings";
 import { settingsFromHatch } from "../tools/hatchTool";
 import { runDimEdit } from "../tools/dimEditCommands";
+import { dropBlockCommand, endBlockDrag, isBlockDrag } from "../blocks/blockDrag";
+import { layerProp } from "../tools/tool";
 import { useTextStyleUi } from "../textstyles/textStyleUi";
 import { runAnnotationOrder, runDrawOrder } from "../tools/drawOrderCommands";
 import { hatchesTinted } from "./hatchRender";
@@ -2000,6 +2002,24 @@ export function Viewport() {
         onWheel={onWheel}
         onDoubleClick={onDoubleClick}
         onContextMenu={onPalletContextMenu}
+        onDragOver={(e) => {
+          if (!isBlockDrag(e.dataTransfer)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+        }}
+        onDrop={(e) => {
+          if (!isBlockDrag(e.dataTransfer)) return;
+          e.preventDefault();
+          // B-06: placed where it was let go, object snaps included.
+          const world = screenToWorld(viewRef.current, { x: e.nativeEvent.offsetX, y: e.nativeEvent.offsetY });
+          const drop = dropBlockCommand(doc, resolvePick(world, e.shiftKey).snap.point, layerProp(useApp.getState().activeLayer));
+          endBlockDrag();
+          if (!drop) return;
+          bus.execute(drop.command);
+          useApp.getState().setTool("select");
+          useApp.getState().setSelection([drop.insertId]);
+          redraw();
+        }}
       />
       {selectedPalletProducts.length > 0 && !palletMenu && (
         <div className="pallet-scene-tools" aria-label="Pallet selection tools" data-testid="pallet-scene-tools">
