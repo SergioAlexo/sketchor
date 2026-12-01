@@ -139,7 +139,7 @@ function corpus(): Drawing[] {
         { id: "go", name: "Outer", members: ["gi", c1.id] },
       ],
       constraints: [{ id: "k1", type: "parallel", a: l1.id, b: l2.id }],
-      params: [{ name: "w", value: 100 }],
+      params: [{ name: "w", expression: "100" }],
     },
     { name: "08-inches", what: "inch drawing (INSUNITS 1)", entities: [circle([1, 1], 0.5), line([0, 0], [4, 0])], insUnits: 1 },
     { name: "09-many-layers", what: "200 layers", entities: Array.from({ length: 200 }, (_, i) => line([0, i], [10, i], { layer: `L${i}` })) },
@@ -147,6 +147,25 @@ function corpus(): Drawing[] {
     { name: "11-points-polys", what: "point, closed polyline, open polyline", entities: [{ id: id(), type: "point", ...base, p: P(1, 1) } as Entity, { id: id(), ...square(0, 0, 10), ...base } as Entity] },
     { name: "12-layout-cm", what: "sheet with a viewport in a centimetre drawing", entities: [line([0, 0], [1000, 0])], insUnits: 5, scale: 0.1, layouts: sheet() },
     { name: "13-dim-overrides", what: "dimensions with per-dimension style overrides", entities: [{ id: id(), type: "dimension", ...base, kind: "linear", angle: 0, defPoints: [P(0, 0), P(100, 0), P(50, 20)], overrides: { textHeight: 7, decimals: 3, tolMode: "deviation", tolPlus: 0.2, tolMinus: 0.1, suffix: " mm" } } as unknown as Entity] },
+    {
+      name: "14-leaders",
+      what: "plain leader with a two-line note, multileader with a branch, balloon",
+      entities: [
+        { id: id(), type: "dimension", ...base, kind: "leader", driving: false, defPoints: [P(0, 0), P(20, 15)], textOverride: String.raw`2X %%c6.6 THRU\PC'BORE %%c11` } as unknown as Entity,
+        { id: id(), type: "dimension", ...base, kind: "leader", driving: false, defPoints: [P(50, 0), P(70, 20)], branches: [[P(60, 0)]], textOverride: "WELD BOTH SIDES" } as unknown as Entity,
+        { id: id(), type: "dimension", ...base, kind: "leader", driving: false, defPoints: [P(100, 0), P(115, 15)], textOverride: "7", balloon: "circle" } as unknown as Entity,
+      ],
+    },
+    {
+      name: "15-mtext",
+      what: "MTEXT paragraph with a line break and inline formatting",
+      entities: [{ id: id(), type: "mtext", ...base, at: P(0, 50), width: 60, attachment: 1, height: 3.5, rotation: 0, text: String.raw`NOTES:\P1. Break all edges \Lunless\l stated.\P2. {\H1.5x;Big} finish` } as unknown as Entity],
+    },
+    {
+      name: "16-gdt",
+      what: "GD&T feature control frame (TOLERANCE) with a composite row",
+      entities: [{ id: id(), type: "dimension", ...base, kind: "tolerance", driving: false, defPoints: [P(0, 0)], textOverride: "position|Ø0.5(M)|A|B(M)|C\n|Ø0.2|A" } as unknown as Entity],
+    },
   ];
 }
 

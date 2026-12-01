@@ -29,6 +29,9 @@ in other CAD programs. The script exits non-zero on any problem.
 | 11-points-polys | point, closed polyline | 0 errors | identical |
 | 12-layout-cm | sheet with a viewport in a centimetre drawing | 0 errors | identical | manual | manual |
 | 13-dim-overrides | dimensions with per-dimension style overrides | 0 errors | identical | manual | manual |
+| 14-leaders | plain leader with a two-line note, multileader with a branch, balloon | 0 errors | identical | manual | manual |
+| 15-mtext | MTEXT paragraph with a line break and inline formatting | 0 errors | identical | manual | manual |
+| 16-gdt | GD&T feature control frame (TOLERANCE) with a composite row | 0 errors | identical | manual | manual |
 
 The first run found one real defect: ezdxf auto-fixed "entity in group does not
 have group as persistent reactor" for every grouped entity. AutoCAD wants each
