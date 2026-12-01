@@ -31,9 +31,9 @@ that changes the drawing must go through a Command.
 
 AI-facing surface: the two-way sketch text (`packages/core/src/sketchtext.ts`),
 reachable at runtime as `window.sketchor.toCode()` / `applyCode(text)`.
-`param`/`constraint`/`dim` keywords are reserved for the not-yet-built
-parametric layer (`packages/core/src/constraints.ts` is a data-model scaffold; no
-solver yet).
+Named parameters are `param name = expression` lines
+(`sketchParams.ts`; code with no `param` line leaves them alone);
+`constraint`/`dim` keywords are still reserved.
 
 ## Entity kinds (`packages/core/src/kinds/`)
 

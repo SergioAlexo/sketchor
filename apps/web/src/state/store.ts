@@ -193,9 +193,9 @@ export function sketchToCode(): string {
  * This is the intended entry point for AI agents.
  */
 export function applySketchCode(text: string): ParseIssue[] {
-  const { entities, errors } = parseCode(text);
+  const { entities, errors, params } = parseCode(text);
   if (errors.length > 0) return errors;
-  const commands = diffToCommands(doc, entities);
+  const commands = diffToCommands(doc, entities, params);
   if (commands.length === 1) bus.execute(commands[0]);
   else if (commands.length > 1) bus.execute({ type: "batch", commands });
   return [];

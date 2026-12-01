@@ -48,6 +48,7 @@ export * from "./dimensions/gdt";
 export * from "./layerTable";
 export * from "./commands";
 export * from "./sketchtext";
+export * from "./sketchParams";
 export * from "./dxf";
 export * from "./foreign";
 export * from "./sketchorData";
