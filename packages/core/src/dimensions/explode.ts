@@ -2,7 +2,7 @@ import type { DimensionEntity, Entity, HatchEntity, PolylineEntity, TextEntity }
 import { textToStrokes } from "../font";
 import type { Point } from "../geometry";
 import { activeDimHost, type DimHost } from "./context";
-import type { DimText } from "./layout";
+import { dimRunColor, type DimText } from "./layout";
 import { layoutOf } from "./resolve";
 import { explodeMText } from "../mtext/explode";
 
@@ -23,18 +23,21 @@ export function explodeDimension(e: DimensionEntity, host: DimHost | null = acti
   };
   const out: Entity[] = [];
   let n = 0;
+  // D-10: a style part colour (DIMCLRD/E/T) replaces the dimension's own on that part.
+  const tint = (c: string | undefined) => (c ? { color: c } : {});
   const poly = (pts: Point[], extra: Partial<PolylineEntity> = {}) => {
     if (pts.length < 2) return;
     const closed = pts.length > 2 && Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) < 1e-9;
     out.push({ id: `${e.id}:${n++}`, type: "polyline", ...base, points: closed ? pts.slice(0, -1) : pts, closed, ...extra });
   };
-  for (const run of layout.lines) poly(run);
+  layout.lines.forEach((run, i) => poly(run, tint(dimRunColor(layout, i))));
+  const arrowColor = dimRunColor(layout, -1);
   // Arrow heads are SOLID fills, not a 30 % tint (what `fill` on a closed polyline means everywhere else), so they are solid hatches: opaque in SVG/PDF/EPS and a real HATCH in DXF.
   for (const run of layout.fills) {
     if (run.length < 3) continue;
     const ring = Math.hypot(run[0].x - run[run.length - 1].x, run[0].y - run[run.length - 1].y) < 1e-9 ? run.slice(0, -1) : run;
     const edges = ring.map((a, i) => ({ type: "line" as const, a, b: ring[(i + 1) % ring.length] }));
-    out.push({ id: `${e.id}:${n++}`, type: "hatch", ...base, lineweight: 0, loops: [{ edges }], paint: { kind: "solid", color: e.color ?? "#000000" }, style: "normal" } as HatchEntity);
+    out.push({ id: `${e.id}:${n++}`, type: "hatch", ...base, ...tint(arrowColor), lineweight: 0, loops: [{ edges }], paint: { kind: "solid", color: arrowColor ?? e.color ?? "#000000" }, style: "normal" } as HatchEntity);
   }
   for (const dt of layout.text ? [layout.text, ...(layout.more ?? [])] : []) {
     if (!dt.text) continue;
@@ -43,6 +46,7 @@ export function explodeDimension(e: DimensionEntity, host: DimHost | null = acti
       type: "text",
       ...(e.layer !== undefined ? { layer: e.layer } : {}),
       ...(e.color !== undefined ? { color: e.color } : {}),
+      ...tint(layout.colors?.text),
       at: dt.at,
       text: dt.text,
       height: dt.height,

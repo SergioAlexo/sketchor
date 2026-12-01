@@ -35,6 +35,33 @@ export interface DimLayout {
   measure: number;
   /** Where a leader to a moved text starts (middle of the dimension line / arc, tip of a radial leader). */
   anchor?: Point;
+  /** Indices into `lines` that are extension lines (DIMCLRE / DIMLWE apply to them). */
+  ext?: number[];
+  /** D-10: the style's own colours (DIMCLRD / DIMCLRE / DIMCLRT); absent = the dimension's colour. */
+  colors?: DimColors;
+}
+
+export interface DimColors {
+  line?: string;
+  ext?: string;
+  text?: string;
+}
+
+const HEX = /^#[0-9a-f]{6}$/i;
+
+/** The style's part colours that are real colours ("" and anything else follow the dimension), or undefined when none is set. */
+export function dimStyleColors(st: Pick<DimStyle, "lineColor" | "extColor" | "textColor">): DimColors | undefined {
+  const out: DimColors = {};
+  if (HEX.test(st.lineColor)) out.line = st.lineColor;
+  if (HEX.test(st.extColor)) out.ext = st.extColor;
+  if (HEX.test(st.textColor)) out.text = st.textColor;
+  return out.line || out.ext || out.text ? out : undefined;
+}
+
+/** Colour of `layout.lines[i]` (arrow heads use the dimension line's: pass -1), or undefined to use the dimension's own. */
+export function dimRunColor(layout: DimLayout, i: number): string | undefined {
+  if (!layout.colors) return undefined;
+  return i >= 0 && layout.ext?.includes(i) ? layout.colors.ext : layout.colors.line;
 }
 
 /** A circle/arc a radial-family dimension measures. */
@@ -93,8 +120,13 @@ class Builder {
   /** D-09: arrows swapped between inside and outside. */
   anchor: Point | undefined;
   constructor(readonly st: DimStyle, readonly k: number, readonly flip = false) {}
+  ext: number[] = [];
   line(...pts: Point[]): void {
     if (pts.length >= 2) this.lines.push(pts);
+  }
+  /** An extension line (coloured with DIMCLRE). */
+  extLine(...pts: Point[]): void {
+    if (pts.length >= 2) this.ext.push(this.lines.push(pts) - 1);
   }
   /** Arrow kind for an end: 1 / 2 are the dimension line's ends, "leader" the radial / ordinate leader. */
   kindOf(which: 1 | 2 | "leader"): ArrowKind {
@@ -202,13 +234,13 @@ function linearLike(e: DimensionEntity, st: DimStyle, k: number, geo: DimGeometr
     const end = add(f, mul(w, s * st.extExtend * k));
     // DIMFXL: a fixed length measured back from the dimension line, ignoring the offset.
     const start = st.extFixedLength > 0 ? sub(end, mul(w, s * st.extFixedLength * k)) : add(p, mul(w, s * Math.min(Math.abs(d), st.extOffset * k)));
-    b.line(start, end);
+    b.extLine(start, end);
   });
   // Orient A→B along +u.
   const [A, B] = dot(sub(f2, f1), u) >= 0 ? [f1, f2] : [f2, f1];
-  if (len(sub(B, A)) < 1e-9) return { lines: b.lines, fills: [], text: null, measure };
+  if (len(sub(B, A)) < 1e-9) return { lines: b.lines, fills: [], text: null, measure, ext: b.ext };
   const text = dimensionLine(b, A, B, u, label(measure), e.textPos, theta);
-  return { lines: b.lines, fills: b.fills, text, measure, anchor: b.anchor };
+  return { lines: b.lines, fills: b.fills, text, measure, anchor: b.anchor, ext: b.ext };
 }
 
 /** Pulls a (start, sweep) arc from ray angles a1→a2 choosing the side that contains `through`. */
@@ -229,7 +261,7 @@ function arcDimension(b: Builder, V: Point, start: number, sweep: number, R: num
   ends.forEach((ang, i) => {
     const r0 = extFrom[i];
     const s = R >= r0 ? 1 : -1;
-    if (Math.abs(R - r0) > st.extOffset * k) b.line(polar(V, r0 + s * st.extOffset * k, ang), polar(V, R + s * st.extExtend * k, ang));
+    if (Math.abs(R - r0) > st.extOffset * k) b.extLine(polar(V, r0 + s * st.extOffset * k, ang), polar(V, R + s * st.extExtend * k, ang));
   });
   const arcLen = R * sweep;
   const inside = (arcLen >= 2.2 * arrow) !== b.flip;
@@ -278,7 +310,7 @@ function angular3(e: DimensionEntity, st: DimStyle, k: number, V: Point, P1: Poi
   const startIsA1 = Math.abs(norm(a1 - start)) < 1e-9 || Math.abs(norm(a1 - start) - TAU) < 1e-9;
   const extFrom: [number, number] = startIsA1 ? [r1, r2] : [r2, r1];
   const text = arcDimension(b, V, start, sweep, R, extFrom, label(sweep), e.textPos);
-  return { lines: b.lines, fills: b.fills, text, measure: sweep, anchor: b.anchor };
+  return { lines: b.lines, fills: b.fills, text, measure: sweep, anchor: b.anchor, ext: b.ext };
 }
 
 function lineIntersection(a: Point, b: Point, c: Point, d: Point): Point | null {
@@ -378,6 +410,9 @@ function radialText(b: Builder, C: Point, r: number, phi: number, label: string,
 /** Lays out a dimension. `geo.pts` are the defPoints after associative references were followed. */
 export function layoutDimension(e: DimensionEntity, st: DimStyle, geo: DimGeometry): DimLayout {
   const out = layoutKind(e, st, geo);
+  if (out.ext && out.ext.length === 0) delete out.ext;
+  const colors = dimStyleColors(st);
+  if (colors) out.colors = colors;
   const k = (e.scale && e.scale > 0 ? e.scale : 1) * (st.scale > 0 ? st.scale : 1);
   // Centre mark / centre lines of radial and diametric dimensions (DIMCEN).
   if ((e.kind === "radial" || e.kind === "diametric") && st.centerMark !== "none" && Number.isFinite(out.measure)) {
@@ -480,7 +515,7 @@ function layoutKind(e: DimensionEntity, st: DimStyle, geo: DimGeometry): DimLayo
       const R = Math.max(len(sub(AP, C)), 1e-6);
       const b = new Builder(st, k, e.flipArrows);
       const t = arcDimension(b, C, start, sweep, R, [rArc, rArc], text(rArc * sweep), e.textPos);
-      return { lines: b.lines, fills: b.fills, text: t, measure: rArc * sweep, anchor: b.anchor };
+      return { lines: b.lines, fills: b.fills, text: t, measure: rArc * sweep, anchor: b.anchor, ext: b.ext };
     }
     case "leader":
       return layoutLeader(e, st, k, pts);

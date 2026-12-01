@@ -6,6 +6,7 @@ import { insertContents } from "../kinds/insert";
 import { builtinLinetype, effectiveLtscale, screenDashPattern } from "../linetypes";
 import { layoutMText } from "../mtext/layout";
 import { layoutOf } from "../dimensions/resolve";
+import { dimRunColor } from "../dimensions/layout";
 import type { TableRecord } from "../tables";
 import { canvasFontFamily, resolveTextLook } from "../textStyle";
 import { GREEK_TEXT_PX } from "./cull";
@@ -151,20 +152,24 @@ export function drawEntity(
   if (entity.type === "dimension") {
     // D-02a: the same layout the exporters use (core dimensions/layout.ts) — strokes, filled arrow heads, centred text.
     const layout = layoutOf(entity);
+    // D-10: the style's part colours (DIMCLRD/E/T) apply only while the dimension is drawn in its own colour, so a highlight still wins (as for insert parts).
+    const own = color === (entity.color ?? env.ink) ? layout : { ...layout, colors: undefined };
     ctx.strokeStyle = color;
-    ctx.fillStyle = color;
+    ctx.fillStyle = dimRunColor(own, -1) ?? color;
     ctx.lineWidth = lineWidth;
     ctx.setLineDash([]);
-    for (const run of layout.lines) {
+    layout.lines.forEach((run, i) => {
+      ctx.strokeStyle = dimRunColor(own, i) ?? color;
       ctx.beginPath();
       tracePath(ctx, view, run);
       ctx.stroke();
-    }
+    });
     for (const poly of layout.fills) {
       ctx.beginPath();
       tracePath(ctx, view, poly, true);
       ctx.fill();
     }
+    ctx.fillStyle = own.colors?.text ?? color;
     for (const t of layout.text ? [layout.text, ...(layout.more ?? [])] : []) {
       if (!t.text) continue;
       const p = worldToScreen(view, t.at);
