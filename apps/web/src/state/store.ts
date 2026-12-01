@@ -423,8 +423,8 @@ function svgImportUnits(units: SvgUnits, layer?: string): ImportUnits {
  * `$INSUNITS` does.
  */
 export function importSvgText(text: string): { count: number; warnings: string[] } {
-  const { entities, warnings, units, blocks } = parseSvgText(text, { blocks: "keep" });
-  applyImportedEntities(entities, true, blocks);
+  const { entities, warnings, units, blocks, groups } = parseSvgText(text, { blocks: "keep", groups: "keep" });
+  applyImportedEntities(entities, true, blocks, [], { groups });
   useApp.getState().setImportReport(svgReport(entities));
   useApp.getState().setFileWarnings(warnings);
   useApp.getState().setImportUnits(svgImportUnits(units));
