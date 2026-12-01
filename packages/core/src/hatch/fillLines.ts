@@ -1,6 +1,7 @@
 import type { HatchEntity, HatchPaint, PatternFamily } from "../entities";
 import type { Point } from "../geometry";
-import { hatchPolygonsTagged, paintedAtDepth, type BoundaryConic } from "./loops";
+import { hatchPolygonsTagged, paintedAtDepth, type BoundaryConic, type BoundaryCurve, type BoundarySpline } from "./loops";
+import { nurbsDomain, nurbsPointAt } from "../nurbs";
 import { lookupPattern } from "./registry";
 
 /**
@@ -56,7 +57,7 @@ interface Edge {
   tlo: number;
   thi: number;
   loop: number;
-  /** Index into the conics when the edge is a chord of an arc/ellipse, else -1. */
+  /** Index into the exact curves when the edge is a chord of an arc / ellipse / open spline, else -1. */
   curve: number;
 }
 
@@ -65,6 +66,65 @@ interface Edge {
  * the root nearest the chord's crossing `tChord`; `tChord` itself when the line
  * misses (a near-tangent chord, rounding only).
  */
+const splineSamples = new WeakMap<BoundarySpline, { u: number; p: Point }[]>();
+
+/**
+ * The along-line coordinate where the line `x·n = v` crosses an open spline, near the chord crossing at `tChord`:
+ * among the sample intervals where `n·S(u) - v` changes sign, the one nearest the chord's crossing point is
+ * bisected to full precision. `tChord` when no interval brackets it.
+ */
+function splineCrossing(sp: BoundarySpline, u: Point, n: Point, v: number, tChord: number): number {
+  let samples = splineSamples.get(sp);
+  if (!samples) {
+    const [lo, hi] = nurbsDomain(sp.nurbs);
+    const N = Math.max(64, sp.nurbs.controlPoints.length * 16);
+    samples = Array.from({ length: N + 1 }, (_, i) => {
+      const uu = lo + ((hi - lo) * i) / N;
+      return { u: uu, p: nurbsPointAt(sp.nurbs, uu) };
+    });
+    splineSamples.set(sp, samples);
+  }
+  const X = { x: v * n.x + tChord * u.x, y: v * n.y + tChord * u.y };
+  const f = (p: Point) => p.x * n.x + p.y * n.y - v;
+  let best = -1;
+  let bestD = Infinity;
+  for (let i = 0; i + 1 < samples.length; i++) {
+    const a = f(samples[i].p);
+    const b = f(samples[i + 1].p);
+    if (a === 0 || a * b < 0 || (b === 0 && i + 2 === samples.length)) {
+      const m = samples[i].p;
+      const d = Math.hypot(m.x - X.x, m.y - X.y);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+  }
+  if (best < 0) return tChord;
+  let lo = samples[best].u;
+  let hi = samples[best + 1].u;
+  let flo = f(samples[best].p);
+  for (let it = 0; it < 60 && hi - lo > 1e-15 * Math.max(1, Math.abs(hi)); it++) {
+    const mid = (lo + hi) / 2;
+    const fm = f(nurbsPointAt(sp.nurbs, mid));
+    if (fm === 0) {
+      lo = hi = mid;
+      break;
+    }
+    if (fm * flo < 0) hi = mid;
+    else {
+      lo = mid;
+      flo = fm;
+    }
+  }
+  const p = nurbsPointAt(sp.nurbs, (lo + hi) / 2);
+  return p.x * u.x + p.y * u.y;
+}
+
+function curveCrossing(c: BoundaryCurve, u: Point, n: Point, v: number, tChord: number): number {
+  return "nurbs" in c ? splineCrossing(c, u, n, v, tChord) : exactCrossing(c, u, n, v, tChord);
+}
+
 function exactCrossing(k: BoundaryConic, u: Point, n: Point, v: number, tChord: number): number {
   const det = k.m1.x * k.m2.y - k.m1.y * k.m2.x;
   if (!(Math.abs(det) > 1e-300)) return tChord;
@@ -206,7 +266,7 @@ export function hatchFill(h: HatchEntity, opts: { maxSegments?: number; tol?: nu
       const xs: { t: number; loop: number }[] = [];
       for (const e of active) {
         const t = e.tlo + ((v - e.vlo) / (e.vhi - e.vlo)) * (e.thi - e.tlo);
-        xs.push({ t: e.curve >= 0 ? exactCrossing(conics[e.curve], u, n, v, t) : t, loop: e.loop });
+        xs.push({ t: e.curve >= 0 ? curveCrossing(conics[e.curve], u, n, v, t) : t, loop: e.loop });
       }
       if (xs.length < 2) continue;
       xs.sort((a, b) => a.t - b.t);

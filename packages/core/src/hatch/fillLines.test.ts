@@ -12,6 +12,7 @@ import { hatchFill, hatchFillCached, MAX_SEGMENTS, segmentCount, type HatchFill 
 import { loopFromCircle, loopFromPoints } from "./loops";
 import { parsePat, writePat } from "./pat";
 import { registerPattern, unregisterPattern } from "./registry";
+import { distToNurbs } from "../nurbs";
 
 const sq = (x: number, y: number, s: number) => loopFromPoints([
   { x, y },
@@ -233,5 +234,21 @@ describe("hatchFill exact curve crossings (H-02)", () => {
     // A coarse 16-gon under-fills a circle by ~2.6 %; exact crossings recover the disc.
     const f = hatchFill(hatch([fam({ offset: { x: 0, y: 0.05 } })], { loops: [loopFromCircle({ x: 0, y: 0 }, 10)] }), { tol: 0.2 });
     expect(length(f) / (Math.PI * 100 / 0.05)).toBeCloseTo(1, 2);
+  });
+});
+
+describe("hatchFill exact spline crossings (H-02)", () => {
+  it("stroke ends on an open spline edge lie on the spline, not its tessellation", () => {
+    // A cubic arch from (0,0) to (20,0), closed by the straight base.
+    const nurbs = { degree: 3, controlPoints: [{ x: 0, y: 0 }, { x: 2, y: 14 }, { x: 18, y: 14 }, { x: 20, y: 0 }], knots: [0, 0, 0, 0, 1, 1, 1, 1] };
+    const loop = { edges: [{ type: "spline" as const, ...nurbs }, { type: "line" as const, a: { x: 20, y: 0 }, b: { x: 0, y: 0 } }] };
+    const f = hatchFill(hatch([fam({ angle: 90, offset: { x: 0, y: 0.7 } })], { loops: [loop] }), { tol: 1 });
+    expect(segmentCount(f)).toBeGreaterThan(20);
+    for (let i = 0; i < f.segments.length; i += 2) {
+      const p = { x: f.segments[i], y: f.segments[i + 1] };
+      // Either on the base (y = 0) or on the spline itself (Float32 storage).
+      if (Math.abs(p.y) < 1e-6) continue;
+      expect(distToNurbs(nurbs, p)).toBeLessThan(1e-4);
+    }
   });
 });

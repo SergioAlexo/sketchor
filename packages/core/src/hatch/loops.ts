@@ -2,6 +2,7 @@ import type { Entity, HatchEdge, HatchEntity, HatchLoop, PolylineEntity } from "
 import { pointInPolygon } from "../regions";
 import { polylineSegments } from "../entities";
 import { bulgeToArc, dist, type Point } from "../geometry";
+import { isValidNurbs, type NurbsData } from "../nurbs";
 import type { Bounds } from "../dxf";
 import { kindBounds, kindTessellate, kindTransform, type Affine } from "../kinds/registry";
 
@@ -106,24 +107,38 @@ export function edgeConic(edge: HatchEdge): BoundaryConic | null {
   return null;
 }
 
-/** Polygons of a hatch plus, per polygon segment `i → i+1`, the conic it is a chord of (-1 = a straight edge or a spline chord). */
+/** An open spline boundary edge, for exact crossings (closed / periodic splines keep chord crossings). */
+export interface BoundarySpline {
+  nurbs: NurbsData;
+}
+
+export type BoundaryCurve = BoundaryConic | BoundarySpline;
+
+/** The spline an open spline edge is, as NURBS data; null for other edges or invalid data. */
+export function edgeSpline(edge: HatchEdge): BoundarySpline | null {
+  if (edge.type !== "spline" || edge.closed) return null;
+  const nurbs: NurbsData = { degree: edge.degree, controlPoints: edge.controlPoints, knots: edge.knots, ...(edge.weights ? { weights: edge.weights } : {}) };
+  return isValidNurbs(nurbs) ? { nurbs } : null;
+}
+
+/** Polygons of a hatch plus, per polygon segment `i → i+1`, the exact curve it is a chord of (-1 = a straight edge). */
 export interface TaggedPolygons {
   polys: Point[][];
   curve: Int32Array[];
-  conics: BoundaryConic[];
+  conics: BoundaryCurve[];
 }
 
 /** {@link hatchPolygons} that also says which segments are chords of an arc or ellipse edge. */
 export function hatchPolygonsTagged(h: HatchEntity, tol = 0.01): TaggedPolygons {
   const polys: Point[][] = [];
   const curve: Int32Array[] = [];
-  const conics: BoundaryConic[] = [];
+  const conics: BoundaryCurve[] = [];
   for (const loop of h.loops) {
     const { points, arriving } = loopPolygonRuns(loop, tol);
     if (points.length < 3) continue;
     const ofEdge = new Map<number, number>();
     loop.edges.forEach((e, k) => {
-      const c = edgeConic(e);
+      const c = edgeConic(e) ?? edgeSpline(e);
       if (c) ofEdge.set(k, conics.push(c) - 1);
     });
     const tags = new Int32Array(points.length);
