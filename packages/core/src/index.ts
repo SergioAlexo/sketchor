@@ -102,6 +102,7 @@ export * from "./blocks/ops";
 export * from "./blocks/attributeTexts";
 export * from "./blocks/edit";
 export * from "./blocks/fields";
+export * from "./blocks/table";
 export * from "./blocks/attributes";
 export * from "./blocks/library";
 export * from "./blocks/shippedLibrary";

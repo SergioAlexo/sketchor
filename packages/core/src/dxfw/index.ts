@@ -570,6 +570,7 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
     if (d.units !== undefined) x.units = d.units;
     if (d.dynamic !== undefined) x.dynamic = d.dynamic;
     if (d.constraints?.length) x.constraints = [...d.constraints];
+    if (d.table) x.table = d.table;
     if (Object.keys(x).length) blockExtras[d.name] = x;
   }
   // D-10: exact dimension fields and full style records (what DXF groups cannot hold) ride in the SKETCHOR record, keyed by the ids XDATA restores.

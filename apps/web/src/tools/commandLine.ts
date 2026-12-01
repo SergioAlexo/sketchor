@@ -51,7 +51,8 @@ export type AppCommandId =
   | "drawOrder"
   | "textToFront"
   | "hatchToBack"
-  | "textExplode";
+  | "textExplode"
+  | "partsTable";
 
 export type ParsedCommand =
   /** Activate a tool; `argument` is the rest of the line (a radius, a distance), passed on as typed input. */
@@ -260,6 +261,9 @@ export const APP_ALIASES: Record<string, AppCommandId> = {
   hatchtoback: "hatchToBack",
   txtexp: "textExplode",
   textexplode: "textExplode",
+  table: "partsTable",
+  partslist: "partsTable",
+  bom: "partsTable",
 };
 
 /** Anything that looks like a coordinate or a measurement rather than a word. */

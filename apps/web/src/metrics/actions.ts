@@ -284,6 +284,7 @@ export const COMMAND_LINE_ACTIONS: Record<AppCommandId, string> = {
   textToFront: "edit.textToFront",
   hatchToBack: "edit.hatchToBack",
   textExplode: "edit.textExplode",
+  partsTable: "insert.partsTable",
 };
 
 /** "palette"/"command-line" are sent by their own components; the listeners here only see the other two. */

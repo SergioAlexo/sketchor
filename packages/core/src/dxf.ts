@@ -29,6 +29,7 @@ import { dimensionFromRecord } from "./dimensions/dxfDim";
 import { leaderFromRecord, mleaderFromRecord } from "./dimensions/dxfLeader";
 import { toleranceFromRecord } from "./dimensions/gdt";
 import { dimStyleFromDxf } from "./dimensions/dxfVars";
+import { tableOf, type TableSpec } from "./blocks/table";
 import { layoutDimension } from "./dimensions/layout";
 import { DEFAULT_DIM_STYLE } from "./dimensions/style";
 import { collectForeignObjects, type ForeignRecord } from "./foreign";
@@ -1462,6 +1463,10 @@ export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseR
       if (x.units !== undefined) d.units = x.units;
       if (x.dynamic !== undefined) d.dynamic = x.dynamic;
       if (x.constraints) d.constraints = x.constraints;
+      if (x.table && typeof x.table === "object") {
+        const t = tableOf({ ...d, table: x.table as TableSpec });
+        if (t) d.table = t;
+      }
     }
   }
 

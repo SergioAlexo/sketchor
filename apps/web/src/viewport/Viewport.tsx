@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { runCommand as runPluginCommand } from "../plugins/host/registries";
 import { isPalletDeck, isPalletProduct } from "../plugins/builtins/palletSceneInteraction";
 import { autoConstrainSuppressed, withAutoConstraints } from "../tools/autoConstrain";
-import type { BoxSelectMode, ClosedRegion, Command, Entity, EntityId, LayoutRecord, Point, TextEntity, ViewportEntity } from "@sketchor/core";
+import type { BoxSelectMode, ClosedRegion, Command, Entity, EntityId, InsertEntity, LayoutRecord, Point, TextEntity, ViewportEntity } from "@sketchor/core";
 import {
   applyGrip,
   gripPointRef,
@@ -28,6 +28,9 @@ import {
   layoutOf,
   onHatchFillReady,
   explodeTextCommands,
+  partsListSpec,
+  spaceOf,
+  placeTableCommands,
   paramEnv,
   parseDimValue,
   withDimValue,
@@ -1821,6 +1824,17 @@ export function Viewport() {
         const r = id === "drawOrder" ? runDrawOrder(doc, app.selection, argument) : runAnnotationOrder(doc, id, bus.activeSpace);
         if (r.command) bus.execute(r.command);
         return r.message;
+      }
+      case "partsTable": {
+        // D-12: a parts list of the selected block instances (else all of them), placed to the right of the drawing.
+        const picked = app.selection.map((i) => doc.get(i)).filter((e): e is InsertEntity => e?.type === "insert");
+        const spec = partsListSpec(doc, picked.length ? { inserts: picked } : {});
+        if (!spec) return "no block instances to list";
+        const b = boundsOf(doc.all().filter((e) => !spaceOf(e)));
+        const placed = placeTableCommands(doc, spec, b ? { x: b.maxX + 10, y: b.maxY } : { x: 0, y: 0 });
+        for (const c of placed.commands) bus.execute(c);
+        app.setSelection([placed.id]);
+        return `parts list ${placed.name}: ${spec.rows.length} row${spec.rows.length === 1 ? "" : "s"}`;
       }
       case "textExplode": {
         const r = explodeTextCommands(doc, app.selection);

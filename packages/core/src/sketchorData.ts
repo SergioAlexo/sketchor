@@ -32,6 +32,8 @@ export interface BlockExtras {
   units?: number;
   dynamic?: unknown;
   constraints?: Constraint[];
+  /** D-12: a table block's cell data. */
+  table?: unknown;
 }
 
 export interface SketchorDocData {
