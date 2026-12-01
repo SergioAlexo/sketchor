@@ -1,11 +1,13 @@
 import type { TableRecord } from "../tables";
+import { aciToHex, hexToRgb, nearestAci } from "../aci";
 import { dimStyleOf, type AngleFormat, type ArrowKind, type DimStyle, type TolMode, type UnitFormat } from "./style";
 
 /**
  * D-10: a {@link DimStyle} as the DXF DIMSTYLE variables AutoCAD reads, and
  * back. The numeric/boolean/enum variables map one to one; what DXF cannot say
- * (child styles, arrow kinds without a standard block name, colours, text fill)
- * travels in the SKETCHOR document record (`SketchorDocData.dimStyles`), so a
+ * (child styles, arrow kinds without a standard block name, exact true
+ * colours, text fill: DIMTFILLCLR's group 70 would collide with the record
+ * flags) travels in the SKETCHOR document record (`SketchorDocData.dimStyles`), so a
  * Sketchor file loses nothing and a foreign file still gets every standard
  * variable.
  *
@@ -42,6 +44,17 @@ const ZIN: Record<DimStyle["zeroSuppress"], number> = { none: 0, leading: 4, tra
 const LUNIT: Record<UnitFormat, number> = { scientific: 1, decimal: 2, engineering: 3, architectural: 4, fractional: 5 };
 const AUNIT: Record<AngleFormat, number> = { degrees: 0, dms: 1, gradians: 2, radians: 3 };
 const JUST: DimStyle["textJustify"][] = ["center", "ext1", "ext2", "over1", "over2"];
+
+/**
+ * DIMCLRD / DIMCLRE / DIMCLRT are ACI only: "" (follow the dimension) is
+ * BYBLOCK (0, AutoCAD's default), a hex colour its nearest index. Reading,
+ * 0 and 256 both mean "follow the dimension" again.
+ */
+const colorToAci = (c: string): number => (hexToRgb(c) ? nearestAci(c) : 0);
+const aciToColor = (n: number): string => (n <= 0 || n >= 256 ? "" : aciToHex(Math.round(n)));
+/** DIMLWD / DIMLWE in hundredths of a mm; negatives (-1 BYLAYER, -2 BYBLOCK, -3 default) are all "by layer" (-1) here. */
+const weightToDxf = (mm: number): number => (mm >= 0 ? Math.round(mm * 100) : -1);
+const weightFromDxf = (v: number): number => (v >= 0 ? v / 100 : -1);
 
 const invert = <K extends string>(m: Record<K, number>): Map<number, K> => new Map((Object.entries(m) as [K, number][]).map(([k, v]) => [v, k]));
 const ZIN_BY = invert(ZIN);
@@ -95,6 +108,9 @@ export function dimStyleToDxf(style: DimStyle, fileUnitsPerMm = 1): DxfPair[] {
     [171, style.altDecimals],
     [174, style.textInside ? 1 : 0],
     [175, style.suppressOutsideLine ? 1 : 0],
+    [176, colorToAci(style.lineColor)],
+    [177, colorToAci(style.extColor)],
+    [178, colorToAci(style.textColor)],
     [179, style.angleDecimals],
     [271, style.decimals],
     [272, style.tolDecimals],
@@ -108,6 +124,8 @@ export function dimStyleToDxf(style: DimStyle, fileUnitsPerMm = 1): DxfPair[] {
     [283, style.tolJustify],
     [289, style.fit],
     [290, style.extFixedLength > 0 ? 1 : 0],
+    [371, weightToDxf(style.lineWeight)],
+    [372, weightToDxf(style.extWeight)],
   );
   return out;
 }
@@ -237,6 +255,19 @@ export function dimStyleFromDxf(name: string, pairs: readonly { code: number; va
   flag(282, "suppressLine2");
   set("tolJustify", num(283));
   set("fit", num(289));
+  const color = (code: number, key: string) => {
+    const v = num(code);
+    if (v !== undefined) set(key, aciToColor(v));
+  };
+  color(176, "lineColor");
+  color(177, "extColor");
+  color(178, "textColor");
+  const weight = (code: number, key: string) => {
+    const v = num(code);
+    if (v !== undefined) set(key, weightFromDxf(v));
+  };
+  weight(371, "lineWeight");
+  weight(372, "extWeight");
   // Keep only what the style model accepts (unknown enum values etc. fall back to defaults in dimStyleOf).
   const cleaned: Record<string, unknown> = { name };
   for (const [key, v] of Object.entries(rec)) if (v !== undefined && key !== "name") cleaned[key] = v;
