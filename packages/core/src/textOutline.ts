@@ -8,6 +8,7 @@ import type { SketchDocument } from "./document";
 import { explodeMText } from "./mtext/explode";
 import { spaceOf } from "./layouts/types";
 import { ttfFontFor, ttfTextOutlines, type TtfFont } from "./ttf";
+import { shxFontFor, shxTextStrokes, type ShxFont } from "./shx";
 
 /**
  * SV-05: a text as single-stroke polylines, for output that cannot carry text (laser / CAM SVG). Alignment, width
@@ -76,6 +77,45 @@ export function textAsOutlines(e: TextEntity, font: TtfFont): Entity[] | null {
   );
 }
 
+/** D-01: a text in a loaded SHX shape font as its single-stroke lettering, placed like {@link textAsStrokes}. Null when a character has no shape. */
+export function textAsShxStrokes(e: TextEntity, font: ShxFont): Entity[] | null {
+  const { strokes, width: w, missing } = shxTextStrokes(font, e.text, e.height);
+  if (missing.length > 0 || strokes.length === 0) return null;
+  const widthFactor = e.widthFactor && e.widthFactor > 0 ? e.widthFactor : 1;
+  const lean = Math.tan(((e.oblique ?? 0) * Math.PI) / 180);
+  const width = w * widthFactor;
+  const { fx, fy } = alignOffset(e.halign, e.valign);
+  const cos = Math.cos(e.rotation);
+  const sin = Math.sin(e.rotation);
+  const place = (p: Point): Point => {
+    const x = p.x * widthFactor + p.y * lean + fx * width;
+    const y = p.y + fy * e.height;
+    return { x: e.at.x + x * cos - y * sin, y: e.at.y + x * sin + y * cos };
+  };
+  return strokes.map(
+    (s): PolylineEntity => ({
+      id: newEntityId(),
+      type: "polyline",
+      ...(e.layer !== undefined ? { layer: e.layer } : {}),
+      ...(e.color !== undefined ? { color: e.color } : {}),
+      ...(e.construction ? { construction: true } : {}),
+      ...(e.drawOrder !== undefined ? { drawOrder: e.drawOrder } : {}),
+      points: s.map(place),
+      closed: false,
+    }),
+  );
+}
+
+/**
+ * The geometry a text becomes where text cannot go (laser SVG, TXTEXP), given its style's font value: a loaded
+ * TrueType font's outlines, a loaded SHX font's strokes, else the built-in stroke font. Null when none can draw it.
+ */
+export function textAsGeometry(e: TextEntity, styleFont: string | undefined): Entity[] | null {
+  const ttf = ttfFontFor(styleFont);
+  const shx = ttf ? undefined : styleFont?.startsWith("shx:") ? shxFontFor(styleFont) : undefined;
+  return (ttf && textAsOutlines(e, ttf)) || (shx && textAsShxStrokes(e, shx)) || textAsStrokes(e);
+}
+
 /**
  * D-01 TXTEXP: the selected texts (and paragraph texts, line by line) replaced by geometry - the letter outlines of
  * their style's loaded TrueType font, else single-stroke lettering. One undo step. A text with a character neither
@@ -94,8 +134,7 @@ export function explodeTextCommands(doc: SketchDocument, ids: readonly string[])
     const parts: Entity[] = [];
     let ok = true;
     for (const t of texts) {
-      const font = ttfFontFor(textStyleOf(t.style ? doc.getRecord("textStyles", t.style) : undefined).font);
-      const geo = (font && textAsOutlines(t, font)) || textAsStrokes(t);
+      const geo = textAsGeometry(t, textStyleOf(t.style ? doc.getRecord("textStyles", t.style) : undefined).font);
       if (!geo) {
         ok = false;
         break;

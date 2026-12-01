@@ -5,8 +5,7 @@ import { hatchArt } from "./hatch/render";
 import type { HatchEntity, TextEntity, ArcEntity, CircleEntity, EllipseEntity, Entity, SplineEntity, ImageEntity, LineEntity, PolylineEntity } from "./entities";
 import { layerOf, newEntityId, polylineSegments, textWidth } from "./entities";
 import { newGroupId, type Group } from "./groups";
-import { textAsOutlines, textAsStrokes } from "./textOutline";
-import { ttfFontFor } from "./ttf";
+import { textAsGeometry } from "./textOutline";
 import { STANDARD_TEXT_STYLE, type TextStyle } from "./textStyle";
 import type { Point } from "./geometry";
 import { arcPointAt, arcSweep, bulgeToArc, dist } from "./geometry";
@@ -170,11 +169,8 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
   // D-02a: dimensions are drawn as their parts (lines, arrow fills, centred text) so SVG matches the canvas.
   // SV-05: laser / CAM output has no text, so every text goes in as strokes - after dimensions and MTEXT have been
   // exploded into TEXT runs, so dimension values and paragraph text are engraved with the lines they belong to.
-  // D-01: a text whose style names a loaded TrueType font is cut along that font's real letter outlines.
-  const laserText = (e: TextEntity): Entity[] => {
-    const font = e.style ? ttfFontFor(optsIn.textStyles?.find((s) => s.name === e.style)?.font) : undefined;
-    return (font && textAsOutlines(e, font)) || textAsStrokes(e) || [e];
-  };
+  // D-01: a text whose style names a loaded TrueType font is cut along its real letter outlines, a loaded SHX font along its strokes.
+  const laserText = (e: TextEntity): Entity[] => textAsGeometry(e, e.style ? optsIn.textStyles?.find((s) => s.name === e.style)?.font : undefined) ?? [e];
   const strokeTexts = (es: Entity[]): Entity[] => (optsIn.mode === "laser" ? es.flatMap((e) => (e.type === "text" ? laserText(e) : [e])) : es);
   const entities = strokeTexts(explodeDimensions(inDrawOrder(entitiesIn)));
   const blockHost = styleOnlyHost(activeDimHost());

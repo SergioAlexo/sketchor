@@ -117,6 +117,7 @@ export * from "./hatch/loops";
 export * from "./hatch/pat";
 export * from "./hatch/fillLines";
 export * from "./ttf";
+export * from "./shx";
 export * from "./hatch/registry";
 export * from "./hatch/library";
 export * from "./hatch/boundary";
