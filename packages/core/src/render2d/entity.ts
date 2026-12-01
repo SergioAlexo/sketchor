@@ -1,12 +1,14 @@
-import type { Entity } from "../entities";
+import type { Entity, TextEntity } from "../entities";
 import { entityPoints, polylineSegments, textWidth } from "../entities";
-import { bulgeToArc } from "../geometry";
+import { bulgeToArc, type Point } from "../geometry";
 import { kindTessellate } from "../kinds/registry";
 import { insertContents } from "../kinds/insert";
 import { builtinLinetype, effectiveLtscale, screenDashPattern } from "../linetypes";
 import { layoutMText } from "../mtext/layout";
 import { layoutOf } from "../dimensions/resolve";
 import { dimRunColor, dimTextFillBox } from "../dimensions/layout";
+import { shxFontFor, type ShxFont } from "../shx";
+import { textAsShxStrokes } from "../textOutline";
 import type { TableRecord } from "../tables";
 import { canvasFontFamily, resolveTextLook } from "../textStyle";
 import { GREEK_TEXT_PX } from "./cull";
@@ -29,6 +31,19 @@ export interface DrawEnv {
   textStyle?: (name: string) => TableRecord | undefined;
   /** A decoded bitmap for an image entity, or null while it isn't ready (a dashed frame is drawn instead). */
   image?: (dataUrl: string) => CanvasImageSource | null;
+}
+
+const shxCache = new WeakMap<TextEntity, { key: string; strokes: Point[][] | null }>();
+
+/** A text's SHX lettering in world coordinates, cached per entity object and font / shape (null: a character has no shape). */
+function shxCanvasStrokes(e: TextEntity, font: ShxFont, widthFactor: number, oblique: number): Point[][] | null {
+  const key = `${font.name}|${widthFactor}|${oblique}`;
+  const hit = shxCache.get(e);
+  if (hit && hit.key === key) return hit.strokes;
+  const geo = textAsShxStrokes({ ...e, widthFactor, oblique }, font);
+  const strokes = geo ? geo.map((g) => (g.type === "polyline" ? g.points : [])) : null;
+  shxCache.set(e, { key, strokes });
+  return strokes;
 }
 
 /** Traces `pts` (world) into the current path, screen-mapped. */
@@ -95,12 +110,24 @@ export function drawEntity(
       ctx.restore();
       return;
     }
+    // D-01: the named style's font/shape, with the entity's own overrides on top.
+    const look = resolveTextLook(entity, env.textStyle);
+    // A loaded SHX shape font draws its own single-stroke lettering (what laser SVG and TXTEXP produce).
+    const shx = look.font.startsWith("shx:") ? shxFontFor(look.font) : undefined;
+    const strokes = shx ? shxCanvasStrokes(entity, shx, look.widthFactor, look.oblique) : null;
+    if (strokes) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lineWidth;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      for (const s of strokes) tracePath(ctx, view, s);
+      ctx.stroke();
+      return;
+    }
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.rotate(-entity.rotation); // world CCW → screen CW
     ctx.fillStyle = color;
-    // D-01: the named style's font/shape, with the entity's own overrides on top.
-    const look = resolveTextLook(entity, env.textStyle);
     ctx.textBaseline = entity.valign === "middle" ? "middle" : entity.valign === "top" ? "top" : entity.valign === "bottom" ? "bottom" : "alphabetic";
     ctx.textAlign = entity.halign ?? "left";
     ctx.font = `${Math.max(1, entity.height * view.scale)}px ${canvasFontFamily(look.font)}`;

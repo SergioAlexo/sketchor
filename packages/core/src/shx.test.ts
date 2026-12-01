@@ -137,3 +137,40 @@ describe("SHX in output", () => {
     expect(textAsGeometry(text(), "shx:romans")).not.toBeNull(); // built-in stroke font
   });
 });
+
+describe("SHX on the canvas", () => {
+  it("a text in a loaded shx: style is drawn as its strokes (same lettering as the engraving), else as canvas text", async () => {
+    const { drawEntity } = await import("./render2d/entity");
+    const record = () => {
+      const calls = { lineTo: 0, fillText: 0 };
+      const ctx = new Proxy({} as Record<string, unknown>, {
+        get(t, k) {
+          if (k in t) return t[k as string];
+          if (k === "lineTo" || k === "fillText") return () => calls[k]++;
+          if (k === "measureText") return () => ({ width: 0 });
+          return () => {};
+        },
+        set(t, k, v) {
+          t[k as string] = v;
+          return true;
+        },
+      }) as unknown as CanvasRenderingContext2D;
+      return { ctx, calls };
+    };
+    const env = { ink: "#fff", bg: "#000", textStyle: (n: string) => (n === "Romans" ? { name: "Romans", font: "shx:romans" } : undefined) };
+    const view = { ox: 0, oy: 0, scale: 10 } as never;
+    const t: TextEntity = { id: "t", type: "text", at: { x: 0, y: 0 }, text: "LO", height: 5, rotation: 0, style: "Romans" };
+    registerShxFont("romans", font());
+    try {
+      const a = record();
+      drawEntity(a.ctx, view, t, "#fff", 1, env);
+      expect(a.calls.fillText).toBe(0);
+      expect(a.calls.lineTo).toBeGreaterThan(10);
+    } finally {
+      unregisterShxFont("romans");
+    }
+    const b = record();
+    drawEntity(b.ctx, view, { ...t, id: "t2" }, "#fff", 1, env);
+    expect(b.calls.fillText).toBe(1);
+  });
+});
