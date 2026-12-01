@@ -44,6 +44,7 @@ import {
   MM_PER_INSUNIT,
   parseDxf,
   parseSvgText,
+  patternConstraints,
   patternCommands,
   polylineLength,
   entityLength,
@@ -702,8 +703,17 @@ export function applyPattern(spec: PatternSpec): number {
   if (selection.length === 0) return 0;
   const commands = patternCommands(doc, selection, spec);
   if (commands.length === 0) return 0;
+  // T-46: in Sketch mode the copies stay tied to their originals (size, direction, spacing) - one undo step with the array.
+  const constraints =
+    useApp.getState().drawingMode === "sketch"
+      ? patternConstraints(
+          selection.map((id) => doc.get(id)).filter((e): e is Entity => !!e),
+          commands.flatMap((c) => (c.type === "add-entity" ? [c.entity] : [])),
+          spec,
+        ).map((constraint): Command => ({ type: "add-constraint", constraint }))
+      : [];
 
-  bus.execute({ type: "batch", commands });
+  bus.execute({ type: "batch", commands: [...commands, ...constraints] });
   const added = commands
     .map((c) => (c.type === "add-entity" ? c.entity.id : null))
     .filter((id): id is EntityId => id !== null);

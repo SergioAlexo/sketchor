@@ -1,4 +1,5 @@
 import { attachPoints } from "./constraintBuilder";
+import type { PatternSpec } from "./pattern";
 import { newConstraintId, type Constraint } from "./constraints";
 import type { ArcEntity, Entity, LineEntity } from "./entities";
 import { arcPointAt, dist, type Point } from "./geometry";
@@ -125,5 +126,41 @@ export function filletCurveConstraints(r: CurveFillet, arc: ArcEntity | null, dr
     out.push({ id: newConstraintId(), type: "tangent", a: e.id, b: arc.id });
   }
   if (drivingRadius) out.push({ id: newConstraintId(), type: "radius", entityId: arc.id, value: arc.radius });
+  return out;
+}
+
+/**
+ * T-46 Pattern: what keeps an array an array in Sketch mode. Every copy keeps its source's size (`equal` for lines,
+ * arcs and circles) and a copied line stays `parallel`; in a rectangular pattern each copy's first attach point also
+ * keeps its offset from the source's (`distance` along x and along y = column and row spacing), so moving or resizing
+ * the original carries the whole grid. A circular pattern keeps sizes only (its centre is not geometry to hold).
+ * `copies` are in `patternCommands` order: one run of `sources` per instance.
+ */
+export function patternConstraints(sources: readonly Entity[], copies: readonly Entity[], spec: PatternSpec): Constraint[] {
+  const n = sources.length;
+  if (n === 0 || copies.length % n !== 0) return [];
+  const offsets: { dx: number; dy: number }[] = [];
+  if (spec.kind === "rectangular") {
+    const cols = Math.max(1, Math.floor(spec.columns));
+    const rows = Math.max(1, Math.floor(spec.rows));
+    for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) if (c !== 0 || r !== 0) offsets.push({ dx: c * spec.columnSpacing, dy: r * spec.rowSpacing });
+    if (offsets.length * n !== copies.length) return [];
+  }
+  const out: Constraint[] = [];
+  copies.forEach((copy, k) => {
+    const source = sources[k % n];
+    if (copy.type !== source.type) return;
+    const sized = source.type === "line" || source.type === "circle" || source.type === "arc";
+    if (sized) out.push({ id: newConstraintId(), type: "equal", a: source.id, b: copy.id });
+    const turned = spec.kind === "circular" && spec.rotateItems;
+    if (source.type === "line" && !turned) out.push({ id: newConstraintId(), type: "parallel", a: source.id, b: copy.id });
+    if (spec.kind !== "rectangular") return;
+    const s = attachPoints(source)[0];
+    const c = attachPoints(copy)[0];
+    if (!s || !c) return;
+    const off = offsets[Math.floor(k / n)];
+    out.push({ id: newConstraintId(), type: "distance", a: s.ref, b: c.ref, value: Math.abs(off.dx), axis: "x" });
+    out.push({ id: newConstraintId(), type: "distance", a: s.ref, b: c.ref, value: Math.abs(off.dy), axis: "y" });
+  });
   return out;
 }
