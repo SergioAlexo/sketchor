@@ -2,6 +2,7 @@ import { TEXT_STYLE_PRESETS } from "@sketchor/core";
 import { useEffect, useMemo, useState } from "react";
 import { dynamicSpecOf, paramFields, resetParams, withParamValue } from "@sketchor/core";
 import type { BlockDefinition, BlockTreeNode, Command, Entity, HatchEntity, InsertEntity, PolylineEntity, SplineEntity } from "@sketchor/core";
+import { resetAttributePositions } from "@sketchor/core";
 import { GRADIENT_NAMES, blockTree, editableAttributes, isMirroredInsert, withAttributeValues, withInsertArray, withInsertScale, explodeHatchCommands, recreateBoundaryCommands, drawOrderCommands, sameVariantIds, entityArea, entityLength, arcPointAt, arcSweep, bulgeToArc, BUILTIN_LINETYPES, dist, ellipseSweep, nurbsDomain, nurbsPointAt, findClosedRegions, isFullEllipse, layerOf, polylineLength, addSplinePoint, polylineToSpline, rebuildSpline, refitSpline, removeSplinePoint, splineToControlPoints, splineToPolyline } from "@sketchor/core";
 import { canBeAnnotative, isAnnotative, withAnnotative, withScaleAdded, withScaleRemoved } from "@sketchor/core";
 import { cannotDrive, dimEditValue, dimValueKind, drivingCheck, withDriving, type DimensionEntity } from "@sketchor/core";
@@ -530,6 +531,13 @@ function InsertGeometry({ entity, unit }: { entity: InsertEntity; unit: DisplayU
           />
         </Row>
       ))}
+      {entity.attributePositions && (
+        <div className="propspanel-row propspanel-actions">
+          <button className="btn ghost sm" data-testid="prop-attr-reset-positions" title="Put dragged attribute texts back where the block defines them" onClick={() => update(resetAttributePositions(entity))}>
+            Reset text positions
+          </button>
+        </div>
+      )}
       {tree.length > 0 && (
         <div data-testid="prop-block-tree">
           <div className="straighten-hint">Contains</div>

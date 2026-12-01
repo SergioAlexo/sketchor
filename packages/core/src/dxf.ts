@@ -4,7 +4,8 @@ import { hatchArt } from "./hatch/render";
 import type { DimensionEntity, Entity, InsertEntity, SplineEntity, ViewportEntity } from "./entities";
 import { newLayout, normalizeLayout, paperKeyFor, type LayoutRecord } from "./layouts/types";
 import type { AttributeDef, BlockDefinition } from "./blocks/types";
-import { blockWouldCycle } from "./blocks/evaluate";
+import { blockWouldCycle, insertMatrix } from "./blocks/evaluate";
+import { invertAffine } from "./blocks/refedit";
 import { imageCorners, newEntityId, polylineSegments, textCorners, transformed } from "./entities";
 import type { Point } from "./geometry";
 import { kindBounds, kindTessellate, kindTransform } from "./kinds/registry";
@@ -319,7 +320,27 @@ function scaleKept(e: Entity, k: number): Entity {
     ...e,
     insert: { x: e.insert.x * k, y: e.insert.y * k },
     ...(e.array ? { array: { ...e.array, colSpacing: e.array.colSpacing * k, rowSpacing: e.array.rowSpacing * k } } : {}),
+    ...(e.attributePositions ? { attributePositions: Object.fromEntries(Object.entries(e.attributePositions).map(([t, p]) => [t, { x: p.x * k, y: p.y * k }])) } : {}),
   };
+}
+
+/** B-10: the ATTRIBs of an INSERT that do not sit where the block's ATTDEF puts them, mapped back into block coordinates. */
+function movedAttributes(ins: InsertEntity, block: BlockDef | undefined, world: Record<string, Point>): Record<string, Point> | null {
+  if (!block || Object.keys(world).length === 0) return null;
+  const inv = invertAffine(insertMatrix(ins, block.base));
+  if (!inv) return null;
+  const out: Record<string, Point> = {};
+  for (const r of block.body) {
+    if (r.type !== "ATTDEF") continue;
+    const tag = str(r, 2, "");
+    const w = world[tag];
+    if (!w || !Number.isFinite(w.x) || !Number.isFinite(w.y)) continue;
+    const local = { x: inv[0] * w.x + inv[2] * w.y + inv[4], y: inv[1] * w.x + inv[3] * w.y + inv[5] };
+    const def = { x: num(r, 10), y: num(r, 20) };
+    const tol = 1e-6 * Math.max(1, Math.hypot(def.x, def.y), Math.hypot(local.x, local.y));
+    if (Math.hypot(local.x - def.x, local.y - def.y) > tol) out[tag] = local;
+  }
+  return Object.keys(out).length > 0 ? out : null;
 }
 
 function num(raw: RawEntity, code: number, fallback = 0): number {
@@ -1131,11 +1152,13 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
         if (ctx.keep && (block || dynamicName) && (dynamicName || !name.startsWith("*"))) {
           // B-07: keep the reference. Anonymous (`*U`, `*X`...) blocks are still expanded below.
           const attributes: Record<string, string> = {};
+          const attribAt: Record<string, Point> = {};
           if (num(raw, 66, 0) === 1) {
             for (let k = ri + 1; k < raws.length; k++) {
               if (raws[k].type === "ATTRIB") {
                 claimed.add(k);
                 attributes[str(raws[k], 2, "")] = attributeFromDxf(unescapeDxfText(str(raws[k], 1, "")));
+                attribAt[str(raws[k], 2, "")] = { x: num(raws[k], 10), y: num(raws[k], 20) };
               } else {
                 if (raws[k].type === "SEQEND") claimed.add(k);
                 break;
@@ -1156,6 +1179,9 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
             ...(rawLayer !== "0" ? { layer: rawLayer } : {}),
             ...(cols > 1 || rows > 1 ? { array: { cols, rows, colSpacing: num(raw, 44, 0), rowSpacing: num(raw, 45, 0) } } : {}),
           };
+          // B-10: an ATTRIB moved away from its ATTDEF keeps its own spot (block coordinates, file units until scaled).
+          const moved = movedAttributes(ins, ctx.blocks.get(name), attribAt);
+          if (moved) ins.attributePositions = moved;
           entities.push(ins);
           break;
         }

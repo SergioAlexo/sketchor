@@ -975,6 +975,7 @@ export function diffToCommands(doc: SketchDocument, parsed: ParsedEntity[], para
           // Code carries neither attribute values nor dynamic-block params: keep them.
           updated.attributes = existing.attributes;
           if (existing.params !== undefined) updated.params = existing.params;
+          if (existing.attributePositions !== undefined) updated.attributePositions = existing.attributePositions; // B-10
         }
         if (existing.type === "hatch" && updated.type === "hatch") {
           // Code carries neither a pattern's own line families nor association/background: keep them.

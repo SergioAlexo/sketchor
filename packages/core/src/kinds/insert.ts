@@ -4,6 +4,7 @@ import type { Point } from "../geometry";
 import { activeBlocks } from "../blocks/context";
 import { applyParamGrip, dynamicSpecOf, paramGrips } from "../blocks/dynamic";
 import { evaluateInsert, getBlock } from "../blocks/evaluate";
+import { attributeGrips, withAttributePosition } from "../blocks/attributes";
 import { fieldRevision, withFieldContext, type FieldContext } from "../blocks/fields";
 import type { SketchDocument } from "../document";
 import { layoutFieldContext } from "../layouts/fields";
@@ -120,11 +121,19 @@ export const insertKind: EntityKind<InsertEntity> = {
     // B-22: a dynamic block's parameters each show a handle.
     const host = activeBlocks();
     const def = host ? getBlock(host, e.block) : undefined;
-    if (!def || !dynamicSpecOf(def)) return base;
-    return [...base, ...paramGrips(def, e).map((p, i) => ({ point: p.point, kind: p.kind === "visibility" || p.kind === "lookup" ? ("choice" as const) : ("param" as const), index: i }))];
+    if (!def) return base;
+    // B-10: each shown attribute text can be dragged on its own (index = the attribute definition's).
+    const attrs = attributeGrips(def, e).map((a) => ({ point: a.point, kind: "attribute" as const, index: a.index }));
+    if (!dynamicSpecOf(def)) return [...base, ...attrs];
+    return [...base, ...paramGrips(def, e).map((p, i) => ({ point: p.point, kind: p.kind === "visibility" || p.kind === "lookup" ? ("choice" as const) : ("param" as const), index: i })), ...attrs];
   },
   applyGrip: (e, g, to) => {
     if (g.kind === "choice") return e; // a drop-down, not a drag (paramChoices)
+    if (g.kind === "attribute") {
+      const host = activeBlocks();
+      const def = host ? getBlock(host, e.block) : undefined;
+      return def ? withAttributePosition(def, e, g.index, to) : e;
+    }
     if (g.kind === "param") {
       const host = activeBlocks();
       const def = host ? getBlock(host, e.block) : undefined;

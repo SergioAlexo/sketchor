@@ -235,6 +235,12 @@ const ATTRIBUTE_LINE_PITCH = 1.5;
 export const attributeToDxf = (value: string): string => value.replace(/\r\n?|\n/g, "\\P");
 export const attributeFromDxf = (value: string): string => value.replace(/\\P/g, "\n");
 
+/** B-10: where an attribute sits in the block's own coordinates for this instance (its own position if dragged, else the definition's). */
+export function attributeAt(a: AttributeDef, insert: Pick<InsertEntity, "attributePositions">): Point {
+  const p = insert.attributePositions?.[a.tag];
+  return p && Number.isFinite(p.x) && Number.isFinite(p.y) ? p : a.at;
+}
+
 export function attributeTexts(host: BlocksHost, insert: InsertEntity, newId: () => EntityId): Entity[] {
   const def = getBlock(host, insert.block);
   if (!def) return [];
@@ -253,7 +259,7 @@ export function attributeTexts(host: BlocksHost, insert: InsertEntity, newId: ()
           id: newId(),
           type: "text",
           ...(insert.layer !== undefined ? { layer: insert.layer } : {}),
-          at: mapPoint(m, { x: a.at.x + Math.sin(a.rotation) * down, y: a.at.y - Math.cos(a.rotation) * down }),
+          at: mapPoint(m, { x: attributeAt(a, insert).x + Math.sin(a.rotation) * down, y: attributeAt(a, insert).y - Math.cos(a.rotation) * down }),
           text: line,
           height: a.height * Math.hypot(m[2], m[3]),
           rotation: a.rotation + rot,

@@ -513,6 +513,8 @@ export interface InsertEntity extends AnnotativeFields, DrawOrdered {
   rotation: number;
   /** Attribute values by tag (B-05). */
   attributes: Record<string, string>;
+  /** B-10: attribute texts dragged away from their definition, per tag, in the block's own coordinates (absent = the ATTDEF position). */
+  attributePositions?: Record<string, Point>;
   array?: InsertArray;
   /** Parameter values of a dynamic block (Phase 6). */
   params?: Record<string, number | string>;
