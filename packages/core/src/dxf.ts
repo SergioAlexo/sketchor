@@ -27,7 +27,7 @@ import { toleranceFromRecord } from "./dimensions/gdt";
 import { dimStyleFromDxf } from "./dimensions/dxfVars";
 import { layoutDimension } from "./dimensions/layout";
 import { DEFAULT_DIM_STYLE } from "./dimensions/style";
-import type { ForeignRecord } from "./foreign";
+import { collectForeignObjects, type ForeignRecord } from "./foreign";
 import { planDynamicImport, type DynamicImportPlan } from "./blocks/dynamicImport";
 
 /** Minimal XML text-content escape for the thumbnail SVG. */
@@ -1453,7 +1453,7 @@ export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseR
     insUnits,
     unitSource: resolved.source,
     textStyles: collectTextStyles(allPairs, MM_PER_INSUNIT[insUnits] || 1),
-    foreign: keepForeign(foreignRaws, allPairs, insUnits),
+    foreign: [...keepForeign(foreignRaws, allPairs, insUnits), ...keepForeignObjects(allPairs)],
     groups: sketchor.groups,
     constraints: sketchor.data?.constraints ?? [],
     params: sketchor.data?.params ?? [],
@@ -1462,6 +1462,18 @@ export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseR
     ...(sketchor.data?.sheetSet ? { sheetSet: sketchor.data.sheetSet } : {}),
     ...(sketchor.data?.annotation ? { annotation: sketchor.data.annotation } : {}),
   };
+}
+
+/** X-09: other applications' root-dictionary data (XRECORD / DICTIONARY trees) as `foreign` records with `objects`. */
+function keepForeignObjects(pairs: Pair[]): ForeignRecord[] {
+  return collectForeignObjects(collectSectionRecords(pairs, "OBJECTS"), [SKETCHOR_DICT_KEY]).map((objects, i) => ({
+    name: `foreign-obj-${i + 1}`,
+    type: "OBJECTS",
+    layer: "0",
+    pairs: [],
+    units: 0,
+    objects,
+  }));
 }
 
 /** X-09: raw unsupported records (+ their CLASSES entries) as `foreign` table records. */

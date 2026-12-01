@@ -1,4 +1,4 @@
-import { foreignClassText, foreignEntityText, type ForeignRecord } from "../foreign";
+import { foreignClassText, foreignEntityText, foreignObjectsText, type ForeignObjects, type ForeignRecord } from "../foreign";
 import { inDrawOrder } from "../drawOrder";
 import { explodeDimension, explodeDimensions } from "../dimensions/explode";
 import { layoutOf } from "../dimensions/resolve";
@@ -261,13 +261,23 @@ function groupObjects(plan: Plan, groups: readonly Group[], flat: (g: Group) => 
   return { dict, objects };
 }
 
-function objectsSection(plan: Plan, groupsPart: { dict: string; objects: string }, data: SketchorDocData | null, mleader: { dict: string; style: string; textHeight: number; arrow: number } | null = null, layoutPlans: readonly LayoutWritePlan[] = [], inchUnits = false): string {
+function objectsSection(plan: Plan, groupsPart: { dict: string; objects: string }, data: SketchorDocData | null, mleader: { dict: string; style: string; textHeight: number; arrow: number } | null = null, layoutPlans: readonly LayoutWritePlan[] = [], inchUnits = false, foreignObjects: readonly ForeignObjects[] = []): string {
   const { h } = plan;
+  const taken = new Set(["ACAD_GROUP", "ACAD_LAYOUT", "ACAD_MLEADERSTYLE", SKETCHOR_DICT_KEY]);
+  const kept = foreignObjects
+    .filter((o) => {
+      const k = o.entry.toUpperCase();
+      if (taken.has(k)) return false;
+      taken.add(k);
+      return true;
+    })
+    .map((o) => ({ o, ...foreignObjectsText(o, () => plan.alloc.alloc(), h.rootDict) }));
   const root =
     `0\nDICTIONARY\n5\n${h.rootDict}\n330\n0\n100\nAcDbDictionary\n281\n1\n` +
     `3\nACAD_GROUP\n350\n${h.groupDict}\n3\nACAD_LAYOUT\n350\n${h.layoutDict}\n` +
     (mleader ? `3\nACAD_MLEADERSTYLE\n350\n${mleader.dict}\n` : "") +
-    (data ? `3\n${SKETCHOR_DICT_KEY}\n350\n${h.sketchorXrecord}\n` : "");
+    (data ? `3\n${SKETCHOR_DICT_KEY}\n350\n${h.sketchorXrecord}\n` : "") +
+    kept.map((k) => `3\n${k.o.entry}\n${k.o.hardOwner ? 360 : 350}\n${k.handle}\n`).join("");
   const xrecord = data
     ? `0\nXRECORD\n5\n${h.sketchorXrecord}\n330\n${h.rootDict}\n100\nAcDbXrecord\n280\n1\n` + encodeDocData(data).map((c) => `1\n${c}\n`).join("")
     : "";
@@ -288,6 +298,7 @@ function objectsSection(plan: Plan, groupsPart: { dict: string; objects: string 
     groupsPart.objects +
     (mleader ? mleaderStyleObjects({ dict: mleader.dict, style: mleader.style, rootDict: h.rootDict }, mleader.textHeight, mleader.arrow) : "") +
     xrecord +
+    kept.map((k) => k.text).join("") +
     `0\nENDSEC\n`
   );
 }
@@ -397,7 +408,9 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
   }));
   const paperAll = paperSheets.flatMap((s) => s.entities);
   const everyEntity = [...scaled, ...paperAll, ...blockDefs.flatMap((d) => d.entities)];
-  const foreign = (options.foreign ?? []).filter((f) => f.units === insUnits || f.units === 0 || insUnits === 0);
+  const foreign = (options.foreign ?? []).filter((f) => !f.objects && (f.units === insUnits || f.units === 0 || insUnits === 0));
+  // X-09: other applications' document data; no coordinates, so written whatever the unit.
+  const foreignObjects = (options.foreign ?? []).flatMap((f) => (f.objects ? [f.objects] : []));
   const layers = [...new Set([...everyEntity.map((e) => layerOf(e)), ...foreign.map((f) => f.layer)])];
   if (layers.length === 0) layers.push("0");
   const linetypes = [...new Set(everyEntity.map((e) => e.linetype).filter((l): l is string => !!l))];
@@ -581,7 +594,7 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
   const hatches: Record<string, string[]> = {};
   for (const e of entities) if (e.type === "hatch" && e.associative && e.sources?.length) hatches[e.id] = [...e.sources];
   if (Object.keys(hatches).length) docData.hatches = hatches;
-  const objects = objectsSection(plan, groupsPart, Object.keys(docData).length > 1 ? docData : null, mleader, layoutPlans, paperInch);
+  const objects = objectsSection(plan, groupsPart, Object.keys(docData).length > 1 ? docData : null, mleader, layoutPlans, paperInch, foreignObjects);
 
   // Tables allocate handles for their extra records, so build them before $HANDSEED is read.
   const tablesText = tablesSection(plan, layers, blockDefs, options.textStyles, dimStyleVars, layoutPlans);
