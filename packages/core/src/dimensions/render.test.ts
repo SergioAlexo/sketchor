@@ -154,3 +154,32 @@ describe("D-10: style part colours (DIMCLRD / DIMCLRE / DIMCLRT)", () => {
     }
   });
 });
+
+describe("D-10: style lineweights (DIMLWD / DIMLWE) and text fill (DIMTFILL)", () => {
+  it("exported dimension and extension lines carry the style's lineweights; by layer (-1) leaves the dimension's own", () => {
+    const d = D("linear", [[0, 0], [40, 0], [20, 9]], { angle: 0, lineweight: 0.5, overrides: { lineWeight: 0.35, extWeight: 0.18 } });
+    const polys = explodeDimension(d, null).filter((p) => p.type === "polyline");
+    expect(polys.filter((p) => p.lineweight === 0.18)).toHaveLength(2);
+    expect(polys.every((p) => p.lineweight === 0.18 || p.lineweight === 0.35)).toBe(true);
+    const plain = explodeDimension({ ...d, overrides: undefined }, null).filter((p) => p.type === "polyline");
+    expect(plain.every((p) => p.lineweight === 0.5)).toBe(true);
+  });
+
+  it("a text fill is one solid box per text, under the text and over the lines, a little larger than the text", () => {
+    const d = D("linear", [[0, 0], [40, 0], [20, 9]], { angle: 0, overrides: { textFill: "#ffff00" } });
+    const parts = explodeDimension(d, null);
+    const lay = layoutOf(d, null);
+    const fills = parts.filter((p) => p.type === "hatch" && p.paint.kind === "solid" && p.paint.color === "#ffff00");
+    expect(fills).toHaveLength(1);
+    const iFill = parts.indexOf(fills[0]);
+    const iText = parts.findIndex((p) => p.type === "text");
+    expect(iFill).toBeLessThan(iText);
+    expect(parts.slice(0, iFill).some((p) => p.type === "polyline")).toBe(true);
+    const b = kindBounds(fills[0])!;
+    expect(b.maxX - b.minX).toBeGreaterThan(lay.text!.width);
+    // "background" is paper white in an export; no fill set = no box.
+    const bg = explodeDimension({ ...d, overrides: { textFill: "background" } }, null).filter((p) => p.type === "hatch" && p.paint.kind === "solid" && p.paint.color === "#ffffff");
+    expect(bg).toHaveLength(1);
+    expect(layoutOf({ ...d, overrides: undefined }, null).textFill).toBeUndefined();
+  });
+});

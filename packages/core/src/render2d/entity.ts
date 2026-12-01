@@ -6,7 +6,7 @@ import { insertContents } from "../kinds/insert";
 import { builtinLinetype, effectiveLtscale, screenDashPattern } from "../linetypes";
 import { layoutMText } from "../mtext/layout";
 import { layoutOf } from "../dimensions/resolve";
-import { dimRunColor } from "../dimensions/layout";
+import { dimRunColor, dimTextFillBox } from "../dimensions/layout";
 import type { TableRecord } from "../tables";
 import { canvasFontFamily, resolveTextLook } from "../textStyle";
 import { GREEK_TEXT_PX } from "./cull";
@@ -169,8 +169,18 @@ export function drawEntity(
       tracePath(ctx, view, poly, true);
       ctx.fill();
     }
+    const texts = layout.text ? [layout.text, ...(layout.more ?? [])] : [];
+    if (layout.textFill) {
+      ctx.fillStyle = layout.textFill.color === "background" ? env.bg : layout.textFill.color;
+      for (const t of texts) {
+        if (!t.text) continue;
+        ctx.beginPath();
+        tracePath(ctx, view, dimTextFillBox(t, layout.textFill.pad), true);
+        ctx.fill();
+      }
+    }
     ctx.fillStyle = own.colors?.text ?? color;
-    for (const t of layout.text ? [layout.text, ...(layout.more ?? [])] : []) {
+    for (const t of texts) {
       if (!t.text) continue;
       const p = worldToScreen(view, t.at);
       ctx.save();

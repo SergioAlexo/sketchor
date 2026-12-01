@@ -39,6 +39,10 @@ export interface DimLayout {
   ext?: number[];
   /** D-10: the style's own colours (DIMCLRD / DIMCLRE / DIMCLRT); absent = the dimension's colour. */
   colors?: DimColors;
+  /** D-10: the style's lineweights in mm (DIMLWD / DIMLWE); absent = the dimension's own. */
+  weights?: { line?: number; ext?: number };
+  /** D-10: DIMTFILL - a solid box behind each text, `pad` mm past it; colour "background" = the drawing background. */
+  textFill?: { color: string; pad: number };
 }
 
 export interface DimColors {
@@ -56,6 +60,21 @@ export function dimStyleColors(st: Pick<DimStyle, "lineColor" | "extColor" | "te
   if (HEX.test(st.extColor)) out.ext = st.extColor;
   if (HEX.test(st.textColor)) out.text = st.textColor;
   return out.line || out.ext || out.text ? out : undefined;
+}
+
+/** Lineweight (mm) of `layout.lines[i]` (-1 for arrow heads), or undefined to use the dimension's own. */
+export function dimRunWeight(layout: DimLayout, i: number): number | undefined {
+  if (!layout.weights) return undefined;
+  return i >= 0 && layout.ext?.includes(i) ? layout.weights.ext : layout.weights.line;
+}
+
+/** The (rotated) box a DIMTFILL paints behind `t`: the text box grown by `pad` on every side. */
+export function dimTextFillBox(t: DimText, pad: number): Point[] {
+  const hw = t.width / 2 + pad;
+  const hh = t.height / 2 + pad;
+  const cs = Math.cos(t.rotation);
+  const sn = Math.sin(t.rotation);
+  return [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([x, y]) => ({ x: t.at.x + x * cs - y * sn, y: t.at.y + x * sn + y * cs }));
 }
 
 /** Colour of `layout.lines[i]` (arrow heads use the dimension line's: pass -1), or undefined to use the dimension's own. */
@@ -413,6 +432,14 @@ export function layoutDimension(e: DimensionEntity, st: DimStyle, geo: DimGeomet
   if (out.ext && out.ext.length === 0) delete out.ext;
   const colors = dimStyleColors(st);
   if (colors) out.colors = colors;
+  const k0 = (e.scale && e.scale > 0 ? e.scale : 1) * (st.scale > 0 ? st.scale : 1);
+  if (st.lineWeight >= 0 || st.extWeight >= 0) {
+    out.weights = {};
+    if (st.lineWeight >= 0) out.weights.line = st.lineWeight;
+    if (st.extWeight >= 0) out.weights.ext = st.extWeight;
+  }
+  const fill = st.textFill.trim();
+  if (HEX.test(fill) || fill.toLowerCase() === "background") out.textFill = { color: HEX.test(fill) ? fill : "background", pad: Math.max(0, st.gap) * k0 / 2 };
   const k = (e.scale && e.scale > 0 ? e.scale : 1) * (st.scale > 0 ? st.scale : 1);
   // Centre mark / centre lines of radial and diametric dimensions (DIMCEN).
   if ((e.kind === "radial" || e.kind === "diametric") && st.centerMark !== "none" && Number.isFinite(out.measure)) {
