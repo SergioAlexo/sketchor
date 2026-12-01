@@ -44,6 +44,21 @@ export function resolveLinetype(doc: SketchDocument, entity: Entity): string {
   return layer?.linetype ?? CONTINUOUS;
 }
 
+/**
+ * SV-05: `entities` with BYLAYER linetype and lineweight written onto each one, for exporters that have no layer
+ * table (SVG, EPS, print). Never write the result back. An entity on layer "0" inside a block body takes its
+ * insert's layer, so `insideBlock` leaves those alone.
+ */
+export function withByLayerStyle(doc: SketchDocument, entities: readonly Entity[], insideBlock = false): Entity[] {
+  return entities.map((e) => {
+    if (insideBlock && layerOf(e) === DEFAULT_LAYER) return e;
+    const linetype = !e.linetype ? resolveLinetype(doc, e) : CONTINUOUS;
+    const lineweight = e.lineweight === undefined ? resolveLineweight(doc, e) : undefined;
+    if (linetype === CONTINUOUS && lineweight === undefined) return e;
+    return { ...e, ...(linetype !== CONTINUOUS ? { linetype } : {}), ...(lineweight !== undefined ? { lineweight } : {}) } as Entity;
+  });
+}
+
 /** Z-04: an entity's effective lineweight (mm) — its own if set, else its layer's default, else undefined (draw at the renderer's own default width). */
 export function resolveLineweight(doc: SketchDocument, entity: Entity): number | undefined {
   if (entity.lineweight !== undefined) return entity.lineweight;

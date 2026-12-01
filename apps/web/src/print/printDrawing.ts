@@ -1,4 +1,4 @@
-import { type BlockDefinition, entitiesToSvgDocument, flattenInserts, modelEntities, annotatedFor, currentAnnotationScale } from "@sketchor/core";
+import { type BlockDefinition, entitiesToSvgDocument, flattenInserts, modelEntities, annotatedFor, currentAnnotationScale, withByLayerStyle } from "@sketchor/core";
 import { doc, hiddenLayerSet, useApp } from "../state/store";
 import { activeSaveTarget } from "../io/drawingFile";
 import { escapeHtml, printHtml } from "./printHtml";
@@ -22,10 +22,10 @@ export function printDrawing(): void {
     return a ? [a] : [];
   });
   const all = keep ? model : flattenInserts(doc, model);
-  const entities = all.filter((e) => !hidden.has(e.layer ?? "0"));
+  const entities = withByLayerStyle(doc, all.filter((e) => !hidden.has(e.layer ?? "0")));
   if (entities.length === 0) return;
 
-  const svg = entitiesToSvgDocument(entities, { strokeColor: "#000000", padding: 8, unit: "none", ...(keep ? { blocks } : {}) });
+  const svg = entitiesToSvgDocument(entities, { strokeColor: "#000000", padding: 8, unit: "none", ...(keep ? { blocks: blocks.map((b) => ({ ...b, entities: withByLayerStyle(doc, b.entities, true) })) } : {}) });
   const title = activeSaveTarget()?.name ?? "Sketchor drawing";
   const unit = useApp.getState().displayUnit;
 

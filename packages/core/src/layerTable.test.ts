@@ -1,3 +1,6 @@
+import { withByLayerStyle } from "./layerTable";
+import { CommandBus } from "./commands";
+import type { Entity } from "./entities";
 import { describe, expect, it } from "vitest";
 import { SketchDocument } from "./document";
 import type { LineEntity } from "./entities";
@@ -89,5 +92,26 @@ describe("Z-04: resolveLinetype / resolveLineweight (BYLAYER)", () => {
     expect(resolveLineweight(doc, { ...line("a", "walls"), lineweight: 0.18 })).toBe(0.18);
     expect(resolveLineweight(doc, line("b", "walls"))).toBe(0.5);
     expect(resolveLineweight(doc, line("c"))).toBeUndefined();
+  });
+});
+
+/** An exported cut file that loses a layer's dashes or weight shows hidden lines as solid cuts. */
+describe("withByLayerStyle", () => {
+  const doc = new SketchDocument();
+  new CommandBus(doc).execute({ type: "put-table-record", table: "layers", record: { name: "Hidden", linetype: "HIDDEN", lineweight: 0.5 } });
+  const line = (extra: object): Entity => ({ id: "l", type: "line", a: { x: 0, y: 0 }, b: { x: 1, y: 0 }, ...extra }) as Entity;
+
+  it("writes the layer's linetype and weight where the entity has none, and keeps its own", () => {
+    expect(withByLayerStyle(doc, [line({ layer: "Hidden" })])[0]).toMatchObject({ linetype: "HIDDEN", lineweight: 0.5 });
+    expect(withByLayerStyle(doc, [line({ layer: "Hidden", linetype: "CENTER", lineweight: 0.1 })])[0]).toMatchObject({ linetype: "CENTER", lineweight: 0.1 });
+    const plain = line({});
+    expect(withByLayerStyle(doc, [plain])[0]).toBe(plain);
+  });
+
+  it("leaves layer 0 entities of a block body to their insert", () => {
+    new CommandBus(doc).execute({ type: "put-table-record", table: "layers", record: { name: "0", linetype: "CENTER" } });
+    const body = line({});
+    expect(withByLayerStyle(doc, [body], true)[0]).toBe(body);
+    expect(withByLayerStyle(doc, [body])[0]).toMatchObject({ linetype: "CENTER" });
   });
 });
