@@ -1,7 +1,7 @@
 import { withBlocks } from "../blocks/context";
 import { inDrawOrder } from "../drawOrder";
 import type { SketchDocument } from "../document";
-import type { Entity, ViewportEntity } from "../entities";
+import type { Entity, HatchEntity, ViewportEntity } from "../entities";
 import { drawEntitiesToPdf } from "../entitiesPdf";
 import { layerList, resolveLineweight, resolveLinetype } from "../layerTable";
 import { layerOf } from "../entities";
@@ -47,6 +47,23 @@ export function layoutPageSize(layout: LayoutRecord): PdfPageSize {
   return { width: w * PT_PER_MM, height: h * PT_PER_MM };
 }
 
+/**
+ * A hatch's own colours under a plot style (its `color` only inks the pattern lines): monochrome prints a solid fill
+ * black, keeps a gradient readable in grays and drops the pattern's background, which black lines would vanish into.
+ */
+function inkPaint(h: HatchEntity, style: PlotStyle): HatchEntity {
+  if (style === "as displayed") return h;
+  const gray = (c: string) => plotColor(c, "grayscale")!;
+  const { backgroundColor, ...rest } = h;
+  const paint: HatchEntity["paint"] =
+    h.paint.kind === "solid"
+      ? { ...h.paint, color: plotColor(h.paint.color, style)! }
+      : h.paint.kind === "gradient"
+        ? { ...h.paint, colors: [gray(h.paint.colors[0]), ...(h.paint.colors[1] ? [gray(h.paint.colors[1])] : [])] as [string, string?] }
+        : h.paint;
+  return { ...rest, paint, ...(style === "grayscale" && backgroundColor ? { backgroundColor: gray(backgroundColor) } : {}) };
+}
+
 /** Inserts become the entities they stand for (under their own layout's field context); BYLAYER linetype is made explicit; the plot style inks colour. */
 function prepare(doc: SketchDocument, entities: readonly Entity[], style: PlotStyle, tint?: (layer: string) => string | undefined): Entity[] {
   const out: Entity[] = [];
@@ -54,7 +71,10 @@ function prepare(doc: SketchDocument, entities: readonly Entity[], style: PlotSt
     const lt = resolveLinetype(doc, e);
     const color = tint?.(insertLayer ?? layerOf(e)) ?? e.color;
     const inked = plotColor(color, style);
-    out.push({ ...e, ...(lt !== "CONTINUOUS" && !e.linetype ? { linetype: lt } : {}), ...(inked ? { color: inked } : {}) } as Entity);
+    const base = e.type === "hatch" ? inkPaint(e, style) : e;
+    // A closed shape's fill stays a tint in both print styles: black would swallow the outline.
+    const fill = style !== "as displayed" && "fill" in e && e.fill ? { fill: plotColor(e.fill, "grayscale") } : {};
+    out.push({ ...base, ...(lt !== "CONTINUOUS" && !e.linetype ? { linetype: lt } : {}), ...(inked ? { color: inked } : {}), ...fill } as Entity);
   };
   for (const e of entities) {
     if (e.type === "insert") for (const c of insertContents(e)) push(c, layerOf(e) === "0" ? undefined : layerOf(e));

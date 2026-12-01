@@ -27,7 +27,8 @@ import { setActiveLayout, setMspace, useSpaceState } from "./layoutState";
 import { PageSetupDialog } from "./PageSetupDialog";
 import { SheetsDialog } from "./SheetsDialog";
 import { LayoutWizard } from "./LayoutWizard";
-import { allLayoutNames, publishLayouts } from "./publish";
+import { publishLayouts } from "./publish";
+import { PublishDialog } from "./PublishDialog";
 
 /**
  * L-02: the bottom strip of a drawing tab: Model | Layout1 | Layout2 | +.
@@ -43,6 +44,7 @@ export function LayoutTabs() {
   const [setup, setSetup] = useState<string | null>(null);
   const [sheets, setSheets] = useState(false);
   const [wizard, setWizard] = useState(false);
+  const [publishing, setPublishing] = useState(false);
 
   // A layout can disappear under the user (delete, undo of its creation): fall back to Model.
   const gone = space.layout !== null && !doc.hasRecord(LAYOUTS_TABLE, space.layout);
@@ -178,8 +180,8 @@ export function LayoutTabs() {
         </button>
       )}
       {layouts.length > 1 && (
-        <button className="layout-tab" data-testid="layout-publish" title="Publish every layout as the pages of one PDF" onClick={() => publishLayouts(allLayoutNames())}>
-          Publish all
+        <button className="layout-tab" data-testid="layout-publish" title="Publish chosen layouts as the pages of one PDF" onClick={() => setPublishing(true)}>
+          Publish...
         </button>
       )}
       {space.layout && (
@@ -197,6 +199,7 @@ export function LayoutTabs() {
           <button onClick={() => { remove(menu.name); setMenu(null); }}>Delete</button>
         </div>
       )}
+      {publishing && <PublishDialog current={space.layout} onClose={() => setPublishing(false)} />}
       {wizard && <LayoutWizard onClose={() => setWizard(false)} />}
       {sheets && <SheetsDialog onClose={() => setSheets(false)} />}
       {setup && <PageSetupDialog name={setup} onClose={() => setSetup(null)} />}

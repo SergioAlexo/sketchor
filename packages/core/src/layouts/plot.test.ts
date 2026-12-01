@@ -124,3 +124,29 @@ describe("L-05 annotative objects in a plotted viewport", () => {
     expect(sizes(plotLayoutsToPdf(doc, ["Plan"])!)).toHaveLength(1);
   });
 });
+
+describe("hatches and fills under a plot style", () => {
+  /** Fill colours set in the content stream, as "r g b". */
+  const fills = (text: string) => new Set([...text.matchAll(/([\d.]+) ([\d.]+) ([\d.]+) rg\b/g)].map((m) => m.slice(1, 4).map((v) => Number(v).toFixed(2)).join(" ")));
+  const square = [
+    { type: "line" as const, a: { x: 20, y: 20 }, b: { x: 60, y: 20 } },
+    { type: "line" as const, a: { x: 60, y: 20 }, b: { x: 60, y: 60 } },
+    { type: "line" as const, a: { x: 60, y: 60 }, b: { x: 20, y: 60 } },
+    { type: "line" as const, a: { x: 20, y: 60 }, b: { x: 20, y: 20 } },
+  ];
+  function plot(plotStyle: "as displayed" | "monochrome" | "grayscale") {
+    const { doc, bus } = setup();
+    bus.execute({ type: "add-entity", entity: { id: "h", type: "hatch", space: "Plan", loops: [{ outer: true, edges: square }], paint: { kind: "solid", color: "#ff0000" }, style: "normal" } as unknown as Entity });
+    return fills(latin1(plotLayoutsToPdf(doc, ["Plan"], { plotStyle })!));
+  }
+
+  it("prints a red solid hatch red, black or gray as the style says", () => {
+    expect(plot("as displayed")).toContain("1.00 0.00 0.00");
+    const mono = plot("monochrome");
+    expect(mono).not.toContain("1.00 0.00 0.00");
+    expect(mono).toContain("0.00 0.00 0.00");
+    const gray = plot("grayscale");
+    expect(gray).not.toContain("1.00 0.00 0.00");
+    expect(gray).toContain("0.30 0.30 0.30");
+  });
+});
