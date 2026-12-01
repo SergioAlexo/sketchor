@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   DEFAULT_DIM_STYLE,
   DIM_STYLE_FIELDS,
@@ -7,7 +7,10 @@ import {
   diffDimStyles,
   dimStyleOf,
   layoutDimension,
+  decodeDxfBytes,
+  importStylesCommand,
   newStyleCommand,
+  parseDxf,
   presetCommand,
   styleUsage,
   withoutChildField,
@@ -167,6 +170,18 @@ export function DimStyleManager() {
   const other = records.find((r) => r.name === compareWith);
   const diffs = record && other ? diffDimStyles(dimStyleOf(record), dimStyleOf(other)) : [];
 
+  // D-03: dimension styles from another drawing (a company template DXF); existing names are never overwritten.
+  const importRef = useRef<HTMLInputElement>(null);
+  const importFrom = async (file: File) => {
+    try {
+      const styles = parseDxf(decodeDxfBytes(new Uint8Array(await file.arrayBuffer()))).dimStyles;
+      const r = importStylesCommand(records, styles);
+      if (r.command) bus.execute(r.command);
+      setNote(r.added.length ? `Imported ${r.added.join(", ")}${r.skipped.length ? ` (kept this drawing's ${r.skipped.join(", ")})` : ""}.` : r.skipped.length ? `Nothing new: ${r.skipped.join(", ")} already here.` : "That file has no dimension styles.");
+    } catch (err) {
+      setNote(`Could not read ${file.name}: ${(err as Error).message}`);
+    }
+  };
   const run = (cmd: ReturnType<typeof newStyleCommand>, ok: string): boolean => {
     if (!cmd) {
       setNote("That name is empty or already used.");
@@ -214,6 +229,20 @@ export function DimStyleManager() {
               >
                 New from selected
               </button>
+              <button onClick={() => importRef.current?.click()} title="Bring in the dimension styles of another DXF (existing names are kept)" data-testid="dimstyle-import">
+                Import from DXF…
+              </button>
+              <input
+                ref={importRef}
+                type="file"
+                accept=".dxf"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void importFrom(f);
+                  e.target.value = "";
+                }}
+              />
               <button disabled={!record || name === current} onClick={() => bus.execute({ type: "set-settings", patch: { currentDimStyle: name } })} data-testid="dimstyle-set-current">
                 Set current
               </button>
