@@ -15,7 +15,9 @@ import {
   parseScale,
   scaleLabel,
   standardScaleName,
+  planFromTemplate,
   planTitleBlock,
+  type LayoutTemplate,
   uniqueLayoutName,
   viewportPreset,
   type LayoutRecord,
@@ -28,6 +30,7 @@ import { PageSetupDialog } from "./PageSetupDialog";
 import { SheetsDialog } from "./SheetsDialog";
 import { LayoutWizard } from "./LayoutWizard";
 import { publishLayouts } from "./publish";
+import { loadContributedTemplates } from "./templateStore";
 import { PublishDialog } from "./PublishDialog";
 
 /**
@@ -58,6 +61,13 @@ export function LayoutTabs() {
     window.addEventListener("pointerdown", close);
     return () => window.removeEventListener("pointerdown", close);
   }, [menu]);
+
+  const addFromTemplate = (template: LayoutTemplate) => {
+    const plan = planFromTemplate(doc, template);
+    if (!plan) return;
+    bus.execute(plan.commands[0]);
+    setActiveLayout(plan.layoutNames[0]);
+  };
 
   const add = () => {
     const name = uniqueLayoutName(doc);
@@ -190,13 +200,22 @@ export function LayoutTabs() {
         </button>
       )}
       {menu && (
-        <div className="layout-menu" style={{ left: menu.x, top: menu.y - 160 }} onPointerDown={(e) => e.stopPropagation()}>
+        <div className="layout-menu" style={{ left: menu.x, bottom: window.innerHeight - menu.y + 4 }} onPointerDown={(e) => e.stopPropagation()}>
           <button onClick={() => { setRenaming(menu.name); setMenu(null); }}>Rename</button>
           <button onClick={() => { duplicate(menu.name); setMenu(null); }}>Duplicate</button>
           <button onClick={() => { move(menu.name, -1); setMenu(null); }}>Move left</button>
           <button onClick={() => { move(menu.name, 1); setMenu(null); }}>Move right</button>
           <button onClick={() => { setSetup(menu.name); setMenu(null); }}>Page setup...</button>
           <button onClick={() => { remove(menu.name); setMenu(null); }}>Delete</button>
+          {/* L-02 / L-09: an installed sheet template in one click; with none installed the wizard offers to install one. */}
+          {loadContributedTemplates().slice(0, 8).map((t, i) => (
+            <button key={`${t.title}:${i}`} data-testid={`layout-menu-template-${i}`} onClick={() => { addFromTemplate(t); setMenu(null); }}>
+              New from template: {t.title}
+            </button>
+          ))}
+          {loadContributedTemplates().length === 0 && (
+            <button data-testid="layout-menu-template" onClick={() => { setWizard(true); setMenu(null); }}>New from template...</button>
+          )}
         </div>
       )}
       {publishing && <PublishDialog current={space.layout} onClose={() => setPublishing(false)} />}
