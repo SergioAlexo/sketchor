@@ -1,3 +1,4 @@
+import { withLayerOverride } from "./viewport";
 import { describe, expect, it } from "vitest";
 import { CommandBus } from "../commands";
 import { SketchDocument } from "../document";
@@ -191,5 +192,33 @@ describe("viewport in sketch code and documents", () => {
     expect(doc.get("v1")).toBeUndefined();
     bus.undo();
     expect(doc.get("v1")).toBeDefined();
+  });
+});
+
+/** An override that lingers after "Reset", or that a layer rename strands, prints the sheet in the wrong ink. */
+describe("per-viewport layer overrides", () => {
+  const base = () => newViewport({ x: 0, y: 0, w: 10, h: 10 }, { center: { x: 0, y: 0 }, scale: 1 }, { id: "v1", space: "S" });
+
+  it("merges, clears one property, and removes the empty entry and field", () => {
+    const a = withLayerOverride(base(), "Walls", { color: "#ff0000" });
+    const b = withLayerOverride(a, "Walls", { linetype: "DASHED" });
+    expect(b.layerOverrides).toEqual({ Walls: { color: "#ff0000", linetype: "DASHED" } });
+    const c = withLayerOverride(b, "Walls", { color: null });
+    expect(c.layerOverrides).toEqual({ Walls: { linetype: "DASHED" } });
+    expect("layerOverrides" in withLayerOverride(c, "Walls", { linetype: null })).toBe(false);
+    expect(a.layerOverrides).toEqual({ Walls: { color: "#ff0000" } });
+  });
+
+  it("follows a layer rename, frozen list included, and undo puts both back", () => {
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    bus.execute({ type: "put-table-record", table: "layers", record: { name: "Walls" } });
+    const vp = { ...withLayerOverride(base(), "Walls", { color: "#00ff00" }), frozenLayers: ["Walls", "Notes"], layer: "Walls" };
+    bus.execute({ type: "add-entity", entity: vp });
+    bus.execute({ type: "rename-table-record", table: "layers", from: "Walls", to: "Outer" });
+    expect(doc.get("v1")).toMatchObject({ layer: "Outer", frozenLayers: ["Outer", "Notes"], layerOverrides: { Outer: { color: "#00ff00" } } });
+    expect(Object.keys((doc.get("v1") as typeof vp).layerOverrides!)).toEqual(["Outer"]);
+    bus.undo();
+    expect(doc.get("v1")).toEqual(vp);
   });
 });

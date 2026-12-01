@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { layerOf, DEFAULT_LAYER } from "@sketchor/core";
 import { bus, doc, useApp } from "../state/store";
 import { useTargetViewport } from "../layouts/targetViewport";
+import { ViewportLayerOverride } from "./ViewportLayerOverride";
 
 /**
  * Layer panel: lists the drawing's layers with visibility and lock
@@ -26,6 +27,7 @@ export function LayerPanel() {
   const vp = useTargetViewport(); // L-03: "VP freeze" column while a layout has a target viewport
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [overriding, setOverriding] = useState<string | null>(null);
 
   // Entity count per layer, recomputed whenever the document changes.
   const counts = useMemo(() => {
@@ -80,8 +82,8 @@ export function LayerPanel() {
         {layers.map((layer) => {
           const active = layer.name === activeLayer;
           return (
+            <Fragment key={layer.name}>
             <div
-              key={layer.name}
               className={`layer-row ${active ? "active" : ""} ${layer.locked ? "locked" : ""}`}
               data-testid={`layer-${layer.name}`}
               onClick={() => setActiveLayer(layer.name)}
@@ -123,6 +125,21 @@ export function LayerPanel() {
                   }}
                 >
                   {vp.frozenLayers?.includes(layer.name) ? "F" : "T"}
+                </button>
+              )}
+
+              {vp && (
+                <button
+                  className={`layer-eye ${vp.layerOverrides?.[layer.name] ? "on" : "off"}`}
+                  title="Colour and linetype in this viewport only"
+                  data-testid={`layer-vpstyle-${layer.name}`}
+                  style={vp.layerOverrides?.[layer.name]?.color ? { color: vp.layerOverrides[layer.name].color } : undefined}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setOverriding(overriding === layer.name ? null : layer.name);
+                  }}
+                >
+                  VP
                 </button>
               )}
 
@@ -172,6 +189,8 @@ export function LayerPanel() {
                 <TrashIcon />
               </button>
             </div>
+            {vp && overriding === layer.name && <ViewportLayerOverride viewport={vp} layer={layer.name} />}
+            </Fragment>
           );
         })}
       </div>

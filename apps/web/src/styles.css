@@ -667,6 +667,16 @@ body {
   background: var(--accent-soft);
 }
 
+.layer-vpoverride {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 6px 28px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
 .layer-eye,
 .layer-del {
   display: inline-flex;
