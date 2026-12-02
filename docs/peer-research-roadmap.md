@@ -43,6 +43,8 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-01 | **DR-01** done (as D-01) | Built under the fidelity plan's D-01 id, with Sketchor's own TrueType reader (`packages/core/src/ttf.ts`) rather than opentype.js: letter outlines for laser SVG and user-loaded fonts (`f0a96a1`), `TXTEXP` explodes text to outlines or strokes (`df84ecd`), user-loaded SHX fonts (`c9f7415`, `06b8027`), loaded fonts in PDF/EPS (`734e67f`). *Open (tracked on D-01):* big fonts; not yet checked with real font files. |
+| 2026-12-01 | **SK-09** partial | `66935e5` (T-46, `associative.ts`): in Sketch mode, pattern copies stay tied to their originals by constraints. *Not done:* the stored pattern record with editable quantity/spacing/extent/centre that regenerates copies and keeps their ids, live direction references, Explode pattern. |
 | 2026-11-30 | — | Roadmap written. |
 
 ---
@@ -103,7 +105,7 @@ Sizes as in the other plans: **S** ≤ 2 days · **M** ≤ 1 week · **L** 1–3
 | **SK-06** | Constraint suggestions while dragging a grip | P2 | S | FreeCAD |
 | **SK-07** | Virtual sharps: fillets keep the corner dimensions measured to | P2 | M | SolidCraft |
 | **SK-08** | Rigid groups (constrain an imported logo or text as one body) | P2 | M | FreeCAD |
-| **SK-09** | Associative patterns and mirrors with editable parameters | P2 | L | SolidCraft |
+| **SK-09** | Associative patterns and mirrors with editable parameters (🟡 copies constrained 2026-12-01) | P2 | L | SolidCraft |
 | **SK-10** | Constructive seed before LM (fewer flips, faster) | P2 | L | SolidCraft |
 | **SK-11** | Continuation, cancel and size limits for hard solves | P2 | M | SolidCraft |
 | **SK-12** | Configurations (named parameter sets, batch export) | P2 | M | SolidCraft |
@@ -111,7 +113,7 @@ Sizes as in the other plans: **S** ≤ 2 days · **M** ≤ 1 week · **L** 1–3
 | **SK-14** | Equation curves (splines from formulas) | P3 | M | SolidCraft |
 | **SK-15** | Rounded and framed rectangles | P3 | S | FreeCAD |
 | **SK-16** | Remove axis alignment (make a constrained sketch rotatable) | P3 | S | FreeCAD |
-| **DR-01** | TrueType/OpenType text to exact outlines (closes D-01) | P1 | M | SolidCraft, FreeCAD |
+| **DR-01** | TrueType/OpenType text to exact outlines (closes D-01) — ✅ 2026-12-01 as D-01 | P1 | M | SolidCraft, FreeCAD |
 | **DR-02** | Object fields and area labels (live length/area in text) | P2 | M | FreeCAD |
 | **DR-03** | Weld symbols (ISO 2553 / AWS A2.4) | P2 | M | SolidCraft, FreeCAD |
 | **DR-04** | Hidden-line projection of 3D models to 2D views (closes F-07) | P2 | L | FreeCAD, SolidCraft |
@@ -347,7 +349,7 @@ and document) and the members none; after the solve the members get one
 `transformed` by the frame's motion. Members are excluded from other constraints
 while grouped (refuse with a reason, as `constraintBuilder` does).
 
-### SK-09 · Associative patterns and mirrors — **P2, L**
+### SK-09 · Associative patterns and mirrors — **P2, L** — 🟡 copies tied by constraints 2026-12-01 (`66935e5`); the editable pattern record below is still open
 
 **From:** SolidCraft `docs/sketch-patterns.md` + `crates/sketch/src/pattern.rs`
 (stored parameters and stable entity ids for editing an existing pattern): per
@@ -451,7 +453,7 @@ undo step; DOF must not change (test).
 
 ## 5. Drafting and annotation (DR)
 
-### DR-01 · TrueType/OpenType text to exact outlines — **P1, M** (closes D-01's open item)
+### DR-01 · TrueType/OpenType text to exact outlines — **P1, M** — ✅ 2026-12-01 (built as D-01; see the progress log)
 
 **From:** SolidCraft `crates/sketch/src/text.rs` ("TrueType quadratic Béziers … and
 OpenType (CFF) cubic Béziers … both exact. A glyph's counters are loops inside its
@@ -656,7 +658,7 @@ most). `data-testid`s and metrics action ids stay English and unchanged.
 ## 9. Build order
 
 ```
-Now (P1)    AG-03 → AG-01 → AG-02      SK-01 · SK-03 · SK-02 · SK-04      DR-01      QA-01
+Now (P1)    AG-03 → AG-01 → AG-02      SK-01 · SK-03 · SK-02 · SK-04      QA-01      (DR-01 done)
 Next (P2)   AG-04 · SK-05 · SK-06 · SK-07 · SK-08 · SK-12 · DR-02 · DR-03 · MF-01 · IO-01 · QA-02 · QA-03
             SK-09 (after SK-04: copies must keep refs) · SK-10 → SK-11 (solver track, one person)
             DR-04 (needs a wasm rebuild; schedule with the next occt-import-js bump) · UX-01
