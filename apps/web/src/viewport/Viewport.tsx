@@ -2063,8 +2063,8 @@ export function Viewport() {
             </button>
           )}
           {selectedPalletProducts.length === 2 && (
-            <button className="select-cycle-row" onClick={() => palletAction("pallet-planning.drop-product", selectedPalletProducts)}>
-              Stack on selected support
+            <button className="select-cycle-row" onClick={() => palletAction("pallet-planning.drop-product")}>
+              Stack selected products
             </button>
           )}
           {selectedPalletProducts.length === 1 && (

@@ -28,11 +28,11 @@ it("reopens the complete plan from one HTML report with an embedded CSV", () => 
   expect(() => readPalletReport("<p>Unrelated HTML</p>")).toThrow(/no embedded/);
 });
 
-it("names reports from unique, file-safe job numbers and Winnipeg time", () => {
-  const plan = generate({}, { ...bench, jobId: "237/71" });
-  plan.products.push(bench, { ...bench, id: "row-3", jobId: "237/71" });
-  expect(palletReportFileName(plan, new Date("2026-07-15T20:05:32.047Z")))
-    .toBe("237-71_BENCH-DEMO_2026-07-15_15-05-32-047.html");
+it("names reports from unique, file-safe job numbers and local time", () => {
+  const plan = generate({}, { ...bench, jobId: "DEMO/01" });
+  plan.products.push(bench, { ...bench, id: "row-3", jobId: "DEMO/01" });
+  expect(palletReportFileName(plan, new Date(2026, 6, 15, 15, 5, 32, 47)))
+    .toBe("DEMO-01_BENCH-DEMO_2026-07-15_15-05-32-047.html");
 });
 
 it("places six benches in two layers and makes a smaller base for the seventh", () => {

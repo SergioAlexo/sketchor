@@ -21,7 +21,7 @@ interface SceneStack {
 }
 
 type SceneAction =
-  | { type: "group" | "group-selection" | "sync" | "release" | "interpret-inches" }
+  | { type: "group" | "group-selection" | "stack-selection" | "sync" | "release" | "interpret-inches" }
   | { type: "layer"; layer: Layer }
   | { type: "drop"; sourceId: string; targetId: string };
 
@@ -285,6 +285,14 @@ function scenePallet(plan: PalletPlan, group: SceneStack[], id: string, applyCle
   };
 }
 
+function unitFootprint(unit: Placement, rows: ReadonlyMap<string, ProductRow>): Footprint {
+  return oriented(packingFootprint(rows.get(unit.rowId)!), unit.rotation);
+}
+
+function fitsOnSupport(upper: Footprint, lower: Footprint): boolean {
+  return upper.lengthMm <= lower.lengthMm + EPS && upper.widthMm <= lower.widthMm + EPS;
+}
+
 function stackOnSupport(
   source: SceneStack, target: SceneStack, rows: ReadonlyMap<string, ProductRow>, maxLayers: Layer,
 ) {
@@ -294,9 +302,9 @@ function stackOnSupport(
   }
   for (const unit of source.units) {
     const below = target.units.at(-1)!;
-    const size = oriented(packingFootprint(rows.get(unit.rowId)!), unit.rotation);
-    const support = oriented(packingFootprint(rows.get(below.rowId)!), below.rotation);
-    if (size.lengthMm > support.lengthMm + EPS || size.widthMm > support.widthMm + EPS) {
+    const size = unitFootprint(unit, rows);
+    const support = unitFootprint(below, rows);
+    if (!fitsOnSupport(size, support)) {
       throw new Error("This product would overhang the support. Choose a larger support or turn the product.");
     }
     target.units.push({
@@ -435,6 +443,14 @@ export function planFromPalletScene(
     const target = stacks.find(stack => stack.selection.includes(action.targetId));
     if (!source || !target) throw new Error("Select a product and a supporting outline from the current drawing.");
     stackOnSupport(source, target, rows, plan.rules.maxLayers);
+  }
+  if (action.type === "stack-selection") {
+    if (selected.length !== 2) throw new Error("Select two products or stacks on the drawing.");
+    const [first, second] = selected;
+    const firstFits = fitsOnSupport(unitFootprint(first.units[0], rows), unitFootprint(second.units.at(-1)!, rows));
+    const secondFits = fitsOnSupport(unitFootprint(second.units[0], rows), unitFootprint(first.units.at(-1)!, rows));
+    const [source, support] = !firstFits && secondFits ? [second, first] : [first, second];
+    stackOnSupport(source, support, rows, plan.rules.maxLayers);
   }
   if (action.type === "layer" && !changeTopLayer(stacks, selected, action.layer, rows, plan.rules.gapMm)) return plan;
   if (action.type !== "group" && (plan.looseStacks || action.type !== "layer")) {
