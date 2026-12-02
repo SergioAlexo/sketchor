@@ -43,6 +43,7 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-01 | **SK-03** done | `profileEnds.ts` (4 tests): every end of an open line, arc, polyline, spline or partial ellipse is open (touches nothing), untied (touches another curve's end or body by position only) or tied (coincident / point-on-curve / midpoint constraint). The connectivity toggle now draws a red dot per open end and an amber ring per untied end, and the status bar counts them; the old whole-entity blue tint is gone. Not yet fed into SK-02, nesting or G-code. |
 | 2026-12-01 | **DR-01** done (as D-01) | Built under the fidelity plan's D-01 id, with Sketchor's own TrueType reader (`packages/core/src/ttf.ts`) rather than opentype.js: letter outlines for laser SVG and user-loaded fonts (`f0a96a1`), `TXTEXP` explodes text to outlines or strokes (`df84ecd`), user-loaded SHX fonts (`c9f7415`, `06b8027`), loaded fonts in PDF/EPS (`734e67f`). *Open (tracked on D-01):* big fonts; not yet checked with real font files. |
 | 2026-12-01 | **SK-09** partial | `66935e5` (T-46, `associative.ts`): in Sketch mode, pattern copies stay tied to their originals by constraints. *Not done:* the stored pattern record with editable quantity/spacing/extent/centre that regenerates copies and keeps their ids, live direction references, Explode pattern. |
 | 2026-11-30 | — | Roadmap written. |
@@ -99,7 +100,7 @@ Sizes as in the other plans: **S** ≤ 2 days · **M** ≤ 1 week · **L** 1–3
 | **AG-04** | Bridged mode: agent drives the open desktop/browser tab | P2 | M | SolidCraft |
 | **SK-01** | Autoscale the sketch on its first dimension | P1 | S | FreeCAD |
 | **SK-02** | One-shot auto-constrain + "Validate sketch" for imported geometry | P1 | M | FreeCAD |
-| **SK-03** | Profile health: open vs untied ends (replaces the stale R2 hint) | P1 | S | SolidCraft |
+| **SK-03** | Profile health: open vs untied ends (replaces the stale R2 hint) — ✅ 2026-12-01 | P1 | S | SolidCraft |
 | **SK-04** | Dimensions re-associate after trim/split/fillet | P1 | M | FreeCAD |
 | **SK-05** | Inactive and hidden constraints | P2 | S | FreeCAD |
 | **SK-06** | Constraint suggestions while dragging a grip | P2 | S | FreeCAD |

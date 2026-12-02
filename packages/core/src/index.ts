@@ -23,6 +23,7 @@ export * from "./inference";
 export * from "./dofState";
 export * from "./solver";
 export * from "./connectivity";
+export * from "./profileEnds";
 export * from "./document";
 export * from "./tables";
 export * from "./textStyle";

@@ -1,5 +1,5 @@
 import { useMemo, Fragment, lazy, Suspense, useEffect, useState } from "react";
-import { CONSTRAINT_LABELS, freeEndpointEntityIds, setFieldContext } from "@sketchor/core";
+import { CONSTRAINT_LABELS, profileEnds, profileSummary, setFieldContext } from "@sketchor/core";
 import { bus, doc, entityMeasurement, getSessions, isModelSession, measurementText, toggleEditLock, useApp, type ToolId } from "./state/store";
 import { useTouchMode } from "./touchMode";
 import { SnapPopover } from "./SnapPopover";
@@ -772,7 +772,7 @@ export function App() {
   };
 
   // Recomputed every render (cheap, matches the entity-count footer pattern below); `revision` forces the re-render.
-  const freeEndpointCount = showConnectivityHint ? freeEndpointEntityIds(doc).size : 0;
+  const health = showConnectivityHint ? profileSummary(profileEnds(doc.all(), doc.constraints())) : null;
 
   // `revision` (read via the hook above) forces this to recompute after edits/undo.
   const selectionLabel = (ids: string[]): string => {
@@ -1311,7 +1311,7 @@ export function App() {
           </button>
           <button
             className={`action ${showConnectivityHint ? "toggled" : ""}`}
-            title="Toggle connectivity hint — endpoints with nothing joined to them turn blue. This is NOT real constraint status (no solver yet), just a free-endpoint heuristic."
+            title="Toggle profile health — a red dot marks an end that touches nothing, an amber ring an end that only touches by position (nothing holds it when a dimension changes)."
             data-testid="toggle-connectivity-hint"
             onClick={() => setShowConnectivityHint(!showConnectivityHint)}
           >
@@ -1718,9 +1718,9 @@ export function App() {
           <span
             className="connectivity-readout"
             data-testid="connectivity-readout"
-            title="Free-endpoint heuristic, not real constraint status — see the toggle's tooltip"
+            title="Open ends touch nothing; untied ends touch only by position — see the toggle's tooltip"
           >
-            {freeEndpointCount === 0 ? "No free endpoints (hint)" : `${freeEndpointCount} with a free endpoint (hint)`}
+            {!health || health.open + health.untied === 0 ? "All ends joined" : `${health.open} open, ${health.untied} untied end${health.open + health.untied === 1 ? "" : "s"}`}
           </span>
         )}
       </footer>
