@@ -21,8 +21,7 @@ its path on the dev machine is in `docs/local-samples.md` (gitignored — copy
 - **Y-up** (SolidWorks' default). The viewer assumes Z-up
   (`model3d/modelScene.ts:10`), so even once it opens it lies on its back.
 
-Do **not** copy this file into the repo (it's company data, and the repo is
-public; auto mode also blocks copying from `K:`). Open it in place.
+Keep third-party samples outside the public repository and open them in place.
 
 
 ## STATUS / HANDOFF (read this first — updated 2026-09-28)
@@ -537,7 +536,7 @@ to the user (see the release procedure in the user's notes / README).
   - Unrelated bug noticed in passing, not part of this plan: `native/dxf-thumbnailer`'s
     `examples/verify_shell_thumb.rs` fails with `SHCreateItemFromParsingName:
     ... cannot find file specified` for *any* file on a mapped network
-    drive (K: here is `\\shape-jbsvr-01\cad-server`). Likely cause:
+    drive. Likely cause:
     `canonicalize()` turns the path into `\\?\UNC\server\share\...` and
     the code only strips the `\\?\` prefix (line ~34), leaving
     `UNC\server\share\...` — not a valid path (needs the leading `\\`).

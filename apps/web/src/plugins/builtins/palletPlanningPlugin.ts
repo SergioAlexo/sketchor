@@ -12,7 +12,6 @@ const STORAGE_KEY = "current-plan-v1";
 const HISTORY_LIMIT = 20;
 const MAX_IMPORT_LENGTH = 12_000_000;
 const MM: DisplayUnitInfo = { unit: "mm", perMm: 1, label: "mm" };
-const REPORT_DIRECTORY = "K:\\01 PROD FILES\\Pallet Configurations";
 
 function pushHistory(history: PalletPlan[], plan: PalletPlan) {
   history.push(plan);
@@ -142,11 +141,14 @@ const plugin: PluginModule = {
       enqueue(() => applyScene({ type: "release" }), true));
     await sketchor.commands.register("pallet-planning.drop-product", ({ input }) =>
       enqueue(async () => {
-        const selection = input ?? await sketchor.selection.read();
-        if (!Array.isArray(selection) || selection.length !== 2 || selection.some(id => typeof id !== "string")) {
-          throw new Error("Select the product first, then Shift-select the support.");
+        if (input === undefined) {
+          await applyScene({ type: "stack-selection" });
+          return;
         }
-        await applyScene({ type: "drop", sourceId: selection[0], targetId: selection[1] }, selection);
+        if (!Array.isArray(input) || input.length !== 2 || input.some(id => typeof id !== "string")) {
+          throw new Error("Select a product and a supporting outline from the drawing.");
+        }
+        await applyScene({ type: "drop", sourceId: input[0], targetId: input[1] }, input);
       }, true));
     for (const layer of [1, 2, 3, 4] as const) {
       await sketchor.commands.register(`pallet-planning.layer-${layer}`, () =>
@@ -283,8 +285,8 @@ const plugin: PluginModule = {
           return;
         }
         case "save-report": {
-          if (!reportFolder.supported) throw new Error("Use Chrome or Edge to save reports to the shared folder.");
-          if (!reportFolder.folder) throw new Error("Choose " + REPORT_DIRECTORY + " with Report folder… first.");
+          if (!reportFolder.supported) throw new Error("Use Chrome or Edge to save reports to a selected folder.");
+          if (!reportFolder.folder) throw new Error("Choose where to save HTML reports with Report folder… first.");
           let reportPlan = plan;
           const model = await sketchor.document.read();
           if (!palletSceneMatchesPlan(reportPlan, model)) {
