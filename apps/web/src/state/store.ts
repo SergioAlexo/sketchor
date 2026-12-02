@@ -1502,6 +1502,29 @@ export function newTab(): void {
   bumpSessionsVersion();
 }
 
+/**
+ * QA-01: opens a recovered drawing (`SketchDocument.toJSON()` text) as a new unsaved tab. False when the text cannot be
+ * read as a document, so the caller keeps the snapshot instead of dropping it.
+ */
+export function restoreRecoveredTab(name: string, json: string): boolean {
+  let restored: SketchDocument;
+  try {
+    restored = SketchDocument.fromJSON(JSON.parse(json));
+  } catch {
+    return false;
+  }
+  const s = newSession(name);
+  s.doc = restored;
+  s.bus = new CommandBus(restored);
+  s.dirty = true;
+  sessions.push(s);
+  switchToSession(s.id);
+  useApp.getState().syncLayersFromDoc(true);
+  useApp.getState().requestFit();
+  bumpSessionsVersion();
+  return true;
+}
+
 /** Opens a new, empty tab with a given display name (a plugin's result) and switches to it. */
 export function openNamedTab(name: string): void {
   const s = newSession(name);

@@ -13,6 +13,7 @@ import { FileExplorerPanel } from "./browser/FileExplorerPanel";
 import { DiagnosticsPanel } from "./heal/DiagnosticsPanel";
 import { DuplicatesPanel } from "./heal/DuplicatesPanel";
 import { ImportReportBanner } from "./dxf/ImportReportBanner";
+import { RecoveryBanner } from "./io/RecoveryBanner";
 import { LayerPanel } from "./layers/LayerPanel";
 import { PropertiesPanel } from "./properties/PropertiesPanel";
 import { ConstraintPanel } from "./constraints/ConstraintPanel";
@@ -1483,6 +1484,7 @@ export function App() {
 
       <UpdateBanner />
       <MetricsNotice />
+      <RecoveryBanner />
       <ImportReportBanner />
 
       <div className="body">

@@ -43,6 +43,7 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-01 | **QA-01** done | `io/recovery.ts` (6 tests) + `RecoveryBanner`: every 10 s (and when the page is hidden) each dirty tab whose revision changed is written to IndexedDB as format-v3 JSON, and removed again on save or close; a launch offers snapshots whose writing window stopped beating for 60 s as "(recovered)" unsaved tabs (Restore / Discard), never over the file. A tick only deletes what it wrote itself, 3D and block-editor tabs are skipped, drawings over 250,000 entities or 64 MB are not kept. Serialising is on the main thread (not a worker) - the entity cap is the guard; a worker is the follow-up if that proves slow. |
 | 2026-12-01 | **SK-03** done | `profileEnds.ts` (4 tests): every end of an open line, arc, polyline, spline or partial ellipse is open (touches nothing), untied (touches another curve's end or body by position only) or tied (coincident / point-on-curve / midpoint constraint). The connectivity toggle now draws a red dot per open end and an amber ring per untied end, and the status bar counts them; the old whole-entity blue tint is gone. Not yet fed into SK-02, nesting or G-code. |
 | 2026-12-01 | **DR-01** done (as D-01) | Built under the fidelity plan's D-01 id, with Sketchor's own TrueType reader (`packages/core/src/ttf.ts`) rather than opentype.js: letter outlines for laser SVG and user-loaded fonts (`f0a96a1`), `TXTEXP` explodes text to outlines or strokes (`df84ecd`), user-loaded SHX fonts (`c9f7415`, `06b8027`), loaded fonts in PDF/EPS (`734e67f`). *Open (tracked on D-01):* big fonts; not yet checked with real font files. |
 | 2026-12-01 | **SK-09** partial | `66935e5` (T-46, `associative.ts`): in Sketch mode, pattern copies stay tied to their originals by constraints. *Not done:* the stored pattern record with editable quantity/spacing/extent/centre that regenerates copies and keeps their ids, live direction references, Explode pattern. |
@@ -121,7 +122,7 @@ Sizes as in the other plans: **S** ≤ 2 days · **M** ≤ 1 week · **L** 1–3
 | **IO-01** | FreeCAD `.FCStd` sketch import, constraints included | P2 | M | FreeCAD, FerroCAD |
 | **IO-02** | KiCad board outline import | P3 | M | SolidCraft |
 | **MF-01** | Dogbone / T-bone corner relief for CNC routers | P2 | M | FreeCAD |
-| **QA-01** | Crash recovery for unsaved drawings | P1 | M | SolidCraft |
+| **QA-01** | Crash recovery for unsaved drawings — ✅ 2026-12-01 | P1 | M | SolidCraft |
 | **QA-02** | Reference corpus with analytic expected values | P2 | S | SolidCraft |
 | **QA-03** | Seeded fuzzing of geometry ops and command sequences | P2 | M | SolidCraft |
 | **QA-04** | Opt-in profiler with Chrome trace export | P3 | S | SolidCraft |
