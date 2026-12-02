@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { CommandBus } from "../commands";
 import { SketchDocument } from "../document";
 import { dimStyleFromDxf, dimStyleToDxf } from "../dimensions/dxfVars";
+import { dstyleXdata, overridesFromDstyle, readDstyleXdata, type RawPair } from "../dimensions/dxfOverrides";
 import { layoutOf } from "../dimensions/resolve";
 import { DEFAULT_DIM_STYLE, DIM_STYLE_PRESETS, dimStyleOf, dimStyleRecord, type DimStyle } from "../dimensions/style";
 import { parseDxf } from "../dxf";
@@ -194,6 +195,31 @@ describe("DIMSTYLE table", () => {
     });
     const pairs = dimStyleToDxf(style).map(([code, value]) => ({ code, value: String(value) }));
     eq(dimStyleOf(dimStyleFromDxf("Odd", pairs)), style, VARS);
+  });
+
+  it("colours (DIMCLRD/E/T) and lineweights (DIMLWD/E) survive the groups alone; ACI cannot hold a true colour, so it comes back as the nearest index", () => {
+    const style = dimStyleOf({ name: "C", lineColor: "#ff0000", extColor: "#0000ff", textColor: "#00ff00", lineWeight: 0.35, extWeight: 0.18 });
+    const pairs = dimStyleToDxf(style).map(([code, value]) => ({ code, value: String(value) }));
+    const g = new Map(pairs.map((p) => [p.code, p.value]));
+    expect([g.get(176), g.get(177), g.get(178), g.get(371), g.get(372)]).toEqual(["1", "5", "3", "35", "18"]);
+    eq(dimStyleOf(dimStyleFromDxf("C", pairs)), style, ["lineColor", "extColor", "textColor", "lineWeight", "extWeight"]);
+    // Off-palette colour: nearest ACI. Default "" (follow the dimension) is BYBLOCK = 0, weights by layer = -1.
+    const odd = dimStyleToDxf(dimStyleOf({ name: "o", lineColor: "#fe0102" }));
+    expect(new Map(odd).get(176)).toBe(1);
+    const plain = new Map(dimStyleToDxf(dimStyleOf({ name: "p" })));
+    expect([plain.get(176), plain.get(371)]).toEqual([0, -1]);
+    // A foreign file's BYLAYER (256) / BYBLOCK (0) colour and BYBLOCK (-2) weight follow the dimension.
+    const foreign = dimStyleFromDxf("f", [{ code: 176, value: "256" }, { code: 177, value: "0" }, { code: 178, value: "2" }, { code: 371, value: "-2" }]);
+    expect([foreign.lineColor, foreign.extColor, foreign.textColor, foreign.lineWeight]).toEqual(["", "", "#ffff00", -1]);
+  });
+
+  it("a per-dimension colour override goes out as ACAD DSTYLE XDATA and comes back as an override", () => {
+    const x = dstyleXdata(undefined, { textColor: "#ff0000" });
+    expect(x).toContain("1070\n178\n1070\n1\n");
+    const raw = x.trim().split("\n");
+    const pairs: RawPair[] = [];
+    for (let i = 0; i + 1 < raw.length; i += 2) pairs.push({ code: Number(raw[i]), value: raw[i + 1] });
+    expect(overridesFromDstyle(undefined, readDstyleXdata(pairs))).toEqual({ textColor: "#ff0000" });
   });
 
   it("symmetric tolerance is DIMTOL with equal DIMTP/DIMTM, limits is DIMLIM", () => {

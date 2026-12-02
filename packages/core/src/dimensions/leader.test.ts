@@ -14,7 +14,9 @@ import "../kinds/builtin";
 import { diffToCommands, parseCode, toCode } from "../sketchtext";
 import { explodeDimension } from "./explode";
 import { layoutOf } from "./resolve";
-import { balloonOutline, leaderPlainText, nextBalloonNumber } from "./leader";
+import { balloonOutline, LEADER_LINE_PITCH, leaderPlainText, leaderTextLines, nextBalloonNumber } from "./leader";
+import { entitiesToDxf2018 } from "../dxfw";
+import { parseDxf } from "../dxf";
 import { addLeaderLine, alignLeaders, buildLeader, collectLeaders, leaderLineCount, removeLeaderLine } from "./leaderOps";
 
 const P = (x: number, y: number) => ({ x, y });
@@ -168,5 +170,50 @@ describe("leader operations", () => {
     expect(nextBalloonNumber([])).toBe(1);
     const e = (n: string) => ({ type: "dimension", balloon: "circle", textOverride: n });
     expect(nextBalloonNumber([e("1"), e("4"), e("x"), { type: "line" }])).toBe(5);
+  });
+});
+
+// D-05: a note of several lines ("2 HOLES" / "THRU") read as one long line
+// that ran off the sheet; every line must reach the canvas and every export.
+describe("multi-line leader notes", () => {
+  const ML = String.raw`2X %%c6.6 THRU\PC'BORE %%c11 x 6.4`;
+  it("splits on MTEXT paragraph breaks and newlines, stacking the lines centred on the landing", () => {
+    expect(leaderTextLines(ML)).toEqual(["2X %%c6.6 THRU", "C'BORE %%c11 x 6.4"]);
+    expect(leaderTextLines("A\nB\r\nC")).toEqual(["A", "B", "C"]);
+    expect(leaderTextLines("\nA\n\nB\n")).toEqual(["A", "", "B"]);
+    const l = layoutOf({ ...mk([[0, 0], [10, 10]]), textOverride: "TOP\nBOTTOM" });
+    expect(l.text?.text).toBe("TOP");
+    expect(l.more?.map((t) => t.text)).toEqual(["BOTTOM"]);
+    const h = l.text!.height;
+    expect(l.text!.at.y - l.more![0].at.y).toBeCloseTo(LEADER_LINE_PITCH * h, 9);
+    // The block is centred on the landing height.
+    expect((l.text!.at.y + l.more![0].at.y) / 2).toBeCloseTo(10, 9);
+    expect(l.text!.at.x).toBeCloseTo(l.more![0].at.x, 9);
+  });
+
+  it("explodes to one TEXT per line, and bounds cover every line", () => {
+    const d = { ...mk([[0, 0], [10, 10]]), textOverride: "ONE\nTWO\nTHREE" };
+    const texts = explodeDimension(d).filter((x) => x.type === "text");
+    expect(texts.map((t) => (t as { text: string }).text)).toEqual(["ONE", "TWO", "THREE"]);
+    const b = kindBounds(d)!;
+    const l = layoutOf(d);
+    expect(b.minY).toBeLessThan(l.more![1].at.y);
+    expect(b.maxY).toBeGreaterThan(l.text!.at.y);
+  });
+
+  it("a balloon grows to hold the lines; a one-line note is unchanged", () => {
+    const one = layoutOf({ ...mk([[0, 0], [10, 10]]), textOverride: "A", balloon: "circle" });
+    const two = layoutOf({ ...mk([[0, 0], [10, 10]]), textOverride: "A\nB\nC", balloon: "circle" });
+    const span = (pts: { y: number }[]) => Math.max(...pts.map((p) => p.y)) - Math.min(...pts.map((p) => p.y));
+    expect(span(two.lines[two.lines.length - 1])).toBeGreaterThan(span(one.lines[one.lines.length - 1]));
+    expect(one.more).toBeUndefined();
+  });
+
+  it("survives AC1032 as a LEADER + MTEXT with paragraph breaks", () => {
+    const d = { ...mk([[0, 0], [10, 10]]), textOverride: "TOP\nBOTTOM" };
+    const out = entitiesToDxf2018([d]);
+    expect(out).toContain(String.raw`TOP\PBOTTOM`);
+    const back = parseDxf(out).entities.find((x) => x.type === "dimension") as DimensionEntity;
+    expect(leaderTextLines(back.textOverride)).toEqual(["TOP", "BOTTOM"]);
   });
 });

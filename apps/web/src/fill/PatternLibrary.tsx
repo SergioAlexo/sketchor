@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
-import { IMPORTED_CATEGORY, PATTERN_CATEGORIES, parsePat, registeredPatterns, tileToFamilies, writePat, type PatternDef } from "@sketchor/core";
+import { IMPORTED_CATEGORY, PATTERN_CATEGORIES, parsePat, parseTileLines, registeredPatterns, tileToFamilies, writePat, type PatternDef } from "@sketchor/core";
+import { TileCanvas } from "./TileCanvas";
 import { PatternSwatch } from "./PatternSwatch";
 import { deleteUserPattern, installPatternPack, saveUserPatterns } from "./userLibrary";
 
@@ -70,9 +71,7 @@ export function PatternLibrary({ current, onPick }: { current: string; onPick: (
   };
 
   const applyTile = () => {
-    const nums = tile.lines.split("\n").map((l) => l.split(/[\s,]+/).filter(Boolean).map(Number));
-    const segs = nums.filter((n) => n.length === 4 && n.every(Number.isFinite)).map((n) => ({ a: { x: n[0], y: n[1] }, b: { x: n[2], y: n[3] } }));
-    const r = tileToFamilies(tile.w, tile.h, segs);
+    const r = tileToFamilies(tile.w, tile.h, parseTileLines(tile.lines));
     const head = editDef ? `*${editDef.name}, ${editDef.description}` : "*TILE1, drawn tile";
     setEditor(writePat([{ name: head.slice(1).split(",")[0], description: head.split(",").slice(1).join(",").trim(), families: r.families }]));
     setMsg(r.issues.length ? r.issues.join("; ") : `${r.families.length} line famil${r.families.length === 1 ? "y" : "ies"} from the tile`);
@@ -119,6 +118,7 @@ export function PatternLibrary({ current, onPick }: { current: string; onPick: (
             <span>
               <input type="number" value={tile.w} style={{ width: 44 }} onChange={(e) => setTile({ ...tile, w: Number(e.target.value) })} />×<input type="number" value={tile.h} style={{ width: 44 }} onChange={(e) => setTile({ ...tile, h: Number(e.target.value) })} />
             </span>
+            <TileCanvas width={tile.w} height={tile.h} lines={tile.lines} onChange={(lines) => setTile({ ...tile, lines })} />
             <textarea value={tile.lines} rows={3} cols={16} spellCheck={false} title="x1,y1, x2,y2 per line, inside the tile" onChange={(e) => setTile({ ...tile, lines: e.target.value })} />
             <button className="btn ghost" data-testid="lib-tile-make" onClick={applyTile}>Make families</button>
           </div>

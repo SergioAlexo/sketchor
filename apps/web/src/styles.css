@@ -3323,6 +3323,22 @@ kbd.shortcut-key-fixed {
   gap: 6px;
 }
 
+/* D-06 GD&T symbol picker and modifier toggles */
+.fcf-picker {
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.fcf-picker .btn.sm {
+  min-width: 26px;
+  padding: 2px 4px;
+}
+
+.fcf-symbol.active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
 .propspanel-vertex {
   display: flex;
   flex-direction: column;

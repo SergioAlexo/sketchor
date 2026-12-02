@@ -6,6 +6,7 @@ import { layerOf } from "../entities";
 import { entityHead } from "./entities";
 import { pair } from "./write";
 import { entityXdataText } from "../sketchorData";
+import { foreignEntityText, type ForeignRecord } from "../foreign";
 
 /**
  * B-08: real blocks in the AC1032 writer. An INSERT names its BLOCK_RECORD;
@@ -68,6 +69,7 @@ function attdef2018(a: BlockDefinition["attributeDefs"][number], handle: string,
     pair(10, a.at.x) + pair(20, a.at.y) + pair(30, 0) +
     pair(40, a.height) +
     `1\n${attributeToDxf(a.default ?? "")}\n` +
+    (a.textStyle ? `7\n${a.textStyle}\n` : "") +
     pair(50, a.rotation * RAD_TO_DEG) +
     `100\nAcDbAttributeDefinition\n` +
     `3\n${a.prompt ?? a.tag}\n2\n${a.tag}\n70\n${attribFlags(a)}\n`
@@ -80,11 +82,12 @@ export function blockDefinitions2018(
   handles: Map<string, BlockHandles>,
   alloc: () => string,
   write: (e: Entity, owner: string) => string,
+  foreignOf: (d: BlockDefinition) => readonly ForeignRecord[] = () => [],
 ): string {
   return defs
     .map((d) => {
       const h = handles.get(d.name)!;
-      const body = d.entities.map((e) => write(e, h.record)).join("");
+      const body = d.entities.map((e) => write(e, h.record)).join("") + foreignOf(d).map((f) => foreignEntityText(f, alloc(), h.record)).join("");
       const attdefs = d.attributeDefs.map((a) => attdef2018(a, alloc(), h.record)).join("");
       return (
         `0\nBLOCK\n5\n${h.begin}\n330\n${h.record}\n100\nAcDbEntity\n8\n0\n100\nAcDbBlockBegin\n` +

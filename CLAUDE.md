@@ -88,7 +88,7 @@ is a list of `.pat`-style line families (`pat.ts` parse/write); `fillLines.ts`
 (`hatchFill`) clips them to the loops under the island style with dash phase
 anchored to the family origin, and returns a density-guard result
 (`truncated`/`inkPerArea`) instead of strokes when a region would need more than
-200k — the renderer then draws a tint (`viewport/hatchRender.ts`). The built-in
+200k — the renderer then draws a tint (`viewport/hatchRender.ts`). The canvas asks `hatchFillForDisplay`, which hands fills estimated over 20k strokes to `viewport/hatchFill.worker.ts` (installed by `hatchOffload.ts`) and draws the tint until they land. The built-in
 library (`hatch/library/*.ts`, 70 patterns) is authored clean-room through the
 `fam()`/`dots()` DSL — never paste acad.pat/LibreCAD pattern numbers (licence,
 plan §0.9). `boundary.ts` (`detectBoundary`, `boundaryFromObjects`) finds the
@@ -137,7 +137,7 @@ A layout is a `layouts` table record (`LayoutRecord`: paper size/orientation/uni
 
 ## Annotative scaling (`packages/core/src/annotative/`, plan D-08 / L-05)
 
-`annotative` + `annoScales` (names; absent = every scale) on text, mtext, hatch, insert and dimension (leaders/centre marks are dimensions) store the *paper* size. `annotatedFor(entity, scaleName, {allVisible})` is the one place that turns that into what is drawn at a scale (text/mtext height, hatch pattern scale, insert scale, dimension `scale` x model-per-paper factor) or `null` = hidden; the canvas (`renderer.ts`: model space at `settings.annotationScale`, each viewport at `viewportAnnotationScale(vp)` = its explicit `annotationScale` else its own ratio), the layout PDF (`layouts/plot.ts`) and print all call it, so a new renderer must too. Picking, snapping, grips and zoom measure the drawn size too (`annotationViewOf`/`shownIn`; web `shownEntity`/`selectableShapes` - never write those copies back, a grip edit returns through `fromAnnotated`); SVG and EPS export it. `annoAllVisible` (ANNOALLVISIBLE): absent = shown in model space, hidden in viewports. DXF keeps flags + scales in the SKETCHOR record (`annotative`, `annotation`), not AutoCAD object-context data.
+`annotative` + `annoScales` (names; absent = every scale) on text, mtext, hatch, insert and dimension (leaders/centre marks are dimensions) store the *paper* size. `annotatedFor(entity, scaleName, {allVisible})` is the one place that turns that into what is drawn at a scale (text/mtext height, hatch pattern scale, insert scale, dimension `scale` x model-per-paper factor) or `null` = hidden; the canvas (`renderer.ts`: model space at `settings.annotationScale`, each viewport at `viewportAnnotationScale(vp)` = its explicit `annotationScale` else its own ratio), the layout PDF (`layouts/plot.ts`) and print all call it, so a new renderer must too. Picking, snapping, grips and zoom measure the drawn size too (`annotationViewOf`/`shownIn`; web `shownEntity`/`selectableShapes` - never write those copies back, a grip edit returns through `fromAnnotated`); SVG and EPS export it. `annoAllVisible` (ANNOALLVISIBLE): absent = shown in model space, hidden in viewports. `annoOffsets` (per-scale position overrides) are applied in `annotatedFor` and undone in `fromAnnotated`, like the size. DXF keeps flags + scales in the SKETCHOR record (`annotative`, `annotation`), not AutoCAD object-context data.
 
 ## Document tables and settings (`packages/core/src/tables.ts`)
 
@@ -205,8 +205,10 @@ switch repaints immediately.
 `dashed: boolean` is gone — split into `linetype?: string` (a name into
 `packages/core/src/linetypes.ts`'s nine built-ins: CONTINUOUS, DASHED,
 HIDDEN, CENTER, PHANTOM, DOT, DASHDOT, BORDER, DIVIDE, authored clean-room
-from ISO 128; a custom/imported name is kept verbatim and just renders solid
-via `builtinLinetype`'s fallback), `lineweight?: number` (mm), and
+from ISO 128; a custom name is a record of the `linetypes` table (`.lin`
+import via `parseLin`, or a DXF LTYPE record) that `builtinLinetype` resolves
+through the active document - `setActiveLinetypes`, set by `CommandBus` like
+the block/dim-style contexts - and an unknown name renders solid), `lineweight?: number` (mm), and
 `construction?: boolean` (excluded-from-export-weight, independent of
 linetype now). Absent `linetype`/`lineweight` means BYLAYER:
 `layerTable.ts`'s `resolveLinetype`/`resolveLineweight` walk entity → the
@@ -227,8 +229,11 @@ each format's own units. Both DXF writers (`dxfExport.ts`, `dxfw/`) write a
 real `LTYPE` table (CONTINUOUS + every linetype actually used) and groups 6
 (name, BYLAYER when absent)/370 (lineweight, hundredths of a mm); `dxf.ts`
 reads both back (`rawLinetype`/`rawLineweight`), preferring neither over a
-layer default it has no way to resolve at parse time. Layer *colour* is
-still unmodeled (X-04 is entity colour only).
+layer default it has no way to resolve at parse time. X-04: `LayerRecord.color`
+is the BYLAYER colour (`resolveColor`; the canvas and `withByLayerStyle` use
+it), and the AC1032 writer / reader round-trip the LAYER table (colour, off =
+negative ACI, locked, default linetype and lineweight) via `layerRecords` /
+`ParseResult.layers`; R12 writes the same state with nearest ACI (`entitiesToDxf(..., layerRecords)`).
 
 `linetypeScale` (N-43) is AutoCAD's per-entity "Linetype scale" (DXF group
 48, absent = 1). Every pattern-to-dashes conversion goes through

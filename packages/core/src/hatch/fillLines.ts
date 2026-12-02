@@ -1,13 +1,15 @@
 import type { HatchEntity, HatchPaint, PatternFamily } from "../entities";
 import type { Point } from "../geometry";
-import { hatchPolygons, paintedAtDepth } from "./loops";
+import { hatchPolygonsTagged, paintedAtDepth, type BoundaryConic, type BoundaryCurve, type BoundarySpline } from "./loops";
+import { nurbsDomain, nurbsPointAt } from "../nurbs";
 import { lookupPattern } from "./registry";
 
 /**
  * The hatch fill engine (H-02): the strokes a pattern hatch is made of.
  *
  * For each line family the infinite set of parallel lines is clipped to the
- * boundary loops (tessellated to {@link FILL_TOL}), the crossings are combined
+ * boundary loops (tessellated to {@link FILL_TOL}; a crossing on a chord of an
+ * arc or ellipse edge is then moved onto the exact curve), the crossings are combined
  * under the island style, and the dash pattern is laid along each line with a
  * phase anchored to the family's origin — so a dash never restarts where an
  * island interrupts the line, and neighbouring hatches with the same origin
@@ -55,6 +57,93 @@ interface Edge {
   tlo: number;
   thi: number;
   loop: number;
+  /** Index into the exact curves when the edge is a chord of an arc / ellipse / open spline, else -1. */
+  curve: number;
+}
+
+/**
+ * The along-line coordinate where the line `x·n = v` crosses the conic, taking
+ * the root nearest the chord's crossing `tChord`; `tChord` itself when the line
+ * misses (a near-tangent chord, rounding only).
+ */
+const splineSamples = new WeakMap<BoundarySpline, { u: number; p: Point }[]>();
+
+/**
+ * The along-line coordinate where the line `x·n = v` crosses an open spline, near the chord crossing at `tChord`:
+ * among the sample intervals where `n·S(u) - v` changes sign, the one nearest the chord's crossing point is
+ * bisected to full precision. `tChord` when no interval brackets it.
+ */
+function splineCrossing(sp: BoundarySpline, u: Point, n: Point, v: number, tChord: number): number {
+  let samples = splineSamples.get(sp);
+  if (!samples) {
+    const [lo, hi] = nurbsDomain(sp.nurbs);
+    const N = Math.max(64, sp.nurbs.controlPoints.length * 16);
+    samples = Array.from({ length: N + 1 }, (_, i) => {
+      const uu = lo + ((hi - lo) * i) / N;
+      return { u: uu, p: nurbsPointAt(sp.nurbs, uu) };
+    });
+    splineSamples.set(sp, samples);
+  }
+  const X = { x: v * n.x + tChord * u.x, y: v * n.y + tChord * u.y };
+  const f = (p: Point) => p.x * n.x + p.y * n.y - v;
+  let best = -1;
+  let bestD = Infinity;
+  for (let i = 0; i + 1 < samples.length; i++) {
+    const a = f(samples[i].p);
+    const b = f(samples[i + 1].p);
+    if (a === 0 || a * b < 0 || (b === 0 && i + 2 === samples.length)) {
+      const m = samples[i].p;
+      const d = Math.hypot(m.x - X.x, m.y - X.y);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+  }
+  if (best < 0) return tChord;
+  let lo = samples[best].u;
+  let hi = samples[best + 1].u;
+  let flo = f(samples[best].p);
+  for (let it = 0; it < 60 && hi - lo > 1e-15 * Math.max(1, Math.abs(hi)); it++) {
+    const mid = (lo + hi) / 2;
+    const fm = f(nurbsPointAt(sp.nurbs, mid));
+    if (fm === 0) {
+      lo = hi = mid;
+      break;
+    }
+    if (fm * flo < 0) hi = mid;
+    else {
+      lo = mid;
+      flo = fm;
+    }
+  }
+  const p = nurbsPointAt(sp.nurbs, (lo + hi) / 2);
+  return p.x * u.x + p.y * u.y;
+}
+
+function curveCrossing(c: BoundaryCurve, u: Point, n: Point, v: number, tChord: number): number {
+  return "nurbs" in c ? splineCrossing(c, u, n, v, tChord) : exactCrossing(c, u, n, v, tChord);
+}
+
+function exactCrossing(k: BoundaryConic, u: Point, n: Point, v: number, tChord: number): number {
+  const det = k.m1.x * k.m2.y - k.m1.y * k.m2.x;
+  if (!(Math.abs(det) > 1e-300)) return tChord;
+  // Line point P(t) = v·n + t·u in the conic's frame: (a, b) = M⁻¹ (P − c), on the curve when a² + b² = 1.
+  const px = v * n.x - k.c.x;
+  const py = v * n.y - k.c.y;
+  const alpha = (px * k.m2.y - py * k.m2.x) / det;
+  const beta = (u.x * k.m2.y - u.y * k.m2.x) / det;
+  const gamma = (k.m1.x * py - k.m1.y * px) / det;
+  const delta = (k.m1.x * u.y - k.m1.y * u.x) / det;
+  const A = beta * beta + delta * delta;
+  const B = alpha * beta + gamma * delta;
+  const C = alpha * alpha + gamma * gamma - 1;
+  const disc = B * B - A * C;
+  if (!(A > 0) || disc < 0) return tChord;
+  const r = Math.sqrt(disc);
+  const t1 = (-B - r) / A;
+  const t2 = (-B + r) / A;
+  return Math.abs(t1 - tChord) <= Math.abs(t2 - tChord) ? t1 : t2;
 }
 
 function periodOf(dashes: number[]): number {
@@ -111,7 +200,7 @@ export function hatchFill(h: HatchEntity, opts: { maxSegments?: number; tol?: nu
   const families = paintFamilies(paint);
   if (!families) return { ...EMPTY, unknownPattern: true };
   if (!(paint.scale > 0) || !Number.isFinite(paint.scale)) return EMPTY;
-  const polys = hatchPolygons(h, opts.tol ?? FILL_TOL);
+  const { polys, curve, conics } = hatchPolygonsTagged(h, opts.tol ?? FILL_TOL);
   if (polys.length === 0) return EMPTY;
   const max = opts.maxSegments ?? MAX_SEGMENTS;
 
@@ -158,7 +247,8 @@ export function hatchFill(h: HatchEntity, opts: { maxSegments?: number; tol?: nu
         vmin = Math.min(vmin, pv, qv);
         vmax = Math.max(vmax, pv, qv);
         if (pv === qv) continue; // parallel to the lines: never crossed (half-open rule)
-        edges.push(pv < qv ? { vlo: pv, vhi: qv, tlo: pt, thi: qt, loop: li } : { vlo: qv, vhi: pv, tlo: qt, thi: pt, loop: li });
+        const c = curve[li][i];
+        edges.push(pv < qv ? { vlo: pv, vhi: qv, tlo: pt, thi: qt, loop: li, curve: c } : { vlo: qv, vhi: pv, tlo: qt, thi: pt, loop: li, curve: c });
       }
     });
     edges.sort((a, b) => a.vlo - b.vlo);
@@ -174,7 +264,10 @@ export function hatchFill(h: HatchEntity, opts: { maxSegments?: number; tol?: nu
       active = active.filter((e) => e.vhi > v);
       // Half-open crossing rule: an edge spans v when vlo <= v < vhi.
       const xs: { t: number; loop: number }[] = [];
-      for (const e of active) xs.push({ t: e.tlo + ((v - e.vlo) / (e.vhi - e.vlo)) * (e.thi - e.tlo), loop: e.loop });
+      for (const e of active) {
+        const t = e.tlo + ((v - e.vlo) / (e.vhi - e.vlo)) * (e.thi - e.tlo);
+        xs.push({ t: e.curve >= 0 ? curveCrossing(conics[e.curve], u, n, v, t) : t, loop: e.loop });
+      }
       if (xs.length < 2) continue;
       xs.sort((a, b) => a.t - b.t);
       inside.fill(0);
@@ -230,6 +323,97 @@ export function hatchFillCached(h: HatchEntity): HatchFill {
     cache.set(h, hit);
   }
   return hit;
+}
+
+/* ------------------------- H-02 / H-10: worker offload ------------------------- */
+
+/** Runs {@link hatchFill} somewhere else (a Web Worker); must resolve with what `hatchFill(h)` would return. */
+export type HatchFillOffload = (h: HatchEntity) => Promise<HatchFill>;
+
+/** Strokes above which a fill is generated off the main thread when an offload is installed. */
+export const OFFLOAD_THRESHOLD = 20_000;
+
+let offload: { run: HatchFillOffload; threshold: number } | null = null;
+const pending = new WeakSet<HatchEntity>();
+const readyListeners = new Set<() => void>();
+
+/** Installs (or with null removes) the off-thread generator. Fills already cached stay. */
+export function setHatchFillOffload(run: HatchFillOffload | null, threshold = OFFLOAD_THRESHOLD): void {
+  offload = run ? { run, threshold } : null;
+}
+
+/** Called after an off-thread fill lands in the cache (the canvas repaints). Returns the unsubscribe. */
+export function onHatchFillReady(fn: () => void): () => void {
+  readyListeners.add(fn);
+  return () => readyListeners.delete(fn);
+}
+
+/**
+ * The density guard's numbers without generating anything: the stroke estimate the guard compares with its cap,
+ * the average tone and the finest spacing. Null for a paint with no strokes (solid, gradient, unknown pattern).
+ */
+export function hatchFillEstimate(h: HatchEntity): { estimate: number; inkPerArea: number; minSpacing: number } | null {
+  const paint = h.paint;
+  if (paint.kind !== "pattern" || !(paint.scale > 0) || !Number.isFinite(paint.scale)) return null;
+  const families = paintFamilies(paint);
+  if (!families) return null;
+  const { polys } = hatchPolygonsTagged(h, FILL_TOL);
+  if (polys.length === 0) return null;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const poly of polys) for (const p of poly) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  const diag = Math.hypot(maxX - minX, maxY - minY);
+  let estimate = 0;
+  let inkPerArea = 0;
+  let minSpacing = Infinity;
+  for (const fr of families.map((f) => familyFrame(f, paint))) {
+    if (!fr) continue;
+    const per = periodOf(fr.dashes);
+    const perLine = per > 0 ? Math.max(1, (diag / per) * Math.max(1, fr.dashes.length / 2)) : 1;
+    estimate += (diag / fr.dv + 1) * perLine;
+    inkPerArea += inkFraction(fr.dashes, 1) / fr.dv;
+    minSpacing = Math.min(minSpacing, fr.dv);
+  }
+  return { estimate, inkPerArea, minSpacing };
+}
+
+/**
+ * What the canvas draws for a pattern hatch: the cached fill, else - when an offload is installed and the fill is
+ * big (estimate above its threshold, but not so big that the guard stops it anyway) - a stand-in drawn as a tint
+ * (`truncated`, `pending: true`) while a worker generates the real strokes; on arrival they are cached and every
+ * {@link onHatchFillReady} listener runs. Everything else is generated here, as {@link hatchFillCached} does.
+ * The pattern definition is resolved on this side (the worker has no pattern registry).
+ */
+export function hatchFillForDisplay(h: HatchEntity): HatchFill & { pending?: true } {
+  const hit = cache.get(h);
+  if (hit) return hit;
+  const o = offload;
+  const est = o ? hatchFillEstimate(h) : null;
+  if (!o || !est || est.estimate <= o.threshold || est.estimate > MAX_SEGMENTS) return hatchFillCached(h);
+  const stand = { ...EMPTY, inkPerArea: est.inkPerArea, minSpacing: est.minSpacing, truncated: true, pending: true as const };
+  if (pending.has(h)) return stand;
+  pending.add(h);
+  const paint = h.paint as Extract<HatchPaint, { kind: "pattern" }>;
+  const def = paint.def ?? lookupPattern(paint.name)?.families;
+  const sent: HatchEntity = def && !paint.def ? { ...h, paint: { ...paint, def } } : h;
+  const land = (f: HatchFill) => {
+    pending.delete(h);
+    cache.set(h, f);
+    for (const fn of [...readyListeners]) fn();
+  };
+  let job: Promise<HatchFill>;
+  try {
+    job = o.run(sent);
+  } catch {
+    job = Promise.reject(new Error("offload failed"));
+  }
+  // A worker that fails (or returns nonsense) falls back to generating here, once.
+  job.then((f) => (f && f.segments instanceof Float32Array && f.dots instanceof Float32Array ? f : hatchFill(h))).catch(() => hatchFill(h)).then(land);
+  return stand;
 }
 
 /** Number of strokes in a result. */

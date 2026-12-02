@@ -44,6 +44,29 @@ export function resolveLinetype(doc: SketchDocument, entity: Entity): string {
   return layer?.linetype ?? CONTINUOUS;
 }
 
+/**
+ * SV-05: `entities` with BYLAYER linetype and lineweight written onto each one, for exporters that have no layer
+ * table (SVG, EPS, print). Never write the result back. An entity on layer "0" inside a block body takes its
+ * insert's layer, so `insideBlock` leaves those alone.
+ */
+export function withByLayerStyle(doc: SketchDocument, entities: readonly Entity[], insideBlock = false): Entity[] {
+  return entities.map((e) => {
+    if (insideBlock && layerOf(e) === DEFAULT_LAYER) return e;
+    const linetype = !e.linetype ? resolveLinetype(doc, e) : CONTINUOUS;
+    const lineweight = e.lineweight === undefined ? resolveLineweight(doc, e) : undefined;
+    const color = e.color === undefined ? resolveColor(doc, e) : undefined;
+    if (linetype === CONTINUOUS && lineweight === undefined && color === undefined) return e;
+    return { ...e, ...(linetype !== CONTINUOUS ? { linetype } : {}), ...(lineweight !== undefined ? { lineweight } : {}), ...(color !== undefined ? { color } : {}) } as Entity;
+  });
+}
+
+/** X-04: an entity's effective colour - its own if set, else its layer's, else undefined (the renderer's automatic colour). */
+export function resolveColor(doc: SketchDocument, entity: Entity): string | undefined {
+  if (entity.color !== undefined) return entity.color;
+  const layer = doc.getRecord("layers", layerOf(entity)) as LayerRecord | undefined;
+  return typeof layer?.color === "string" && layer.color ? layer.color : undefined;
+}
+
 /** Z-04: an entity's effective lineweight (mm) — its own if set, else its layer's default, else undefined (draw at the renderer's own default width). */
 export function resolveLineweight(doc: SketchDocument, entity: Entity): number | undefined {
   if (entity.lineweight !== undefined) return entity.lineweight;

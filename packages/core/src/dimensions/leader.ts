@@ -1,7 +1,7 @@
 import type { DimensionEntity } from "../entities";
 import type { Point } from "../geometry";
 import { arrowShape } from "./arrows";
-import type { DimLayout } from "./layout";
+import type { DimLayout, DimText } from "./layout";
 import type { DimStyle } from "./style";
 
 /**
@@ -32,6 +32,18 @@ export function leaderPlainText(raw: string | undefined): string {
     .replace(/\s+/g, " ")
     .trim();
 }
+
+/** Content as lines: MTEXT paragraph breaks (`\\P`) and newlines split it, each line cleaned like {@link leaderPlainText}; empty lines inside are kept (a blank row), leading/trailing ones dropped. */
+export function leaderTextLines(raw: string | undefined): string[] {
+  if (!raw) return [];
+  const lines = raw.split(/\\P|\r?\n/).map((l) => leaderPlainText(l));
+  while (lines.length > 0 && lines[0] === "") lines.shift();
+  while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
+
+/** Baseline-to-baseline distance of a multi-line note, in text heights (MTEXT's default 5/3). */
+export const LEADER_LINE_PITCH = 5 / 3;
 
 /** Points of a run, smoothed through Catmull-Rom when `spline`. */
 export function leaderRun(pts: Point[], spline: boolean): Point[] {
@@ -112,7 +124,8 @@ export function layoutLeader(e: DimensionEntity, st: DimStyle, k: number, pts: P
     lines.push(...a.lines);
     fills.push(...a.fills);
   }
-  const content = leaderPlainText(e.textOverride);
+  const textLines = leaderTextLines(e.textOverride);
+  const content = textLines.join(" ");
   const side = leaderSide(pts);
   const landing = e.landing !== undefined ? Math.max(0, e.landing) : 2 * size;
   let end = attach;
@@ -123,13 +136,21 @@ export function layoutLeader(e: DimensionEntity, st: DimStyle, k: number, pts: P
   if (!content) return { lines, fills, text: null, measure: 0, anchor: attach };
   const h = st.textHeight * k;
   const gap = st.gap * k;
-  const w = content.length * h * 0.55;
+  // A multi-line note is a block of lines centred on the landing (each line centred on the block's axis).
+  const widthOf = (s: string) => s.length * h * 0.55;
+  const w = Math.max(...textLines.map(widthOf));
+  const pitch = LEADER_LINE_PITCH * h;
+  const blockH = h + (textLines.length - 1) * pitch;
+  const stack = (c: Point): { text: DimText; more?: DimText[] } => {
+    const texts = textLines.map((t, i): DimText => ({ at: { x: c.x, y: c.y + ((textLines.length - 1) / 2 - i) * pitch }, text: t, height: h, rotation: 0, width: widthOf(t) }));
+    return texts.length > 1 ? { text: texts[0], more: texts.slice(1) } : { text: texts[0] };
+  };
   if (e.balloon) {
-    const r = Math.max(w / 2, h / 2) + gap + h * 0.25;
+    const r = Math.max(w / 2, blockH / 2) + gap + h * 0.25;
     const c = { x: end.x + side * r, y: end.y };
     lines.push(balloonOutline(e.balloon, c, r));
-    return { lines, fills, text: { at: c, text: content, height: h, rotation: 0, width: w }, measure: 0, anchor: attach };
+    return { lines, fills, ...stack(c), measure: 0, anchor: attach };
   }
   const at = { x: end.x + side * (gap + w / 2), y: end.y };
-  return { lines, fills, text: { at, text: content, height: h, rotation: 0, width: w }, measure: 0, anchor: attach };
+  return { lines, fills, ...stack(at), measure: 0, anchor: attach };
 }

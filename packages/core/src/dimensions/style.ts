@@ -8,7 +8,7 @@ import type { TableRecord } from "../tables";
  * a scaled block insert stays proportionate. The DXF variable each field
  * stands for is named in its comment; D-10 maps them.
  *
- * Fields the layout cannot honour yet (colours, line weights, block arrow
+ * Fields the layout cannot honour yet (on-canvas line weights, block arrow
  * heads, text style) are still stored, so a style round-trips through
  * `.sketchor` and DXF without loss.
  */

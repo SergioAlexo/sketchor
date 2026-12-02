@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { CommandBus } from "../commands";
 import { SketchDocument } from "../document";
 import type { LineEntity } from "../entities";
-import { blockFromEntities, blockPreviewEntities, instanceCounts, libraryEntry, planLibraryImport, sanitizeBlockName } from "./library";
+import { blockFromEntities, blockPreviewEntities, filterLibrary, instanceCounts, libraryEntry, libraryTags, parseTags, planLibraryImport, sanitizeBlockName } from "./library";
 import { makeInsert } from "./ops";
 
 const line = (id: string, len: number): LineEntity => ({ id, type: "line", a: { x: 0, y: 0 }, b: { x: len, y: 0 } });
@@ -56,5 +56,29 @@ describe("block library", () => {
     expect(sanitizeBlockName("Door 36in.dxf")).toBe("Door_36in");
     expect(sanitizeBlockName("   ")).toBe("BLOCK");
     expect(sanitizeBlockName("a/b:c*d")).toBe("abcd");
+  });
+});
+
+// B-06 tags: a library of a few hundred favourites is only usable if the
+// user's own labels find them; a duplicate tag in another case or a stray
+// empty one would split the filter list.
+describe("library tags", () => {
+  const entry = (name: string, tags?: string[], description?: string) => ({ def: { ...blockFromEntities(name, []), ...(description ? { description } : {}) }, deps: [], ...(tags ? { tags } : {}) });
+
+  it("parses typed tags: trimmed, de-duplicated in any case, no empties, capped", () => {
+    expect(parseTags(" M8 , bolt;;  Bolt , hex   head ,")).toEqual(["M8", "bolt", "hex head"]);
+    expect(parseTags("")).toEqual([]);
+    expect(parseTags(Array.from({ length: 30 }, (_, i) => `t${i}`).join(","))).toHaveLength(20);
+    expect(parseTags("x".repeat(80))[0]).toHaveLength(40);
+  });
+
+  it("lists tags by use and filters by tag and by search over name, description and tags", () => {
+    const lib = [entry("BOLT_M8", ["M8", "fastener"]), entry("NUT_M8", ["m8", "Fastener"], "hex nut"), entry("DOOR", ["arch"])];
+    expect(libraryTags(lib)).toEqual([{ tag: "fastener", count: 2 }, { tag: "M8", count: 2 }, { tag: "arch", count: 1 }]);
+    expect(filterLibrary(lib, "", "FASTENER").map((e) => e.def.name)).toEqual(["BOLT_M8", "NUT_M8"]);
+    expect(filterLibrary(lib, "hex").map((e) => e.def.name)).toEqual(["NUT_M8"]);
+    expect(filterLibrary(lib, "arc").map((e) => e.def.name)).toEqual(["DOOR"]);
+    expect(filterLibrary(lib, "m8", "arch")).toEqual([]);
+    expect(filterLibrary(lib, "  ")).toHaveLength(3);
   });
 });

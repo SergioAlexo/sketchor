@@ -1,4 +1,4 @@
-import { drawEntity as drawEntityCore, drawFillHatch, type DrawEnv, type TableRecord } from "@sketchor/core";
+import { type ProfileEnd, drawEntity as drawEntityCore, drawFillHatch, type DrawEnv, type TableRecord } from "@sketchor/core";
 import type { Bounds, BoxSelectMode, CanvasTokens, ClosedRegion, Entity, EntityId, Point, SketchDocument } from "@sketchor/core";
 import {
   arcPointAt,
@@ -7,6 +7,7 @@ import {
   dist,
   gripsOf,
   layerOf,
+  resolveColor,
   resolveLinetype,
   transformed,
   translated,
@@ -93,11 +94,10 @@ export interface RenderUiState {
   /** Dragged-grip preview: the entity under the cursor, plus anything the solver moved with it. */
   gripPreview: readonly Entity[];
   /**
-   * R2's interim connectivity hint (opt-in, off by default): entities with a
-   * free endpoint render blue. NOT real constraint/DOF status — see
-   * connectivity.ts. Null when the hint is turned off.
+   * SK-03 profile health (opt-in, off by default): the ends of open curves that are not held by a constraint -
+   * a red dot where nothing touches, an amber ring where it touches by position only. Null when turned off.
    */
-  freeEndpointIds: ReadonlySet<EntityId> | null;
+  profileEnds: readonly ProfileEnd[] | null;
   /** Live window/crossing drag-select rectangle, while dragging. */
   boxSelect: { start: Point; end: Point; mode: BoxSelectMode } | null;
   /** Live lasso (closed) or fence (open) path, while dragging one. */
@@ -194,7 +194,6 @@ export function render(
     const locked = ui.lockedLayers.has(layerOf(entity));
     const selected = ui.selection.has(entity.id);
     const isReference = entity.id === ui.referenceEdgeId;
-    const isFreeEndpoint = !!ui.freeEndpointIds?.has(entity.id);
     const isHovered = !selected && !isReference && entity.id === ui.hoverId;
     // D-08: model space draws annotative objects at the current annotation scale (unsupported ones too unless ANNOALLVISIBLE is off).
     const scaledEntity = layoutName === null ? shownIn(entity, modelView) : entity;
@@ -211,9 +210,7 @@ export function render(
         ? COLORS.selected
         : isHovered
           ? COLORS.hover
-          : isFreeEndpoint
-            ? COLORS.connectivityHint
-            : dofColour(ui, entity.id) ?? (shown.color ?? COLORS.entity);
+          : dofColour(ui, entity.id) ?? (resolveColor(doc, shown) ?? COLORS.entity);
     if (vis.vis === "speck" && !selected && !isReference && !isHovered) {
       const key = `${locked ? 0.45 : 1}|${color}`;
       const list = specks.get(key);
@@ -295,6 +292,20 @@ export function render(
     drawMeasurement(ctx, view, doc, ui.measurement, ui.fmtLength, ui.fmtArea, referenceAngleDeg);
   }
 
+  for (const end of ui.profileEnds ?? []) {
+    const s = worldToScreen(view, end.point);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    if (end.status === "open") {
+      ctx.fillStyle = PLUGIN_TONE.error;
+      ctx.arc(s.x, s.y, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = PLUGIN_TONE.warn;
+      ctx.arc(s.x, s.y, 6, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
   for (const p of ui.healMarkers) drawHealMarker(ctx, view, p);
   for (const p of ui.duplicateMarkers) drawHealMarker(ctx, view, p, COLORS.duplicateMarker);
   for (const p of ui.crossingMarkers) drawHealMarker(ctx, view, p, COLORS.crossingMarker);
@@ -338,7 +349,7 @@ function drawViewportContents(ctx: CanvasRenderingContext2D, paper: View, doc: S
     if (bb && (bb.maxX < minX || bb.minX > maxX || bb.maxY < minY || bb.minY > maxY)) continue;
     const over = vp.layerOverrides?.[layer];
     const selected = active && ui.selection.has(raw.id);
-    const color = selected ? COLORS.selected : (over?.color ?? e.color ?? COLORS.entity);
+    const color = selected ? COLORS.selected : (over?.color ?? resolveColor(doc, e) ?? COLORS.entity);
     if (ui.lockedLayers.has(layer)) ctx.globalAlpha = 0.45;
     if (e.fill) drawHatch(ctx, mv, e, e.fill);
     drawEntity(ctx, mv, e, color, selected ? 2 : 1.25, over?.linetype ?? resolveLinetype(doc, e), ltscale);

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Constraint, Entity } from "@sketchor/core";
 import {
   buildConstraints,
@@ -9,8 +9,52 @@ import {
   CONSTRAINT_LABELS,
   type ConstraintKind,
 } from "@sketchor/core";
+import { constraintValueCommand, constraintValueKind, constraintValueText, paramEnv } from "@sketchor/core";
 import { bus, doc, useApp } from "../state/store";
-import { formatLength } from "../units";
+import { factorFromMm, formatLength } from "../units";
+
+/**
+ * T-45: a distance / radius / angle constraint's value, editable in place. Takes numbers (display unit / degrees),
+ * unit suffixes and expressions over the drawing's parameters; Enter or leaving the field applies it in one undo
+ * step, Esc puts the old value back, and text that cannot be read stays red with the reason as its tooltip.
+ */
+function ConstraintValueField({ c, unitToMm }: { c: Constraint; unitToMm: number }) {
+  const shown = constraintValueText(c, unitToMm);
+  const [draft, setDraft] = useState(shown);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setDraft(shown);
+    setError(null);
+  }, [shown]);
+  const commit = () => {
+    if (draft.trim() === shown) return setError(null);
+    const r = constraintValueCommand(c, draft, paramEnv(doc.records("params")), unitToMm);
+    if ("error" in r) return setError(r.error);
+    setError(null);
+    bus.execute(r.command);
+  };
+  return (
+    <input
+      className="propspanel-input constraint-value"
+      value={draft}
+      spellCheck={false}
+      data-testid={`constraint-value-${c.id}`}
+      title={error ?? (constraintValueKind(c) === "angle" ? "Degrees, or an expression such as  a/2" : "A length, or an expression such as  width/2 + 5")}
+      style={{ width: 72, ...(error ? { borderColor: "var(--danger, #e5484d)" } : {}) }}
+      onClick={(e) => e.stopPropagation()}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") commit();
+        else if (e.key === "Escape") {
+          setDraft(shown);
+          setError(null);
+        }
+      }}
+    />
+  );
+}
 
 /**
  * The constraints panel (roadmap T-41): apply a constraint to what's
@@ -178,7 +222,14 @@ export function ConstraintPanel({ onClose }: { onClose: () => void }) {
             }
           >
             <span className="constraint-glyph">{CONSTRAINT_GLYPHS[c.type]}</span>
-            <span className="constraint-name">{describe(c)}</span>
+            {constraintValueKind(c) ? (
+              <>
+                <span className="constraint-name">{CONSTRAINT_LABELS[c.type]}</span>
+                <ConstraintValueField c={c} unitToMm={1 / factorFromMm(unit)} />
+              </>
+            ) : (
+              <span className="constraint-name">{describe(c)}</span>
+            )}
             <button
               className="layer-del"
               title="Remove this constraint"

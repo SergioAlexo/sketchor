@@ -3,7 +3,7 @@ import "../kinds/builtin";
 import { CommandBus } from "../commands";
 import { SketchDocument } from "../document";
 import type { Entity } from "../entities";
-import { layoutPageSize, plotColor, plotLayoutsToPdf } from "./plot";
+import { layoutPageSize, layoutToSvg, plotColor, plotLayoutsToPdf } from "./plot";
 import { paperSpec, newLayout } from "./types";
 import { planTitleBlock } from "./titleBlock";
 import { newViewport } from "./viewport";
@@ -148,5 +148,43 @@ describe("hatches and fills under a plot style", () => {
     const gray = plot("grayscale");
     expect(gray).not.toContain("1.00 0.00 0.00");
     expect(gray).toContain("0.30 0.30 0.30");
+  });
+});
+
+// L-06 / SV-05: the same sheet as SVG. A viewport that lands at the wrong place or scale, or model geometry
+// outside its window, is the failure that matters; the sheet must open at its true paper size.
+describe("layout SVG", () => {
+  it("is the sheet at true size with each viewport clipped and mapped through its scale", () => {
+    const { doc, bus } = setup();
+    bus.execute({ type: "add-entity", entity: { id: "note", type: "text", at: { x: 20, y: 20 }, text: "SHEET", height: 5, rotation: 0, space: "Plan" } as Entity });
+    const svg = layoutToSvg(doc, "Plan")!;
+    expect(svg).toContain('width="297mm" height="210mm" viewBox="0 0 297 210"');
+    expect(svg).toMatch(/<clipPath id="vp1"><polygon points="[^"]+"\/><\/clipPath>/);
+    // Model line (0,0)-(100,0), view centre (50,0) at 1:2, window centred at (148.5,105): x 123.5..173.5, SVG y = 210 - 105.
+    const group = svg.slice(svg.indexOf('data-viewport="1"'));
+    expect(group).toMatch(/<line x1="123.5" y1="105" x2="173.5" y2="105"/);
+    // The far line is outside the window: culled, not just clipped.
+    expect(svg).not.toContain("9000");
+    // The sheet's own text is in paper mm, outside the viewport group.
+    expect(svg.slice(0, svg.indexOf('data-viewport="1"'))).not.toContain("SHEET");
+    expect(svg).toContain("SHEET");
+    expect(layoutToSvg(doc, "Nope")).toBeNull();
+  });
+
+  it("follows the plot style and laser mode", () => {
+    const { doc, bus } = setup();
+    bus.execute({ type: "add-entity", entity: { id: "note", type: "text", at: { x: 20, y: 20 }, text: "A1", height: 5, rotation: 0, space: "Plan" } as Entity });
+    expect(layoutToSvg(doc, "Plan")).toContain("#ff0000");
+    expect(layoutToSvg(doc, "Plan", { plotStyle: "monochrome" })).not.toContain("#ff0000");
+    const laser = layoutToSvg(doc, "Plan", { mode: "laser" })!;
+    expect(laser).not.toContain("<text");
+    expect(laser).toContain('stroke-width="0.01"');
+  });
+
+  it("an empty layout is still a sheet", () => {
+    const { doc } = setup();
+    const svg = layoutToSvg(doc, "Detail")!;
+    expect(svg).toContain('width="297mm" height="420mm"');
+    expect(svg).not.toContain("clipPath");
   });
 });

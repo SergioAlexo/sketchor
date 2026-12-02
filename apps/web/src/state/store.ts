@@ -44,6 +44,7 @@ import {
   MM_PER_INSUNIT,
   parseDxf,
   parseSvgText,
+  patternConstraints,
   patternCommands,
   polylineLength,
   entityLength,
@@ -209,12 +210,12 @@ export function lastImportedEntities(): Entity[] {
   return lastImportedIds.map((id) => doc.get(id)).filter((e): e is Entity => !!e);
 }
 
-function applyImportedEntities(entities: Entity[], replace: boolean, blocks: BlockDefinition[] = [], textStyles: TextStyle[] = [], extras: { groups?: Group[]; constraints?: Constraint[]; params?: TableRecord[]; foreign?: TableRecord[]; dimStyles?: TableRecord[]; layouts?: TableRecord[]; paperEntities?: Entity[]; sheetSet?: Record<string, string>; annotation?: { scale?: string; scales?: string[]; allVisible?: boolean } } = {}): void {
+function applyImportedEntities(entities: Entity[], replace: boolean, blocks: BlockDefinition[] = [], textStyles: TextStyle[] = [], extras: { groups?: Group[]; constraints?: Constraint[]; params?: TableRecord[]; foreign?: TableRecord[]; dimStyles?: TableRecord[]; linetypes?: TableRecord[]; layers?: TableRecord[]; layouts?: TableRecord[]; paperEntities?: Entity[]; sheetSet?: Record<string, string>; annotation?: { scale?: string; scales?: string[]; allVisible?: boolean } } = {}): void {
   const commands: Command[] = [];
   if (!replace) {
     // Ids restored from SKETCHOR XDATA may already exist here: an add-import gets fresh ids, and the id-keyed extras are dropped.
     entities = entities.map((e) => (doc.get(e.id) ? { ...e, id: newEntityId() } : e));
-    extras = { dimStyles: extras.dimStyles };
+    extras = { dimStyles: extras.dimStyles, linetypes: extras.linetypes };
   }
   if (replace) {
     const ids = doc.all().map((e) => e.id);
@@ -224,6 +225,7 @@ function applyImportedEntities(entities: Entity[], replace: boolean, blocks: Blo
     for (const r of doc.records("blocks")) commands.push({ type: "delete-table-record", table: "blocks", name: r.name });
     for (const r of doc.records("textStyles")) commands.push({ type: "delete-table-record", table: "textStyles", name: r.name });
     for (const r of doc.records("dimStyles")) commands.push({ type: "delete-table-record", table: "dimStyles", name: r.name });
+    for (const r of doc.records("linetypes")) commands.push({ type: "delete-table-record", table: "linetypes", name: r.name });
     for (const r of doc.records("params")) commands.push({ type: "delete-table-record", table: "params", name: r.name });
     for (const r of doc.records("foreign")) commands.push({ type: "delete-table-record", table: "foreign", name: r.name });
     for (const r of doc.records("layouts")) commands.push({ type: "delete-table-record", table: "layouts", name: r.name });
@@ -231,6 +233,10 @@ function applyImportedEntities(entities: Entity[], replace: boolean, blocks: Blo
   }
   // D-01: the file's text styles; an add-import never overwrites an existing style of the same name.
   for (const s of textStyles) if (replace || !doc.hasRecord("textStyles", s.name)) commands.push({ type: "put-table-record", table: "textStyles", record: s });
+  // X-04: the file's layer table (colour, on/off, locked, defaults) - only when it replaces the drawing.
+  if (replace) for (const record of extras.layers ?? []) commands.push({ type: "put-table-record", table: "layers", record });
+  // Z-04: the file's custom linetypes (an add-import never overwrites one of the same name).
+  for (const r of extras.linetypes ?? []) if (replace || !doc.hasRecord("linetypes", r.name)) commands.push({ type: "put-table-record", table: "linetypes", record: r });
   // D-10: the file's dimension styles, before the dimensions that name them; an add-import never overwrites one of the same name.
   for (const r of extras.dimStyles ?? []) if (replace || !doc.hasRecord("dimStyles", r.name)) commands.push({ type: "put-table-record", table: "dimStyles", record: r });
   // B-07: the file's block definitions come before the inserts that name them; an existing block of the same name is never overwritten by an add-import.
@@ -319,7 +325,7 @@ export function importDxfText(text: string, replace = true): { count: number; wa
 /** {@link importDxfText} for an already-parsed file. */
 function importParsedDxf(result: DxfParseResult, replace: boolean): { count: number; warnings: string[] } {
   const { entities, warnings, report, insUnits, unitSource } = result;
-  applyImportedEntities(entities, replace, result.blocks, result.textStyles, { groups: result.groups, constraints: result.constraints, params: result.params, foreign: result.foreign, dimStyles: result.dimStyles, layouts: result.layouts, paperEntities: result.paperEntities, ...(result.sheetSet ? { sheetSet: result.sheetSet } : {}), ...(result.annotation ? { annotation: result.annotation } : {}) });
+  applyImportedEntities(entities, replace, result.blocks, result.textStyles, { groups: result.groups, constraints: result.constraints, params: result.params, foreign: result.foreign, dimStyles: result.dimStyles, linetypes: result.linetypes as unknown as TableRecord[], layers: result.layers, layouts: result.layouts, paperEntities: result.paperEntities, ...(result.sheetSet ? { sheetSet: result.sheetSet } : {}), ...(result.annotation ? { annotation: result.annotation } : {}) });
   useApp.getState().setImportReport(report);
   useApp.getState().setFileWarnings(warnings.filter((w) => !w.startsWith("unsupported entity")));
   useApp.getState().setImportUnits({ code: insUnits, source: unitSource });
@@ -423,8 +429,8 @@ function svgImportUnits(units: SvgUnits, layer?: string): ImportUnits {
  * `$INSUNITS` does.
  */
 export function importSvgText(text: string): { count: number; warnings: string[] } {
-  const { entities, warnings, units, blocks, groups } = parseSvgText(text, { blocks: "keep", groups: "keep" });
-  applyImportedEntities(entities, true, blocks, [], { groups });
+  const { entities, warnings, units, blocks, groups, textStyles } = parseSvgText(text, { blocks: "keep", groups: "keep" });
+  applyImportedEntities(entities, true, blocks, textStyles, { groups });
   useApp.getState().setImportReport(svgReport(entities));
   useApp.getState().setFileWarnings(warnings);
   useApp.getState().setImportUnits(svgImportUnits(units));
@@ -522,7 +528,8 @@ export type ToolId =
   | "block"
   | "blockbase"
   | "insert"
-  | "attdef";
+  | "attdef"
+  | "table";
 
 export const TOOL_HINTS: Record<ToolId, string> = {
   select: "Click to select (Shift adds; click again to cycle what's underneath) - drag left-to-right to window-select, right-to-left to crossing-select - Alt-drag lassos, Ctrl+Alt-drag fences - drag to move - Del deletes - G groups - U ungroups - Shift+C toggles construction",
@@ -537,6 +544,7 @@ export const TOOL_HINTS: Record<ToolId, string> = {
   slot: "Click the two centres, then type the width or pick a point at half the width from the centreline - Tab switches to an arc slot (center, start, end, width)",
   arc: "Three-point arc: click start, end, then a point on the arc - Tab cycles to center-start-end (Shift-click for clockwise) and tangent arc (click near the end of a line or arc, then the end point)",
   point: "Click to place a point",
+  table: "Click the table's top-left corner - start it with the table / bom command (a parts list of the selected block instances, else all of them)",
   image: "Click where the image goes, then pick a picture file — drops back to the select tool once it's placed",
   measure: "Click two points to measure distance (snaps to endpoints, midpoints, centers, on-line points, intersections) - Ctrl-click a line to set it as the angle reference - Alt-click a line/circle/arc for its whole length/radius, Shift-Alt-click more lines/arcs to total - click inside a closed area for its area+perimeter - Ctrl+C copies the readout",
   straighten: "Select the part with V, switch here, click the reference edge — a line or a straight polyline segment — then Enter to apply",
@@ -702,8 +710,17 @@ export function applyPattern(spec: PatternSpec): number {
   if (selection.length === 0) return 0;
   const commands = patternCommands(doc, selection, spec);
   if (commands.length === 0) return 0;
+  // T-46: in Sketch mode the copies stay tied to their originals (size, direction, spacing) - one undo step with the array.
+  const constraints =
+    useApp.getState().drawingMode === "sketch"
+      ? patternConstraints(
+          selection.map((id) => doc.get(id)).filter((e): e is Entity => !!e),
+          commands.flatMap((c) => (c.type === "add-entity" ? [c.entity] : [])),
+          spec,
+        ).map((constraint): Command => ({ type: "add-constraint", constraint }))
+      : [];
 
-  bus.execute({ type: "batch", commands });
+  bus.execute({ type: "batch", commands: [...commands, ...constraints] });
   const added = commands
     .map((c) => (c.type === "add-entity" ? c.entity.id : null))
     .filter((id): id is EntityId => id !== null);
@@ -1483,6 +1500,29 @@ export function newTab(): void {
   sessions.push(s);
   switchToSession(s.id);
   bumpSessionsVersion();
+}
+
+/**
+ * QA-01: opens a recovered drawing (`SketchDocument.toJSON()` text) as a new unsaved tab. False when the text cannot be
+ * read as a document, so the caller keeps the snapshot instead of dropping it.
+ */
+export function restoreRecoveredTab(name: string, json: string): boolean {
+  let restored: SketchDocument;
+  try {
+    restored = SketchDocument.fromJSON(JSON.parse(json));
+  } catch {
+    return false;
+  }
+  const s = newSession(name);
+  s.doc = restored;
+  s.bus = new CommandBus(restored);
+  s.dirty = true;
+  sessions.push(s);
+  switchToSession(s.id);
+  useApp.getState().syncLayersFromDoc(true);
+  useApp.getState().requestFit();
+  bumpSessionsVersion();
+  return true;
 }
 
 /** Opens a new, empty tab with a given display name (a plugin's result) and switches to it. */

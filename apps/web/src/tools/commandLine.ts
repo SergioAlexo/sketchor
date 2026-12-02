@@ -38,6 +38,7 @@ export type AppCommandId =
   | "attExport"
   | "dimStyles"
   | "textStyles"
+  | "autoscale"
   | "dimTextReset"
   | "dimTextLeader"
   | "dimFlip"
@@ -50,7 +51,9 @@ export type AppCommandId =
   | "leaderCollect"
   | "drawOrder"
   | "textToFront"
-  | "hatchToBack";
+  | "hatchToBack"
+  | "textExplode"
+  | "partsTable";
 
 export type ParsedCommand =
   /** Activate a tool; `argument` is the rest of the line (a radius, a distance), passed on as typed input. */
@@ -235,6 +238,7 @@ export const APP_ALIASES: Record<string, AppCommandId> = {
   ate: "attEdit",
   attout: "attExport",
   eattext: "attExport",
+  autoscale: "autoscale",
   style: "textStyles",
   textstyle: "textStyles",
   dimstyle: "dimStyles",
@@ -257,6 +261,11 @@ export const APP_ALIASES: Record<string, AppCommandId> = {
   dr: "drawOrder",
   texttofront: "textToFront",
   hatchtoback: "hatchToBack",
+  txtexp: "textExplode",
+  textexplode: "textExplode",
+  table: "partsTable",
+  partslist: "partsTable",
+  bom: "partsTable",
 };
 
 /** Anything that looks like a coordinate or a measurement rather than a word. */

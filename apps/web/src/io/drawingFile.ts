@@ -1,5 +1,5 @@
 import { emitFileSaved } from "./savedFiles";
-import { type BlockDefinition, importPdf, type ForeignRecord, type TextStyle, decodeDxfBytes, sizeWarning, entitiesToDxf, entitiesToDxf2018, entitiesToEps, entitiesToEpsFile, entitiesToSvgDocument, flattenInserts, modelEntities, layoutList, layoutEntities, sheetSetAttributes, annotationViewOf, shownIn } from "@sketchor/core";
+import { type BlockDefinition, type LayerRecord, importPdf, type ForeignRecord, type TextStyle, decodeDxfBytes, sizeWarning, entitiesToDxf, entitiesToDxf2018, entitiesToEps, entitiesToEpsFile, entitiesToSvgDocument, flattenInserts, modelEntities, layoutList, layoutEntities, sheetSetAttributes, annotationViewOf, shownIn, withByLayerStyle } from "@sketchor/core";
 import { DWG_UNREADABLE, dwgToDxfText } from "../browser/dwgImport";
 import { isModelFile, loadModel } from "../model3d/stepImport";
 import { acceptList, allExtensions, formatOf } from "./formats";
@@ -118,11 +118,14 @@ function serialize(format: SaveFormat): string | Uint8Array {
   const dxf = format === "dxf" || format === "dxf-r12" || format === "dxf-r12-blocks";
   const view = dxf ? null : annotationViewOf(doc.settings, { layout: null });
   const drawn = view ? model.flatMap((e) => shownIn(e, view) ?? []) : model;
-  const entities = keepBlocks ? drawn : flattenInserts(doc, drawn);
+  const flat = keepBlocks ? drawn : flattenInserts(doc, drawn);
+  // SV-05: SVG and EPS have no layer table to defer to, so BYLAYER linetype and lineweight are written out.
+  const entities = dxf ? flat : withByLayerStyle(doc, flat);
   if (format === "eps" || format === "eps-preview") {
     // EPS has no blocks (flattened above). Text-only for plain EPS; the preview variant is a binary DOS-EPS file.
     const title = defaultSaveName(format).replace(/\.eps$/i, "");
-    return format === "eps" ? entitiesToEps(entities, { title }) : entitiesToEpsFile(entities, { title, tiffPreview: true });
+    const textStyles = doc.records("textStyles") as TextStyle[];
+    return format === "eps" ? entitiesToEps(entities, { title, textStyles }) : entitiesToEpsFile(entities, { title, tiffPreview: true, textStyles });
   }
   if (dxf) {
     const displayUnit = useApp.getState().displayUnit;
@@ -130,11 +133,11 @@ function serialize(format: SaveFormat): string | Uint8Array {
     // declared unit so the file's numbers represent real-world size.
     const insUnits = displayUnitToDxfCode(displayUnit);
     const scale = factorFromMm(displayUnit);
-    return r12 ? entitiesToDxf(entities, insUnits, scale, keepBlocks ? blocks : undefined) : entitiesToDxf2018(entities, { insUnits, scale, textStyles: doc.records("textStyles") as TextStyle[], dimStyles: doc.records("dimStyles"), ...(doc.settings.currentDimStyle ? { currentDimStyle: doc.settings.currentDimStyle } : {}), ...(keepBlocks ? { blocks } : {}), groups: doc.groups(), constraints: doc.constraints(), params: doc.records("params"), foreign: doc.records("foreign") as ForeignRecord[], layouts: layoutList(doc).map((layout) => ({ layout, entities: layoutEntities(doc, layout.name) })), sheetSet: sheetSetAttributes(doc), annotation: { ...(doc.settings.annotationScale ? { scale: doc.settings.annotationScale } : {}), ...(doc.settings.annotationScales ? { scales: doc.settings.annotationScales } : {}), ...(doc.settings.annoAllVisible !== undefined ? { allVisible: doc.settings.annoAllVisible } : {}) } });
+    return r12 ? entitiesToDxf(entities, insUnits, scale, keepBlocks ? blocks : undefined, doc.records("layers") as LayerRecord[]) : entitiesToDxf2018(entities, { insUnits, scale, textStyles: doc.records("textStyles") as TextStyle[], dimStyles: doc.records("dimStyles"), ...(doc.settings.currentDimStyle ? { currentDimStyle: doc.settings.currentDimStyle } : {}), ...(keepBlocks ? { blocks } : {}), groups: doc.groups(), constraints: doc.constraints(), params: doc.records("params"), foreign: doc.records("foreign") as ForeignRecord[], layerRecords: doc.records("layers") as LayerRecord[], layouts: layoutList(doc).map((layout) => ({ layout, entities: layoutEntities(doc, layout.name) })), sheetSet: sheetSetAttributes(doc), annotation: { ...(doc.settings.annotationScale ? { scale: doc.settings.annotationScale } : {}), ...(doc.settings.annotationScales ? { scales: doc.settings.annotationScales } : {}), ...(doc.settings.annoAllVisible !== undefined ? { allVisible: doc.settings.annoAllVisible } : {}) } });
   }
   // True physical size: inches only when the tab works in inches/feet.
   const displayUnit = useApp.getState().displayUnit;
-  return entitiesToSvgDocument(entities, { unit: displayUnit === "in" || displayUnit === "ft" ? "in" : "mm", mode: format === "svg-laser" ? "laser" : "document", ...(keepBlocks ? { blocks } : {}) });
+  return entitiesToSvgDocument(entities, { unit: displayUnit === "in" || displayUnit === "ft" ? "in" : "mm", mode: format === "svg-laser" ? "laser" : "document", textStyles: doc.records("textStyles") as TextStyle[], ...(keepBlocks ? { blocks: blocks.map((b) => ({ ...b, entities: withByLayerStyle(doc, b.entities, true) })) } : {}) });
 }
 
 /* ----------------------------- save targets ----------------------------- */

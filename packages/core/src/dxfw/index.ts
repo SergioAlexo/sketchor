@@ -1,4 +1,5 @@
-import { foreignClassText, foreignEntityText, type ForeignRecord } from "../foreign";
+import { customPropertiesHeader, documentCustomProperties } from "../dxfCustomProps";
+import { foreignClassText, foreignEntityText, foreignObjectsText, type ForeignObjects, type ForeignRecord } from "../foreign";
 import { inDrawOrder } from "../drawOrder";
 import { explodeDimension, explodeDimensions } from "../dimensions/explode";
 import { layoutOf } from "../dimensions/resolve";
@@ -18,7 +19,7 @@ import { scaleBlockDefinition, scaleEntityKeepingInserts } from "../dxf";
 import { planDynamicExport } from "../blocks/dynamicExport";
 import { blockDefinitions2018, insertEntity2018, planBlockHandles, type BlockHandles } from "./blocks";
 import { boundsOf } from "../dxf";
-import { CONTINUOUS, builtinLinetype } from "../linetypes";
+import { BUILTIN_LINETYPES, CONTINUOUS, builtinLinetype } from "../linetypes";
 import { HandleAllocator } from "./handles";
 import { entityDxf2018, entityHead, mtextEntity2018 } from "./entities";
 import { entityXdataText } from "../sketchorData";
@@ -26,7 +27,8 @@ import { dstyleXdata } from "../dimensions/dxfOverrides";
 import { n, pair, unitsAndExtentsHeader } from "./write";
 import type { Group } from "../groups";
 import type { Constraint } from "../constraints";
-import type { TableRecord } from "../tables";
+import type { LayerRecord, TableRecord } from "../tables";
+import { hexToRgb, nearestAci } from "../aci";
 import { SKETCHOR_DICT_KEY, encodeDocData, type BlockExtras, type SketchorDocData } from "../sketchorData";
 
 /**
@@ -111,13 +113,17 @@ function symbolRecordHead(type: string, handle: string, owner: string, subclass:
 }
 
 /** Z-04: an AC1032 `LTYPE` table entry for `name` — the same pattern data as R12's `ltypeEntry` (dxfExport.ts), just with a handle/owner/subclass marker instead of R12's bare groups. */
-function ltypeEntry(h: string, owner: string, name: string): string {
+function ltypeEntry(h: string, owner: string, name: string, scale = 1): string {
   const def = builtinLinetype(name);
-  const total = def.pattern.reduce((a, b) => a + Math.abs(b), 0);
-  const elements = def.pattern.map((v) => pair(49, v)).join("");
+  // A custom (document) pattern is in mm like the geometry, so it goes to file units with it; built-ins keep their historic output.
+  const k = name.toUpperCase() in BUILTIN_LINETYPES ? 1 : scale;
+  const pattern = def.pattern.map((v) => v * k);
+  const total = pattern.reduce((a, b) => a + Math.abs(b), 0);
+  const elements = pattern.map((v) => pair(49, v)).join("");
+  // The entity's own name, even when the pattern is unknown here (solid): the reference must stay resolvable.
   return (
     symbolRecordHead("LTYPE", h, owner, "AcDbLinetypeTableRecord") +
-    `2\n${def.name}\n70\n0\n3\n${def.description}\n72\n65\n73\n${def.pattern.length}\n40\n${n(total)}\n${elements}`
+    `2\n${name}\n70\n0\n3\n${def.description}\n72\n65\n73\n${def.pattern.length}\n40\n${n(total)}\n${elements}`
   );
 }
 
@@ -149,10 +155,17 @@ function dimstyleEntry(h: string, owner: string, name: string, vars: [number, nu
   );
 }
 
-function layerEntry(h: string, owner: string, name: string): string {
+function layerEntry(h: string, owner: string, name: string, rec?: LayerRecord): string {
+  // X-04: colour (nearest ACI + exact true colour), off = negative ACI, locked = flag 4, default linetype / lineweight.
+  const aci = rec?.color ? nearestAci(rec.color) : 7;
+  const rgb = rec?.color ? hexToRgb(rec.color) : null;
+  const flags = rec?.locked ? 4 : 0;
   return (
     symbolRecordHead("LAYER", h, owner, "AcDbLayerTableRecord") +
-    `2\n${name}\n70\n0\n62\n7\n6\nContinuous\n`
+    `2\n${name}\n70\n${flags}\n62\n${rec && rec.visible === false ? -aci : aci}\n` +
+    (rgb ? `420\n${(rgb[0] << 16) | (rgb[1] << 8) | rgb[2]}\n` : "") +
+    `6\n${rec?.linetype ?? "Continuous"}\n` +
+    (rec?.lineweight !== undefined && rec.lineweight >= 0 ? `370\n${Math.round(rec.lineweight * 100)}\n` : "")
   );
 }
 
@@ -160,7 +173,7 @@ function blockRecordEntry(h: string, owner: string, name: string): string {
   return symbolRecordHead("BLOCK_RECORD", h, owner, "AcDbBlockTableRecord") + `2\n${name}\n`;
 }
 
-function header(insUnits: number, bounds: { minX: number; minY: number; maxX: number; maxY: number }, seed: string, dimStyle = "Standard"): string {
+function header(insUnits: number, bounds: { minX: number; minY: number; maxX: number; maxY: number }, seed: string, dimStyle = "Standard", extra = ""): string {
   return (
     `0\nSECTION\n2\nHEADER\n` +
     `9\n$ACADVER\n1\nAC1032\n` +
@@ -173,14 +186,15 @@ function header(insUnits: number, bounds: { minX: number; minY: number; maxX: nu
     `9\n$TEXTSTYLE\n7\nStandard\n` +
     `9\n$CMLSTYLE\n2\nStandard\n` +
     `9\n$DIMSTYLE\n2\n${dimStyle}\n` +
+    extra +
     `0\nENDSEC\n`
   );
 }
 
-function tablesSection(plan: Plan, layers: string[], blockDefs: readonly BlockDefinition[], textStyles: readonly TextStyle[] = [], dimStyles: readonly { name: string; vars: [number, number | string][] }[] = [], layoutPlans: readonly LayoutWritePlan[] = []): string {
+function tablesSection(plan: Plan, layers: string[], blockDefs: readonly BlockDefinition[], textStyles: readonly TextStyle[] = [], dimStyles: readonly { name: string; vars: [number, number | string][] }[] = [], layoutPlans: readonly LayoutWritePlan[] = [], scale = 1, layerRecords?: readonly LayerRecord[]): string {
   const { h, layerHandles, linetypeHandles } = plan;
-  const layerEntries = layers.map((name) => layerEntry(layerHandles.get(name)!, h.layerTable, name));
-  const ltypeEntries = [...linetypeHandles].map(([name, handle]) => ltypeEntry(handle, h.ltypeTable, name));
+  const layerEntries = layers.map((name) => layerEntry(layerHandles.get(name)!, h.layerTable, name, layerRecords?.find((r) => r.name === name)));
+  const ltypeEntries = [...linetypeHandles].map(([name, handle]) => ltypeEntry(handle, h.ltypeTable, name, scale));
   return (
     `0\nSECTION\n2\nTABLES\n` +
     table("VPORT", h.vportTable, []) +
@@ -261,13 +275,23 @@ function groupObjects(plan: Plan, groups: readonly Group[], flat: (g: Group) => 
   return { dict, objects };
 }
 
-function objectsSection(plan: Plan, groupsPart: { dict: string; objects: string }, data: SketchorDocData | null, mleader: { dict: string; style: string; textHeight: number; arrow: number } | null = null, layoutPlans: readonly LayoutWritePlan[] = [], inchUnits = false): string {
+function objectsSection(plan: Plan, groupsPart: { dict: string; objects: string }, data: SketchorDocData | null, mleader: { dict: string; style: string; textHeight: number; arrow: number } | null = null, layoutPlans: readonly LayoutWritePlan[] = [], inchUnits = false, foreignObjects: readonly ForeignObjects[] = []): string {
   const { h } = plan;
+  const taken = new Set(["ACAD_GROUP", "ACAD_LAYOUT", "ACAD_MLEADERSTYLE", SKETCHOR_DICT_KEY]);
+  const kept = foreignObjects
+    .filter((o) => {
+      const k = o.entry.toUpperCase();
+      if (taken.has(k)) return false;
+      taken.add(k);
+      return true;
+    })
+    .map((o) => ({ o, ...foreignObjectsText(o, () => plan.alloc.alloc(), h.rootDict) }));
   const root =
     `0\nDICTIONARY\n5\n${h.rootDict}\n330\n0\n100\nAcDbDictionary\n281\n1\n` +
     `3\nACAD_GROUP\n350\n${h.groupDict}\n3\nACAD_LAYOUT\n350\n${h.layoutDict}\n` +
     (mleader ? `3\nACAD_MLEADERSTYLE\n350\n${mleader.dict}\n` : "") +
-    (data ? `3\n${SKETCHOR_DICT_KEY}\n350\n${h.sketchorXrecord}\n` : "");
+    (data ? `3\n${SKETCHOR_DICT_KEY}\n350\n${h.sketchorXrecord}\n` : "") +
+    kept.map((k) => `3\n${k.o.entry}\n${k.o.hardOwner ? 360 : 350}\n${k.handle}\n`).join("");
   const xrecord = data
     ? `0\nXRECORD\n5\n${h.sketchorXrecord}\n330\n${h.rootDict}\n100\nAcDbXrecord\n280\n1\n` + encodeDocData(data).map((c) => `1\n${c}\n`).join("")
     : "";
@@ -288,6 +312,7 @@ function objectsSection(plan: Plan, groupsPart: { dict: string; objects: string 
     groupsPart.objects +
     (mleader ? mleaderStyleObjects({ dict: mleader.dict, style: mleader.style, rootDict: h.rootDict }, mleader.textHeight, mleader.arrow) : "") +
     xrecord +
+    kept.map((k) => k.text).join("") +
     `0\nENDSEC\n`
   );
 }
@@ -306,6 +331,8 @@ export interface DxfWriteOptions2018 {
   currentDimStyle?: string;
   /** X-09: unmodelled entities from an imported DXF, written back unchanged (new handles). Only those read in the output unit are written. */
   foreign?: readonly ForeignRecord[];
+  /** X-04: the drawing's layer records (colour, on/off, locked, default linetype / lineweight) for the LAYER table. */
+  layerRecords?: readonly LayerRecord[];
   /** X-05/X-08: the drawing's groups (written as DXF GROUP objects and, exactly, in the SKETCHOR record), constraints and `params` table. Not scaled: constraint values stay in mm. */
   groups?: readonly Group[];
   constraints?: readonly Constraint[];
@@ -397,10 +424,15 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
   }));
   const paperAll = paperSheets.flatMap((s) => s.entities);
   const everyEntity = [...scaled, ...paperAll, ...blockDefs.flatMap((d) => d.entities)];
-  const foreign = (options.foreign ?? []).filter((f) => f.units === insUnits || f.units === 0 || insUnits === 0);
-  const layers = [...new Set([...everyEntity.map((e) => layerOf(e)), ...foreign.map((f) => f.layer)])];
+  const unitOk = (f: ForeignRecord) => f.units === insUnits || f.units === 0 || insUnits === 0;
+  const foreign = (options.foreign ?? []).filter((f) => !f.objects && unitOk(f));
+  // X-09: other applications' document data; no coordinates, so written whatever the unit.
+  const foreignObjects = (options.foreign ?? []).flatMap((f) => (f.objects ? [f.objects] : []));
+  // X-09: unknown records inside block bodies ride their definition (same unit rule as top-level ones).
+  const blockForeign = blockDefs.flatMap((d) => (d.foreign ?? []).filter(unitOk));
+  const layers = [...new Set([...everyEntity.map((e) => layerOf(e)), ...foreign.map((f) => f.layer), ...blockForeign.map((f) => f.layer)])];
   if (layers.length === 0) layers.push("0");
-  const linetypes = [...new Set(everyEntity.map((e) => e.linetype).filter((l): l is string => !!l))];
+  const linetypes = [...new Set([...everyEntity.map((e) => e.linetype), ...(options.layerRecords ?? []).filter((r) => layers.includes(r.name)).map((r) => r.linetype)].filter((l): l is string => !!l))];
   const bounds = boundsOf(scaled.filter((e) => !(e.type === "line" && e.infinite))) ?? { minX: 0, minY: 0, maxX: 0, maxY: 0 };
 
   const plan = buildPlan(layers, linetypes, blockDefs);
@@ -487,7 +519,7 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
           annotation = next();
           const place = leaderTextPlacement(e, info);
           textRecord = mtextEntity2018(
-            { id: `${e.id}:t`, type: "mtext", ...(e.layer !== undefined ? { layer: e.layer } : {}), ...(e.color !== undefined ? { color: e.color } : {}), at: place.at, width: 0, attachment: place.attachment, text: info.text, height: info.textHeight, rotation: 0 },
+            { id: `${e.id}:t`, type: "mtext", ...(e.layer !== undefined ? { layer: e.layer } : {}), ...(e.color !== undefined ? { color: e.color } : {}), at: place.at, width: 0, attachment: place.attachment, text: info.text.replace(/\r?\n/g, "\\P"), height: info.textHeight, rotation: 0 },
             annotation,
             owner,
           );
@@ -513,7 +545,7 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
     styleRecords.push(preset ? dimStyleRecord(preset) : { ...dimStyleRecord(DEFAULT_DIM_STYLE), name: info.style });
   }
   const dimStyleVars = styleRecords.map((r) => ({ name: r.name, vars: dimStyleToDxf(dimStyleOf(r), scale) }));
-  const userBlocks = blockDefinitions2018(blockDefs, plan.blocks, next, write);
+  const userBlocks = blockDefinitions2018(blockDefs, plan.blocks, next, write, (d) => (d.foreign ?? []).filter(unitOk));
 
   // Infinite construction lines are drawing aids, not geometry: they stay out of the file (same rule as R12).
   const exported = scaled.filter((e) => !(e.type === "line" && e.infinite));
@@ -538,6 +570,7 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
     if (d.units !== undefined) x.units = d.units;
     if (d.dynamic !== undefined) x.dynamic = d.dynamic;
     if (d.constraints?.length) x.constraints = [...d.constraints];
+    if (d.table) x.table = d.table;
     if (Object.keys(x).length) blockExtras[d.name] = x;
   }
   // D-10: exact dimension fields and full style records (what DXF groups cannot hold) ride in the SKETCHOR record, keyed by the ids XDATA restores.
@@ -575,19 +608,22 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
     const anno: Record<string, string[]> = {};
     for (const e of entitiesIn) if ("annotative" in e && e.annotative) anno[e.id] = e.annoScales ? [...e.annoScales] : [];
     if (Object.keys(anno).length) docData.annotative = anno;
+    const offs: Record<string, Record<string, { x: number; y: number }>> = {};
+    for (const e of entitiesIn) if ("annotative" in e && e.annotative && e.annoOffsets && Object.keys(e.annoOffsets).length) offs[e.id] = { ...e.annoOffsets };
+    if (Object.keys(offs).length) docData.annoOffsets = offs;
     if (options.annotation && Object.keys(options.annotation).length) docData.annotation = { ...options.annotation };
   }
   if (options.sheetSet && Object.keys(options.sheetSet).length) docData.sheetSet = { ...options.sheetSet };
   const hatches: Record<string, string[]> = {};
   for (const e of entities) if (e.type === "hatch" && e.associative && e.sources?.length) hatches[e.id] = [...e.sources];
   if (Object.keys(hatches).length) docData.hatches = hatches;
-  const objects = objectsSection(plan, groupsPart, Object.keys(docData).length > 1 ? docData : null, mleader, layoutPlans, paperInch);
+  const objects = objectsSection(plan, groupsPart, Object.keys(docData).length > 1 ? docData : null, mleader, layoutPlans, paperInch, foreignObjects);
 
   // Tables allocate handles for their extra records, so build them before $HANDSEED is read.
-  const tablesText = tablesSection(plan, layers, blockDefs, options.textStyles, dimStyleVars, layoutPlans);
+  const tablesText = tablesSection(plan, layers, blockDefs, options.textStyles, dimStyleVars, layoutPlans, scale, options.layerRecords);
   return (
-    header(insUnits, bounds, plan.alloc.seed(), options.currentDimStyle || "Standard") +
-    `0\nSECTION\n2\nCLASSES\n${foreign.map(foreignClassText).join("")}0\nENDSEC\n` +
+    header(insUnits, bounds, plan.alloc.seed(), options.currentDimStyle || "Standard", customPropertiesHeader(documentCustomProperties(options.params, options.sheetSet))) +
+    `0\nSECTION\n2\nCLASSES\n${[...new Map([...foreign, ...blockForeign].filter((f) => f.cls).map((f) => [f.type.toUpperCase(), f] as const)).values()].map(foreignClassText).join("")}0\nENDSEC\n` +
     tablesText +
     blocksSection(plan, userBlocks, layoutPlans, layoutBodies) +
     `0\nSECTION\n2\nENTITIES\n${entitiesTextAll}0\nENDSEC\n` +

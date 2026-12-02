@@ -975,6 +975,7 @@ export function diffToCommands(doc: SketchDocument, parsed: ParsedEntity[], para
           // Code carries neither attribute values nor dynamic-block params: keep them.
           updated.attributes = existing.attributes;
           if (existing.params !== undefined) updated.params = existing.params;
+          if (existing.attributePositions !== undefined) updated.attributePositions = existing.attributePositions; // B-10
         }
         if (existing.type === "hatch" && updated.type === "hatch") {
           // Code carries neither a pattern's own line families nor association/background: keep them.
@@ -1003,9 +1004,10 @@ export function diffToCommands(doc: SketchDocument, parsed: ParsedEntity[], para
         if (existing.construction !== undefined) updated.construction = existing.construction;
         if (existing.drawOrder !== undefined) updated.drawOrder = existing.drawOrder;
         // D-08: the annotative flag and its scale list have no code word.
-        if ("annotative" in existing && existing.annotative && "annotative" in updated) {
+        if ("annotative" in existing && existing.annotative && updated.type === existing.type) {
           (updated as { annotative?: boolean }).annotative = true;
           if (existing.annoScales) (updated as { annoScales?: string[] }).annoScales = existing.annoScales;
+          if (existing.annoOffsets) (updated as { annoOffsets?: Record<string, { x: number; y: number }> }).annoOffsets = existing.annoOffsets;
         }
         { const sp = spaceOf(existing); if (sp) (updated as { space?: string }).space = sp; } // L-01: sketch code has no word for the sheet an entity is on
         if (existing.type === "line" && existing.infinite && updated.type === "line") updated.infinite = true;

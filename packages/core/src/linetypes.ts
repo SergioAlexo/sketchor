@@ -6,8 +6,8 @@
  * pen up) — the DXF group-49 convention — with `0` standing for a dot (DXF
  * draws a dot as a zero-length dash). `[]` means solid/continuous.
  *
- * Only these nine ship built in; anything else (a `.lin` import — not yet
- * built, see the roadmap) becomes a record in the document's `linetypes`
+ * Only these nine ship built in; anything else (a `.lin` import, {@link parseLin},
+ * or a DXF LTYPE record) becomes a record in the document's `linetypes`
  * table instead of a entry here.
  */
 export interface LinetypePattern {
@@ -30,10 +30,100 @@ export const BUILTIN_LINETYPES: Readonly<Record<string, LinetypePattern>> = {
   DIVIDE: { name: "DIVIDE", description: "Divide (long, dot, dot)", pattern: [12, -3, 0, -3, 0, -3] },
 };
 
-/** `name`'s pattern, falling back to CONTINUOUS for an unknown or absent (BYLAYER-not-yet-resolved) name — never throws on a custom/imported linetype it doesn't recognise. */
+/** Z-04: a custom linetype in the document's `linetypes` table (a `.lin` or DXF LTYPE import). */
+export interface LinetypeRecord {
+  /** A table record (other fields are kept as they are). */
+  [key: string]: unknown;
+  name: string;
+  description?: string;
+  /** Millimetres at LTSCALE 1, DXF group-49 convention (see {@link LinetypePattern}). */
+  pattern: number[];
+}
+
+type LinetypeHost = { getRecord(table: string, name: string): unknown };
+let activeHost: LinetypeHost | null = null;
+
+/**
+ * The document custom linetype names resolve against (set by `CommandBus` beside the active blocks and dimension
+ * styles), so every renderer and writer that asks {@link builtinLinetype} sees imported patterns too.
+ */
+export function setActiveLinetypes(host: LinetypeHost | null): void {
+  activeHost = host;
+}
+
+/** A valid custom record from a table lookup, or null. */
+export function asLinetypeRecord(r: unknown): LinetypeRecord | null {
+  if (!r || typeof r !== "object") return null;
+  const x = r as Partial<LinetypeRecord>;
+  if (typeof x.name !== "string" || !Array.isArray(x.pattern) || !x.pattern.every((v) => typeof v === "number" && Number.isFinite(v))) return null;
+  return { name: x.name, ...(typeof x.description === "string" ? { description: x.description } : {}), pattern: x.pattern };
+}
+
+/**
+ * `name`'s pattern: a built-in, else a custom record of the active document (case-insensitive like DXF), falling
+ * back to CONTINUOUS for an unknown or absent (BYLAYER-not-yet-resolved) name; never throws.
+ */
 export function builtinLinetype(name: string | undefined): LinetypePattern {
   if (!name) return BUILTIN_LINETYPES[CONTINUOUS];
-  return BUILTIN_LINETYPES[name] ?? BUILTIN_LINETYPES[CONTINUOUS];
+  const builtin = BUILTIN_LINETYPES[name] ?? BUILTIN_LINETYPES[name.toUpperCase()];
+  if (builtin) return builtin;
+  const custom = asLinetypeRecord(activeHost?.getRecord("linetypes", name)) ?? asLinetypeRecord(activeHost?.getRecord("linetypes", name.toUpperCase()));
+  if (custom) return { name: custom.name, description: custom.description ?? "", pattern: custom.pattern };
+  return BUILTIN_LINETYPES[CONTINUOUS];
+}
+
+/**
+ * Z-04: an AutoCAD-style `.lin` file -> linetype records. `*NAME, description` starts a definition and the next
+ * `A, dash, gap, ...` line is its pattern (positive dash, negative gap, 0 dot), multiplied by `scale` (1 for
+ * acadiso.lin's millimetres, 25.4 for acad.lin's inches). Complex elements in brackets (text or shapes) are left out
+ * and reported, keeping the dash rhythm. Never throws.
+ */
+export function parseLin(text: string, scale = 1): { linetypes: LinetypeRecord[]; issues: string[] } {
+  const linetypes: LinetypeRecord[] = [];
+  const issues: string[] = [];
+  let pending: { name: string; description: string; line: number } | null = null;
+  const lines = text.split(/\r?\n/);
+  lines.forEach((raw, i) => {
+    const line = raw.replace(/;.*$/, "").trim();
+    if (!line) return;
+    if (line.startsWith("*")) {
+      if (pending) issues.push(`line ${pending.line}: ${pending.name} has no pattern`);
+      const comma = line.indexOf(",");
+      const name = (comma < 0 ? line.slice(1) : line.slice(1, comma)).trim();
+      const description = comma < 0 ? "" : line.slice(comma + 1).trim();
+      pending = name ? { name, description, line: i + 1 } : null;
+      if (!name) issues.push(`line ${i + 1}: a definition without a name`);
+      return;
+    }
+    if (!pending) return;
+    const def: { name: string; description: string; line: number } = pending;
+    pending = null;
+    if (!/^A\s*,/i.test(line)) {
+      issues.push(`line ${i + 1}: ${def.name} - only "A," alignment is supported`);
+      return;
+    }
+    let body = line.replace(/^A\s*,/i, "");
+    if (/\[/.test(body)) {
+      issues.push(`line ${i + 1}: ${def.name} - text/shape elements left out`);
+      body = body.replace(/\[[^\]]*\]\s*,?/g, "");
+    }
+    const values = body.split(",").map((v) => v.trim()).filter((v) => v !== "").map(Number);
+    if (values.length === 0 || values.some((v) => !Number.isFinite(v))) {
+      issues.push(`line ${i + 1}: ${def.name} - unreadable pattern`);
+      return;
+    }
+    if (values.length > 12) issues.push(`line ${i + 1}: ${def.name} - more than 12 elements (AutoCAD's limit), kept anyway`);
+    const name = def.name.replace(/[<>/\\":;?*|,=`]/g, "_");
+    linetypes.push({ name, ...(def.description ? { description: def.description } : {}), pattern: values.map((v) => v * scale) });
+  });
+  if (pending) issues.push(`line ${(pending as { line: number }).line}: ${(pending as { name: string }).name} has no pattern`);
+  return { linetypes, issues };
+}
+
+/** Linetype records -> `.lin` text (millimetres, `scale` divides back), readable by {@link parseLin} and by AutoCAD. */
+export function writeLin(records: readonly LinetypeRecord[], scale = 1): string {
+  const num = (v: number) => String(Math.round((v / scale) * 1e6) / 1e6);
+  return records.map((r) => `*${r.name},${r.description ?? ""}\nA,${r.pattern.map(num).join(",")}\n`).join("");
 }
 
 /**

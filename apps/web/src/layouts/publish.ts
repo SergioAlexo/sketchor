@@ -1,4 +1,5 @@
-import { plotLayoutsToPdf, type PlotOptions } from "@sketchor/core";
+import { layoutToSvg, plotLayoutsToPdf, type PlotOptions } from "@sketchor/core";
+import { saveBytesAs } from "../io/saveBytes";
 import { doc } from "../state/store";
 import { activeSaveTarget } from "../io/drawingFile";
 import { escapeHtml, printHtml } from "../print/printHtml";
@@ -20,4 +21,12 @@ export function publishLayouts(names: string[], opts: PlotOptions = {}): boolean
     { fileName: label, pdf: bytes },
   );
   return true;
+}
+
+/** L-06 / SV-05: one layout as an SVG sheet (true paper size, clipped viewports), through the save dialog. */
+export async function saveLayoutSvg(name: string): Promise<boolean> {
+  const svg = layoutToSvg(doc, name);
+  if (!svg) return false;
+  const base = (activeSaveTarget()?.name ?? "Sketchor drawing").replace(/\.[^./\\]+$/, "");
+  return saveBytesAs(`${base} - ${name}.svg`, new TextEncoder().encode(svg), { description: "SVG sheet", mime: "image/svg+xml", ext: "svg" });
 }

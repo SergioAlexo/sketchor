@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { axisLineFor, filletConstraints, filletCurveConstraints, mirrorConstraints, offsetConstraints } from "./associative";
+import { CommandBus } from "./commands";
+import { SketchDocument } from "./document";
+import type { CircleEntity } from "./entities";
+import { patternCommands } from "./pattern";
+import { axisLineFor, filletConstraints, filletCurveConstraints, mirrorConstraints, offsetConstraints, patternConstraints } from "./associative";
 import type { ArcEntity, Entity, LineEntity } from "./entities";
 import { filletCurves } from "./filletCurves";
 import { solveSketch } from "./solver";
@@ -62,5 +66,49 @@ describe("associative tools (T-46)", () => {
     // sharp corner of two crossing lines
     const j = filletCurves(ln("a", 0, 0, 5, 0), ln("b", 3, -4, 3, 4), 0, { x: 1, y: 0 }, { x: 3, y: 2 })!;
     expect(filletCurveConstraints(j, null).map((c) => c.type)).toEqual(["coincident"]);
+  });
+});
+
+// T-46 Pattern: a drafter arrays a slot, then lengthens the original - in
+// Sketch mode every copy must follow, or the "pattern" was only a copy.
+describe("patternConstraints", () => {
+  const run = (spec: Parameters<typeof patternCommands>[2], source: Entity) => {
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    bus.execute({ type: "add-entity", entity: source });
+    const cmds = patternCommands(doc, [source.id], spec);
+    const copies = cmds.flatMap((c) => (c.type === "add-entity" ? [c.entity] : []));
+    const cons = patternConstraints([source], copies, spec);
+    bus.execute({ type: "batch", commands: [...cmds, ...cons.map((constraint) => ({ type: "add-constraint" as const, constraint }))] });
+    return { doc, bus, copies, cons };
+  };
+  const rect = { kind: "rectangular" as const, columns: 3, rows: 2, columnSpacing: 20, rowSpacing: -15 };
+
+  it("holds every copy of a rectangular pattern: only the original stays free", () => {
+    const { bus, copies } = run(rect, { id: "l", type: "line", a: { x: 0, y: 0 }, b: { x: 10, y: 5 } });
+    expect(copies).toHaveLength(5);
+    expect(bus.lastSolve?.conflicts).toEqual([]);
+    expect(bus.lastSolve?.dof).toBe(4); // the source line's own four parameters: every copy follows it
+  });
+
+  it("moving and resizing the original carries the grid at the same spacing", () => {
+    const { doc, bus, copies } = run(rect, { id: "c", type: "circle", center: { x: 0, y: 0 }, radius: 3 });
+    // The user's edit is the source of truth: pin the original (as a drag does), then change it.
+    bus.execute({ type: "add-constraint", constraint: { id: "pin", type: "fix", entityId: "c" } });
+    bus.execute({ type: "update-entity", entity: { id: "c", type: "circle", center: { x: 5, y: 2 }, radius: 4 } });
+    for (const [k, copy] of copies.entries()) {
+      const now = doc.get(copy.id) as CircleEntity;
+      const c = Math.floor((k + 1) / 2), r = (k + 1) % 2; // patternCommands order: columns outer, rows inner, (0,0) skipped
+      expect(now.radius).toBeCloseTo(4, 6);
+      expect(Math.abs(now.center.x - 5)).toBeCloseTo(Math.abs(c * 20), 6);
+      expect(Math.abs(now.center.y - 2)).toBeCloseTo(Math.abs(r * 15), 6);
+    }
+  });
+
+  it("a circular pattern keeps sizes (and line directions when copies are not turned)", () => {
+    const spec = { kind: "circular" as const, count: 4, center: { x: 0, y: 0 }, totalAngle: Math.PI * 2, rotateItems: false };
+    const { cons } = run(spec, { id: "l", type: "line", a: { x: 10, y: 0 }, b: { x: 14, y: 0 } });
+    expect(cons.map((c) => c.type).sort()).toEqual(["equal", "equal", "equal", "parallel", "parallel", "parallel"]);
+    expect(patternConstraints([], [], spec)).toEqual([]);
   });
 });

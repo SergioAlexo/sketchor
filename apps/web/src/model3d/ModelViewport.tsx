@@ -23,7 +23,7 @@ import { useTheme } from "../theme/themeStore";
 import { formatBytes } from "./importError";
 import { measureSelection, partOf, refLabel, type MeasureSegment, type SelRef } from "./measure";
 import { faceOutlineBlocker, outlineOfFace, outlineOfView } from "./faceTo2d";
-import { exportBytes, exportFileName, exportProblems, modelToMeshParts, repairParts, type MeshExportFormat, type MeshExportUnit } from "./exportMesh";
+import { decimateParts, exportBytes, exportFileName, exportProblems, modelToMeshParts, repairParts, type MeshExportFormat, type MeshExportUnit } from "./exportMesh";
 import { saveBytesAs } from "../io/saveBytes";
 import { pickEdge, pickVertex, type Projector } from "./picking";
 import { useOpenLoads } from "./stepImport";
@@ -944,6 +944,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
   /** F-11: the visible parts as STL or 3MF, after a warning if a slicer would object to them. */
   const [exportMenu, setExportMenu] = useState(false);
   const [exportUnit, setExportUnit] = useState<MeshExportUnit>("mm");
+  const [exportKeep, setExportKeep] = useState(1);
   const exportAs = async (format: MeshExportFormat) => {
     setExportMenu(false);
     let parts = modelToMeshParts(model, hidden);
@@ -961,11 +962,18 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
         repairNote = fixed.summary.join("; ");
       } else if (!window.confirm("Export without repairing?")) return;
     }
+    let decimateNote = "";
+    if (exportKeep < 1) {
+      const reduced = decimateParts(parts, exportKeep);
+      parts = reduced.parts;
+      decimateNote = reduced.summary;
+    }
     try {
       const bytes = await exportBytes(model, parts, format, exportUnit);
       const is3mf = format === "3mf";
       const saved = await saveBytesAs(exportFileName(model, format), bytes, is3mf ? { description: "3MF model", mime: "model/3mf", ext: "3mf" } : { description: "STL mesh", mime: "model/stl", ext: "stl" });
-      if (saved && repairNote) useApp.getState().setSaveNotice({ kind: "saved", message: `Exported a repaired copy — ${repairNote}`, at: Date.now() });
+      const notes = [repairNote && `repaired: ${repairNote}`, decimateNote].filter(Boolean).join("; ");
+      if (saved && notes) useApp.getState().setSaveNotice({ kind: "saved", message: `Exported — ${notes}`, at: Date.now() });
     } catch (err) {
       useApp.getState().setSaveNotice({ kind: "error", message: `Export failed: ${(err as Error).message}`, at: Date.now() });
     }
@@ -1132,6 +1140,15 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
                   <option value="mm">mm</option>
                   <option value="in">inch</option>
                   <option value="m">m</option>
+                </select>
+              </label>
+              <label className="model-export-unit" style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 8px", fontSize: 12 }} title="Reduce the triangle count (quadric decimation; borders and volume are kept)">
+                Triangles
+                <select value={exportKeep} onChange={(e) => setExportKeep(Number(e.target.value))} data-testid="model-export-decimate">
+                  <option value={1}>all</option>
+                  <option value={0.5}>50 %</option>
+                  <option value={0.25}>25 %</option>
+                  <option value={0.1}>10 %</option>
                 </select>
               </label>
             </div>

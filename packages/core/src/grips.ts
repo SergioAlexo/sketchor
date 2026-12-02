@@ -15,7 +15,7 @@ import { kindApplyGrip, kindGrips } from "./kinds/registry";
  */
 
 /** `tangent`: a fit spline's end-tangent handle (index 0 start, 1 end). `cv`: a control vertex shown on a fit spline ("Show CVs"). `rotate`: an insert's rotation handle. `param`: a dynamic block parameter handle (index = position in `paramGrips`, B-22). */
-export type GripKind = "end" | "mid" | "center" | "quadrant" | "vertex" | "insert" | "tangent" | "cv" | "rotate" | "param" | "choice";
+export type GripKind = "end" | "mid" | "center" | "quadrant" | "vertex" | "insert" | "tangent" | "cv" | "rotate" | "param" | "choice" | "attribute";
 
 export interface Grip {
   point: Point;

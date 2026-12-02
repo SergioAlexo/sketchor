@@ -1,10 +1,13 @@
 import { TEXT_STYLE_PRESETS } from "@sketchor/core";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { dynamicSpecOf, paramFields, resetParams, withParamValue } from "@sketchor/core";
 import type { BlockDefinition, BlockTreeNode, Command, Entity, HatchEntity, InsertEntity, PolylineEntity, SplineEntity } from "@sketchor/core";
+import { parseLin, resetAttributePositions } from "@sketchor/core";
 import { GRADIENT_NAMES, blockTree, editableAttributes, isMirroredInsert, withAttributeValues, withInsertArray, withInsertScale, explodeHatchCommands, recreateBoundaryCommands, drawOrderCommands, sameVariantIds, entityArea, entityLength, arcPointAt, arcSweep, bulgeToArc, BUILTIN_LINETYPES, dist, ellipseSweep, nurbsDomain, nurbsPointAt, findClosedRegions, isFullEllipse, layerOf, polylineLength, addSplinePoint, polylineToSpline, rebuildSpline, refitSpline, removeSplinePoint, splineToControlPoints, splineToPolyline } from "@sketchor/core";
-import { canBeAnnotative, isAnnotative, withAnnotative, withScaleAdded, withScaleRemoved } from "@sketchor/core";
+import { tableOf, updateTableCommand, withCell, withColumnAdded, withColumnRemoved, withRowAdded, withRowRemoved, type TableSpec } from "@sketchor/core";
+import { canBeAnnotative, isAnnotative, scaleOffsetOf, withAnnotative, withScaleAdded, withScaleOffset, withScaleOffsetsReset, withScaleRemoved } from "@sketchor/core";
 import { cannotDrive, dimEditValue, dimValueKind, drivingCheck, withDriving, type DimensionEntity } from "@sketchor/core";
+import { dimStyleFor, FCF_MODIFIERS, fcfToggleTolerance, fcfWithSymbol, GDT_SYMBOLS, gdtSymbolSvgPath, parseFcf, toleranceWithTextHeight } from "@sketchor/core";
 import { bus, doc, selectableEntities, useApp } from "../state/store";
 import { workingAnnotationScale } from "../layouts/annotationScale";
 import { settingsFromHatch } from "../tools/hatchTool";
@@ -116,7 +119,13 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
                     {lt.name}
                   </option>
                 ))}
+                {doc.records("linetypes").map((lt) => (
+                  <option key={`custom-${lt.name}`} value={lt.name}>
+                    {lt.name}
+                  </option>
+                ))}
               </select>
+              <LoadLinButton />
             </Row>
             <Row label="Lineweight (mm)">
               <TextField
@@ -161,7 +170,9 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
             </div>
           </Section>
           <CustomBlockParams entities={entities} applyAll={applyAll} />
-          <AnnotativeSection entities={entities} applyAll={applyAll} />
+          {entities.length === 1 && entities[0]!.type === "insert" && <TableCells insert={entities[0] as InsertEntity} />}
+          <AnnotativeSection entities={entities} applyAll={applyAll} unit={unit} />
+          {entities.length === 1 && entities[0].type === "dimension" && entities[0].kind === "tolerance" && <ToleranceFrame key={entities[0].id} dim={entities[0]} />}
           {entities.length === 1 && entities[0].type === "dimension" && <DimensionDriving key={entities[0].id} dim={entities[0]} unit={unit} />}
           {entities.length === 1 && <Geometry entity={entities[0]} unit={unit} />}
         </div>
@@ -528,6 +539,13 @@ function InsertGeometry({ entity, unit }: { entity: InsertEntity; unit: DisplayU
           />
         </Row>
       ))}
+      {entity.attributePositions && (
+        <div className="propspanel-row propspanel-actions">
+          <button className="btn ghost sm" data-testid="prop-attr-reset-positions" title="Put dragged attribute texts back where the block defines them" onClick={() => update(resetAttributePositions(entity))}>
+            Reset text positions
+          </button>
+        </div>
+      )}
       {tree.length > 0 && (
         <div data-testid="prop-block-tree">
           <div className="straighten-hint">Contains</div>
@@ -542,7 +560,7 @@ function InsertGeometry({ entity, unit }: { entity: InsertEntity; unit: DisplayU
  * D-08/L-05: the "Annotative" section: a flag on text, mtext, dimensions, leaders, hatches and block inserts, the scales the
  * object supports, and "Add current scale" (the model-space annotation scale). Applies to the whole selection.
  */
-function AnnotativeSection({ entities, applyAll }: { entities: Entity[]; applyAll: (patch: (e: Entity) => Entity) => void }) {
+function AnnotativeSection({ entities, applyAll, unit }: { entities: Entity[]; applyAll: (patch: (e: Entity) => Entity) => void; unit: DisplayUnit }) {
   const able = entities.filter(canBeAnnotative);
   if (able.length === 0) return null;
   const current = workingAnnotationScale();
@@ -574,8 +592,66 @@ function AnnotativeSection({ entities, applyAll }: { entities: Entity[]; applyAl
                 Remove {current}
               </button>
             </div>
+            {able.length === 1 && able[0].type !== "hatch" && (
+              // D-08: where this object sits at the current scale only (a per-scale position override).
+              <PointRow
+                label={`Offset at ${current}`}
+                p={scaleOffsetOf(able[0], current) ?? { x: 0, y: 0 }}
+                unit={unit}
+                testId="prop-annotative-offset"
+                onCommit={(p) => {
+                  const was = scaleOffsetOf(able[0], current) ?? { x: 0, y: 0 };
+                  only((en) => withScaleOffset(en, current, { x: p.x - was.x, y: p.y - was.y }));
+                }}
+              />
+            )}
+            {able.some((e) => isAnnotative(e) && e.annoOffsets) && (
+              <div className="propspanel-row propspanel-actions">
+                <button className="btn ghost sm" data-testid="prop-annotative-reset" title="ANNORESET: every scale back to the stored position" onClick={() => only(withScaleOffsetsReset)}>
+                  Reset scale positions
+                </button>
+              </div>
+            )}
           </>
         )}
+      </div>
+    </Section>
+  );
+}
+
+/**
+ * D-12: the cells of a table (a block carrying `table` data): every cell editable in place, rows and columns added
+ * or removed. Each change is one `update-block`, so every instance of the table follows.
+ */
+function TableCells({ insert }: { insert: InsertEntity }) {
+  const spec = tableOf(doc.getRecord("blocks", insert.block) as BlockDefinition | undefined);
+  if (!spec) return null;
+  const apply = (next: TableSpec) => {
+    const c = updateTableCommand(doc, insert.block, next);
+    if (c) bus.execute(c);
+  };
+  const cols = spec.headers.length;
+  return (
+    <Section title="Table">
+      <div data-testid="prop-table" style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, minmax(3em, 1fr))`, gap: 2 }}>
+        {spec.headers.map((h, c) => (
+          <TextField key={`h${c}`} value={h} testId={`prop-table-h-${c}`} onCommit={(v) => apply(withCell(spec, -1, c, v))} />
+        ))}
+        {spec.rows.flatMap((r, i) => r.map((v, c) => <TextField key={`${i}-${c}`} value={v} testId={`prop-table-${i}-${c}`} onCommit={(t) => apply(withCell(spec, i, c, t))} />))}
+      </div>
+      <div className="propspanel-row propspanel-actions">
+        <button className="btn ghost sm" data-testid="prop-table-add-row" onClick={() => apply(withRowAdded(spec))}>
+          + Row
+        </button>
+        <button className="btn ghost sm" data-testid="prop-table-remove-row" disabled={spec.rows.length === 0} onClick={() => apply(withRowRemoved(spec, spec.rows.length - 1))}>
+          - Row
+        </button>
+        <button className="btn ghost sm" data-testid="prop-table-add-col" onClick={() => apply(withColumnAdded(spec))}>
+          + Column
+        </button>
+        <button className="btn ghost sm" data-testid="prop-table-remove-col" disabled={cols <= 1} onClick={() => apply(withColumnRemoved(spec, cols - 1))}>
+          - Column
+        </button>
       </div>
     </Section>
   );
@@ -865,6 +941,119 @@ function toggleLegArc(pl: PolylineEntity, i: number): PolylineEntity {
   const bulges = bulgesOf(pl);
   bulges[i] = bulges[i] !== 0 ? 0 : 0.3;
   return withBulges(pl, bulges);
+}
+
+/**
+ * D-06: a feature control frame's content and lettering height. The symbol
+ * picker and modifier toggles edit the row being shown (composite frames have
+ * one per line); everything goes through one `update-entity`.
+ */
+function ToleranceFrame({ dim }: { dim: DimensionEntity }) {
+  const [row, setRow] = useState(0);
+  const content = dim.textOverride ?? "";
+  const rows = Math.max(1, content.split(/\r?\n/).length);
+  const r = Math.min(row, rows - 1);
+  const current = parseFcf(content)[r]?.symbol ?? "";
+  const update = (next: DimensionEntity) => bus.execute({ type: "update-entity", entity: next });
+  const styleHeight = dimStyleFor({ ...dim, overrides: undefined }, doc).textHeight;
+  return (
+    <Section title="Feature control frame">
+      <Row label="Content">
+        <TextField
+          value={content.replace(/\r?\n/g, " / ")}
+          testId="prop-fcf-content"
+          placeholder="position|Ø0.5(M)|A|B"
+          onCommit={(v) => update({ ...dim, textOverride: v.split(/\s+\/\s+/).join("\n") })}
+        />
+      </Row>
+      {rows > 1 && (
+        <Row label="Row">
+          <select className="propspanel-input" data-testid="prop-fcf-row" value={r} onChange={(e) => setRow(Number(e.target.value))}>
+            {Array.from({ length: rows }, (_, i) => (
+              <option key={i} value={i}>
+                {i + 1}
+              </option>
+            ))}
+          </select>
+        </Row>
+      )}
+      <div className="propspanel-row fcf-picker" role="group" aria-label="Characteristic symbol">
+        {GDT_SYMBOLS.map((s) => (
+          <button
+            key={s.key}
+            className={`btn ghost sm fcf-symbol${current === s.key ? " active" : ""}`}
+            title={s.label}
+            aria-pressed={current === s.key}
+            data-testid={`prop-fcf-symbol-${s.key}`}
+            onClick={() => update({ ...dim, textOverride: fcfWithSymbol(content, s.key, r) })}
+          >
+            <svg viewBox="-1 -1 2 2" width="16" height="16" aria-hidden="true">
+              <path d={gdtSymbolSvgPath(s.key)} fill="none" stroke="currentColor" strokeWidth="0.14" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        ))}
+      </div>
+      <div className="propspanel-row fcf-picker" role="group" aria-label="Tolerance modifiers">
+        {["Ø", ...FCF_MODIFIERS].map((m) => (
+          <button
+            key={m}
+            className="btn ghost sm"
+            title={m === "Ø" ? "Diameter zone" : `Modifier (${m})`}
+            data-testid={`prop-fcf-mod-${m === "Ø" ? "dia" : m}`}
+            onClick={() => update({ ...dim, textOverride: fcfToggleTolerance(content, m, r) })}
+          >
+            {m === "Ø" ? "Ø" : `(${m})`}
+          </button>
+        ))}
+      </div>
+      <Row label="Text height">
+        <TextField
+          value={dim.overrides?.textHeight !== undefined ? String(dim.overrides.textHeight) : ""}
+          placeholder={`${styleHeight} (style)`}
+          testId="prop-fcf-height"
+          onCommit={(v) => {
+            const n = v.trim() === "" ? null : Number(v);
+            update(toleranceWithTextHeight(dim, n !== null && Number.isFinite(n) && n > 0 ? n : null));
+          }}
+        />
+      </Row>
+    </Section>
+  );
+}
+
+/**
+ * Z-04: "Load .lin..." - an AutoCAD linetype file's simple linetypes join the drawing's `linetypes` table (one undo
+ * step; existing names are kept). acad.lin is in inches: a file named acad*.lin without "iso" is scaled by 25.4.
+ */
+function LoadLinButton() {
+  const ref = useRef<HTMLInputElement>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const load = async (file: File) => {
+    const inch = /^acad(?!iso)/i.test(file.name);
+    const { linetypes, issues } = parseLin(await file.text(), inch ? 25.4 : 1);
+    const fresh = linetypes.filter((l) => !doc.hasRecord("linetypes", l.name) && !(l.name.toUpperCase() in BUILTIN_LINETYPES));
+    if (fresh.length > 0) bus.execute({ type: "batch", commands: fresh.map((record) => ({ type: "put-table-record" as const, table: "linetypes", record })) });
+    setNote(`${fresh.length} linetype${fresh.length === 1 ? "" : "s"} loaded${issues.length ? ` (${issues.length} note${issues.length === 1 ? "" : "s"}: ${issues[0]})` : ""}`);
+  };
+  return (
+    <>
+      <button className="btn ghost sm" title="Load linetypes from an AutoCAD .lin file" data-testid="prop-linetype-load" onClick={() => ref.current?.click()}>
+        .lin…
+      </button>
+      <input
+        ref={ref}
+        type="file"
+        accept=".lin,text/plain"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void load(f);
+          e.target.value = "";
+        }}
+      />
+      {note && <span className="straighten-hint">{note}</span>}
+    </>
+  );
 }
 
 /* --------------------------------- fields -------------------------------- */

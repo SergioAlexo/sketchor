@@ -12,6 +12,9 @@ import {
   dist,
   ellipseFromAxes,
   ellipseParamOfPoint,
+  isoCircle,
+  isoRadiusThrough,
+  type IsoPlane,
   clampedUniformKnots,
   interpolateNurbs,
   newEntityId,
@@ -543,7 +546,9 @@ export class PointTool implements Tool {
 
 /* --------------------------------- ellipse -------------------------------- */
 
-export type EllipseMode = "axis-end" | "center" | "arc";
+export type EllipseMode = "axis-end" | "center" | "arc" | "iso-top" | "iso-left" | "iso-right";
+
+const isoPlaneOf = (m: EllipseMode): IsoPlane | null => (m === "iso-top" ? "top" : m === "iso-left" ? "left" : m === "iso-right" ? "right" : null);
 
 /**
  * Ellipse (C-05), AutoCAD's ELLIPSE: axis-end — the two ends of one axis,
@@ -560,8 +565,10 @@ export class EllipseTool implements Tool {
   private picks: Point[] = [];
 
   prompt(): string {
-    const modes = "(Tab: axis end / center / elliptical arc)";
+    const modes = "(Tab: axis end / center / elliptical arc / isocircle top, left, right)";
     const n = this.picks.length;
+    const plane = isoPlaneOf(this.mode);
+    if (plane) return n === 0 ? `Isocircle (${plane} plane): specify the center ${modes}` : "Specify the isometric radius (pick a point on the circle, or type it)";
     if (n === 0) return this.mode === "axis-end" ? `Ellipse: specify one end of an axis ${modes}` : `${this.mode === "arc" ? "Elliptical arc" : "Ellipse"}: specify the center ${modes}`;
     if (n === 1) return this.mode === "axis-end" ? "Specify the other end of the axis" : "Specify one end of an axis";
     if (n === 2) return "Specify the distance to the other axis (or type it)";
@@ -578,13 +585,24 @@ export class EllipseTool implements Tool {
   }
   key(ctx: ToolContext, e: KeyboardEvent): boolean {
     if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey) return false;
-    const order: EllipseMode[] = ["axis-end", "center", "arc"];
-    this.mode = order[(order.indexOf(this.mode) + (e.shiftKey ? 2 : 1)) % 3];
+    const order: EllipseMode[] = ["axis-end", "center", "arc", "iso-top", "iso-left", "iso-right"];
+    this.mode = order[(order.indexOf(this.mode) + (e.shiftKey ? order.length - 1 : 1)) % order.length];
     this.cancel();
     ctx.redraw();
     return true;
   }
   typed(ctx: ToolContext, text: string): boolean {
+    const plane = isoPlaneOf(this.mode);
+    if (plane) {
+      // C-05: a typed number after the centre is the isometric radius.
+      if (this.picks.length !== 1) return false;
+      const r = parseLength(text, ctx.displayUnit());
+      const g = r !== null ? isoCircle(this.picks[0], r, plane) : null;
+      if (!g) return false;
+      this.add(ctx, g);
+      this.picks = [];
+      return true;
+    }
     if (this.picks.length !== 2) return false;
     const v = parseLength(text, ctx.displayUnit());
     if (v === null || v <= 0) return false;
@@ -602,6 +620,15 @@ export class EllipseTool implements Tool {
     if (last && dist(last, p.point) === 0) return;
     this.picks.push(p.point);
     const n = this.picks.length;
+    const plane = isoPlaneOf(this.mode);
+    if (plane) {
+      if (n === 2) {
+        const g = isoCircle(this.picks[0], isoRadiusThrough(this.picks[0], this.picks[1], plane), plane);
+        if (g) this.add(ctx, g);
+        this.picks = [];
+      }
+      return;
+    }
     if (n === 3 && this.mode !== "arc") this.commit(ctx);
     else if (n === 5) this.commit(ctx);
   }
@@ -638,6 +665,11 @@ export class EllipseTool implements Tool {
   preview(_ctx: ToolContext, cursor: Point | null): Entity[] {
     if (!cursor || this.picks.length === 0) return [];
     const n = this.picks.length;
+    const plane = isoPlaneOf(this.mode);
+    if (plane) {
+      const g = isoCircle(this.picks[0], isoRadiusThrough(this.picks[0], cursor, plane), plane);
+      return g ? [{ id: PREVIEW, type: "ellipse", ...g }, { id: PREVIEW + "-r", type: "line", a: this.picks[0], b: cursor }] : [];
+    }
     if (n === 1) return [{ id: PREVIEW, type: "line", a: this.picks[0], b: cursor }];
     if (n === 2) {
       const g = this.geometry(cursor);

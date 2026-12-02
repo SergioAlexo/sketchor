@@ -4,7 +4,11 @@ import { hatchArt } from "./hatch/render";
 import type { DimensionEntity, Entity, InsertEntity, SplineEntity, ViewportEntity } from "./entities";
 import { newLayout, normalizeLayout, paperKeyFor, type LayoutRecord } from "./layouts/types";
 import type { AttributeDef, BlockDefinition } from "./blocks/types";
-import { blockWouldCycle } from "./blocks/evaluate";
+import { blockWouldCycle, insertMatrix } from "./blocks/evaluate";
+import { invertAffine } from "./blocks/refedit";
+import { readCustomProperties } from "./dxfCustomProps";
+import { BUILTIN_LINETYPES, type LinetypeRecord } from "./linetypes";
+import type { LayerRecord } from "./tables";
 import { imageCorners, newEntityId, polylineSegments, textCorners, transformed } from "./entities";
 import type { Point } from "./geometry";
 import { kindBounds, kindTessellate, kindTransform } from "./kinds/registry";
@@ -25,9 +29,10 @@ import { dimensionFromRecord } from "./dimensions/dxfDim";
 import { leaderFromRecord, mleaderFromRecord } from "./dimensions/dxfLeader";
 import { toleranceFromRecord } from "./dimensions/gdt";
 import { dimStyleFromDxf } from "./dimensions/dxfVars";
+import { tableOf, type TableSpec } from "./blocks/table";
 import { layoutDimension } from "./dimensions/layout";
 import { DEFAULT_DIM_STYLE } from "./dimensions/style";
-import type { ForeignRecord } from "./foreign";
+import { collectForeignObjects, type ForeignRecord } from "./foreign";
 import { planDynamicImport, type DynamicImportPlan } from "./blocks/dynamicImport";
 
 /** Minimal XML text-content escape for the thumbnail SVG. */
@@ -319,7 +324,33 @@ function scaleKept(e: Entity, k: number): Entity {
     ...e,
     insert: { x: e.insert.x * k, y: e.insert.y * k },
     ...(e.array ? { array: { ...e.array, colSpacing: e.array.colSpacing * k, rowSpacing: e.array.rowSpacing * k } } : {}),
+    ...(e.attributePositions ? { attributePositions: Object.fromEntries(Object.entries(e.attributePositions).map(([t, p]) => [t, { x: p.x * k, y: p.y * k }])) } : {}),
   };
+}
+
+/** T-45 / L-04: another CAD's drawing custom properties become sheet-set attributes (what its title-block fields read). */
+function foreignSheetSet(pairs: Pair[]): { sheetSet?: Record<string, string> } {
+  const props = readCustomProperties(pairs);
+  return Object.keys(props).length > 0 ? { sheetSet: props } : {};
+}
+
+/** B-10: the ATTRIBs of an INSERT that do not sit where the block's ATTDEF puts them, mapped back into block coordinates. */
+function movedAttributes(ins: InsertEntity, block: BlockDef | undefined, world: Record<string, Point>): Record<string, Point> | null {
+  if (!block || Object.keys(world).length === 0) return null;
+  const inv = invertAffine(insertMatrix(ins, block.base));
+  if (!inv) return null;
+  const out: Record<string, Point> = {};
+  for (const r of block.body) {
+    if (r.type !== "ATTDEF") continue;
+    const tag = str(r, 2, "");
+    const w = world[tag];
+    if (!w || !Number.isFinite(w.x) || !Number.isFinite(w.y)) continue;
+    const local = { x: inv[0] * w.x + inv[2] * w.y + inv[4], y: inv[1] * w.x + inv[3] * w.y + inv[5] };
+    const def = { x: num(r, 10), y: num(r, 20) };
+    const tol = 1e-6 * Math.max(1, Math.hypot(def.x, def.y), Math.hypot(local.x, local.y));
+    if (Math.hypot(local.x - def.x, local.y - def.y) > tol) out[tag] = local;
+  }
+  return Object.keys(out).length > 0 ? out : null;
 }
 
 function num(raw: RawEntity, code: number, fallback = 0): number {
@@ -663,6 +694,10 @@ export interface DxfParseResult {
   params: TableRecord[];
   /** X-09: unmodelled entities kept verbatim for re-save. */
   foreign: ForeignRecord[];
+  /** X-04: the LAYER table as layer records (colour, on/off, locked, default linetype and lineweight); layers with only defaults are left out. */
+  layers: LayerRecord[];
+  /** Z-04: LTYPE table records that are not built in (patterns in mm), for the `linetypes` table. */
+  linetypes: LinetypeRecord[];
   /**
    * L-07: the file's paper-space layouts (mm, in tab order) and what is drawn on them (`space` set, viewports included).
    * `entities` is model space only, so thumbnails, fit and every caller that has no sheets are unaffected.
@@ -707,6 +742,57 @@ function collectDimStyles(pairs: Pair[], k: number): TableRecord[] {
 }
 
 /** The STYLE table (TABLES section) as {@link TextStyle}s, scaled by `k` (mm per file unit). */
+/**
+ * X-04: the LAYER table. Colour: true colour (420) over ACI (62); ACI 7 (white/black) is the automatic colour and
+ * stays absent. A negative 62 or the frozen flag means hidden, flag 4 locked; linetype (6) unless CONTINUOUS, and
+ * lineweight (370, hundredths of a mm) when positive. A layer with nothing but defaults is not returned.
+ */
+function collectLayers(pairs: Pair[]): LayerRecord[] {
+  const out: LayerRecord[] = [];
+  const seen = new Set<string>();
+  for (const r of collectSectionRecords(pairs, "TABLES")) {
+    if (r.type !== "LAYER") continue;
+    const name = str(r, 2, "");
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    const aci = Math.round(num(r, 62, 7));
+    const flags = Math.round(num(r, 70, 0));
+    const tc = r.pairs.find((p) => p.code === 420);
+    const tcn = tc ? parseInt(tc.value, 10) : NaN;
+    const color = Number.isFinite(tcn) && tcn >= 0 ? `#${(tcn & 0xffffff).toString(16).padStart(6, "0")}` : Math.abs(aci) >= 1 && Math.abs(aci) <= 255 && Math.abs(aci) !== 7 ? aciToHex(Math.abs(aci)) : undefined;
+    const lt = str(r, 6, "");
+    const lw = num(r, 370, -3);
+    const rec: LayerRecord = {
+      name,
+      visible: !(aci < 0 || (flags & 1) !== 0),
+      ...((flags & 4) !== 0 ? { locked: true } : {}),
+      ...(color ? { color } : {}),
+      ...(lt && !/^(continuous|bylayer|byblock)$/i.test(lt) ? { linetype: lt } : {}),
+      ...(lw > 0 ? { lineweight: lw / 100 } : {}),
+    };
+    if (Object.keys(rec).length > 2 || !rec.visible) out.push(rec);
+  }
+  return out;
+}
+
+/** Z-04: the LTYPE table's custom linetypes (not the built-ins, BYLAYER/BYBLOCK or complex records without dashes), patterns scaled to mm. */
+function collectLinetypes(pairs: Pair[], k: number): LinetypeRecord[] {
+  const out: LinetypeRecord[] = [];
+  const seen = new Set<string>();
+  for (const r of collectSectionRecords(pairs, "TABLES")) {
+    if (r.type !== "LTYPE") continue;
+    const name = str(r, 2, "").trim();
+    const upper = name.toUpperCase();
+    if (!name || upper in BUILTIN_LINETYPES || upper === "BYLAYER" || upper === "BYBLOCK" || seen.has(upper)) continue;
+    const pattern = r.pairs.filter((p) => p.code === 49).map((p) => parseFloat(p.value) * k).filter(Number.isFinite);
+    if (pattern.length === 0) continue;
+    seen.add(upper);
+    const description = str(r, 3, "");
+    out.push({ name, ...(description ? { description } : {}), pattern });
+  }
+  return out;
+}
+
 function collectTextStyles(pairs: Pair[], k: number): TextStyle[] {
   const out: TextStyle[] = [];
   for (const r of collectSectionRecords(pairs, "TABLES")) {
@@ -1131,11 +1217,13 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
         if (ctx.keep && (block || dynamicName) && (dynamicName || !name.startsWith("*"))) {
           // B-07: keep the reference. Anonymous (`*U`, `*X`...) blocks are still expanded below.
           const attributes: Record<string, string> = {};
+          const attribAt: Record<string, Point> = {};
           if (num(raw, 66, 0) === 1) {
             for (let k = ri + 1; k < raws.length; k++) {
               if (raws[k].type === "ATTRIB") {
                 claimed.add(k);
                 attributes[str(raws[k], 2, "")] = attributeFromDxf(unescapeDxfText(str(raws[k], 1, "")));
+                attribAt[str(raws[k], 2, "")] = { x: num(raws[k], 10), y: num(raws[k], 20) };
               } else {
                 if (raws[k].type === "SEQEND") claimed.add(k);
                 break;
@@ -1156,6 +1244,9 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
             ...(rawLayer !== "0" ? { layer: rawLayer } : {}),
             ...(cols > 1 || rows > 1 ? { array: { cols, rows, colSpacing: num(raw, 44, 0), rowSpacing: num(raw, 45, 0) } } : {}),
           };
+          // B-10: an ATTRIB moved away from its ATTDEF keeps its own spot (block coordinates, file units until scaled).
+          const moved = movedAttributes(ins, ctx.blocks.get(name), attribAt);
+          if (moved) ins.attributePositions = moved;
           entities.push(ins);
           break;
         }
@@ -1353,7 +1444,7 @@ export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseR
   }
   const entities = scaleToMm(converted, insUnits);
   const paper = importPaperSpace(allPairs, paperRaws, blocks, { blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, foreign: [], dynImport: dynPlan }, MM_PER_INSUNIT[insUnits] || 1, sheetInDrawingUnits(allPairs));
-  const blockDefs = keep ? buildBlockDefinitions(blocks, { blocks, warnings, depth: 0, stack: new Set(), keep, handleToId: bodyHandles, dynImport: dynPlan }, insUnits) : [];
+  const blockDefs = keep ? buildBlockDefinitions(blocks, { blocks, warnings, depth: 0, stack: new Set(), keep, handleToId: bodyHandles, dynImport: dynPlan }, insUnits, allPairs) : [];
   if (dynPlan) {
     for (const [name, spec] of dynPlan.specs(bodyHandles)) {
       const d = blockDefs.find((x) => x.name === name);
@@ -1372,6 +1463,10 @@ export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseR
       if (x.units !== undefined) d.units = x.units;
       if (x.dynamic !== undefined) d.dynamic = x.dynamic;
       if (x.constraints) d.constraints = x.constraints;
+      if (x.table && typeof x.table === "object") {
+        const t = tableOf({ ...d, table: x.table as TableSpec });
+        if (t) d.table = t;
+      }
     }
   }
 
@@ -1427,6 +1522,11 @@ export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseR
       if (!scales || !("annotative" in e || e.type === "text" || e.type === "mtext" || e.type === "hatch" || e.type === "insert" || e.type === "dimension")) continue;
       (e as { annotative?: boolean }).annotative = true;
       if (scales.length) (e as { annoScales?: string[] }).annoScales = [...scales];
+      const offs = sketchor.data.annoOffsets?.[e.id];
+      if (offs && typeof offs === "object") {
+        const clean = Object.entries(offs).filter(([, v]) => v && Number.isFinite(v.x) && Number.isFinite(v.y));
+        if (clean.length) (e as { annoOffsets?: Record<string, { x: number; y: number }> }).annoOffsets = Object.fromEntries(clean.map(([k, v]) => [k, { x: v.x, y: v.y }]));
+      }
     }
   }
   // L-07: a Sketchor-written file restores each layout record and viewport exactly (plot style, attributes, overrides, mm-precise numbers).
@@ -1453,15 +1553,29 @@ export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseR
     insUnits,
     unitSource: resolved.source,
     textStyles: collectTextStyles(allPairs, MM_PER_INSUNIT[insUnits] || 1),
-    foreign: keepForeign(foreignRaws, allPairs, insUnits),
+    linetypes: collectLinetypes(allPairs, MM_PER_INSUNIT[insUnits] || 1),
+    layers: collectLayers(allPairs),
+    foreign: [...keepForeign(foreignRaws, allPairs, insUnits), ...keepForeignObjects(allPairs)],
     groups: sketchor.groups,
     constraints: sketchor.data?.constraints ?? [],
     params: sketchor.data?.params ?? [],
     layouts: paper.layouts,
     paperEntities: sortByDrawOrderTable(paper.entities, handleToId, sortents),
-    ...(sketchor.data?.sheetSet ? { sheetSet: sketchor.data.sheetSet } : {}),
+    ...(sketchor.data?.sheetSet ? { sheetSet: sketchor.data.sheetSet } : !sketchor.data ? foreignSheetSet(allPairs) : {}),
     ...(sketchor.data?.annotation ? { annotation: sketchor.data.annotation } : {}),
   };
+}
+
+/** X-09: other applications' root-dictionary data (XRECORD / DICTIONARY trees) as `foreign` records with `objects`. */
+function keepForeignObjects(pairs: Pair[]): ForeignRecord[] {
+  return collectForeignObjects(collectSectionRecords(pairs, "OBJECTS"), [SKETCHOR_DICT_KEY]).map((objects, i) => ({
+    name: `foreign-obj-${i + 1}`,
+    type: "OBJECTS",
+    layer: "0",
+    pairs: [],
+    units: 0,
+    objects,
+  }));
 }
 
 /** X-09: raw unsupported records (+ their CLASSES entries) as `foreign` table records. */
@@ -1715,7 +1829,7 @@ function readObjects(
 }
 
 /** Named (non-`*`) BLOCKs → definitions in mm: ATTDEFs become attribute defs, nested INSERTs stay inserts, self-nesting is cut with a warning. */
-function buildBlockDefinitions(blocks: Map<string, BlockDef>, ctx: ConvertContext, insUnits: number): BlockDefinition[] {
+function buildBlockDefinitions(blocks: Map<string, BlockDef>, ctx: ConvertContext, insUnits: number, pairs: Pair[] = []): BlockDefinition[] {
   const k = MM_PER_INSUNIT[insUnits] || 1;
   const defs = new Map<string, BlockDefinition>();
   for (const [name, raw] of blocks) {
@@ -1733,12 +1847,15 @@ function buildBlockDefinitions(blocks: Map<string, BlockDef>, ctx: ConvertContex
           rotation: (num(r, 50, 0) * Math.PI) / 180,
           ...(prompt ? { prompt } : {}),
           ...(def ? { default: def } : {}),
+          ...(str(r, 7, "") && str(r, 7, "").toLowerCase() !== "standard" ? { textStyle: str(r, 7, "") } : {}),
           flags: { invisible: (flags & 1) !== 0, constant: (flags & 2) !== 0, verify: (flags & 4) !== 0, preset: (flags & 8) !== 0, ...(def.includes("\n") ? { multiline: true } : {}) },
         } satisfies AttributeDef;
       })
       .filter((a) => a.tag !== "");
     const body = raw.body.filter((r) => r.type !== "ATTDEF");
-    const entities = convertRecords(body, { ...ctx, stack: new Set([name]) }).map((e) => (k === 1 ? e : scaleImported(e, k)));
+    const unknown: RawEntity[] = [];
+    const entities = convertRecords(body, { ...ctx, stack: new Set([name]), depth: 0, foreign: unknown }).map((e) => (k === 1 ? e : scaleImported(e, k)));
+    const foreign = keepForeign(unknown, pairs, insUnits);
     defs.set(name, {
       name,
       basePoint: { x: raw.base.x * k, y: raw.base.y * k },
@@ -1746,6 +1863,7 @@ function buildBlockDefinitions(blocks: Map<string, BlockDef>, ctx: ConvertContex
       attributeDefs,
       explodable: true,
       scaleUniformly: false,
+      ...(foreign.length > 0 ? { foreign } : {}),
     });
   }
   // A cyclic or absurdly deep nesting would make the evaluator draw nothing for it: drop the nested references and say so.

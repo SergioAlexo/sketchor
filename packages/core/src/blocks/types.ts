@@ -22,6 +22,9 @@ export interface AttributeDef {
  * with their own ids; an `insert` entity shows them under
  * translate(insert) · rotate · scale · translate(-basePoint).
  */
+import type { ForeignRecord } from "../foreign";
+import type { TableSpec } from "./table";
+
 export interface BlockDefinition extends TableRecord {
   name: string;
   basePoint: Point;
@@ -36,8 +39,12 @@ export interface BlockDefinition extends TableRecord {
   scaleUniformly: boolean;
   /** Phase 6 parametric spec; opaque here. */
   dynamic?: unknown;
+  /** D-12: set when the block is a table - its cell data, from which `entities` is regenerated (`blocks/table.ts`). */
+  table?: TableSpec;
   /** Cached SVG thumbnail. */
   preview?: string;
+  /** X-09: body records the importer does not model (PROXY, 3DSOLID, ...), kept verbatim in block coordinates and written back by the AC1032 writer. */
+  foreign?: ForeignRecord[];
 }
 
 /** What the evaluator needs from a document: the `blocks` records and a revision that changes when any table does. */

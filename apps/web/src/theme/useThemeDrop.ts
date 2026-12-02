@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useApp } from "../state/store";
 import { installThemeBundle } from "./installedThemes";
-import { isThemeFileName, parseThemeFileText } from "./themeFileInstall";
+import { isThemeFileName, parseThemeFile } from "./themeFileInstall";
 import { useTheme } from "./themeStore";
 
 /**
@@ -20,7 +20,7 @@ export function useThemeDrop(): void {
       e.stopPropagation();
       const notice = useApp.getState().setSaveNotice;
       for (const f of files) {
-        const r = parseThemeFileText(await f.text());
+        const r = await parseThemeFile(f);
         if (!r.ok) {
           notice({ kind: "error", message: `${f.name}: ${r.reason}`, at: Date.now() });
           continue;

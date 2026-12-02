@@ -144,3 +144,41 @@ describe("EllipseTool", () => {
     expect(preview.some((e) => e.type === "ellipse")).toBe(true);
   });
 });
+
+// C-05: isocircle modes follow the elliptical arc in the Tab cycle; a pick or a
+// typed number after the centre is the radius measured along the iso axes.
+describe("EllipseTool isocircles", () => {
+  const tab = (tool: EllipseTool, ctx: ToolContext, n: number) => {
+    for (let i = 0; i < n; i++) tool.key(ctx, { key: "Tab", shiftKey: false, ctrlKey: false, metaKey: false, altKey: false } as KeyboardEvent);
+  };
+
+  it("Tab reaches top / left / right isocircles and wraps back to axis end", () => {
+    const { ctx } = setup();
+    const tool = new EllipseTool();
+    tab(tool, ctx, 3);
+    expect(tool.mode).toBe("iso-top");
+    tab(tool, ctx, 2);
+    expect(tool.mode).toBe("iso-right");
+    expect(tool.prompt()).toMatch(/Isocircle \(right plane\)/);
+    tab(tool, ctx, 1);
+    expect(tool.mode).toBe("axis-end");
+  });
+
+  it("centre + a point on the iso axis make the isocircle of that true radius; a typed radius does the same", () => {
+    const { ctx, click, added } = setup();
+    const tool = new EllipseTool();
+    tool.mode = "iso-top";
+    click(tool, { x: 0, y: 0 });
+    click(tool, { x: 10 * Math.cos(Math.PI / 6), y: 10 * Math.sin(Math.PI / 6) }); // 10 along the 30 degree axis
+    tool.mode = "iso-left";
+    click(tool, { x: 50, y: 0 });
+    expect(tool.typed(ctx, "10")).toBe(true);
+    const [a, b] = added();
+    expect(Math.hypot(a.majorAxis.x, a.majorAxis.y)).toBeCloseTo(10 * Math.sqrt(1.5), 9);
+    expect(a.majorAxis.y).toBeCloseTo(0, 9); // top plane: horizontal major axis
+    expect(a.ratio).toBeCloseTo(1 / Math.sqrt(3), 12);
+    expect(b.center).toEqual({ x: 50, y: 0 });
+    expect((Math.atan2(b.majorAxis.y, b.majorAxis.x) * 180) / Math.PI).toBeCloseTo(120, 9);
+    expect(tool.busy()).toBe(false);
+  });
+});
