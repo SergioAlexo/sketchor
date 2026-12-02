@@ -1,8 +1,10 @@
 import { explodeDimensions } from "./dimensions/explode";
+import { inDrawOrder, layerRuns } from "./drawOrder";
 import { activeDimHost, styleOnlyHost } from "./dimensions/context";
 import { hatchArt } from "./hatch/render";
 import type { HatchEntity, TextEntity, ArcEntity, CircleEntity, EllipseEntity, Entity, SplineEntity, ImageEntity, LineEntity, PolylineEntity } from "./entities";
 import { layerOf, newEntityId, polylineSegments, textWidth } from "./entities";
+import { newGroupId, type Group } from "./groups";
 import type { Point } from "./geometry";
 import { arcPointAt, arcSweep, bulgeToArc, dist } from "./geometry";
 import { boundsOf } from "./dxf";
@@ -157,7 +159,7 @@ function polylinePathD(e: PolylineEntity, toSvg: (p: Point) => Point): string {
  */
 export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOptions = {}): string {
   // D-02a: dimensions are drawn as their parts (lines, arrow fills, centred text) so SVG matches the canvas.
-  const entities = explodeDimensions(entitiesIn);
+  const entities = explodeDimensions(inDrawOrder(entitiesIn));
   const blockHost = styleOnlyHost(activeDimHost());
   const opts: SvgExportOptions = optsIn.blocks?.some((d) => d.entities.some((e) => e.type === "dimension" || e.type === "mtext"))
     ? { ...optsIn, blocks: optsIn.blocks.map((d) => ({ ...d, entities: explodeDimensions(d.entities, blockHost) })) }
@@ -180,14 +182,10 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
   const height = Math.max(b.maxY - b.minY + padding * 2, 1e-6);
   const toSvg = (p: Point): Point => ({ x: p.x - minX, y: minY + height - p.y });
 
-  const byLayer = new Map<string, Entity[]>();
-  for (const e of entities) {
-    if (e.type === "line" && e.infinite) continue; // construction aid, not geometry
-    if (laser && (e.type === "text" || e.type === "point" || e.type === "hatch" || ("construction" in e && e.construction))) continue;
-    const l = layerOf(e);
-    if (!byLayer.has(l)) byLayer.set(l, []);
-    byLayer.get(l)!.push(e);
-  }
+  const visible = entities.filter((e) => {
+    if (e.type === "line" && e.infinite) return false; // construction aid, not geometry
+    return !(laser && (e.type === "text" || e.type === "point" || e.type === "hatch" || ("construction" in e && e.construction)));
+  });
 
   // Per-entity overrides of the document-level stroke/fill: `color` becomes a
   // stroke, and `fill` (closed shapes only) a low-opacity fill so the geometry
@@ -342,13 +340,13 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
   };
 
   const groups: string[] = [];
-  let layerIndex = 0;
-  for (const [layer, ents] of byLayer) {
+  const layerNames: string[] = [];
+  for (const { layer, entities: ents } of layerRuns(visible)) {
     const body: string[] = [];
     for (const e of ents) emitEntity(e, toSvg, body, true);
     // An Inkscape-compatible layer (groupmode + label), plus Sketchor's own data-layer for exact re-import.
-    const colour = laser ? ` stroke="${LASER_LAYER_COLORS[layerIndex % LASER_LAYER_COLORS.length]}"` : "";
-    layerIndex++;
+    if (!layerNames.includes(layer)) layerNames.push(layer);
+    const colour = laser ? ` stroke="${LASER_LAYER_COLORS[layerNames.indexOf(layer) % LASER_LAYER_COLORS.length]}"` : "";
     groups.push(`<g data-layer="${escapeXml(layer)}" inkscape:groupmode="layer" inkscape:label="${escapeXml(layer)}"${colour}>${body.join("")}</g>`);
   }
 
@@ -363,7 +361,7 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
       done.add(name);
       progress = true;
       const body: string[] = [];
-      for (const e of blockDefs.get(name)!.entities) {
+      for (const e of inDrawOrder(blockDefs.get(name)!.entities)) {
         if (e.type === "line" && e.infinite) continue;
         if (laser && (e.type === "text" || e.type === "point" || e.type === "hatch" || ("construction" in e && e.construction))) continue;
         emitEntity(e, flipY, body, false);
@@ -825,6 +823,8 @@ function svgViewport(root: Element): { mat: Mat; units: SvgUnits } {
 }
 
 export interface SvgImportResult {
+  /** SV-04: present with `groups: "keep"`. */
+  groups?: Group[];
   entities: Entity[];
   warnings: string[];
   /** How the file's user units map to mm — entities are already scaled. See {@link SvgUnits}. */
@@ -836,6 +836,8 @@ export interface SvgImportResult {
 export interface SvgImportOptions {
   /** "keep": a `<use>` of a `<symbol>` becomes an insert of a real block (when its placement is a similarity); default "explode" draws the geometry in place. */
   blocks?: "keep" | "explode";
+  /** "keep": a `<g>` that is not a layer becomes a group of what it holds (SV-04); default "ignore". */
+  groups?: "keep" | "ignore";
 }
 
 function invertMat(m: Mat): Mat | null {
@@ -977,7 +979,9 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
     let name = blockCache.get(key);
     if (name === undefined) {
       const before = entities.length;
+      inSymbol++;
       walk(target, vp, computeStyle(target, cs), null, depth);
+      inSymbol--;
       const body = entities.splice(before).map((e) => {
         const { layer: _l, ...rest } = e as Entity & { layer?: string };
         return rest as Entity;
@@ -1001,6 +1005,7 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
       rotation: Math.atan2(A[1], A[0]),
       attributes: {},
     });
+    open[open.length - 1]?.members.push(entities[entities.length - 1].id);
     return true;
   };
 
@@ -1088,6 +1093,34 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
       if (width !== null && stroke !== null && width * scale > 0) rec.lineweight = Math.round(width * scale * 1000) / 1000;
       if (dash && stroke !== null) rec.linetype = nearestLinetype(dash.map((v) => v * scale));
     }
+  };
+
+  // SV-04: groups. Each open `<g>` collects what it directly produces; a group needs two members to be worth keeping,
+  // and a lone member belongs to the group outside. Layer elements are layers, not groups.
+  const groups: Group[] = [];
+  const open: { members: string[] }[] = [];
+  let inSymbol = 0;
+  const isLayerElement = (el: Element): boolean =>
+    el.hasAttribute("data-layer") || el.getAttribute("inkscape:groupmode") === "layer" || (illustrator && el.parentElement === doc.documentElement && el.hasAttribute("id"));
+  const walkGroup = (el: Element, run: () => void): void => {
+    if (options.groups !== "keep" || inSymbol > 0 || isLayerElement(el)) {
+      run();
+      return;
+    }
+    const frame = { members: [] as string[] };
+    open.push(frame);
+    run();
+    open.pop();
+    const outer = open[open.length - 1];
+    if (frame.members.length < 2) {
+      outer?.members.push(...frame.members);
+      return;
+    }
+    const id = newGroupId();
+    const label = el.getAttribute("inkscape:label") || el.getAttribute("id");
+    groups.push({ id, name: label ? decodeId(label) : `Group ${groups.length + 1}`, members: frame.members });
+    for (const g of groups) if (frame.members.includes(g.id)) g.parent = id;
+    outer?.members.push(id);
   };
 
   let tooDeep = false;
@@ -1296,6 +1329,8 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
           break;
         }
         case "g":
+          walkGroup(child, () => walk(child, m, cs, forced, depth));
+          break;
         case "svg":
           walk(child, m, cs, forced, depth);
           break;
@@ -1304,7 +1339,10 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
           // children may be — walk them.
           walk(child, m, cs, forced, depth);
       }
-      if (leaf && entities.length > before) applyStyle(before, cs, m);
+      if (leaf && entities.length > before) {
+        applyStyle(before, cs, m);
+        if (inSymbol === 0) open[open.length - 1]?.members.push(...entities.slice(before).map((e) => e.id));
+      }
     }
   };
 
@@ -1315,5 +1353,24 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
   if (hiddenCount) warnings.push(`${hiddenCount} hidden or invisible element${hiddenCount === 1 ? "" : "s"} (display:none, visibility:hidden, or no stroke and no fill) skipped`);
   const finite = entities.filter(allFinite);
   if (finite.length !== entities.length) warnings.push(`${entities.length - finite.length} element${entities.length - finite.length === 1 ? "" : "s"} with non-finite coordinates were skipped`);
-  return { entities: finite, warnings: [...new Set(warnings)], units: viewport.units, blocks: blockDefs };
+  return { entities: finite, warnings: [...new Set(warnings)], units: viewport.units, blocks: blockDefs, ...(options.groups === "keep" ? { groups: usefulGroups(groups, finite) } : {}) };
+}
+
+/** Drops members that did not survive, and a wrapper that would put the whole drawing in one group. */
+function usefulGroups(groups: Group[], entities: readonly Entity[]): Group[] {
+  const ids = new Set(entities.map((e) => e.id));
+  const kept = new Map<string, Group>();
+  // Children were created before their parents, so one pass sees every member's fate.
+  for (const g of groups) {
+    const members = g.members.filter((m) => ids.has(m) || kept.has(m));
+    if (members.length >= 2) kept.set(g.id, { ...g, members });
+  }
+  const size = (id: string): number => (kept.has(id) ? kept.get(id)!.members.reduce((n, m) => n + size(m), 0) : 1);
+  for (const [id, g] of [...kept].reverse()) if (!g.parent && size(id) === ids.size) kept.delete(id);
+  return [...kept.values()].map((g) => {
+    if (!g.parent || kept.has(g.parent)) return g;
+    const { parent: _parent, ...rest } = g;
+    void _parent;
+    return rest;
+  });
 }

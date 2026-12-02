@@ -1,4 +1,4 @@
-import { layoutList, plotLayoutsToPdf } from "@sketchor/core";
+import { plotLayoutsToPdf, type PlotOptions } from "@sketchor/core";
 import { doc } from "../state/store";
 import { activeSaveTarget } from "../io/drawingFile";
 import { escapeHtml, printHtml } from "../print/printHtml";
@@ -8,8 +8,8 @@ import { escapeHtml, printHtml } from "../print/printHtml";
  * preview, whose "Save a PDF" box files it in the autosave folder. The preview shows the PDF in the browser's viewer;
  * the link beside it downloads the same bytes.
  */
-export function publishLayouts(names: string[]): boolean {
-  const bytes = plotLayoutsToPdf(doc, names);
+export function publishLayouts(names: string[], opts: PlotOptions = {}): boolean {
+  const bytes = plotLayoutsToPdf(doc, names, opts);
   if (!bytes) return false;
   const base = (activeSaveTarget()?.name ?? "Sketchor drawing").replace(/\.[^./\\]+$/, "");
   const label = names.length === 1 ? `${base} - ${names[0]}` : base;
@@ -20,8 +20,4 @@ export function publishLayouts(names: string[]): boolean {
     { fileName: label, pdf: bytes },
   );
   return true;
-}
-
-export function allLayoutNames(): string[] {
-  return layoutList(doc).map((l) => l.name);
 }

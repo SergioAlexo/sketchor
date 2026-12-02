@@ -667,6 +667,16 @@ body {
   background: var(--accent-soft);
 }
 
+.layer-vpoverride {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 6px 28px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
 .layer-eye,
 .layer-del {
   display: inline-flex;
@@ -3535,6 +3545,10 @@ kbd.shortcut-key-fixed {
 
 /* Dimension style manager (D-03) */
 .dimstyle-panel { width: min(1040px, 96vw); max-height: 88vh; }
+.textstyle-panel { width: min(640px, 96vw); }
+.textstyle-sample { font-size: 34px; padding: 16px; width: max-content; transform-origin: center; }
+.textstyle-field { display: flex; align-items: center; gap: 8px; }
+.textstyle-field > span:first-child { width: 110px; }
 .dimstyle-body { display: flex; gap: 12px; padding: 10px 16px 16px; overflow: hidden; min-height: 0; }
 .dimstyle-list { display: flex; flex-direction: column; gap: 4px; width: 200px; flex: none; overflow-y: auto; }
 .dimstyle-item { text-align: left; padding: 4px 8px; border-radius: 6px; border: 1px solid transparent; background: transparent; color: var(--text); cursor: pointer; }

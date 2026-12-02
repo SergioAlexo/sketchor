@@ -29,7 +29,7 @@ export function CodePanel() {
       setErrors(result.errors);
       return;
     }
-    const commands = diffToCommands(doc, result.entities);
+    const commands = diffToCommands(doc, result.entities, result.params);
     if (commands.length === 1) {
       bus.execute(commands[0]);
     } else if (commands.length > 1) {

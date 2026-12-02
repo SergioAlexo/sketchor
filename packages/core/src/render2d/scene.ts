@@ -2,7 +2,7 @@ import type { Bounds } from "../dxf";
 import type { Entity } from "../entities";
 import { layerOf } from "../entities";
 import type { Point } from "../geometry";
-import { drawOrderOf } from "../hatch/ops";
+import { inDrawOrder } from "../drawOrder";
 import { kindBounds } from "../kinds/registry";
 import { classifyForView, viewWorldRect } from "./cull";
 import { drawEntity, drawFillHatch, type DrawEnv } from "./entity";
@@ -39,7 +39,7 @@ export function drawEntities(ctx: CanvasRenderingContext2D, entities: readonly E
   const lw = opts.lineWidth ?? 1.5;
   const ltscale = opts.ltscale ?? 1;
   const specks = new Map<string, Point[]>();
-  const list = entities.some((e) => drawOrderOf(e) !== 0) ? [...entities].sort((a, b) => drawOrderOf(a) - drawOrderOf(b)) : entities;
+  const list = inDrawOrder(entities);
   for (const e of list) {
     if (opts.hiddenLayers?.has(layerOf(e))) continue;
     const vis = classifyForView(e, onScreen, view.scale);

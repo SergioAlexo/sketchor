@@ -1,3 +1,4 @@
+import { attributeFromDxf } from "./blocks/evaluate";
 import { parseDxfHatch } from "./hatch/hatchDxf";
 import { hatchArt } from "./hatch/render";
 import type { DimensionEntity, Entity, InsertEntity, SplineEntity, ViewportEntity } from "./entities";
@@ -14,6 +15,8 @@ import { clampedUniformKnots as clampedKnots, interpolateNurbs, isValidNurbs, ty
 import { unescapeDxfText } from "./dxfText";
 import { binaryDxfToText } from "./dxfBinary";
 import { STANDARD_TEXT_STYLE, hAlignFromCode, vAlignFromCode, type TextStyle } from "./textStyle";
+import { overridesFromDstyle, readDstyleXdata } from "./dimensions/dxfOverrides";
+import { readSortents, sortByDrawOrderTable } from "./dxfDrawOrder";
 import { SKETCHOR_DICT_KEY, decodeDocData, parseEntityXdata, type SketchorDocData } from "./sketchorData";
 import { newGroupId, type Group } from "./groups";
 import type { Constraint } from "./constraints";
@@ -896,6 +899,8 @@ interface ConvertContext {
   foreign?: RawEntity[];
   /** B-26: AutoCAD dynamic blocks found in the file; an INSERT of one of their `*U` states becomes a live instance. */
   dynImport?: DynamicImportPlan;
+  /** D-10: the records of dimensions carrying `ACAD` XDATA (style overrides), by entity id; applied once the styles are known. */
+  dstyle?: Map<string, RawEntity["pairs"]>;
 }
 
 /**
@@ -1130,7 +1135,7 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
             for (let k = ri + 1; k < raws.length; k++) {
               if (raws[k].type === "ATTRIB") {
                 claimed.add(k);
-                attributes[str(raws[k], 2, "")] = unescapeDxfText(str(raws[k], 1, ""));
+                attributes[str(raws[k], 2, "")] = attributeFromDxf(unescapeDxfText(str(raws[k], 1, "")));
               } else {
                 if (raws[k].type === "SEQEND") claimed.add(k);
                 break;
@@ -1267,17 +1272,19 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
     // just one of them, so all are dropped there, same as the name).
     if (entities.length === beforeCount + 1) {
       const handle = str(raw, 5, "");
-      if (handle && ctx.handleToId && ctx.depth === 0) ctx.handleToId.set(handle.toUpperCase(), entities[entities.length - 1].id);
       const target = entities[entities.length - 1];
       const x = parseEntityXdata(raw.pairs);
       if (x.name) target.name = x.name;
       if (x.fill) target.fill = x.fill;
       if (x.construction) target.construction = true;
+      if (x.drawOrder !== undefined) target.drawOrder = x.drawOrder;
       // X-08: the entity's own id comes back, so constraints/groups saved by id still resolve. A duplicate (an entity copied in another CAD app carries the same XDATA) keeps its fresh id.
       if (x.id && ctx.usedIds && !ctx.usedIds.has(x.id)) {
         ctx.usedIds.add(x.id);
         target.id = x.id;
       }
+      // After the id is settled: hatch sources, groups and the draw-order table look entities up by handle.
+      if (handle && ctx.handleToId && ctx.depth === 0) ctx.handleToId.set(handle.toUpperCase(), target.id);
       const color = rawColor(raw);
       if (color) entities[entities.length - 1].color = color;
       const linetype = rawLinetype(raw);
@@ -1286,6 +1293,7 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
       if (lineweight !== undefined) entities[entities.length - 1].lineweight = lineweight;
       const linetypeScale = rawLinetypeScale(raw);
       if (linetypeScale !== undefined) entities[entities.length - 1].linetypeScale = linetypeScale;
+      if (target.type === "dimension" && raw.pairs.some((p) => p.code === 1001 && p.value.trim().toUpperCase() === "ACAD")) ctx.dstyle?.set(target.id, raw.pairs);
     }
   }
 
@@ -1331,7 +1339,8 @@ export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseR
   // B-26: AutoCAD dynamic blocks. The plan only needs the tables and objects to say which `*U` states are live; the specs are finished once the definitions (and their entity ids) exist.
   const dynPlan = keep ? planDynamicImport(collectSectionRecords(allPairs, "TABLES"), collectSectionRecords(allPairs, "OBJECTS"), MM_PER_INSUNIT[insUnits] || 1) : undefined;
   const bodyHandles = new Map<string, string>();
-  const converted = convertRecords(raws, { blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, foreign: foreignRaws, dynImport: dynPlan });
+  const dstyle = new Map<string, RawEntity["pairs"]>();
+  const converted = convertRecords(raws, { blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, foreign: foreignRaws, dynImport: dynPlan, dstyle });
   // H-09: an associative HATCH follows its boundary objects only when every one of them came through as an entity.
   for (const e of converted) {
     const handles = e.type === "hatch" ? hatchSources.get(e.id) : undefined;
@@ -1343,7 +1352,7 @@ export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseR
     }
   }
   const entities = scaleToMm(converted, insUnits);
-  const paper = importPaperSpace(allPairs, paperRaws, blocks, { blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, foreign: [], dynImport: dynPlan }, MM_PER_INSUNIT[insUnits] || 1, (code) => scaleToMmFactor(code));
+  const paper = importPaperSpace(allPairs, paperRaws, blocks, { blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, foreign: [], dynImport: dynPlan }, MM_PER_INSUNIT[insUnits] || 1, sheetInDrawingUnits(allPairs));
   const blockDefs = keep ? buildBlockDefinitions(blocks, { blocks, warnings, depth: 0, stack: new Set(), keep, handleToId: bodyHandles, dynImport: dynPlan }, insUnits) : [];
   if (dynPlan) {
     for (const [name, spec] of dynPlan.specs(bodyHandles)) {
@@ -1389,6 +1398,28 @@ export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseR
     if (i >= 0) dimStyles[i] = exact;
     else dimStyles.push(exact);
   }
+  // D-10: another program's per-dimension overrides. A Sketchor record for the dimension is the exact truth and wins.
+  if (dstyle.size > 0) {
+    const blockRecords = new Map(collectSectionRecords(allPairs, "TABLES").filter((r) => r.type === "BLOCK_RECORD").map((r) => [str(r, 5, "").toUpperCase(), str(r, 2, "")] as const));
+    for (const e of entities) {
+      const raw = e.type === "dimension" && !sketchor.data?.dims?.[e.id] ? dstyle.get(e.id) : undefined;
+      if (e.type !== "dimension" || !raw) continue;
+      const base = dimStyles.find((r) => r.name === (e.style || "Standard"));
+      const over = overridesFromDstyle(base, readDstyleXdata(raw, (h) => blockRecords.get(h)), MM_PER_INSUNIT[insUnits] || 1);
+      if (Object.keys(over).length) e.overrides = { ...e.overrides, ...over };
+    }
+  }
+  // X-08: an associative hatch gets its boundary back when every boundary entity is still in the file.
+  if (sketchor.data?.hatches) {
+    const present = new Set(entities.map((e) => e.id));
+    for (const e of entities) {
+      const sources = e.type === "hatch" ? sketchor.data.hatches[e.id] : undefined;
+      if (e.type === "hatch" && Array.isArray(sources) && sources.length && sources.every((s) => present.has(s))) {
+        e.associative = true;
+        e.sources = [...sources];
+      }
+    }
+  }
   // D-08: annotative flags by entity id.
   if (sketchor.data?.annotative) {
     for (const e of entities) {
@@ -1410,8 +1441,11 @@ export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseR
     }
   }
 
+  // H-08: another program's DRAWORDER.
+  const sortents = readSortents(collectSectionRecords(allPairs, "OBJECTS"));
+
   return {
-    entities,
+    entities: sortByDrawOrderTable(entities, handleToId, sortents),
     blocks: blockDefs,
     dimStyles: dimStyles.filter((r) => !(r.name === "Standard" && Object.keys(r).length === 1)),
     warnings: dedupe(warnings),
@@ -1424,7 +1458,7 @@ export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseR
     constraints: sketchor.data?.constraints ?? [],
     params: sketchor.data?.params ?? [],
     layouts: paper.layouts,
-    paperEntities: paper.entities,
+    paperEntities: sortByDrawOrderTable(paper.entities, handleToId, sortents),
     ...(sketchor.data?.sheetSet ? { sheetSet: sketchor.data.sheetSet } : {}),
     ...(sketchor.data?.annotation ? { annotation: sketchor.data.annotation } : {}),
   };
@@ -1463,10 +1497,6 @@ function keepForeign(raws: RawEntity[], pairs: Pair[], insUnits: number): Foreig
  * each non-anonymous DXF GROUP with 2+ importable members becomes a group.
  * Members are checked against `entityIds`, so a group never names a ghost.
  */
-/** Millimetres per file unit for a `$INSUNITS`-style code (the same table model space uses). */
-function scaleToMmFactor(code: number): number {
-  return MM_PER_INSUNIT[code] || 1;
-}
 
 /** The value of the last `code` pair (LAYOUT objects repeat group 1/330: plot settings first, the layout itself after). */
 function lastStr(raw: RawEntity, code: number, fallback = ""): string {
@@ -1478,6 +1508,7 @@ function lastStr(raw: RawEntity, code: number, fallback = ""): string {
  * L-07: LAYOUT objects -> layout records, and the paper-space records of each (ENTITIES `67 1` for the layout that owns
  * `*Paper_Space`, the `*Paper_Space<n>` BLOCKS bodies for the rest) -> entities with `space` set, VIEWPORTs -> viewport entities.
  * Paper numbers are in the layout's plot units (group 72) and come out in mm; a viewport's model numbers use the file's units.
+ * `drawingUnitPaper`: a file from Sketchor's older writer, which put the sheet itself in the file's units.
  */
 function importPaperSpace(
   pairs: Pair[],
@@ -1485,7 +1516,7 @@ function importPaperSpace(
   blocks: Map<string, BlockDef>,
   ctx: ConvertContext,
   modelK: number,
-  _unused: (code: number) => number,
+  drawingUnitPaper: boolean,
 ): { layouts: LayoutRecord[]; entities: Entity[] } {
   const tables = collectSectionRecords(pairs, "TABLES");
   const recordName = new Map<string, string>();
@@ -1518,7 +1549,8 @@ function importPaperSpace(
     for (let i = 2; taken.has(name); i++) name = `${info.name} (${i})`;
     taken.add(name);
     const inch = num(info.raw, 72, 1) === 0;
-    const kp = inch ? 25.4 : 1;
+    const kp = inch ? 25.4 : 1; // PLOTSETTINGS numbers
+    const ke = drawingUnitPaper ? modelK : kp; // what is drawn on the sheet
     const rotated = num(info.raw, 73, 0) % 2 === 1;
     let w = num(info.raw, 44, 0);
     let h = num(info.raw, 45, 0);
@@ -1568,12 +1600,18 @@ function importPaperSpace(
       else content.push(r);
     }
     const converted = convertRecords(content, ctx);
-    for (const e of kp === 1 ? converted : converted.map((x) => scaleImported(x, kp))) entities.push({ ...e, space: name } as Entity);
+    for (const raw of converted) {
+      let e = ke === 1 ? raw : scaleImported(raw, ke);
+      // The definition was scaled by the model's factor and the placement by the sheet's: the insert's scale carries the difference.
+      const k = ke / modelK;
+      if (e.type === "insert" && Math.abs(k - 1) > 1e-12) e = { ...e, scale: { x: e.scale.x * k, y: e.scale.y * k } };
+      entities.push({ ...e, space: name } as Entity);
+    }
     for (const r of source) {
       if (r.type !== "VIEWPORT") continue;
       const id = num(r, 69, 0);
       if (id === 1) continue; // the sheet's own overall viewport
-      const vp = viewportFromRaw(r, kp, modelK, layerName, clipRaw, ctx, name);
+      const vp = viewportFromRaw(r, ke, modelK, layerName, clipRaw, ctx, name);
       if (vp) entities.push(vp);
     }
   });
@@ -1620,6 +1658,36 @@ function viewportFromRaw(raw: RawEntity, kp: number, modelK: number, layerName: 
   return e;
 }
 
+/** The SKETCHOR_DATA record of the OBJECTS section (X-08), if the file has a readable one. */
+function readSketchorData(objs: readonly RawEntity[], nameOf: ReadonlyMap<string, string>, warnings: string[]): SketchorDocData | null {
+  let data: SketchorDocData | null = null;
+  for (const r of objs) {
+    if (r.type !== "XRECORD" || nameOf.get(str(r, 5, "").toUpperCase()) !== SKETCHOR_DICT_KEY) continue;
+    data = decodeDocData(r.pairs.filter((p) => p.code === 1).map((p) => p.value));
+    if (!data) warnings.push("the SKETCHOR data record is unreadable — groups and constraints were not restored");
+  }
+  return data;
+}
+
+/** Object handle -> the key a DICTIONARY files it under. */
+function dictionaryNames(objs: readonly RawEntity[]): Map<string, string> {
+  const nameOf = new Map<string, string>();
+  for (const r of objs) {
+    if (r.type !== "DICTIONARY") continue;
+    for (let i = 0; i < r.pairs.length - 1; i++) {
+      if (r.pairs[i].code === 3 && r.pairs[i + 1].code === 350) nameOf.set(r.pairs[i + 1].value.trim().toUpperCase(), r.pairs[i].value);
+    }
+  }
+  return nameOf;
+}
+
+/** L-07: written by Sketchor before paper space moved to plot units, so the sheet's numbers are in the file's units. */
+function sheetInDrawingUnits(pairs: Pair[]): boolean {
+  const objs = collectSectionRecords(pairs, "OBJECTS");
+  const data = readSketchorData(objs, dictionaryNames(objs), []);
+  return !!data?.layouts && data.paperUnits !== "plot";
+}
+
 function readObjects(
   pairs: Pair[],
   handleToId: Map<string, string>,
@@ -1627,19 +1695,8 @@ function readObjects(
   entityIds: Set<string>,
 ): { data: SketchorDocData | null; groups: Group[] } {
   const objs = collectSectionRecords(pairs, "OBJECTS");
-  const nameOf = new Map<string, string>(); // object handle -> dictionary key
-  for (const r of objs) {
-    if (r.type !== "DICTIONARY") continue;
-    for (let i = 0; i < r.pairs.length - 1; i++) {
-      if (r.pairs[i].code === 3 && r.pairs[i + 1].code === 350) nameOf.set(r.pairs[i + 1].value.trim().toUpperCase(), r.pairs[i].value);
-    }
-  }
-  let data: SketchorDocData | null = null;
-  for (const r of objs) {
-    if (r.type !== "XRECORD" || nameOf.get(str(r, 5, "").toUpperCase()) !== SKETCHOR_DICT_KEY) continue;
-    data = decodeDocData(r.pairs.filter((p) => p.code === 1).map((p) => p.value));
-    if (!data) warnings.push("the SKETCHOR data record is unreadable — groups and constraints were not restored");
-  }
+  const nameOf = dictionaryNames(objs);
+  const data = readSketchorData(objs, nameOf, warnings);
   if (data?.groups) {
     const groups = data.groups
       .map((g) => ({ ...g, members: g.members.filter((m) => entityIds.has(m) || data!.groups!.some((o) => o.id === m)) }))
@@ -1668,7 +1725,7 @@ function buildBlockDefinitions(blocks: Map<string, BlockDef>, ctx: ConvertContex
       .map((r) => {
         const flags = num(r, 70, 0);
         const prompt = str(r, 3, "");
-        const def = unescapeDxfText(str(r, 1, ""));
+        const def = attributeFromDxf(unescapeDxfText(str(r, 1, "")));
         return {
           tag: str(r, 2, ""),
           at: { x: num(r, 10) * k, y: num(r, 20) * k },
@@ -1676,7 +1733,7 @@ function buildBlockDefinitions(blocks: Map<string, BlockDef>, ctx: ConvertContex
           rotation: (num(r, 50, 0) * Math.PI) / 180,
           ...(prompt ? { prompt } : {}),
           ...(def ? { default: def } : {}),
-          flags: { invisible: (flags & 1) !== 0, constant: (flags & 2) !== 0, verify: (flags & 4) !== 0, preset: (flags & 8) !== 0 },
+          flags: { invisible: (flags & 1) !== 0, constant: (flags & 2) !== 0, verify: (flags & 4) !== 0, preset: (flags & 8) !== 0, ...(def.includes("\n") ? { multiline: true } : {}) },
         } satisfies AttributeDef;
       })
       .filter((a) => a.tag !== "");

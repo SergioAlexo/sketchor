@@ -228,6 +228,13 @@ export function attributeValue(a: AttributeDef, insert: Pick<InsertEntity, "attr
 }
 
 /** The world position of an attribute definition's text for the first array cell (or each cell). */
+/** Line pitch of a multiline attribute, in text heights. */
+const ATTRIBUTE_LINE_PITCH = 1.5;
+
+/** A line break inside an attribute value as DXF carries it (one record line cannot hold a newline): MTEXT's `\\P`. */
+export const attributeToDxf = (value: string): string => value.replace(/\r\n?|\n/g, "\\P");
+export const attributeFromDxf = (value: string): string => value.replace(/\\P/g, "\n");
+
 export function attributeTexts(host: BlocksHost, insert: InsertEntity, newId: () => EntityId): Entity[] {
   const def = getBlock(host, insert.block);
   if (!def) return [];
@@ -238,14 +245,19 @@ export function attributeTexts(host: BlocksHost, insert: InsertEntity, newId: ()
       const text = attributeValue(a, insert);
       if (text === "") continue;
       const rot = Math.atan2(m[1], m[0]);
-      out.push({
-        id: newId(),
-        type: "text",
-        ...(insert.layer !== undefined ? { layer: insert.layer } : {}),
-        at: mapPoint(m, a.at),
-        text,
-        height: a.height * Math.hypot(m[2], m[3]),
-        rotation: a.rotation + rot,
+      // A multiline value is one text per line, stepping down from the attribute's own position.
+      text.split(/\r\n?|\n/).forEach((line, i) => {
+        if (line === "") return;
+        const down = i * ATTRIBUTE_LINE_PITCH * a.height;
+        out.push({
+          id: newId(),
+          type: "text",
+          ...(insert.layer !== undefined ? { layer: insert.layer } : {}),
+          at: mapPoint(m, { x: a.at.x + Math.sin(a.rotation) * down, y: a.at.y - Math.cos(a.rotation) * down }),
+          text: line,
+          height: a.height * Math.hypot(m[2], m[3]),
+          rotation: a.rotation + rot,
+        });
       });
     }
   }

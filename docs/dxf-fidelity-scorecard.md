@@ -27,6 +27,8 @@ in other CAD programs. The script exits non-zero on any problem.
 | 09-many-layers | 200 layers | 0 errors | identical |
 | 10-r12-flat | R12 flat geometry | 0 errors | identical (types only; R12 has no names) |
 | 11-points-polys | point, closed polyline | 0 errors | identical |
+| 12-layout-cm | sheet with a viewport in a centimetre drawing | 0 errors | identical | manual | manual |
+| 13-dim-overrides | dimensions with per-dimension style overrides | 0 errors | identical | manual | manual |
 
 The first run found one real defect: ezdxf auto-fixed "entity in group does not
 have group as persistent reactor" for every grouped entity. AutoCAD wants each
@@ -40,7 +42,7 @@ member to list its groups in `102 {ACAD_REACTORS`; the writer now does.
   match, groups listed, blocks present, text readable. Record results here.
 - **ODA round-trip** (DXF to DWG to DXF) — needs `ODAFileConverter` (X-10,
   optional, not installed).
-- **Corpus gaps** — dimensions (D-xx), leaders, MTEXT formatting, layouts and
+- **Corpus gaps** — most dimension kinds, leaders, MTEXT formatting,
   viewports, images and dynamic blocks have no drawing yet; add one per
   feature as each lands (the plan says X-03..X-12 land with each feature).
 - The "LibreCAD's own export of the same drawings loses X, we lose 0" goal

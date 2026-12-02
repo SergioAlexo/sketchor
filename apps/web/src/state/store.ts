@@ -12,10 +12,13 @@ import {
   saveDisplayUnit,
   type DisplayUnit,
 } from "../units";
-import { inActiveSpace } from "../layouts/layoutState";
+import { getSpaceState, inActiveSpace } from "../layouts/layoutState";
 import { formatOf, magnitudeBucket, reportError, track } from "../metrics/metrics";
 import {
   CommandBus,
+  annotationViewOf,
+  shownIn,
+  type AnnotationView,
   DEFAULT_DUPLICATE_OPTIONS,
   DEFAULT_HEAL_OPTIONS,
   DEFAULT_LAYER,
@@ -190,9 +193,9 @@ export function sketchToCode(): string {
  * This is the intended entry point for AI agents.
  */
 export function applySketchCode(text: string): ParseIssue[] {
-  const { entities, errors } = parseCode(text);
+  const { entities, errors, params } = parseCode(text);
   if (errors.length > 0) return errors;
-  const commands = diffToCommands(doc, entities);
+  const commands = diffToCommands(doc, entities, params);
   if (commands.length === 1) bus.execute(commands[0]);
   else if (commands.length > 1) bus.execute({ type: "batch", commands });
   return [];
@@ -420,8 +423,8 @@ function svgImportUnits(units: SvgUnits, layer?: string): ImportUnits {
  * `$INSUNITS` does.
  */
 export function importSvgText(text: string): { count: number; warnings: string[] } {
-  const { entities, warnings, units, blocks } = parseSvgText(text, { blocks: "keep" });
-  applyImportedEntities(entities, true, blocks);
+  const { entities, warnings, units, blocks, groups } = parseSvgText(text, { blocks: "keep", groups: "keep" });
+  applyImportedEntities(entities, true, blocks, [], { groups });
   useApp.getState().setImportReport(svgReport(entities));
   useApp.getState().setFileWarnings(warnings);
   useApp.getState().setImportUnits(svgImportUnits(units));
@@ -850,7 +853,26 @@ export function isPickable(entity: Entity, hidden: Set<string>, locked: Set<stri
 export function selectableEntities(): Entity[] {
   const hidden = hiddenLayerSet();
   const locked = lockedLayerSet();
-  return doc.all().filter((e) => isPickable(e, hidden, locked) && inActiveSpace(e));
+  const view = activeAnnotationView();
+  return doc.all().filter((e) => isPickable(e, hidden, locked) && inActiveSpace(e) && shownIn(e, view) !== null);
+}
+
+/** D-08: the annotation scale the space being worked in is drawn at (null on a layout's paper). */
+export function activeAnnotationView(): AnnotationView | null {
+  const { layout, mspace } = getSpaceState();
+  const vp = mspace ? doc.get(mspace) : undefined;
+  return annotationViewOf(doc.settings, { layout, viewport: vp?.type === "viewport" ? vp : null });
+}
+
+/** D-08: `entity` at the size it is drawn - what picking, snapping and grips must measure. `null` when it is not shown. */
+export function shownEntity(entity: Entity): Entity | null {
+  return shownIn(entity, activeAnnotationView());
+}
+
+/** {@link selectableEntities} at their drawn size (same ids), for geometric picking. Never write these back to the document. */
+export function selectableShapes(): Entity[] {
+  const view = activeAnnotationView();
+  return selectableEntities().map((e) => shownIn(e, view) ?? e);
 }
 
 /** Create-block tool settings (B-03): the definition's name/options and what happens to the selected objects. */
@@ -861,6 +883,8 @@ export interface BlockSettings {
   description: string;
   explodable: boolean;
   scaleUniformly: boolean;
+  /** `<TAG>` texts in the selection become attributes. */
+  attributeTexts: boolean;
 }
 
 /** Insert tool settings (B-05/B-06): which block, how it is placed, and the attribute values typed into the prompt. */
@@ -901,7 +925,7 @@ export const DEFAULT_ATTDEF_SETTINGS: AttdefSettings = {
   multiline: false,
 };
 
-export const DEFAULT_BLOCK_SETTINGS: BlockSettings = { name: "", mode: "convert", description: "", explodable: true, scaleUniformly: false };
+export const DEFAULT_BLOCK_SETTINGS: BlockSettings = { name: "", mode: "convert", description: "", explodable: true, scaleUniformly: false, attributeTexts: true };
 
 /** Hatch tool settings: the paint, island style and how boundaries are found. */
 export interface HatchSettings {

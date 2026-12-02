@@ -13,7 +13,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { entitiesToDxf, entitiesToDxf2018, parseDxf } from "../../packages/core/src/index";
+import { entitiesToDxf, entitiesToDxf2018, newLayout, newViewport, paperSpec, parseDxf, withSpace } from "../../packages/core/src/index";
 import type { BlockDefinition, Entity, Group, Constraint, HatchEntity } from "../../packages/core/src/index";
 
 const OUT = join(process.cwd(), "tools", "dxf-audit", "out");
@@ -49,7 +49,17 @@ interface Drawing {
   constraints?: Constraint[];
   params?: { name: string; [k: string]: unknown }[];
   insUnits?: number;
+  /** File units per mm. */
+  scale?: number;
+  layouts?: Parameters<typeof entitiesToDxf2018>[1] extends infer O ? (O extends { layouts?: infer L } ? L : never) : never;
   r12?: boolean;
+}
+
+/** One A4 sheet with a window onto the model, a border line and a note. */
+function sheet(): NonNullable<Drawing["layouts"]> {
+  const vp = newViewport({ x: 20, y: 30, w: 150, h: 100 }, { center: P(500, 250), scale: 0.1 }, { id: id(), space: "Plan" });
+  const note = { id: id(), type: "text", at: P(40, 15), text: "NOTE", height: 3.5, rotation: 0 } as Entity;
+  return [{ layout: newLayout("Plan", paperSpec("A4", "landscape")), entities: [vp, withSpace(line([10, 10], [287, 10]), "Plan"), withSpace(note, "Plan")] }];
 }
 
 function corpus(): Drawing[] {
@@ -135,6 +145,8 @@ function corpus(): Drawing[] {
     { name: "09-many-layers", what: "200 layers", entities: Array.from({ length: 200 }, (_, i) => line([0, i], [10, i], { layer: `L${i}` })) },
     { name: "10-r12-flat", what: "R12 flat geometry", entities: [l1, c1], r12: true },
     { name: "11-points-polys", what: "point, closed polyline, open polyline", entities: [{ id: id(), type: "point", ...base, p: P(1, 1) } as Entity, { id: id(), ...square(0, 0, 10), ...base } as Entity] },
+    { name: "12-layout-cm", what: "sheet with a viewport in a centimetre drawing", entities: [line([0, 0], [1000, 0])], insUnits: 5, scale: 0.1, layouts: sheet() },
+    { name: "13-dim-overrides", what: "dimensions with per-dimension style overrides", entities: [{ id: id(), type: "dimension", ...base, kind: "linear", angle: 0, defPoints: [P(0, 0), P(100, 0), P(50, 20)], overrides: { textHeight: 7, decimals: 3, tolMode: "deviation", tolPlus: 0.2, tolMinus: 0.1, suffix: " mm" } } as unknown as Entity] },
   ];
 }
 
@@ -160,7 +172,7 @@ for (const d of corpus()) {
   const unitsTo = d.insUnits ?? 4;
   const text = d.r12
     ? entitiesToDxf(d.entities, unitsTo, 1, d.blocks)
-    : entitiesToDxf2018(d.entities, { insUnits: unitsTo, blocks: d.blocks, groups: d.groups, constraints: d.constraints, params: d.params });
+    : entitiesToDxf2018(d.entities, { insUnits: unitsTo, scale: d.scale, layouts: d.layouts, blocks: d.blocks, groups: d.groups, constraints: d.constraints, params: d.params });
   const file = join(OUT, `${d.name}.dxf`);
   writeFileSync(file, text);
   const back = parseDxf(text);
@@ -186,6 +198,13 @@ for (const d of corpus()) {
       const o = back.blocks.find((x) => x.name === b.name);
       if (o && (o.entities.length !== b.entities.length || o.attributeDefs.length !== b.attributeDefs.length || o.explodable !== b.explodable)) diff.push(`block ${b.name} body differs`);
     }
+  }
+  for (const l of d.layouts ?? []) {
+    const types = (es: readonly Entity[]) => es.map((e) => e.type).sort().join(",");
+    const here = back.paperEntities.filter((e) => (e as { space?: string }).space === l.layout.name);
+    if (types(here) !== types(l.entities)) diff.push(`sheet ${l.layout.name}: ${types(l.entities)} -> ${types(here)}`);
+    const border = here.find((e) => e.type === "line");
+    if (border?.type === "line" && Math.abs(border.b.x - 287) > 1e-3) diff.push(`sheet ${l.layout.name}: border at ${border.b.x} mm, not 287`);
   }
   if (back.insUnits !== unitsTo) diff.push(`units ${unitsTo} -> ${back.insUnits}`);
   rows.push({ d, file, diff, bytes: text.length });

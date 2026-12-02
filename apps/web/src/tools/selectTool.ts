@@ -16,7 +16,7 @@ import {
 import { matchesModifier } from "../keybindings";
 import { isPalletProduct, palletProductGap, palletSupportAt, snapPalletGap } from "../plugins/builtins/palletSceneInteraction";
 import { runCommand as runPluginCommand } from "../plugins/host/registries";
-import { selectableEntities, useApp } from "../state/store";
+import { selectableEntities, selectableShapes, shownEntity, useApp } from "../state/store";
 import { findSnap, snapMovingSelection, snapRotation, SNAP_PX } from "../viewport/snapping";
 import { worldToScreen, type View } from "../viewport/view";
 import { useSnapSettings } from "./snapSettings";
@@ -69,7 +69,8 @@ function findGrip(ctx: ToolContext, selection: EntityId[], screen: Point, view: 
   const reach = touch ? GRIP_HIT_PX * 2 : GRIP_HIT_PX;
   let best: { entityId: EntityId; grip: Grip; d: number } | null = null;
   for (const id of selection) {
-    const entity = ctx.doc.get(id);
+    const stored = ctx.doc.get(id);
+    const entity = stored && shownEntity(stored);
     if (!entity) continue;
     for (const grip of gripsOf(entity)) {
       const d = dist(worldToScreen(view, grip.point), screen);
@@ -83,7 +84,8 @@ function findGrip(ctx: ToolContext, selection: EntityId[], screen: Point, view: 
 function selectionVertices(ctx: ToolContext, ids: EntityId[]): Point[] {
   const out: Point[] = [];
   for (const id of ids) {
-    const entity = ctx.doc.get(id);
+    const stored = ctx.doc.get(id);
+    const entity = stored && shownEntity(stored);
     if (!entity) continue;
     for (const p of entityPoints(entity)) out.push(p);
   }
@@ -149,8 +151,8 @@ export class SelectTool implements Tool {
     const view = host.view();
     const hit = findGrip(ctx, useApp.getState().selection, worldToScreen(view, pick.world), view, false);
     const entity = hit ? ctx.doc.get(hit.entityId) : undefined;
-    if (hit && entity?.type === "polyline" && hit.grip.kind === "vertex" && gripMenuActions(entity, hit.grip.index).length > 0) {
-      host.setGripMenu({ entityId: entity.id, index: hit.grip.index, point: hit.grip.point });
+    if (hit && (hit.grip.kind === "choice" || (entity?.type === "polyline" && hit.grip.kind === "vertex" && gripMenuActions(entity, hit.grip.index).length > 0))) {
+      host.setGripMenu({ entityId: hit.entityId, index: hit.grip.index, point: hit.grip.point });
     } else {
       host.setGripMenu(null);
     }
@@ -201,11 +203,17 @@ export class SelectTool implements Tool {
     // A grip of a selected entity under the cursor beats everything else.
     const gripHit = findGrip(ctx, app.selection, screen, view, touch);
     if (gripHit) {
+      // B-22: a visibility / lookup handle opens its list; there is nothing to drag.
+      if (gripHit.grip.kind === "choice") {
+        host.setGripMenu({ entityId: gripHit.entityId, index: gripHit.grip.index, point: gripHit.grip.point });
+        this.g = { kind: "idle" };
+        return;
+      }
       this.g = { kind: "grip", entityId: gripHit.entityId, grip: gripHit.grip, startScreen: screen, preview: [] };
       return;
     }
     const groupId = wholeGroupSelected(doc, app.selection);
-    const bb = groupId ? boundsOf(app.selection.map((id) => doc.get(id)).filter((ent): ent is Entity => !!ent)) : null;
+    const bb = groupId ? boundsOf(app.selection.map((id) => doc.get(id)).flatMap((ent) => (ent ? (shownEntity(ent) ?? []) : []))) : null;
     if (bb && dist(screen, groupHandleScreenPos(view, bb)) <= GROUP_HANDLE_HIT_PX) {
       const pivot = { x: (bb.minX + bb.maxX) / 2, y: (bb.minY + bb.maxY) / 2 };
       const startAngle = Math.atan2(world.y - pivot.y, world.x - pivot.x);
@@ -299,7 +307,7 @@ export class SelectTool implements Tool {
       // move completely free.
       const raw = { dx: rawDx, dy: rawDy };
       const snapped = freeMove || palletSupport ? raw
-        : snapMovingSelection(ctx.doc, view, g.baseVertices, rawDx, rawDy, g.ids);
+        : snapMovingSelection(ctx.doc, view, g.baseVertices, rawDx, rawDy, g.ids, shownEntity);
       const offset = source && palletProducts && !palletSupport && g.palletGap
         ? snapPalletGap(source, palletProducts, raw, snapped, g.palletGap, SNAP_PX / view.scale) : snapped;
       this.g = { ...g, ...offset, palletSupport };
@@ -312,7 +320,7 @@ export class SelectTool implements Tool {
       const entity = ctx.doc.get(g.entityId);
       if (entity) {
         // Snap to everything but the entity being edited; ortho/polar from the grip's other end for a line.
-        const target = noSnap(e) ? world : findSnap(ctx.doc, view, world, { exclude: [entity.id], settings: useSnapSettings.getState().settings }).point;
+        const target = noSnap(e) ? world : findSnap(ctx.doc, view, world, { exclude: [entity.id], settings: useSnapSettings.getState().settings, shapeOf: shownEntity }).point;
         this.g = { ...g, preview: ctx.select.gripPreview(entity, g.grip, target) };
       }
     } else if (g.kind === "free-select") {
@@ -334,7 +342,7 @@ export class SelectTool implements Tool {
     if (g.kind === "free-select") {
       const path = simplifyPath(g.points, 2 / ctx.select.view().scale);
       const fence = g.fence || matchesModifier(e, "mouse.freeMove");
-      const picked = fence ? entitiesCrossedByFence(selectableEntities(), path) : entitiesInPolygon(selectableEntities(), path, freeSelectMode(path));
+      const picked = fence ? entitiesCrossedByFence(selectableShapes(), path) : entitiesInPolygon(selectableShapes(), path, freeSelectMode(path));
       app.setSelection(g.additive ? [...new Set([...app.selection, ...picked])] : picked);
     } else if (g.kind === "box-select") {
       if (dist(e.screen, g.startScreen) < (touch ? 10 : 4)) {
@@ -344,7 +352,7 @@ export class SelectTool implements Tool {
         const { startWorld: s, currentWorld: c } = g;
         const box = { minX: Math.min(s.x, c.x), maxX: Math.max(s.x, c.x), minY: Math.min(s.y, c.y), maxY: Math.max(s.y, c.y) };
         const mode: BoxSelectMode = c.x >= s.x ? "window" : "crossing";
-        const picked = entitiesInBox(selectableEntities(), box, mode);
+        const picked = entitiesInBox(selectableShapes(), box, mode);
         app.setSelection(g.additive ? [...new Set([...app.selection, ...picked])] : picked);
       }
     } else if (g.kind === "move") {

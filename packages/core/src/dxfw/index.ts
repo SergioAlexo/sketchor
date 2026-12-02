@@ -1,4 +1,5 @@
 import { foreignClassText, foreignEntityText, type ForeignRecord } from "../foreign";
+import { inDrawOrder } from "../drawOrder";
 import { explodeDimension, explodeDimensions } from "../dimensions/explode";
 import { layoutOf } from "../dimensions/resolve";
 import { dimensionRecordText, hasDimensionRecord } from "../dimensions/dxfDim";
@@ -21,6 +22,7 @@ import { CONTINUOUS, builtinLinetype } from "../linetypes";
 import { HandleAllocator } from "./handles";
 import { entityDxf2018, entityHead, mtextEntity2018 } from "./entities";
 import { entityXdataText } from "../sketchorData";
+import { dstyleXdata } from "../dimensions/dxfOverrides";
 import { n, pair, unitsAndExtentsHeader } from "./write";
 import type { Group } from "../groups";
 import type { Constraint } from "../constraints";
@@ -335,7 +337,8 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
   // D-06: a feature control frame is a real TOLERANCE record (the value is the DIMSTYLE it names).
   const tolStyle = new Map<string, string>();
   const entities: Entity[] = [];
-  for (const e of entitiesIn) {
+  // H-08: file order is what other CAD paints by (handles ascend with it).
+  for (const e of inDrawOrder(entitiesIn)) {
     if (e.type !== "dimension") {
       entities.push(e);
       continue;
@@ -376,10 +379,21 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
   ].map((d) => (scale !== 1 ? scaleBlockDefinition(d, scale) : d));
   const defByName = new Map(blockDefs.map((d) => [d.name, d]));
   const scaled = scale !== 1 ? entities.map((e) => scaleEntityKeepingInserts(e, scale)) : entities;
-  // L-07: paper-space entities, in file units like model space (a dimension on a sheet is written as its parts; a viewport keeps its mm values and is converted where it is written).
+  // L-07: paper is measured in plot units (inches for an inch or foot drawing, else mm) whatever the model is measured in,
+  // so paper-space entities are scaled by `paperScale`, not `scale`. A paper insert's own scale makes up the difference,
+  // because the block definition it names is written in file units. (A dimension on a sheet is written as its parts; a
+  // viewport keeps its mm values and is converted where it is written.)
+  const paperInch = insUnits === 1 || insUnits === 2;
+  const paperScale = paperInch ? 1 / 25.4 : 1;
+  const onPaper = (e: Entity): Entity => {
+    if (e.type === "viewport") return e;
+    const moved = paperScale === 1 ? e : scaleEntityKeepingInserts(e, paperScale);
+    const k = paperScale / scale;
+    return moved.type === "insert" && Math.abs(k - 1) > 1e-12 ? { ...moved, scale: { x: moved.scale.x * k, y: moved.scale.y * k } } : moved;
+  };
   const paperSheets = (options.layouts ?? []).map((l) => ({
     layout: l.layout,
-    entities: l.entities.flatMap((e) => (e.type === "dimension" ? explodeDimension(e, dimHost) : [e])).map((e) => (e.type === "viewport" || scale === 1 ? e : scaleEntityKeepingInserts(e, scale))),
+    entities: inDrawOrder(l.entities).flatMap((e) => (e.type === "dimension" ? explodeDimension(e, dimHost) : [e])).map(onPaper),
   }));
   const paperAll = paperSheets.flatMap((s) => s.entities);
   const everyEntity = [...scaled, ...paperAll, ...blockDefs.flatMap((d) => d.entities)];
@@ -432,10 +446,15 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
     let id = 2;
     for (const e of s.entities) {
       if (e.type !== "viewport") continue;
-      vpInfo.set(e.id, { id, status: id, frozen: (e.frozenLayers ?? []).map((name) => plan.layerHandles.get(name)).filter((x): x is string => !!x), scale });
+      vpInfo.set(e.id, { id, status: id, frozen: (e.frozenLayers ?? []).map((name) => plan.layerHandles.get(name)).filter((x): x is string => !!x), scale, paperScale });
       id++;
     }
   }
+  /** The style a dimension is written against, for the variables its overrides change. */
+  const baseStyle = (name: string): TableRecord | undefined => {
+    const preset = DIM_STYLE_PRESETS.find((p) => p.name === name);
+    return options.dimStyles?.find((r) => r.name === name) ?? (preset ? dimStyleRecord(preset) : undefined);
+  };
   const write = (e: Entity, owner: string): string => {
     const h = next();
     handleOf.set(e.id, h);
@@ -453,7 +472,7 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
         // A clipped window names a closed polyline as its boundary (group 340).
         const clipHandle = e.clip && e.clip.length >= 3 ? next() : undefined;
         const clipText = clipHandle
-          ? entityDxf2018({ id: `${e.id}:clip`, type: "polyline", ...(e.layer !== undefined ? { layer: e.layer } : {}), points: e.clip!.map((p) => ({ x: p.x * scale, y: p.y * scale })), closed: true } satisfies PolylineEntity, clipHandle, owner, next)
+          ? entityDxf2018({ id: `${e.id}:clip`, type: "polyline", ...(e.layer !== undefined ? { layer: e.layer } : {}), points: e.clip!.map((p) => ({ x: p.x * paperScale, y: p.y * paperScale })), closed: true } satisfies PolylineEntity, clipHandle, owner, next)
           : "";
         text = viewportEntityText(e, h, owner, { ...info, ...(clipHandle ? { clip: clipHandle } : {}) }) + clipText;
       }
@@ -473,13 +492,13 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
             owner,
           );
         }
-        text = `0\nLEADER\n` + entityHead(h, owner, e) + leaderRecordText(e, info, annotation) + entityXdataText(e) + textRecord;
+        text = `0\nLEADER\n` + entityHead(h, owner, e) + leaderRecordText(e, info, annotation) + dstyleXdata(baseStyle(info.style), e.overrides, scale) + entityXdataText(e) + textRecord;
       } else {
         text = `0\nMULTILEADER\n` + entityHead(h, owner, e) + mleaderRecordText(e, info, mleader!.style) + entityXdataText(e);
       }
     } else if (e.type === "dimension") {
       const info = dimInfo.get(e.id);
-      text = info ? `0\nDIMENSION\n` + entityHead(h, owner, e) + dimensionRecordText(e, { blockName: info.block, style: info.style, textAt: info.textAt, measure: info.measure }) + entityXdataText(e) : "";
+      text = info ? `0\nDIMENSION\n` + entityHead(h, owner, e) + dimensionRecordText(e, { blockName: info.block, style: info.style, textAt: info.textAt, measure: info.measure }) + dstyleXdata(baseStyle(info.style), e.overrides, scale) + entityXdataText(e) : "";
     } else {
       text = entityDxf2018(e, h, owner, next);
     }
@@ -503,7 +522,7 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
   // L-07: each sheet = its overall viewport, then its entities. The first sheet lives in ENTITIES (`67 1`), the others in their blocks.
   const layoutBodies = paperSheets.map((s, index) => {
     const lp = layoutPlans[index];
-    let body = overallViewportText(lp.overall, lp.record, s.layout, scale) + s.entities.filter((e) => !(e.type === "line" && e.infinite)).map((e) => write(e, lp.record)).join("");
+    let body = overallViewportText(lp.overall, lp.record, s.layout, paperScale) + s.entities.filter((e) => !(e.type === "line" && e.infinite)).map((e) => write(e, lp.record)).join("");
     if (index === 0) body = body.split("100\nAcDbEntity\n").join("100\nAcDbEntity\n67\n1\n");
     return body;
   });
@@ -539,6 +558,7 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
   if (Object.keys(blockExtras).length) docData.blocks = blockExtras;
   // L-07: the exact layout records (plot style, attributes...), each viewport's own fields in mm, and the sheet set.
   if (paperSheets.length) {
+    docData.paperUnits = "plot";
     docData.layouts = paperSheets.map((s) => ({ ...s.layout }));
     const vps: Record<string, Record<string, unknown>> = {};
     for (const l of options.layouts ?? []) {
@@ -558,7 +578,10 @@ export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions
     if (options.annotation && Object.keys(options.annotation).length) docData.annotation = { ...options.annotation };
   }
   if (options.sheetSet && Object.keys(options.sheetSet).length) docData.sheetSet = { ...options.sheetSet };
-  const objects = objectsSection(plan, groupsPart, Object.keys(docData).length > 1 ? docData : null, mleader, layoutPlans, insUnits === 1);
+  const hatches: Record<string, string[]> = {};
+  for (const e of entities) if (e.type === "hatch" && e.associative && e.sources?.length) hatches[e.id] = [...e.sources];
+  if (Object.keys(hatches).length) docData.hatches = hatches;
+  const objects = objectsSection(plan, groupsPart, Object.keys(docData).length > 1 ? docData : null, mleader, layoutPlans, paperInch);
 
   // Tables allocate handles for their extra records, so build them before $HANDSEED is read.
   const tablesText = tablesSection(plan, layers, blockDefs, options.textStyles, dimStyleVars, layoutPlans);

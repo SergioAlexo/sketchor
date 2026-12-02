@@ -2,13 +2,14 @@ import { TEXT_STYLE_PRESETS } from "@sketchor/core";
 import { useEffect, useMemo, useState } from "react";
 import { dynamicSpecOf, paramFields, resetParams, withParamValue } from "@sketchor/core";
 import type { BlockDefinition, BlockTreeNode, Command, Entity, HatchEntity, InsertEntity, PolylineEntity, SplineEntity } from "@sketchor/core";
-import { GRADIENT_NAMES, blockTree, editableAttributes, isMirroredInsert, withAttributeValues, withInsertArray, withInsertScale, explodeHatchCommands, recreateBoundaryCommands, setHatchDrawOrder, entityArea, entityLength, arcPointAt, arcSweep, bulgeToArc, BUILTIN_LINETYPES, dist, ellipseSweep, nurbsDomain, nurbsPointAt, findClosedRegions, isFullEllipse, layerOf, polylineLength, addSplinePoint, polylineToSpline, rebuildSpline, refitSpline, removeSplinePoint, splineToControlPoints, splineToPolyline } from "@sketchor/core";
+import { GRADIENT_NAMES, blockTree, editableAttributes, isMirroredInsert, withAttributeValues, withInsertArray, withInsertScale, explodeHatchCommands, recreateBoundaryCommands, drawOrderCommands, sameVariantIds, entityArea, entityLength, arcPointAt, arcSweep, bulgeToArc, BUILTIN_LINETYPES, dist, ellipseSweep, nurbsDomain, nurbsPointAt, findClosedRegions, isFullEllipse, layerOf, polylineLength, addSplinePoint, polylineToSpline, rebuildSpline, refitSpline, removeSplinePoint, splineToControlPoints, splineToPolyline } from "@sketchor/core";
 import { canBeAnnotative, isAnnotative, withAnnotative, withScaleAdded, withScaleRemoved } from "@sketchor/core";
 import { cannotDrive, dimEditValue, dimValueKind, drivingCheck, withDriving, type DimensionEntity } from "@sketchor/core";
-import { bus, doc, useApp } from "../state/store";
+import { bus, doc, selectableEntities, useApp } from "../state/store";
 import { workingAnnotationScale } from "../layouts/annotationScale";
 import { settingsFromHatch } from "../tools/hatchTool";
 import { parseLength } from "../tools/typedInput";
+import { useTextStyleUi } from "../textstyles/textStyleUi";
 import { factorFromMm, formatArea, formatLength, type DisplayUnit } from "../units";
 
 /**
@@ -39,6 +40,10 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
     if (commands.length === 1) bus.execute(commands[0]);
     else if (commands.length > 1) bus.execute({ type: "batch", commands });
     useApp.getState().syncLayersFromDoc?.();
+  };
+
+  const reorder = (move: "front" | "back") => {
+    for (const command of drawOrderCommands(doc, entities.map((e) => e.id), move)) bus.execute(command);
   };
 
   const common = (key: "layer" | "color" | "construction" | "linetype" | "lineweight" | "linetypeScale") => {
@@ -146,6 +151,14 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
                 onChange={(e) => applyAll((en) => (e.target.checked ? { ...en, construction: true } : stripKey(en, "construction")))}
               />
             </Row>
+            <div className="propspanel-row propspanel-actions">
+              <button className="btn ghost sm" data-testid="prop-draw-front" title="Draw over other geometry (DRAWORDER front)" onClick={() => reorder("front")}>
+                Bring to front
+              </button>
+              <button className="btn ghost sm" data-testid="prop-draw-back" title="Draw behind other geometry (DRAWORDER back)" onClick={() => reorder("back")}>
+                Send to back
+              </button>
+            </div>
           </Section>
           <CustomBlockParams entities={entities} applyAll={applyAll} />
           <AnnotativeSection entities={entities} applyAll={applyAll} />
@@ -388,6 +401,9 @@ function Geometry({ entity, unit }: { entity: Entity; unit: DisplayUnit }) {
                 <option key={n} value={n}>{n}</option>
               ))}
             </select>
+            <button className="btn ghost sm" data-testid="prop-text-styles" title="Add and edit text styles (command: style)" onClick={() => useTextStyleUi.getState().setOpen(true)}>
+              Manage...
+            </button>
           </Row>
           <Row label="Align">
             <select
@@ -614,6 +630,14 @@ function CustomBlockParams({ entities, applyAll }: { entities: Entity[]; applyAl
         <Row label="">
           <button className="btn ghost sm" data-testid="prop-param-reset" onClick={() => applyAll((e) => (e.type === "insert" ? resetParams(e) : e))}>
             Reset block
+          </button>
+          <button
+            className="btn ghost sm"
+            data-testid="prop-param-select-same"
+            title="Select every instance of this block with these values"
+            onClick={() => useApp.getState().setSelection(sameVariantIds(def, selectableEntities(), entities))}
+          >
+            Select same values
           </button>
         </Row>
       </div>
@@ -1030,7 +1054,6 @@ function withBackground(h: HatchEntity, color: string): HatchEntity {
 
 function HatchActions({ entity }: { entity: HatchEntity }) {
   const [msg, setMsg] = useState("");
-  const behind = (entity.drawOrder ?? 0) < 0;
   return (
     <>
       <div className="propspanel-row propspanel-actions">
@@ -1042,9 +1065,6 @@ function HatchActions({ entity }: { entity: HatchEntity }) {
         </button>
         <button className="btn ghost sm" data-testid="prop-hatch-explode" title="Replace the hatch by its lines (grouped)" onClick={() => { const c = explodeHatchCommands(entity); if (!c) setMsg("Too dense to explode"); else { bus.execute({ type: "batch", commands: c }); setMsg(""); } }}>
           Explode
-        </button>
-        <button className="btn ghost sm" data-testid="prop-hatch-behind" title="Draw the hatch behind (or back in front of) other geometry" onClick={() => bus.execute({ type: "update-entity", entity: setHatchDrawOrder(entity, behind ? 0 : -1) })}>
-          {behind ? "Bring to front" : "Send behind"}
         </button>
       </div>
       {msg && <div className="propspanel-row">{msg}</div>}

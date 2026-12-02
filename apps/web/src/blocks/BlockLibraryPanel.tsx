@@ -26,6 +26,7 @@ import { beginBlockEdit, bus, doc, useApp } from "../state/store";
 import { downloadText } from "./download";
 import { addToLibrary, loadLibrary, removeFromLibrary } from "./libraryStore";
 import { installBlockPack, loadContributedBlocks } from "./packStore";
+import { endBlockDrag, startBlockDrag, type DraggedBlock } from "./blockDrag";
 
 /**
  * The block library (B-06, Ctrl+3). "This drawing" lists the definitions with
@@ -73,6 +74,13 @@ export function BlockLibraryPanel({ onClose }: { onClose: () => void }) {
   const shippedShown = shipped.filter((s) => `${s.entry.def.name} ${s.category} ${s.entry.def.description ?? ""}`.toLowerCase().includes(q));
 
   const thumb = (entities: ReturnType<typeof blockPreviewEntities>) => ({ __html: entitiesToSvg(entities, { size: 56 }) });
+  // B-06: a thumbnail can be dragged straight onto the canvas.
+  const draggable = (block: DraggedBlock) => ({
+    draggable: true,
+    title: "Drag onto the drawing",
+    onDragStart: (e: React.DragEvent) => startBlockDrag(e.dataTransfer, block),
+    onDragEnd: endBlockDrag,
+  });
   const place = (name: string) => {
     setInsert({ block: name, values: {} });
     setTool("insert");
@@ -176,7 +184,7 @@ export function BlockLibraryPanel({ onClose }: { onClose: () => void }) {
         {source === "drawing" &&
           blocks.map((b) => (
             <div key={b.name} className="fill-row" data-testid={`blocklib-row-${b.name}`} style={{ padding: "4px 8px", alignItems: "center", gap: 8 }}>
-              <div style={{ width: 56, height: 56, flex: "none" }} dangerouslySetInnerHTML={thumb(blockPreviewEntities(doc, b.name))} />
+              <div style={{ width: 56, height: 56, flex: "none", cursor: "grab" }} {...draggable({ name: b.name })} dangerouslySetInnerHTML={thumb(blockPreviewEntities(doc, b.name))} />
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{b.name}</div>
                 <div className="straighten-hint">{counts.get(b.name) ?? 0} placed{b.attributeDefs.length > 0 ? ` - ${b.attributeDefs.length} attr` : ""}</div>
@@ -223,7 +231,7 @@ export function BlockLibraryPanel({ onClose }: { onClose: () => void }) {
             const here = doc.hasRecord("blocks", e.def.name);
             return (
               <div key={e.def.name} className="fill-row" data-testid={`blocklib-lib-${e.def.name}`} style={{ padding: "4px 8px", alignItems: "center", gap: 8 }}>
-                <div style={{ width: 56, height: 56, flex: "none" }} dangerouslySetInnerHTML={{ __html: entitiesToSvg(e.def.entities.filter((x) => x.type !== "insert"), { size: 56 }) }} />
+                <div style={{ width: 56, height: 56, flex: "none", cursor: "grab" }} {...draggable({ name: e.def.name, entry: e })} dangerouslySetInnerHTML={{ __html: entitiesToSvg(e.def.entities.filter((x) => x.type !== "insert"), { size: 56 }) }} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{e.def.name}</div>
                   <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
@@ -253,7 +261,7 @@ export function BlockLibraryPanel({ onClose }: { onClose: () => void }) {
             <div key={e.def.name}>
               {(i === 0 || shippedShown[i - 1].category !== category) && <div className="straighten-hint" style={{ padding: "6px 8px 0" }}>{category}</div>}
               <div className="fill-row" data-testid={`blocklib-sk-${e.def.name}`} style={{ padding: "4px 8px", alignItems: "center", gap: 8 }}>
-                <div style={{ width: 56, height: 56, flex: "none" }} dangerouslySetInnerHTML={{ __html: entitiesToSvg(evaluateDynamic(e.def, {}).filter((x) => x.type !== "insert"), { size: 56 }) }} />
+                <div style={{ width: 56, height: 56, flex: "none", cursor: "grab" }} {...draggable({ name: e.def.name, entry: e })} dangerouslySetInnerHTML={{ __html: entitiesToSvg(evaluateDynamic(e.def, {}).filter((x) => x.type !== "insert"), { size: 56 }) }} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ overflow: "hidden", textOverflow: "ellipsis" }} title={e.def.description}>{e.def.name}</div>
                   <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>

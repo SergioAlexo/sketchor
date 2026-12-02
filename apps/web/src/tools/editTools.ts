@@ -30,7 +30,7 @@ import {
   trimHatch,
   trimByFence,
 } from "@sketchor/core";
-import { hiddenLayerSet } from "../state/store";
+import { hiddenLayerSet, shownEntity } from "../state/store";
 import { associativeOn } from "./autoConstrain";
 import { parseLength } from "./typedInput";
 import type { Pick, Tool, ToolContext } from "./tool";
@@ -59,7 +59,7 @@ function entityAt(ctx: ToolContext, world: Point): Entity | null {
   for (const id of ids) {
     const e = ctx.doc.get(id);
     if (!e) continue;
-    const d = distanceTo(e, world);
+    const d = distanceTo(shownEntity(e) ?? e, world);
     if (!best || d < best.d) best = { e, d };
   }
   return best?.e ?? null;

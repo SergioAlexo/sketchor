@@ -8,6 +8,7 @@ import { clampedUniformKnots, interpolateNurbs, isValidNurbs } from "./nurbs";
 import type { SketchDocument } from "./document";
 import type { Command } from "./commands";
 import { spaceOf } from "./layouts/types";
+import { paramCodeLines, paramCommands, paramSetErrors, parseParamLine, type ParsedParam } from "./sketchParams";
 
 /**
  * Sketch code: a human-readable, line-oriented text form of the document.
@@ -19,8 +20,8 @@ import { spaceOf } from "./layouts/types";
  *
  * The same text is the manipulation surface for AI agents: they edit the
  * code, `parseCode` + `diffToCommands` turn the edit into ordinary
- * undoable commands. The grammar reserves `param`, `constraint` and `dim`
- * for the upcoming parametric layer:
+ * undoable commands. Named parameters are `param` lines (sketchParams.ts).
+ * The grammar still reserves `constraint` and `dim` for what is not built yet:
  *
  *   param width = 40
  *   constraint tangent L1 C1
@@ -29,7 +30,7 @@ import { spaceOf } from "./layouts/types";
 
 export const SKETCH_HEADER = "sketch v1";
 
-const RESERVED = ["param", "constraint", "dim"];
+const RESERVED = ["constraint", "dim"];
 
 const NUM = String.raw`[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?`;
 const LINE_RE = new RegExp(
@@ -198,6 +199,8 @@ function parseSpline(name: string, degree: number, mode: string, rest: string): 
 export function toCode(doc: SketchDocument): string {
   const names = assignNames(doc);
   const out: string[] = [SKETCH_HEADER, ""];
+  const params = paramCodeLines(doc.records("params"));
+  if (params.length) out.push(...params, "");
   for (const e of doc.all()) {
     const name = names.get(e.id)!;
     if (e.type === "line") {
@@ -398,7 +401,9 @@ export interface ParseIssue {
   message: string;
 }
 
-export function parseCode(text: string): { entities: ParsedEntity[]; errors: ParseIssue[] } {
+export function parseCode(text: string): { entities: ParsedEntity[]; errors: ParseIssue[]; params?: ParsedParam[] } {
+  const params: ParsedParam[] = [];
+  const paramRows: number[] = [];
   const entities: ParsedEntity[] = [];
   const errors: ParseIssue[] = [];
   const seenNames = new Set<string>();
@@ -410,6 +415,15 @@ export function parseCode(text: string): { entities: ParsedEntity[]; errors: Par
     if (row === "" || row.startsWith("#") || row === SKETCH_HEADER) continue;
 
     const keyword = row.split(/\s+/, 1)[0].toLowerCase();
+    if (keyword === "param") {
+      const p = parseParamLine(row);
+      if ("error" in p) errors.push({ line: lineNo, message: p.error });
+      else {
+        params.push(p);
+        paramRows.push(lineNo);
+      }
+      continue;
+    }
     if (RESERVED.includes(keyword)) {
       errors.push({
         line: lineNo,
@@ -634,7 +648,8 @@ export function parseCode(text: string): { entities: ParsedEntity[]; errors: Par
     seenNames.add(parsed.name);
     entities.push(parsed);
   }
-  return { entities, errors };
+  for (const e of paramSetErrors(params)) errors.push({ line: paramRows[e.index], message: e.message });
+  return { entities, errors, ...(params.length ? { params } : {}) };
 }
 
 const EPS = 1e-9;
@@ -932,12 +947,13 @@ export function toEntity(parsed: ParsedEntity, id: EntityId, layer?: string, bul
  * Entities are matched by display name; unmatched names are added,
  * missing ones deleted, changed ones updated in place (same id).
  */
-export function diffToCommands(doc: SketchDocument, parsed: ParsedEntity[]): Command[] {
+export function diffToCommands(doc: SketchDocument, parsed: ParsedEntity[], params: ParsedParam[] = []): Command[] {
   const names = assignNames(doc);
   const byName = new Map<string, Entity>();
   for (const e of doc.all()) byName.set(names.get(e.id)!, e);
 
-  const commands: Command[] = [];
+  // Parameters first: dimensions that follow them update, and edited geometry below still has the last word.
+  const commands: Command[] = paramCommands(doc.records("params"), params);
   const keep = new Set<string>();
 
   for (const p of parsed) {
@@ -971,7 +987,6 @@ export function diffToCommands(doc: SketchDocument, parsed: ParsedEntity[]): Com
           if (existing.associative !== undefined) updated.associative = existing.associative;
           if (existing.sources) updated.sources = existing.sources;
           if (existing.boundaryLost) updated.boundaryLost = existing.boundaryLost;
-          if (existing.drawOrder !== undefined) updated.drawOrder = existing.drawOrder;
           if (existing.backgroundColor !== undefined) updated.backgroundColor = existing.backgroundColor;
           if (existing.transparency !== undefined) updated.transparency = existing.transparency;
         }
@@ -986,6 +1001,7 @@ export function diffToCommands(doc: SketchDocument, parsed: ParsedEntity[]): Com
         if (existing.lineweight !== undefined) updated.lineweight = existing.lineweight;
         if (existing.linetypeScale !== undefined) updated.linetypeScale = existing.linetypeScale;
         if (existing.construction !== undefined) updated.construction = existing.construction;
+        if (existing.drawOrder !== undefined) updated.drawOrder = existing.drawOrder;
         // D-08: the annotative flag and its scale list have no code word.
         if ("annotative" in existing && existing.annotative && "annotative" in updated) {
           (updated as { annotative?: boolean }).annotative = true;

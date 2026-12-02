@@ -102,3 +102,13 @@ describe("describeFilter", () => {
     expect(describeFilter({ construction: true })).toBe("construction");
   });
 });
+
+describe("select similar and blocks", () => {
+  const ins = (id: string, block: string): Entity => ({ id, type: "insert", block, insert: { x: 0, y: 0 }, scale: { x: 1, y: 1 }, rotation: 0, attributes: {} });
+
+  it("an instance is similar to instances of the same block only", () => {
+    const all = [ins("a", "BOLT"), ins("b", "NUT"), ins("c", "BOLT")];
+    expect(selectSimilar(all, [all[0]])).toEqual(["a", "c"]);
+    expect(describeFilter(similarFilter([all[1]]))).toContain("block NUT");
+  });
+});

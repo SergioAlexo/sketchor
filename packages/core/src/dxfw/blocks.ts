@@ -1,3 +1,4 @@
+import { attributeToDxf } from "../blocks/evaluate";
 import { insertAttribRecords, attribFlags } from "../blocks/attributes";
 import type { BlockDefinition } from "../blocks/types";
 import type { Entity, InsertEntity } from "../entities";
@@ -50,7 +51,7 @@ export function insertEntity2018(e: InsertEntity, def: BlockDefinition, handle: 
         `100\nAcDbText\n` +
         pair(10, a.at.x) + pair(20, a.at.y) + pair(30, 0) +
         pair(40, a.height) +
-        `1\n${a.value}\n` +
+        `1\n${attributeToDxf(a.value)}\n` +
         pair(50, a.rotation * RAD_TO_DEG) +
         `100\nAcDbAttribute\n` +
         `2\n${a.tag}\n70\n${a.flags}\n`;
@@ -66,7 +67,7 @@ function attdef2018(a: BlockDefinition["attributeDefs"][number], handle: string,
     `100\nAcDbText\n` +
     pair(10, a.at.x) + pair(20, a.at.y) + pair(30, 0) +
     pair(40, a.height) +
-    `1\n${a.default ?? ""}\n` +
+    `1\n${attributeToDxf(a.default ?? "")}\n` +
     pair(50, a.rotation * RAD_TO_DEG) +
     `100\nAcDbAttributeDefinition\n` +
     `3\n${a.prompt ?? a.tag}\n2\n${a.tag}\n70\n${attribFlags(a)}\n`

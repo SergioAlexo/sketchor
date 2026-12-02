@@ -1,4 +1,4 @@
-import { uniqueBlockName } from "@sketchor/core";
+import { splitAttributeTexts, uniqueBlockName, type Entity } from "@sketchor/core";
 import { doc, useApp, type BlockSettings } from "../state/store";
 
 /**
@@ -9,10 +9,12 @@ import { doc, useApp, type BlockSettings } from "../state/store";
 export function BlockPanel() {
   const s = useApp((st) => st.blockSettings);
   const set = useApp((st) => st.setBlockSettings);
-  const selected = useApp((st) => st.selection.length);
+  const selection = useApp((st) => st.selection);
+  const selected = selection.length;
   useApp((st) => st.revision);
   const placeholder = uniqueBlockName(doc);
   const taken = s.name.trim() !== "" && doc.hasRecord("blocks", s.name.trim());
+  const attributes = splitAttributeTexts(selection.map((id) => doc.get(id)).filter((e): e is Entity => !!e)).attributeDefs;
 
   return (
     <div className="fill-panel" data-testid="block-panel" style={{ minWidth: 300 }}>
@@ -45,6 +47,13 @@ export function BlockPanel() {
           <input type="checkbox" checked={s.scaleUniformly} onChange={(e) => set({ scaleUniformly: e.target.checked })} /> Scale uniformly
         </label>
       </div>
+      {attributes.length > 0 && (
+        <div className="fill-row">
+          <label>
+            <input type="checkbox" data-testid="block-attribute-texts" checked={s.attributeTexts} onChange={(e) => set({ attributeTexts: e.target.checked })} /> Make attributes: {attributes.map((a) => a.tag).join(", ")}
+          </label>
+        </div>
+      )}
       <div className="fill-row">
         <span className="straighten-hint" data-testid="block-hint">Click the base point on the canvas</span>
       </div>

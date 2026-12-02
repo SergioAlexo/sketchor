@@ -651,3 +651,32 @@ describe("export then import", () => {
     expect(back.points.length).toBeGreaterThan(2);
   });
 });
+
+describe("SV-04: <g> becomes a group", () => {
+  const svg = (body: string) => `<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="100mm" height="100mm" viewBox="0 0 100 100">${body}</svg>`;
+  const line = (y: number) => `<line x1="0" y1="${y}" x2="10" y2="${y}" stroke="black"/>`;
+  const read = (body: string) => parseSvgText(svg(body), { groups: "keep" });
+
+  it("groups what a <g> holds, nested ones under their parent, and ignores single-member wrappers", () => {
+    const r = read(`${line(1)}<g id="part">${line(2)}<g id="holes">${line(3)}${line(4)}</g></g><g>${line(5)}</g>`);
+    const names = r.groups!.map((g) => g.name);
+    expect(names).toEqual(["holes", "part"]);
+    const [holes, part] = r.groups!;
+    expect(holes.parent).toBe(part.id);
+    expect(part.members).toEqual([r.entities[1].id, holes.id]);
+    expect(holes.members).toEqual([r.entities[2].id, r.entities[3].id]);
+  });
+
+  it("treats a layer element as a layer, and drops a wrapper around the whole drawing", () => {
+    const layered = read(`<g inkscape:groupmode="layer" inkscape:label="Cut">${line(1)}${line(2)}</g>${line(3)}`);
+    expect(layered.groups).toEqual([]);
+    expect(layered.entities[0].layer).toBe("Cut");
+    expect(read(`<g>${line(1)}${line(2)}</g>`).groups).toEqual([]);
+    const inner = read(`<g><g id="a">${line(1)}${line(2)}</g>${line(3)}</g>`);
+    expect(inner.groups!.map((g) => [g.name, g.parent])).toEqual([["a", undefined]]);
+  });
+
+  it("is off unless asked for", () => {
+    expect(parseSvgText(svg(`<g>${line(1)}${line(2)}</g>${line(3)}`)).groups).toBeUndefined();
+  });
+});

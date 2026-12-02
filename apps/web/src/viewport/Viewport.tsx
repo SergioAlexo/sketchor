@@ -1,6 +1,10 @@
 import { getSimplifyTolerance, parseSimplifyTolerance, setSimplifyTolerance } from "../simplifySettings";
 import { settingsFromHatch } from "../tools/hatchTool";
 import { runDimEdit } from "../tools/dimEditCommands";
+import { dropBlockCommand, endBlockDrag, isBlockDrag } from "../blocks/blockDrag";
+import { layerProp } from "../tools/tool";
+import { useTextStyleUi } from "../textstyles/textStyleUi";
+import { runAnnotationOrder, runDrawOrder } from "../tools/drawOrderCommands";
 import { hatchesTinted } from "./hatchRender";
 import { useEffect, useRef, useState } from "react";
 import { runCommand as runPluginCommand } from "../plugins/host/registries";
@@ -27,6 +31,12 @@ import {
   withDimValue,
   PARAMS_TABLE,
   type DimensionEntity,
+  drawOrderOf,
+  currentTextStyleFields,
+  fromAnnotated,
+  getBlock,
+  paramChoices,
+  withParamValue,
   gripsOf,
   type Grip,
   explodeCommands,
@@ -84,6 +94,8 @@ import {
   hiddenLayerSet,
   lockedLayerSet,
   selectableEntities,
+  selectableShapes,
+  shownEntity,
   measurementText,
   referenceEdgeAngleDeg,
   setSessionView,
@@ -250,15 +262,15 @@ function hitCandidates(view: View, world: Point): EntityId[] {
   // MSPACE: only what shows through the entered window can be picked (model entities clipped away are invisible).
   if (activeMspaceVp && !pointInViewport(activeMspaceVp, modelToPaper(activeMspaceVp, world))) return [];
   const tol = 6 / view.scale;
-  const found: { id: EntityId; d: number }[] = [];
-  for (const e of selectableEntities()) {
+  const found: { id: EntityId; d: number; order: number }[] = [];
+  for (const e of selectableShapes()) {
     // Per-kind distance (kinds/builtin.ts): filled shapes are clickable anywhere inside.
     const d = kindHitDistance(e, world);
-    if (d <= tol) found.push({ id: e.id, d });
+    if (d <= tol) found.push({ id: e.id, d, order: drawOrderOf(e) });
   }
-  // Nearest first; ties (two entities exactly under the cursor) keep
-  // document order, so the topmost-drawn one leads.
-  return found.sort((a, b) => a.d - b.d).map((f) => f.id);
+  // Nearest first; ties (two entities exactly under the cursor) go to the one
+  // painted higher (H-08), else keep document order.
+  return found.sort((a, b) => a.d - b.d || b.order - a.order).map((f) => f.id);
 }
 
 /**
@@ -268,7 +280,7 @@ function hitCandidates(view: View, world: Point): EntityId[] {
  */
 function closedEntityAt(world: Point): Entity | null {
   let found: Entity | null = null;
-  for (const e of selectableEntities()) {
+  for (const e of selectableShapes()) {
     if (e.type === "circle") {
       if (dist(world, e.center) <= e.radius) found = e;
     } else if (e.type === "polyline" && e.closed && pointInPolygon(world, e.points)) {
@@ -463,7 +475,7 @@ export function Viewport() {
     // A whole-group selection gets a dashed bbox + rotate handle (select tool only).
     const groupId = state.tool === "select" ? wholeGroupSelected(doc, state.selection) : null;
     const groupBounds = groupId
-      ? boundsOf(state.selection.map((id) => doc.get(id)).filter((e): e is Entity => !!e))
+      ? boundsOf(state.selection.map((id) => doc.get(id)).flatMap((e) => (e ? (shownEntity(e) ?? []) : [])))
       : null;
     const overlay = activeTool?.overlay?.();
     const rotating = overlay?.rotating ?? null;
@@ -669,7 +681,7 @@ export function Viewport() {
     const view = viewRef.current;
     const app = useApp.getState();
     const t = getTool(app.tool);
-    const raw = findSnap(doc, view, world, { anchor: t?.anchor() ?? null, settings: useSnapSettings.getState().settings, entityFilter: inActiveSpace });
+    const raw = findSnap(doc, view, world, { anchor: t?.anchor() ?? null, settings: useSnapSettings.getState().settings, entityFilter: inActiveSpace, shapeOf: shownEntity });
     const tracking = useTracking.getState();
     // Hovering a feature point makes it trackable, as in AutoCAD — no
     // separate gesture, and the acquired list is short enough to stay
@@ -746,7 +758,9 @@ export function Viewport() {
    * sketch feel alive rather than stuck (roadmap T-40).
    */
   const gripPreviewFor = (entity: Entity, grip: Grip, target: Point): Entity[] => {
-    const plain = [applyGrip(entity, grip, target)];
+    // D-08: the grip was grabbed on the entity as drawn; the edit goes back to its stored paper size.
+    const shown = shownEntity(entity) ?? entity;
+    const plain = [fromAnnotated(applyGrip(shown, grip, target), entity, shown)];
     if (doc.constraints().length === 0) return plain;
     const ref = gripPointRef(entity, grip);
     if (!ref) return plain;
@@ -1049,7 +1063,7 @@ export function Viewport() {
     const targets = ids && ids.length ? visible.filter((e) => ids.includes(e.id)) : visible;
     const sheet = getActiveLayoutRecord();
     // In a layout "zoom extents" frames the sheet, as in AutoCAD.
-    const bb = sheet && !(ids && ids.length) ? sheetBounds(sheet) : boundsOf(targets);
+    const bb = sheet && !(ids && ids.length) ? sheetBounds(sheet) : boundsOf(targets.flatMap((e) => shownEntity(e) ?? []));
     if (!bb) return;
     rememberView();
     viewRef.current = fitToBounds(bb, canvas.clientWidth, canvas.clientHeight);
@@ -1490,8 +1504,9 @@ export function Viewport() {
           layer: app.activeLayer,
           at: edit.world,
           text: value,
-          height: edit.height,
           rotation: edit.rotation,
+          // D-01: the current text style, and its height when it fixes one.
+          ...currentTextStyleFields(doc, edit.height),
         },
       });
     }
@@ -1760,7 +1775,7 @@ export function Viewport() {
         return "zoom selected";
       case "relativeZero": {
         const cursor = lastScreenRef.current ? screenToWorld(viewRef.current, lastScreenRef.current) : null;
-        relativeZeroRef.current = cursor ? findSnap(doc, viewRef.current, cursor, { settings: useSnapSettings.getState().settings }).point : null;
+        relativeZeroRef.current = cursor ? findSnap(doc, viewRef.current, cursor, { settings: useSnapSettings.getState().settings, shapeOf: shownEntity }).point : null;
         redraw();
         return relativeZeroRef.current ? "relative zero set" : "move the cursor onto the drawing first";
       }
@@ -1791,6 +1806,16 @@ export function Viewport() {
         if (r.command) bus.execute(r.command);
         return r.message;
       }
+      case "drawOrder":
+      case "textToFront":
+      case "hatchToBack": {
+        const r = id === "drawOrder" ? runDrawOrder(doc, app.selection, argument) : runAnnotationOrder(doc, id, bus.activeSpace);
+        if (r.command) bus.execute(r.command);
+        return r.message;
+      }
+      case "textStyles":
+        useTextStyleUi.getState().setOpen(true);
+        return "text styles";
       case "dimStyles":
         useDimStyleUi.getState().setOpen(true);
         return "dimension styles";
@@ -1977,6 +2002,24 @@ export function Viewport() {
         onWheel={onWheel}
         onDoubleClick={onDoubleClick}
         onContextMenu={onPalletContextMenu}
+        onDragOver={(e) => {
+          if (!isBlockDrag(e.dataTransfer)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+        }}
+        onDrop={(e) => {
+          if (!isBlockDrag(e.dataTransfer)) return;
+          e.preventDefault();
+          // B-06: placed where it was let go, object snaps included.
+          const world = screenToWorld(viewRef.current, { x: e.nativeEvent.offsetX, y: e.nativeEvent.offsetY });
+          const drop = dropBlockCommand(doc, resolvePick(world, e.shiftKey).snap.point, layerProp(useApp.getState().activeLayer));
+          endBlockDrag();
+          if (!drop) return;
+          bus.execute(drop.command);
+          useApp.getState().setTool("select");
+          useApp.getState().setSelection([drop.insertId]);
+          redraw();
+        }}
       />
       {selectedPalletProducts.length > 0 && !palletMenu && (
         <div className="pallet-scene-tools" aria-label="Pallet selection tools" data-testid="pallet-scene-tools">
@@ -2048,6 +2091,34 @@ export function Viewport() {
           })}
         </div>
       )}
+      {gripMenu && (() => {
+        const insert = doc.get(gripMenu.entityId);
+        if (insert?.type !== "insert") return null;
+        const def = getBlock(doc, insert.block);
+        const field = def && paramChoices(def, insert, gripMenu.index);
+        if (!def || !field) return null;
+        // The handle is where the entity is drawn, which for an annotative insert is not where it is stored.
+        const at = worldToScreen(viewRef.current, gripMenu.point);
+        return (
+          <div className="grip-menu" style={{ left: at.x - 4, top: at.y - 4 }} data-testid="grip-choices" onPointerLeave={() => setGripMenu(null)} onPointerDown={(ev) => ev.stopPropagation()}>
+            <div className="grip-menu-head">{field.label}</div>
+            {field.options!.map((option) => (
+              <button
+                key={String(option)}
+                data-testid={`grip-choice-${option}`}
+                style={option === field.value ? { fontWeight: 600 } : undefined}
+                onClick={() => {
+                  setGripMenu(null);
+                  if (option !== field.value) bus.execute({ type: "update-entity", entity: withParamValue(def, insert, field.key, option) });
+                  redraw();
+                }}
+              >
+                {option === field.value ? "\u2713 " : ""}{option}
+              </button>
+            ))}
+          </div>
+        );
+      })()}
       {gripMenu && (() => {
         const pl = doc.get(gripMenu.entityId);
         if (!pl || pl.type !== "polyline") return null;

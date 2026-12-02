@@ -9,7 +9,7 @@ import { pair } from "./write";
  * block record: the first one at `*Paper_Space`, the others at `*Paper_Space0`, `*Paper_Space1`, ... Each sheet
  * starts with the overall paper viewport (id 1), then our own viewports (ids 2...). Paper dimensions are in
  * millimetres whatever the plot units (that is how PLOTSETTINGS stores them); paper-space coordinates are
- * in file units, like model space (see `entitiesToDxf2018`).
+ * in plot units (inches for an inch or foot drawing, else millimetres), not in the model's file units.
  */
 
 export interface LayoutWritePlan {
@@ -79,8 +79,10 @@ export interface ViewportWriteInfo {
   frozen: string[];
   /** Handle of the entity holding the clip polygon, when there is one. */
   clip?: string;
-  /** File units per mm: how the entity's mm values become file units. */
+  /** File units per mm: how the window's model values (view centre, view height) become file units. */
   scale: number;
+  /** Plot units per mm: the same for the window itself on the sheet. */
+  paperScale: number;
 }
 
 function vpBody(centerX: number, centerY: number, w: number, h: number, viewX: number, viewY: number, viewHeight: number, info: ViewportWriteInfo, flags: number, frozen: string[], clip: string | undefined): string {
@@ -103,7 +105,7 @@ function vpBody(centerX: number, centerY: number, w: number, h: number, viewX: n
 /** A layout's own paper viewport (id 1): the whole sheet, no model view. */
 export function overallViewportText(handle: string, owner: string, layout: LayoutRecord, scale: number): string {
   const { w, h } = paperSizeMm(layout.paper);
-  const file = { id: 1, status: 1, frozen: [], scale };
+  const file = { id: 1, status: 1, frozen: [], scale, paperScale: scale };
   return `0\nVIEWPORT\n5\n${handle}\n330\n${owner}\n100\nAcDbEntity\n8\n0\n` + vpBody((w / 2) * scale, (h / 2) * scale, w * scale, h * scale, (w / 2) * scale, (h / 2) * scale, h * scale, file, 0, [], undefined);
 }
 
@@ -113,11 +115,12 @@ export function overallViewportText(handle: string, owner: string, layout: Layou
  */
 export function viewportEntityText(e: ViewportEntity, handle: string, owner: string, info: ViewportWriteInfo): string {
   const k = info.scale;
+  const p = info.paperScale;
   const flags = (e.locked ? VP_LOCKED : 0) | (info.clip ? VP_NON_RECTANGULAR : 0);
   return (
     `0\nVIEWPORT\n` +
     entityHead(handle, owner, e as unknown as Entity) +
-    vpBody(e.center.x * k, e.center.y * k, e.width * k, e.height * k, e.viewCenter.x * k, e.viewCenter.y * k, (e.height / e.scale) * k, info, flags, info.frozen, info.clip) +
+    vpBody(e.center.x * p, e.center.y * p, e.width * p, e.height * p, e.viewCenter.x * k, e.viewCenter.y * k, (e.height / e.scale) * k, info, flags, info.frozen, info.clip) +
     entityXdataText(e)
   );
 }

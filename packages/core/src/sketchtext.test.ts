@@ -178,7 +178,7 @@ describe("parseCode rejections", () => {
   const firstError = (text: string) => parseCode(text).errors[0];
 
   it("reserves the parametric keywords with the offending line number", () => {
-    const text = `${SKETCH_HEADER}\nline L1 from (0, 0) to (1, 1)\nparam width = 40`;
+    const text = `${SKETCH_HEADER}\nline L1 from (0, 0) to (1, 1)\nconstraint horizontal L1`;
     const err = firstError(text);
     expect(err.line).toBe(3);
     expect(err.message).toContain("reserved for the parametric layer");

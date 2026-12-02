@@ -71,10 +71,10 @@ export interface SelectHost {
   executeRaw(command: Command): void;
 }
 
-/** The vertex grip the multifunction menu is open on. */
+/** The grip a menu is open on: a polyline vertex (T-27) or a dynamic block's drop-down handle (B-22). */
 export interface GripMenuTarget {
   entityId: EntityId;
-  /** Vertex index. */
+  /** The grip's own index: a vertex, or a block parameter handle. */
   index: number;
   point: Point;
 }

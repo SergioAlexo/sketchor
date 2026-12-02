@@ -1,6 +1,7 @@
 import { attributeCsv, attributeTable, type AttributeDef, type BlockDefinition } from "@sketchor/core";
 import { doc, useApp } from "../state/store";
 import { downloadText } from "./download";
+import { AttributeInput } from "./AttributeInput";
 
 /**
  * Floating panel of the Insert tool (B-05/B-06): pick the block, scale and
@@ -12,7 +13,10 @@ export function InsertPanel() {
   useApp((st) => st.revision);
   const blocks = doc.records("blocks") as BlockDefinition[];
   const def = blocks.find((b) => b.name === s.block);
-  const attrs = ((def?.attributeDefs ?? []) as AttributeDef[]).filter((a) => !a.flags?.constant);
+  const editable = ((def?.attributeDefs ?? []) as AttributeDef[]).filter((a) => !a.flags?.constant);
+  // A preset attribute takes its default without being asked for (ATTEDIT can still change it).
+  const attrs = editable.filter((a) => !a.flags?.preset);
+  const preset = editable.length - attrs.length;
 
   return (
     <div className="fill-panel" data-testid="insert-panel" style={{ minWidth: 300 }}>
@@ -37,17 +41,17 @@ export function InsertPanel() {
         <div className="fill-row" key={a.tag}>
           <label style={{ flex: 1 }}>
             {a.prompt || a.tag}{" "}
-            <input
-              type="text"
+            <AttributeInput
+              multiline={!!a.flags?.multiline}
               value={s.values[a.tag] ?? ""}
               placeholder={a.default ?? a.fieldExpr ?? ""}
-              data-testid={`insert-attr-${a.tag}`}
-              style={{ width: "55%" }}
-              onChange={(e) => set({ values: { ...s.values, [a.tag]: e.target.value } })}
+              testId={`insert-attr-${a.tag}`}
+              onChange={(value) => set({ values: { ...s.values, [a.tag]: value } })}
             />
           </label>
         </div>
       ))}
+      {preset > 0 && <div className="straighten-hint" data-testid="insert-preset">{preset} preset attribute{preset === 1 ? "" : "s"} use{preset === 1 ? "s" : ""} the default</div>}
       <div className="fill-row">
         <button
           className="btn ghost"

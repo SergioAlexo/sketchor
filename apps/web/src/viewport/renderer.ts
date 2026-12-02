@@ -10,7 +10,7 @@ import {
   resolveLinetype,
   transformed,
   translated,
-  drawOrderOf,
+  inDrawOrder,
   spaceOf,
   kindBounds,
   type HighlightMark,
@@ -19,7 +19,8 @@ import {
   viewportOutline,
   viewportShowsLayer,
   annotatedFor,
-  currentAnnotationScale,
+  annotationViewOf,
+  shownIn,
   viewportAnnotationScale,
 } from "@sketchor/core";
 import { drawSheet, viewportScreenView } from "./sheetRender";
@@ -170,7 +171,9 @@ export function render(
   textStyleLookup = (name) => doc.getRecord("textStyles", name);
   const ltscale = doc.settings.ltscale ?? 1;
   const layoutName = ui.layout?.name ?? null;
-  const modelScale = currentAnnotationScale(doc.settings);
+  // D-08: the same views picking and snapping use (store `activeAnnotationView`).
+  const annoView = annotationViewOf(doc.settings, { layout: layoutName, viewport: ui.mspaceViewport });
+  const modelView = annotationViewOf(doc.settings, { layout: null });
   if (ui.layout) {
     for (const vp of doc.all()) {
       if (vp.type !== "viewport" || vp.space !== layoutName) continue;
@@ -185,7 +188,7 @@ export function render(
   /** Sub-pixel entities, one batch per colour/alpha, drawn as single pixels after the loop. */
   const specks = new Map<string, Point[]>();
   // H-08: lower drawOrder first (stable), so a hatch can sit behind its boundary.
-  const drawList = everything.some((e) => drawOrderOf(e) !== 0) ? [...everything].sort((a, b) => drawOrderOf(a) - drawOrderOf(b)) : everything;
+  const drawList = inDrawOrder(everything);
   for (const entity of drawList) {
     if (ui.hiddenLayers.has(layerOf(entity))) continue;
     const locked = ui.lockedLayers.has(layerOf(entity));
@@ -194,7 +197,7 @@ export function render(
     const isFreeEndpoint = !!ui.freeEndpointIds?.has(entity.id);
     const isHovered = !selected && !isReference && entity.id === ui.hoverId;
     // D-08: model space draws annotative objects at the current annotation scale (unsupported ones too unless ANNOALLVISIBLE is off).
-    const scaledEntity = layoutName === null && modelScale ? annotatedFor(entity, modelScale, { allVisible: doc.settings.annoAllVisible !== false }) : entity;
+    const scaledEntity = layoutName === null ? shownIn(entity, modelView) : entity;
     if (!scaledEntity) continue;
     const shown =
       selected && ui.moveOffset
@@ -243,16 +246,19 @@ export function render(
 
   if (ui.gripPreview.length > 0) {
     ctx.setLineDash([6, 4]);
-    for (const preview of ui.gripPreview) drawEntity(ctx, view, preview, COLORS.preview, 1.5);
+    // D-08: previews hold stored entities; draw them at the size the geometry shows at.
+    const shownPreview = ui.gripPreview.map((p) => shownIn(p, annoView) ?? p);
+    for (const preview of shownPreview) drawEntity(ctx, view, preview, COLORS.preview, 1.5);
     ctx.setLineDash([]);
-    for (const preview of ui.gripPreview) drawHandles(ctx, view, preview);
+    for (const preview of shownPreview) drawHandles(ctx, view, preview);
   }
 
   if (ui.transformPreview) {
     const { ids, pivot, rotation } = ui.transformPreview;
     ctx.setLineDash([6, 4]);
     for (const id of ids) {
-      const entity = doc.get(id);
+      const stored = doc.get(id);
+      const entity = stored && shownIn(stored, annoView);
       if (!entity) continue;
       drawEntity(ctx, view, transformed(entity, pivot, 0, 0, rotation, 1), COLORS.preview, 1.5);
     }
@@ -322,7 +328,7 @@ function drawViewportContents(ctx: CanvasRenderingContext2D, paper: View, doc: S
   const minY = (mv.oy - (a.y + vp.height * paper.scale)) / mv.scale;
   // L-05: annotative objects take the window's own annotation scale; unsupported ones are hidden (unless ANNOALLVISIBLE is on).
   const annoScale = viewportAnnotationScale(vp);
-  for (const raw of doc.all()) {
+  for (const raw of inDrawOrder(doc.all())) {
     if (spaceOf(raw)) continue;
     const layer = layerOf(raw);
     if (ui.hiddenLayers.has(layer) || !viewportShowsLayer(vp, layer)) continue;
@@ -875,6 +881,14 @@ function drawHandles(ctx: CanvasRenderingContext2D, view: View, entity: Entity):
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.arc(s.x, s.y, 4, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (g.kind === "choice") {
+      // B-22: a downward triangle opens a list instead of being dragged.
+      ctx.beginPath();
+      ctx.moveTo(s.x - 5, s.y - 3.5);
+      ctx.lineTo(s.x + 5, s.y - 3.5);
+      ctx.lineTo(s.x, s.y + 4.5);
+      ctx.closePath();
       ctx.fill();
     } else if (g.kind === "cv") {
       ctx.strokeRect(s.x - 3, s.y - 3, 6, 6); // a hollow, smaller square: pulls the curve, is not on it

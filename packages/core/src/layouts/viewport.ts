@@ -66,6 +66,26 @@ export function viewportShowsLayer(v: ViewportEntity, layer: string): boolean {
   return !v.frozenLayers?.includes(layer);
 }
 
+/**
+ * `v` with `layer` drawn differently in this window. A `null` clears that property; an override left with nothing
+ * is removed, and so is the whole field when no layer has one.
+ */
+export function withLayerOverride(v: ViewportEntity, layer: string, patch: { color?: string | null; linetype?: string | null }): ViewportEntity {
+  const entry: NonNullable<ViewportEntity["layerOverrides"]>[string] = { ...v.layerOverrides?.[layer] };
+  for (const key of ["color", "linetype"] as const) {
+    const value = patch[key];
+    if (value === undefined) continue;
+    if (value) entry[key] = value;
+    else delete entry[key];
+  }
+  const all = { ...v.layerOverrides };
+  if (Object.keys(entry).length) all[layer] = entry;
+  else delete all[layer];
+  const { layerOverrides: _old, ...rest } = v;
+  void _old;
+  return Object.keys(all).length ? { ...rest, layerOverrides: all } : rest;
+}
+
 /** Pans the view inside the window by a paper-space delta (what a drag of the cursor means). Refused when locked. */
 export function panViewport(v: ViewportEntity, dxPaper: number, dyPaper: number): ViewportEntity {
   if (v.locked) return v;

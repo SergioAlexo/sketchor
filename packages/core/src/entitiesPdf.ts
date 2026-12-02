@@ -1,4 +1,5 @@
 import { explodeDimensions } from "./dimensions/explode";
+import { inDrawOrder } from "./drawOrder";
 import { blendWithWhite, hatchArt } from "./hatch/render";
 import { isFullEllipse } from "./ellipse";
 import type { ArcEntity, Entity, PolylineEntity } from "./entities";
@@ -60,7 +61,7 @@ export function drawEntitiesToPdf(
   box: PdfDrawBox,
   opts: PdfDrawOptions = {},
 ): PdfDrawResult {
-  const entities = explodeDimensions(entitiesIn as Entity[]);
+  const entities = explodeDimensions(inDrawOrder(entitiesIn as Entity[]));
   const stroke = opts.strokeColor ?? "#111111";
   const drawable = entities.filter((e) => !(e.type === "line" && e.infinite) && e.type !== "image");
   const fixed = opts.fixed;

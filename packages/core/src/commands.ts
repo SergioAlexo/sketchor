@@ -69,6 +69,8 @@ export type Command =
       explodable?: boolean;
       scaleUniformly?: boolean;
       attributeDefs?: AttributeDef[];
+      /** B-03: turn the selected `<TAG>` / `<TAG=default>` texts into attribute definitions. */
+      attributeTexts?: boolean;
     }
   /** B-02. Replaces the given fields of a definition (usually `entities`) — every instance re-renders. Refused if it would make the block contain itself. */
   | { type: "update-block"; name: string; changes: Partial<Omit<BlockDefinition, "name">> }

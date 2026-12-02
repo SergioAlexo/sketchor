@@ -5,8 +5,9 @@ import { entitiesToDxf2018 } from "../dxfw";
 import { parseDxf } from "../dxf";
 import type { Entity, TextEntity } from "../entities";
 import "../kinds/builtin";
+import { kindHitDistance } from "../kinds/registry";
 import {
-  addScaleCommands, annotatedFor, annotationFactor, annotationScaleList, parseAnnotationScale, removeScaleCommands,
+  addScaleCommands, annotatedFor, annotationFactor, annotationScaleList, annotationViewOf, fromAnnotated, shownIn, parseAnnotationScale, removeScaleCommands,
   sameAnnotationScale, scaledForAnnotation, setAnnotationScaleCommands, setAnnotativeCommands, supportsScale, viewportAnnotationScale, withScaleRemoved,
 } from "./annotative";
 
@@ -139,5 +140,56 @@ describe("DXF 2018 round trip", () => {
     expect(get("b").annoScales).toBeUndefined();
     expect(get("c").annotative).toBeUndefined();
     expect(back.annotation).toEqual({ scale: "1:50" });
+  });
+});
+
+/** Picking, snapping and grips measure the drawn copy; if an edit on it is written back unconverted the note grows 50x on every drag. */
+describe("picking and editing at the drawn size", () => {
+  it("annotationViewOf follows the canvas: model, entered viewport, paper", () => {
+    const settings = { annotationScale: "1:20" };
+    expect(annotationViewOf(settings, { layout: null })).toEqual({ scale: "1:20", allVisible: true });
+    expect(annotationViewOf({ ...settings, annoAllVisible: false }, { layout: null })?.allVisible).toBe(false);
+    expect(annotationViewOf(settings, { layout: "L1", viewport: { scale: 0.01 } })).toEqual({ scale: "1:100", allVisible: false });
+    expect(annotationViewOf(settings, { layout: "L1" })).toBeNull();
+  });
+  it("hit distance and bounds measure the shown text, not the paper size", () => {
+    const e = text({ text: "NOTE" });
+    const shown = shownIn(e, { scale: "1:50" })!;
+    const far = { x: 5 + 100, y: 5 + 60 };
+    expect(kindHitDistance(e, far)).toBeGreaterThan(10);
+    expect(kindHitDistance(shown, far)).toBe(0);
+    expect(shownIn(text({ annoScales: ["1:10"] }), { scale: "1:50" })).toBeNull();
+    expect(shownIn(e, null)).toBe(e);
+  });
+  it("hands back the same copy for the same entity and scale, so per-object caches hold", () => {
+    const e = text();
+    expect(annotatedFor(e, "1:50")).toBe(annotatedFor(e, "1:50"));
+    expect(annotatedFor(e, "1:50", { allVisible: true })).toBe(annotatedFor(e, "1:50"));
+  });
+  it("a move on the shown copy keeps the stored size bit for bit", () => {
+    const e = text({ height: 0.1 + 0.2, annoScales: ["1:3"] });
+    const shown = annotatedFor(e, "1:3") as TextEntity;
+    const back = fromAnnotated({ ...shown, at: { x: 9, y: 9 } }, e, shown) as TextEntity;
+    expect(back.height).toBe(e.height);
+    expect(back.at).toEqual({ x: 9, y: 9 });
+  });
+  it("a wrap-width drag on mtext converts to paper width", () => {
+    for (const width of [40, 0]) {
+      const e = { id: "m", type: "mtext", at: { x: 0, y: 0 }, width, attachment: 1, text: "hi", height: 2.5, rotation: 0, annotative: true } as Entity;
+      const shown = annotatedFor(e, "1:50")!;
+      const back = fromAnnotated({ ...shown, width: 3000 } as Entity, e, shown) as Extract<Entity, { type: "mtext" }>;
+      expect(back.width).toBeCloseTo(60, 9);
+      expect(back.height).toBe(2.5);
+    }
+  });
+  it("restores insert, hatch and dimension sizes, including an absent dimension scale", () => {
+    const insert = { id: "i", type: "insert", block: "B", insert: { x: 0, y: 0 }, scale: { x: 1, y: -1 }, rotation: 0, annotative: true } as Entity;
+    const shownInsert = annotatedFor(insert, "1:10")!;
+    expect(fromAnnotated({ ...shownInsert, scale: { x: 20, y: -10 } } as Entity, insert, shownInsert)).toMatchObject({ scale: { x: 2, y: -1 } });
+    const dim = { id: "d", type: "dimension", kind: "linear", defPoints: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 5, y: 5 }], annotative: true } as Entity;
+    const shownDim = annotatedFor(dim, "1:10")!;
+    const back = fromAnnotated({ ...shownDim, textOverride: "x" } as Entity, dim, shownDim);
+    expect("scale" in back).toBe(false);
+    expect(back).toMatchObject({ textOverride: "x" });
   });
 });

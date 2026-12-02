@@ -1,4 +1,6 @@
+import { attributeToDxf } from "./blocks/evaluate";
 import { explodeDimensions } from "./dimensions/explode";
+import { inDrawOrder } from "./drawOrder";
 import { activeDimHost, styleOnlyHost } from "./dimensions/context";
 import { H_ALIGN_CODE, V_ALIGN_CODE } from "./textStyle";
 import { explodeHatchEntities } from "./hatch/ops";
@@ -254,7 +256,7 @@ function insertR12(e: InsertEntity, def: BlockDefinition): string {
       pair(8, layerOf(e)) +
       pair(10, a.at.x) + pair(20, a.at.y) + pair(30, 0) +
       pair(40, a.height) +
-      pair(1, a.value) +
+      pair(1, attributeToDxf(a.value)) +
       pair(50, a.rotation * RAD_TO_DEG) +
       pair(2, a.tag) +
       `70\n${a.flags}\n`;
@@ -267,7 +269,7 @@ function blockR12(d: BlockDefinition, write: (e: Entity) => string): string {
   const attdefs = d.attributeDefs
     .map(
       (a) =>
-        `0\nATTDEF\n` + pair(8, "0") + pair(10, a.at.x) + pair(20, a.at.y) + pair(30, 0) + pair(40, a.height) + pair(1, a.default ?? "") + pair(50, a.rotation * RAD_TO_DEG) +
+        `0\nATTDEF\n` + pair(8, "0") + pair(10, a.at.x) + pair(20, a.at.y) + pair(30, 0) + pair(40, a.height) + pair(1, attributeToDxf(a.default ?? "")) + pair(50, a.rotation * RAD_TO_DEG) +
         pair(3, a.prompt ?? a.tag) + pair(2, a.tag) + `70\n${attribFlags(a)}\n`,
     )
     .join("");
@@ -322,7 +324,7 @@ function entityDxf(e: Entity): string {
  */
 export function entitiesToDxf(entitiesIn: Entity[], insUnits = 0, scale = 1, blocksIn: readonly BlockDefinition[] = []): string {
   // D-02a: R12 has no DIMENSION worth writing; dimensions become their parts.
-  const entities = explodeDimensions(entitiesIn);
+  const entities = explodeDimensions(inDrawOrder(entitiesIn));
   const blockHost = styleOnlyHost(activeDimHost());
   // B-25: non-default instances of dynamic blocks reference anonymous *U blocks holding what they show.
   const dynExport = planDynamicExport(blocksIn, entities);

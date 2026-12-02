@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import "../kinds/builtin";
+import type { BlockDefinition } from "../blocks/types";
 import { parseDxf } from "../dxf";
 import type { Entity, ViewportEntity } from "../entities";
 import { newLayout, paperSpec, withSpace } from "../layouts/types";
@@ -74,5 +75,67 @@ describe("DXF layouts and viewports round trip", () => {
     const p = parseDxf(entitiesToDxf2018([line("a", 0)]));
     expect(p.layouts).toEqual([]);
     expect(p.paperEntities).toEqual([]);
+  });
+});
+
+/**
+ * Paper is measured in plot units (mm or inches) whatever the drawing is measured in. A centimetre, metre or foot
+ * drawing that writes its sheet in drawing units opens with the border and title block 10x to 1000x off.
+ */
+describe("sheets of drawings in cm, m and ft", () => {
+  const FILE_UNITS = [["cm", 5, 0.1, 1], ["m", 6, 0.001, 1], ["ft", 2, 1 / 304.8, 1 / 25.4]] as const;
+  const block: BlockDefinition = { name: "TAG", basePoint: { x: 0, y: 0 }, entities: [{ id: "b1", type: "line", a: { x: 0, y: 0 }, b: { x: 20, y: 0 } }], attributeDefs: [], explodable: true, scaleUniformly: false };
+
+  function sheet(insUnits: number, scale: number) {
+    const layout = newLayout("Plan", paperSpec("A4", "landscape"));
+    const vp = { ...newViewport({ x: 20, y: 30, w: 150, h: 100 }, { center: { x: 5000, y: 2500 }, scale: 0.02 }, { id: "vp1", space: "Plan" }) };
+    const insert = { id: "i1", type: "insert", block: "TAG", insert: { x: 200, y: 40 }, scale: { x: 2, y: 2 }, rotation: 0, space: "Plan" } as unknown as Entity;
+    const text = { id: "t1", type: "text", at: { x: 40, y: 15 }, text: "A", height: 3.5, rotation: 0, space: "Plan" } as Entity;
+    return entitiesToDxf2018([line("m1", 1000)], { insUnits, scale, blocks: [block], layouts: [{ layout, entities: [vp, withSpace(line("p1", 5), "Plan"), insert, text] }] });
+  }
+
+  function expectSheet(text: string) {
+    const parsed = parseDxf(text);
+    const get = (type: Entity["type"]) => parsed.paperEntities.find((e) => e.type === type)!;
+    const l = get("line") as Extract<Entity, { type: "line" }>;
+    expect(l.a.x).toBeCloseTo(5, 3);
+    expect(l.b.x).toBeCloseTo(15, 3);
+    expect((get("text") as Extract<Entity, { type: "text" }>).height).toBeCloseTo(3.5, 3);
+    const i = get("insert") as Extract<Entity, { type: "insert" }>;
+    expect(i.insert.x).toBeCloseTo(200, 3);
+    // 20 mm of block body at scale 2 is 40 mm on the sheet.
+    const body = parsed.blocks.find((b) => b.name === "TAG")!.entities[0] as Extract<Entity, { type: "line" }>;
+    expect((body.b.x - body.a.x) * i.scale.x).toBeCloseTo(40, 3);
+    const vp = get("viewport") as ViewportEntity;
+    expect(vp.center.x).toBeCloseTo(95, 2);
+    expect(vp.width).toBeCloseTo(150, 2);
+    expect(vp.viewCenter.x).toBeCloseTo(5000, 2);
+    expect(vp.scale).toBeCloseTo(0.02, 6);
+    const model = parsed.entities[0] as Extract<Entity, { type: "line" }>;
+    expect(model.a.x).toBeCloseTo(1000, 3);
+  }
+
+  for (const [label, insUnits, scale, paperPerMm] of FILE_UNITS) {
+    it(`round-trips a sheet in a ${label} drawing`, () => {
+      expectSheet(sheet(insUnits, scale));
+    });
+
+    it(`writes a ${label} drawing's sheet in plot units, as other CAD reads it`, () => {
+      const text = sheet(insUnits, scale);
+      const record = text.split(/\n0\n(?=[A-Z])/).find((r) => r.startsWith("LINE\n") && r.includes("\n67\n1\n"))!;
+      const x = Number(/\n10\n([^\n]+)/.exec(record)![1]);
+      expect(x).toBeCloseTo(5 * paperPerMm, 4);
+      // Without the Sketchor record (another program's file) the sheet still measures right.
+      expectSheet(text.replace("SKETCHOR_DATA", "OTHER_DATA"));
+    });
+  }
+
+  it("still reads a file from the older writer, whose sheet was in drawing units", () => {
+    // That writer's output: a millimetre-numbered sheet declared as centimetres, with no plot-unit marker.
+    const mm = sheet(4, 1);
+    const legacy = mm.replace(/\$INSUNITS\n70\n *4\n/, "$INSUNITS\n70\n5\n").replace('"paperUnits":"plot",', "");
+    expect(legacy).not.toBe(mm);
+    const l = parseDxf(legacy).paperEntities.find((e) => e.type === "line") as Extract<Entity, { type: "line" }>;
+    expect(l.a.x).toBeCloseTo(50, 3);
   });
 });

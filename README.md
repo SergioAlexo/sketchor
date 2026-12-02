@@ -44,6 +44,7 @@ npm run desktop    # native desktop window via Tauri (needs Rust toolchain)
 | Divide | Divide tool: type a count (or a spacing like `25mm`), click an entity — points mark the divisions |
 | Zoom window / previous | `Z` then two corners / `Shift+Z` |
 | Grips | with something selected, drag a square handle: ends and vertices stretch, hollow midpoint/center handles move, a circle's quadrant sets the radius |
+| Draw order | Properties "Bring to front" / "Send to back", or type `draworder front`, `back`, `above L2`, `under L2` (`dr`), `texttofront`, `hatchtoback`. Kept in saved drawings, DXF, SVG, PDF and EPS |
 | Properties panel | `Ctrl+1` — edit the selection's layer, colour, construction flag, and (for one entity) every coordinate, radius, angle, text or vertex numerically; a polyline's vertices can be inserted, removed, made arcs, and the order reversed |
 | Stretch | `Shift+E` — two corners of a crossing box around the ends to move, then base point and destination: endpoints inside move, the rest stay |
 | Construction line | `L` then `Tab` — two points fix an infinite dashed line that snaps and trims like geometry but never exports |

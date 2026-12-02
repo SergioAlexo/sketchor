@@ -116,7 +116,20 @@ export function recordRefRewritersFor(table: string): readonly { owner: string; 
 }
 
 // An entity's `layer` names a `layers` record (absent = the default layer "0").
-registerEntityRefRewriter("layers", (entity, from, to) => (entity.layer === from ? { ...entity, layer: to } : null));
+// A viewport also names layers: the ones frozen in it and the ones it draws differently (L-03). One rewriter does
+// all of it, so undo has a single earlier state of each entity to put back.
+registerEntityRefRewriter("layers", (entity, from, to) => {
+  let next = entity.layer === from ? { ...entity, layer: to } : entity;
+  if (next.type === "viewport") {
+    if (next.frozenLayers?.includes(from)) next = { ...next, frozenLayers: next.frozenLayers.map((l) => (l === from ? to : l)) };
+    const overrides = next.type === "viewport" ? next.layerOverrides : undefined;
+    if (next.type === "viewport" && overrides && Object.prototype.hasOwnProperty.call(overrides, from)) {
+      const { [from]: moved, ...others } = overrides;
+      next = { ...next, layerOverrides: { ...others, [to]: moved } };
+    }
+  }
+  return next === entity ? null : next;
+});
 
 // Z-04: an entity's `linetype` names a `linetypes` record only when it's a
 // custom (imported) one — a built-in name (CONTINUOUS, DASHED, ...) can't be
