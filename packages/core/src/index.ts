@@ -24,6 +24,7 @@ export * from "./dofState";
 export * from "./solver";
 export * from "./connectivity";
 export * from "./profileEnds";
+export * from "./dimensions/autoscale";
 export * from "./document";
 export * from "./tables";
 export * from "./textStyle";

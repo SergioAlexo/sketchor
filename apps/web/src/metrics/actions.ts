@@ -270,6 +270,7 @@ export const COMMAND_LINE_ACTIONS: Record<AppCommandId, string> = {
   attExport: "block.attout",
   dimStyles: "dim.styles",
   textStyles: "text.styles",
+  autoscale: "sketch.autoscale",
   dimTextReset: "dim.textReset",
   dimTextLeader: "dim.textLeader",
   dimFlip: "dim.flipArrows",

@@ -37,6 +37,7 @@ import {
   type DimensionEntity,
   drawOrderOf,
   currentTextStyleFields,
+  autoscaleCommands,
   fromAnnotated,
   getBlock,
   paramChoices,
@@ -609,7 +610,9 @@ export function Viewport() {
   };
 
   const finishDimEdit = (dim: DimensionEntity, value: number, expression: string | undefined, driving: boolean) => {
-    bus.execute({ type: "update-entity", entity: withDimValue(dim, value, expression, (id) => doc.get(id), driving) });
+    // SK-01: in Sketch mode the first real size scales the whole sketch in proportion (`autoscale off` turns it off).
+    const scaled = driving && useApp.getState().drawingMode === "sketch" && doc.settings.autoscale !== false ? autoscaleCommands(doc, dim.id, value, expression) : null;
+    bus.execute(scaled ?? { type: "update-entity", entity: withDimValue(dim, value, expression, (id) => doc.get(id), driving) });
     setDimEdit(null);
     redraw();
   };
@@ -1838,6 +1841,11 @@ export function Viewport() {
         if (r.command) bus.execute(r.command);
         if (r.exploded === 0) return r.skipped ? "the selected text has characters no loaded font can draw" : "select one or more texts first";
         return `${r.exploded} text${r.exploded === 1 ? "" : "s"} exploded${r.skipped ? `, ${r.skipped} left (characters no font can draw)` : ""}`;
+      }
+      case "autoscale": {
+        const on = argument?.trim().toLowerCase() !== "off";
+        bus.execute({ type: "set-settings", patch: { autoscale: on } });
+        return on ? "autoscale on: the first dimension typed in Sketch mode scales the sketch" : "autoscale off";
       }
       case "textStyles":
         useTextStyleUi.getState().setOpen(true);

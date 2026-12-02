@@ -65,6 +65,8 @@ export interface DocSettings {
   /** `$INSUNITS` code the file declares (1 in, 4 mm, …); 0/absent = unstated. */
   insUnits?: number;
   currentDimStyle?: string;
+  /** SK-01: typing the first dimension of a sketch scales the whole sketch (absent = on; Sketch mode only). */
+  autoscale?: boolean;
   currentTextStyle?: string;
   /** `$LTSCALE`. */
   ltscale?: number;
