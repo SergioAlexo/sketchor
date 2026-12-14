@@ -23,9 +23,17 @@ and a system-font scan per thumbnail. `.svg` is registered only under
 when missing, so an SVG previewer you already have (PowerToys, Inkscape) keeps
 handling SVG. `.eps`/`.ai` show the file's own TIFF preview (`src/eps.rs`).
 
-It's an in-process COM server (`IThumbnailProvider` + `IInitializeWithFile`)
-written in Rust with `windows-rs`. It parses the DXF and rasterises it with
-GDI, sharing the visual intent (dark background, light strokes, fit-to-box)
+It's a COM server (`IThumbnailProvider` + `IInitializeWithStream`, with
+`IInitializeWithFile` kept as a fallback) written in Rust with `windows-rs`.
+The shell runs it isolated in its thumbnail surrogate (`dllhost.exe`) and
+hands it a stream, which is read into memory once in `Initialize` and then
+released. **Stream initialisation is what makes it work in OneDrive and other
+cloud sync roots**: there the shell never gives a thumbnailer a file path, so
+a file-only handler is skipped (`GetImage` fails with
+`WTS_E_EXTRACTIONPENDING`, `0x8004B205`) and the cloud provider's icon is
+shown instead. The kind of file is taken from the stream's name
+(`IStream::Stat`), or sniffed from its first bytes. It parses the DXF (ASCII
+or binary) and rasterises it with GDI, sharing the visual intent (dark background, light strokes, fit-to-box)
 with Sketchor's in-app thumbnails. The DXF parser mirrors the TypeScript one
 in `@sketchor/core` (`src/dxf.rs`).
 
@@ -56,10 +64,15 @@ Then open a folder of `.dxf` files in Explorer and switch to **Large icons**.
 `DllRegisterServer` writes:
 
 ```
-HKCR\CLSID\{6F9E2A31-7C4B-4D8E-9A1F-2B3C4D5E6F70}\InprocServer32  -> DLL path (Apartment)
-HKCR\CLSID\{...}\DisableProcessIsolation = 1        (allows IInitializeWithFile)
-HKCR\.dxf\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96} -> the CLSID above
+HKCU\Software\Classes\CLSID\{6F9E2A31-7C4B-4D8E-9A1F-2B3C4D5E6F70}\InprocServer32  -> DLL path (Apartment)
+HKCU\Software\Classes\.dxf\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96} -> the CLSID above
+HKCU\Software\Classes\SystemFileAssociations\.dxf\ShellEx\{E357FCCD-...}  -> the CLSID above
 ```
+
+and then sends `SHChangeNotify(SHCNE_ASSOCCHANGED)`. There is deliberately
+**no `DisableProcessIsolation`**: earlier builds set it to get a file path
+inside Explorer, which hid the handler in cloud sync roots. Registering a new
+build deletes that value from an existing install.
 
 The `{E357FCCD-…}` GUID is Windows' `IThumbnailProvider` category.
 
@@ -74,4 +87,25 @@ The `{E357FCCD-…}` GUID is Windows' `IThumbnailProvider` category.
   in `src/render.rs` and is easy to tweak.
 - Explorer aggressively caches thumbnails. After changing the DLL, re-run the
   installer (it clears `thumbcache_*.db`) or run `cleanmgr`.
-- Only `.dxf` (ASCII) is handled. Binary DXF and DWG are out of scope.
+- DXF is read as ASCII (any code page) or binary (R12 1-byte and R13+ 2-byte
+  group codes; `dxf-parse/src/binary.rs`). DWG is out of scope.
+- Empty or unreadable input makes `GetThumbnail` return a failure HRESULT
+  (Explorer shows the icon); a panic is caught and returned as `E_FAIL`.
+  Drawing stops after `render::BUDGET` (1.5 s) and sub-pixel segments are
+  skipped, so a huge drawing gives a slightly incomplete thumbnail instead of
+  a stalled Explorer.
+
+## Testing
+
+```powershell
+# The provider's stream path in-process (no registration needed): a second
+# Initialize is refused, the bitmap is cx x cx at 32 bpp, bad streams fail cleanly.
+cargo run --release --example verify_stream -- drawing.dxf 256
+
+# What Explorer gets from the registered handler (SIIGBF_THUMBNAILONLY):
+./test-shell-thumbnail.ps1 C:\Temp\drawing.dxf, "$env:OneDrive\Drawings\drawing.dxf"
+
+# Swap a fresh build into the installed app, like the installer does:
+./update-installed-dll.ps1
+```
+

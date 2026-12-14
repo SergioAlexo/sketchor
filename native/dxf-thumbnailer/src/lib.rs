@@ -2,8 +2,13 @@
 //! see native/svg-raster), `.eps`/`.ai` (the embedded TIFF preview — see
 //! eps.rs) and `.step`/`.iges` 3D models.
 //!
-//! Implements an in-process COM server exposing `IThumbnailProvider`
-//! (initialised via `IInitializeWithFile`). Explorer calls `GetThumbnail`;
+//! Implements an in-process COM server exposing `IThumbnailProvider`,
+//! initialised via `IInitializeWithStream` (the main path) or
+//! `IInitializeWithFile`. The shell runs it isolated in a surrogate
+//! (dllhost) and hands it a stream; inside cloud sync roots (OneDrive,
+//! Dropbox, …) a stream is the *only* thing it will hand a thumbnailer, so a
+//! file-only handler is skipped there (WTS_E_EXTRACTIONPENDING) and the cloud
+//! provider's icon wins. Explorer calls `GetThumbnail`;
 //! for a DXF we parse it and rasterise it to an HBITMAP with GDI, for a
 //! model we serve the preview Sketchor rendered (or a text-level wireframe
 //! when there is none yet — see model.rs). Shares the rendering intent (dark
@@ -22,16 +27,22 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 use windows::core::{implement, IUnknown, Interface, GUID, HRESULT, PCWSTR};
 use windows::Win32::Foundation::{
-    BOOL, CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_INVALIDARG, E_NOINTERFACE,
-    E_UNEXPECTED, HMODULE, S_FALSE, S_OK,
+    BOOL, CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, ERROR_ALREADY_INITIALIZED, E_FAIL,
+    E_INVALIDARG, E_NOINTERFACE, E_UNEXPECTED, HMODULE, S_FALSE, S_OK,
 };
-use windows::Win32::System::Com::{IClassFactory, IClassFactory_Impl};
+use windows::Win32::Graphics::Gdi::HBITMAP;
+use windows::Win32::System::Com::{
+    CoTaskMemFree, IClassFactory, IClassFactory_Impl, IStream, STATFLAG_DEFAULT, STATSTG,
+    STREAM_SEEK_SET,
+};
 use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::Win32::UI::Shell::PropertiesSystem::{
-    IInitializeWithFile, IInitializeWithFile_Impl,
+    IInitializeWithFile, IInitializeWithFile_Impl, IInitializeWithStream,
+    IInitializeWithStream_Impl,
 };
 use windows::Win32::UI::Shell::{
-    IThumbnailProvider, IThumbnailProvider_Impl, WTSAT_RGB, WTS_ALPHATYPE,
+    IThumbnailProvider, IThumbnailProvider_Impl, SHChangeNotify, SHCNE_ASSOCCHANGED,
+    SHCNF_IDLIST, WTSAT_RGB, WTS_ALPHATYPE,
 };
 
 use std::cell::RefCell;
@@ -51,15 +62,77 @@ static mut MODULE: HMODULE = HMODULE(std::ptr::null_mut());
 
 /* ----------------------------- provider ----------------------------- */
 
-#[implement(IThumbnailProvider, IInitializeWithFile)]
+/// What `Initialize` captured. The stream is read completely inside
+/// `IInitializeWithStream::Initialize` and dropped there, so no `IStream`
+/// outlives that call.
+enum Source {
+    /// `IInitializeWithFile`: read lazily from disk in `GetThumbnail`.
+    Path(String),
+    /// `IInitializeWithStream`: the file's bytes (for EPS, only its TIFF preview).
+    Bytes { kind: Kind, bytes: Vec<u8> },
+}
+
+/// The file kinds this provider draws. One CLSID serves every extension, so
+/// a stream-initialised instance learns its kind from the stream's name
+/// (`IStream::Stat`) or, failing that, from the content.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Dxf,
+    Svg,
+    Step,
+    Iges,
+    /// Holds just the TIFF preview cut out of a DOS EPS (see eps.rs).
+    EpsTiff,
+}
+
+fn kind_from_name(name: &str) -> Option<Kind> {
+    if eps::is_eps(name) {
+        Some(Kind::EpsTiff)
+    } else if svg_raster::is_svg(name) {
+        Some(Kind::Svg)
+    } else if model::is_model(name) {
+        Some(if model::is_step(name) { Kind::Step } else { Kind::Iges })
+    } else if name.to_ascii_lowercase().ends_with(".dxf") {
+        Some(Kind::Dxf)
+    } else {
+        None
+    }
+}
+
+/// Content sniffing for a stream with no usable name.
+fn kind_from_head(head: &[u8]) -> Kind {
+    if head.starts_with(&[0xC5, 0xD0, 0xD3, 0xC6]) {
+        return Kind::EpsTiff;
+    }
+    if dxf_parse::binary::is_binary_dxf(head) {
+        return Kind::Dxf;
+    }
+    let text = String::from_utf8_lossy(head);
+    let t = text.trim_start_matches('\u{feff}').trim_start();
+    if t.starts_with("ISO-10303-21") {
+        Kind::Step
+    } else if t.starts_with('<') || head.starts_with(&[0x1f, 0x8b]) {
+        // Markup (the 30-byte head may end before `<svg`; a DXF never starts
+        // with `<`) or gzip, i.e. SVGZ.
+        Kind::Svg
+    } else {
+        Kind::Dxf
+    }
+}
+
+/// Largest stream read into memory. Far above any real drawing; a model
+/// that size has no sidecar-sized hope of a quick thumbnail anyway.
+const MAX_STREAM_BYTES: u64 = 512 * 1024 * 1024;
+
+#[implement(IThumbnailProvider, IInitializeWithStream, IInitializeWithFile)]
 struct DxfThumb {
-    path: RefCell<Option<String>>,
+    source: RefCell<Option<Source>>,
 }
 
 impl DxfThumb {
     fn new() -> Self {
         LOCKS.fetch_add(1, Ordering::SeqCst);
-        DxfThumb { path: RefCell::new(None) }
+        DxfThumb { source: RefCell::new(None) }
     }
 }
 
@@ -69,31 +142,143 @@ impl Drop for DxfThumb {
     }
 }
 
+/// A fresh provider, for tests and examples that drive the COM interfaces
+/// in-process without going through registration.
+#[doc(hidden)]
+pub fn create_provider() -> IThumbnailProvider {
+    DxfThumb::new().into()
+}
+
+fn already_initialized() -> windows::core::Error {
+    HRESULT::from_win32(ERROR_ALREADY_INITIALIZED.0).into()
+}
+
+/// Runs `f`, turning a panic into E_FAIL: unwinding out of a COM method
+/// would abort the surrogate (or Explorer) process.
+fn guarded<T>(what: &str, f: impl FnOnce() -> windows::core::Result<T>) -> windows::core::Result<T> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(r) => r,
+        Err(_) => {
+            trace(&format!("  panic in {what}"));
+            Err(E_FAIL.into())
+        }
+    }
+}
+
 impl IInitializeWithFile_Impl for DxfThumb_Impl {
     fn Initialize(&self, pszfilepath: &PCWSTR, _grfmode: u32) -> windows::core::Result<()> {
+        if self.source.borrow().is_some() {
+            return Err(already_initialized());
+        }
+        if pszfilepath.is_null() {
+            return Err(E_INVALIDARG.into());
+        }
         let path = unsafe { pszfilepath.to_string() }.map_err(|_| E_INVALIDARG)?;
-        trace(&format!("initialize {path}"));
-        *self.path.borrow_mut() = Some(path);
+        trace(&format!("initialize file {path}"));
+        *self.source.borrow_mut() = Some(Source::Path(path));
         Ok(())
     }
 }
+
+impl IInitializeWithStream_Impl for DxfThumb_Impl {
+    fn Initialize(&self, pstream: Option<&IStream>, _grfmode: u32) -> windows::core::Result<()> {
+        if self.source.borrow().is_some() {
+            return Err(already_initialized());
+        }
+        let stream = pstream.ok_or_else(|| windows::core::Error::from(E_INVALIDARG))?;
+        let src = guarded("initialize", || read_source(stream))?;
+        *self.source.borrow_mut() = Some(src);
+        Ok(())
+    }
+}
+
+/// Stream name and size from `IStream::Stat` (the name is the file name for
+/// the streams the shell creates). The name buffer is CoTaskMem-allocated
+/// and freed here.
+fn stream_stat(stream: &IStream) -> (Option<String>, Option<u64>) {
+    let mut st = STATSTG::default();
+    if unsafe { stream.Stat(&mut st, STATFLAG_DEFAULT) }.is_err() {
+        return (None, None);
+    }
+    let name = if st.pwcsName.is_null() {
+        None
+    } else {
+        let n = unsafe { st.pwcsName.to_string() }.ok();
+        unsafe { CoTaskMemFree(Some(st.pwcsName.0 as *const c_void)) };
+        n
+    };
+    (name, Some(st.cbSize))
+}
+
+/// Reads up to `max` bytes from the stream's current position.
+fn read_up_to(stream: &IStream, max: u64) -> windows::core::Result<Vec<u8>> {
+    const CHUNK: usize = 1 << 20;
+    let mut out = Vec::new();
+    let mut buf = vec![0u8; CHUNK];
+    while (out.len() as u64) < max {
+        let want = (max - out.len() as u64).min(CHUNK as u64) as u32;
+        let mut got = 0u32;
+        let hr = unsafe { stream.Read(buf.as_mut_ptr() as *mut c_void, want, Some(&mut got)) };
+        hr.ok()?; // S_FALSE (short read at EOF) is a success code
+        if got == 0 {
+            break;
+        }
+        out.extend_from_slice(&buf[..got as usize]);
+    }
+    Ok(out)
+}
+
+fn read_source(stream: &IStream) -> windows::core::Result<Source> {
+    let (name, size) = stream_stat(stream);
+    trace(&format!("initialize stream {:?} {:?} bytes", name, size));
+    if size.is_some_and(|s| s > MAX_STREAM_BYTES) {
+        return Err(E_FAIL.into());
+    }
+    let named = name.as_deref().and_then(kind_from_name);
+    // The first 30 bytes are enough to sniff, and are the DOS EPS header.
+    let head = read_up_to(stream, 30)?;
+    let kind = named.unwrap_or_else(|| kind_from_head(&head));
+    if kind == Kind::EpsTiff {
+        // Only the TIFF preview: a Photoshop EPS can be hundreds of MB.
+        let (off, len) = eps::tiff_range(&head).ok_or_else(|| windows::core::Error::from(E_FAIL))?;
+        if len == 0 || len > eps::MAX_TIFF_BYTES {
+            return Err(E_FAIL.into());
+        }
+        unsafe { stream.Seek(off as i64, STREAM_SEEK_SET, None)? };
+        let tiff = read_up_to(stream, len)?;
+        return Ok(Source::Bytes { kind, bytes: tiff });
+    }
+    let mut bytes = head;
+    let rest = read_up_to(stream, MAX_STREAM_BYTES - bytes.len() as u64)?;
+    bytes.extend_from_slice(&rest);
+    trace(&format!("  read {} bytes as {:?}", bytes.len(), kind));
+    Ok(Source::Bytes { kind, bytes })
+}
+
+/// Largest edge drawn. Explorer asks for at most 2560 today.
+const MAX_THUMB_PX: u32 = 4096;
 
 impl IThumbnailProvider_Impl for DxfThumb_Impl {
     fn GetThumbnail(
         &self,
         cx: u32,
-        phbmp: *mut windows::Win32::Graphics::Gdi::HBITMAP,
+        phbmp: *mut HBITMAP,
         pdwalpha: *mut WTS_ALPHATYPE,
     ) -> windows::core::Result<()> {
-        if phbmp.is_null() {
+        if phbmp.is_null() || cx == 0 {
             return Err(E_INVALIDARG.into());
         }
-        let path = self
-            .path
-            .borrow()
-            .clone()
-            .ok_or_else(|| windows::core::Error::from(E_UNEXPECTED))?;
-        let hbmp = thumbnail_for(&path, cx.max(16)).ok_or_else(|| windows::core::Error::from(E_UNEXPECTED))?;
+        unsafe { *phbmp = HBITMAP::default() };
+        let size = cx.min(MAX_THUMB_PX);
+        let source = self.source.borrow();
+        let source = source.as_ref().ok_or_else(|| windows::core::Error::from(E_UNEXPECTED))?;
+        let hbmp = guarded("get-thumbnail", || {
+            let r = match source {
+                Source::Path(path) => thumbnail_for(path, size),
+                Source::Bytes { kind, bytes } => thumbnail_from_bytes(*kind, bytes, size),
+            };
+            r.ok_or_else(|| windows::core::Error::from(E_FAIL))
+        })?;
         unsafe {
             *phbmp = hbmp;
             if !pdwalpha.is_null() {
@@ -105,7 +290,7 @@ impl IThumbnailProvider_Impl for DxfThumb_Impl {
 }
 
 /// Opt-in trace for diagnosing "no preview in Explorer": create an empty
-/// `%LOCALAPPDATA%\Sketchor	humb-debug.log` and every request the shell
+/// `%LOCALAPPDATA%\Sketchor\thumb-debug.log` and every request the shell
 /// makes gets appended to it (path, size, which tier answered). Explorer
 /// gives no other signal about what a thumbnail handler did.
 fn trace(msg: &str) {
@@ -120,60 +305,94 @@ fn trace(msg: &str) {
     }
 }
 
-/// Renders the thumbnail for a file of any supported kind, or None when
-/// there is nothing to show (Explorer then falls back to the icon).
-fn thumbnail_for(path: &str, size: u32) -> Option<windows::Win32::Graphics::Gdi::HBITMAP> {
+/// Renders the thumbnail for a file on disk (`IInitializeWithFile`), or None
+/// when there is nothing to show (Explorer then falls back to the icon).
+fn thumbnail_for(path: &str, size: u32) -> Option<HBITMAP> {
     trace(&format!("request {size}px {path}"));
-    if eps::is_eps(path) {
+    let kind = kind_from_name(path).unwrap_or(Kind::Dxf);
+    if kind == Kind::EpsTiff {
+        // Range reads: only the header and the preview, never the body.
         let p = eps::preview(path);
         trace(&format!("  eps preview {}", if p.is_some() { "found" } else { "none" }));
         let p = p?;
         return render::bitmap_from_rgba(&p.rgba, p.size, size).ok();
     }
-    if svg_raster::is_svg(path) {
-        // SV-07: the preview Sketchor rendered for this exact file when there is one (tier 1), else resvg (tier 2).
-        if std::fs::metadata(path).map(|m| m.len() as usize > svg_raster::MAX_SVG_BYTES).unwrap_or(true) {
-            trace("  svg missing or too big");
+    let len = std::fs::metadata(path).ok()?.len();
+    if len > MAX_STREAM_BYTES {
+        return None;
+    }
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) => {
+            trace(&format!("  read failed: {e}"));
             return None;
         }
-        let bytes = std::fs::read(path).ok()?;
-        if let Some(p) = model::sidecar(&bytes) {
-            trace(&format!("  svg sidecar {}px", p.size));
-            return render::bitmap_from_rgba(&p.rgba, p.size, size).ok();
-        }
-        let r = svg_raster::render_svg(&bytes, size.clamp(16, 1024));
-        trace(&format!("  svg resvg {}", if r.is_some() { "ok" } else { "nothing drawn" }));
-        let r = r?;
-        return render::bitmap_from_rgba(&r.rgba, r.size, size).ok();
+    };
+    thumbnail_from_bytes(kind, &bytes, size)
+}
+
+/// Renders the thumbnail for a file's bytes. The single drawing path behind
+/// both initialisers.
+fn thumbnail_from_bytes(kind: Kind, bytes: &[u8], size: u32) -> Option<HBITMAP> {
+    let deadline = std::time::Instant::now() + render::BUDGET;
+    trace(&format!("render {size}px {:?} {} bytes", kind, bytes.len()));
+    if bytes.is_empty() {
+        return None;
     }
-    if model::is_model(path) {
-        let bytes = match std::fs::read(path) {
-            Ok(b) => b,
-            Err(e) => {
-                trace(&format!("  read failed: {e}"));
+    match kind {
+        Kind::EpsTiff => {
+            let p = eps::preview_from_tiff(bytes);
+            trace(&format!("  eps preview {}", if p.is_some() { "decoded" } else { "unreadable" }));
+            let p = p?;
+            render::bitmap_from_rgba(&p.rgba, p.size, size).ok()
+        }
+        Kind::Svg => {
+            // SV-07: the preview Sketchor rendered for this exact file when there is one (tier 1), else resvg (tier 2).
+            if bytes.len() > svg_raster::MAX_SVG_BYTES {
+                trace("  svg too big");
                 return None;
             }
-        };
-        if let Some(p) = model::sidecar(&bytes) {
-            let r = render::bitmap_from_rgba(&p.rgba, p.size, size);
-            trace(&format!("  sidecar {}px -> {}", p.size, if r.is_ok() { "ok" } else { "bitmap failed" }));
-            return r.ok();
+            if let Some(p) = model::sidecar(bytes) {
+                trace(&format!("  svg sidecar {}px", p.size));
+                return render::bitmap_from_rgba(&p.rgba, p.size, size).ok();
+            }
+            let r = svg_raster::render_svg(bytes, size.clamp(16, 1024));
+            trace(&format!("  svg resvg {}", if r.is_some() { "ok" } else { "nothing drawn" }));
+            let r = r?;
+            render::bitmap_from_rgba(&r.rgba, r.size, size).ok()
         }
-        let text = String::from_utf8_lossy(&bytes);
-        let shapes = model::wireframe(path, &text);
-        trace(&format!("  no sidecar; wireframe {} segments", shapes.len()));
-        if shapes.is_empty() {
-            return None;
+        Kind::Step | Kind::Iges => {
+            if let Some(p) = model::sidecar(bytes) {
+                let r = render::bitmap_from_rgba(&p.rgba, p.size, size);
+                trace(&format!("  sidecar {}px -> {}", p.size, if r.is_ok() { "ok" } else { "bitmap failed" }));
+                return r.ok();
+            }
+            if kind == Kind::Iges {
+                trace("  iges: no sidecar");
+                return None;
+            }
+            let text = String::from_utf8_lossy(bytes);
+            let shapes = model::wireframe_step(&text);
+            trace(&format!("  no sidecar; wireframe {} segments", shapes.len()));
+            if shapes.is_empty() {
+                return None;
+            }
+            let r = render::render_thumbnail_until(&shapes, size, deadline);
+            trace(&format!("  render -> {}", if r.is_ok() { "ok" } else { "failed" }));
+            r.ok()
         }
-        let r = render::render_thumbnail(&shapes, size);
-        trace(&format!("  render -> {}", if r.is_ok() { "ok" } else { "failed" }));
-        return r.ok();
+        Kind::Dxf => {
+            let shapes = dxf_parse::parse_bytes(bytes);
+            if shapes.is_empty() {
+                // Nothing drawable (or not a DXF at all): let Explorer show the icon.
+                trace("  dxf: no shapes");
+                return None;
+            }
+            let r = render::render_thumbnail_until(&shapes, size, deadline);
+            trace(&format!("  dxf {} shapes -> {}", shapes.len(), if r.is_ok() { "ok" } else { "failed" }));
+            r.ok()
+        }
     }
-    let text = std::fs::read_to_string(path).ok()?;
-    let shapes = dxf_parse::parse(&text);
-    let r = render::render_thumbnail(&shapes, size);
-    trace(&format!("  dxf {} shapes -> {}", shapes.len(), if r.is_ok() { "ok" } else { "failed" }));
-    r.ok()
 }
 
 /* --------------------------- class factory -------------------------- */
@@ -268,6 +487,9 @@ extern "system" fn DllRegisterServer() -> HRESULT {
     if register(&clsid, &dll).is_err() {
         return E_UNEXPECTED;
     }
+    // Tell the shell the associations changed, so it drops the handler it
+    // cached for these extensions and its surrogate picks up the new one.
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
     S_OK
 }
 
@@ -275,6 +497,7 @@ extern "system" fn DllRegisterServer() -> HRESULT {
 extern "system" fn DllUnregisterServer() -> HRESULT {
     let clsid = format!("{{{:?}}}", CLSID_DXF_THUMB);
     let _ = unregister(&clsid);
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
     S_OK
 }
 
@@ -282,8 +505,8 @@ extern "system" fn DllUnregisterServer() -> HRESULT {
 
 use windows::core::PCWSTR as RegStr;
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
-    KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
+    RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegDeleteTreeW, RegSetValueExW, HKEY,
+    HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 
 fn wide(s: &str) -> Vec<u16> {
@@ -342,18 +565,12 @@ fn set_string(path: &str, name: Option<&str>, value: &str) -> Result<(), ()> {
     }
 }
 
-fn set_dword(path: &str, name: &str, value: u32) -> Result<(), ()> {
-    let hkey = create_key(path)?;
-    let bytes = value.to_ne_bytes();
+/// Removes a value if it is there; a missing value is not an error.
+fn delete_value(path: &str, name: &str) {
+    let key = wide(&classes(path));
     let name_w = wide(name);
-    let rc = unsafe {
-        RegSetValueExW(hkey, RegStr(name_w.as_ptr()), 0, REG_DWORD, Some(&bytes))
-    };
-    unsafe { let _ = RegCloseKey(hkey); };
-    if rc.is_ok() {
-        Ok(())
-    } else {
-        Err(())
+    unsafe {
+        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RegStr(key.as_ptr()), RegStr(name_w.as_ptr()));
     }
 }
 
@@ -373,8 +590,11 @@ fn register(clsid: &str, dll: &str) -> Result<(), ()> {
     let inproc = format!("{base}\\InprocServer32");
     set_string(&inproc, None, dll)?;
     set_string(&inproc, Some("ThreadingModel"), "Apartment")?;
-    // Allow IInitializeWithFile (file path) instead of stream isolation.
-    set_dword(&base, "DisableProcessIsolation", 1)?;
+    // Run isolated in the shell's surrogate (dllhost), stream-initialised,
+    // as Windows recommends. Older builds set DisableProcessIsolation=1 to
+    // get a file path inside Explorer; that made the handler invisible in
+    // cloud sync roots (OneDrive), so remove it from an existing install.
+    delete_value(&base, "DisableProcessIsolation");
     // Associate each extension with this thumbnail provider. Register at the
     // extension level and under SystemFileAssociations (the shell consults
     // both, and the latter survives even if another app owns the ProgID).

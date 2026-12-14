@@ -32,7 +32,7 @@ pub fn is_model(path: &str) -> bool {
     ["step", "stp", "iges", "igs"].iter().any(|ext| lower.ends_with(&format!(".{ext}")))
 }
 
-fn is_step(path: &str) -> bool {
+pub fn is_step(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     lower.ends_with(".step") || lower.ends_with(".stp")
 }
@@ -88,6 +88,11 @@ pub fn wireframe(path: &str, text: &str) -> Vec<Shape> {
     if !is_step(path) {
         return Vec::new();
     }
+    wireframe_step(text)
+}
+
+/// Tier 2 for text already known to be STEP.
+pub fn wireframe_step(text: &str) -> Vec<Shape> {
     let mut segments = step_wire::parse(text);
     if step_wire::is_y_up(text) {
         step_wire::y_up_to_z_up(&mut segments);

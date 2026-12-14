@@ -20,7 +20,7 @@ pub struct Preview {
 }
 
 /// Largest TIFF read from a file: the biggest previews seen are ~5 MB.
-const MAX_TIFF_BYTES: u64 = 48 * 1024 * 1024;
+pub const MAX_TIFF_BYTES: u64 = 48 * 1024 * 1024;
 /// Largest image decoded (pixels).
 const MAX_PIXELS: u64 = 40_000_000;
 
