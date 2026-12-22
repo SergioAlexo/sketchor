@@ -56,6 +56,7 @@ export * from "./dxfExport";
 export * from "./dxfText";
 export * from "./fileSize";
 export * from "./mesh/index";
+export * from "./mcad/index";
 export * from "./dxfw/index";
 export * from "./theme";
 export * from "./themeFile";

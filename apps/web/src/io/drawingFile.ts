@@ -1,7 +1,8 @@
 import { emitFileSaved } from "./savedFiles";
 import { type BlockDefinition, importPdf, type ForeignRecord, type TextStyle, decodeDxfBytes, sizeWarning, entitiesToDxf, entitiesToDxf2018, entitiesToEps, entitiesToEpsFile, entitiesToSvgDocument, flattenInserts, modelEntities, layoutList, layoutEntities, sheetSetAttributes, annotationViewOf, shownIn } from "@sketchor/core";
 import { DWG_UNREADABLE, dwgToDxfText } from "../browser/dwgImport";
-import { isModelFile, loadModel } from "../model3d/stepImport";
+import { isModelFile, isPreviewOnlyFile, loadModel } from "../model3d/stepImport";
+import { openPreviewTab } from "./mcadPreview";
 import { acceptList, allExtensions, formatOf } from "./formats";
 import { importEpsBlob } from "./epsImport";
 import {
@@ -341,6 +342,7 @@ export async function saveAs(format: SaveFormat = activeSaveTarget()?.format ?? 
  * finishes. `buffer` is consumed.
  */
 export function openModelBytes(name: string, buffer: ArrayBuffer): void {
+  if (isPreviewOnlyFile(name)) return openPreviewTab(name, new Uint8Array(buffer));
   const loading = loadModel(name, buffer, "open");
   openModelIntoSession(name, loading);
   // Once it's in, make sure it has a preview — in the in-app cache and, on

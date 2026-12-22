@@ -328,8 +328,16 @@ for a file type: the installer asks for it, and if that was skipped (or the
 update arrived silently) Sketchor asks at its next launch — one "Registry
 Editor" prompt, then never again. Declining is respected for a week.
 
-There is no SAT or Parasolid support: those are proprietary kernels with no
-open-source reader. Export STEP from the source CAD instead (Onshape does).
+**SolidWorks and Inventor** files open too, with limits:
+
+| File | What you see |
+|---|---|
+| `.sldprt`, `.sldasm` | the 3D display mesh SolidWorks saved in the file (not exact geometry; assembly component positions are not applied yet) |
+| `.slddrw`, `.ipt`, `.iam`, `.idw` | the preview picture saved in the file, only |
+
+Their thumbnails in the file browser are that saved preview. Explorer and
+Finder icons are not covered. Parasolid (`.x_t`, `.x_b`) and SAT are not
+supported yet: export STEP from the source CAD instead.
 
 ### The file browser
 

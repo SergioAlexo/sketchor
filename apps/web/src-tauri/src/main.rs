@@ -79,8 +79,9 @@ fn emit_file(app: &AppHandle, path: &str) {
 
 /// Every 3D format the viewer reads (formats.ts `kind: "3d"`; formats.test.ts keeps the two lists equal):
 /// they open through `open-model` and list in the in-app file browser.
-const MODEL_EXTS: [&str; 13] = [
+const MODEL_EXTS: [&str; 19] = [
     ".step", ".stp", ".iges", ".igs", ".brep", ".brp", ".3dm", ".stl", ".obj", ".ply", ".3mf", ".gltf", ".glb",
+    ".sldprt", ".sldasm", ".slddrw", ".ipt", ".iam", ".idw",
 ];
 
 fn is_model_path(lower: &str) -> bool {

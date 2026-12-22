@@ -37,11 +37,19 @@ export function modelFormatOf(name: string): ModelFormat | null {
   if (/\.3mf$/i.test(name)) return "3mf";
   if (/\.gltf$/i.test(name)) return "gltf";
   if (/\.glb$/i.test(name)) return "glb";
+  if (/\.sldprt$/i.test(name)) return "sldprt";
+  if (/\.sldasm$/i.test(name)) return "sldasm";
   return null;
 }
 
+/** SolidWorks drawings and all Inventor files: only their saved preview picture can be shown. */
+export function isPreviewOnlyFile(name: string): boolean {
+  return /\.(slddrw|ipt|iam|idw)$/i.test(name);
+}
+
+/** Files read as bytes and opened through `openModelBytes`. */
 export function isModelFile(name: string): boolean {
-  return modelFormatOf(name) !== null;
+  return modelFormatOf(name) !== null || isPreviewOnlyFile(name);
 }
 
 /** SHA-256 of the file bytes, hex — the cache key. ~30 ms for 10 MB. */
