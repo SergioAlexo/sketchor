@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { dynamicSpecOf, paramFields, resetParams, withParamValue } from "@sketchor/core";
 import type { BlockDefinition, BlockTreeNode, Command, Entity, HatchEntity, InsertEntity, PolylineEntity, SplineEntity } from "@sketchor/core";
 import { parseLin, resetAttributePositions } from "@sketchor/core";
-import { GRADIENT_NAMES, blockTree, editableAttributes, isMirroredInsert, withAttributeValues, withInsertArray, withInsertScale, explodeHatchCommands, recreateBoundaryCommands, drawOrderCommands, sameVariantIds, entityArea, entityLength, arcPointAt, arcSweep, bulgeToArc, BUILTIN_LINETYPES, dist, ellipseSweep, nurbsDomain, nurbsPointAt, findClosedRegions, isFullEllipse, layerOf, polylineLength, addSplinePoint, polylineToSpline, rebuildSpline, refitSpline, removeSplinePoint, splineToControlPoints, splineToPolyline } from "@sketchor/core";
+import { GRADIENT_NAMES, blockTree, editableAttributes, isMirroredInsert, withAttributeValues, withInsertArray, withInsertScale, explodeHatchCommands, recreateBoundaryCommands, drawOrderCommands, sameVariantIds, entityArea, entityLength, arcPointAt, arcSweep, bulgeToArc, BUILTIN_LINETYPES, dist, ellipseSweep, nurbsDomain, nurbsPointAt, findClosedRegions, isFullEllipse, layerOf, polylineLength, addSplinePoint, polylineToSpline, rebuildSpline, refitSpline, removeSplinePoint, splineToControlPoints, splineToPolyline, relieveCorners, type ReliefStyle } from "@sketchor/core";
 import { tableOf, updateTableCommand, withCell, withColumnAdded, withColumnRemoved, withRowAdded, withRowRemoved, type TableSpec } from "@sketchor/core";
 import { canBeAnnotative, isAnnotative, scaleOffsetOf, withAnnotative, withScaleAdded, withScaleOffset, withScaleOffsetsReset, withScaleRemoved } from "@sketchor/core";
 import { cannotDrive, dimEditValue, dimValueKind, drivingCheck, withDriving, type DimensionEntity } from "@sketchor/core";
@@ -807,6 +807,15 @@ function PolylineGeometry({ entity, unit }: { entity: PolylineEntity; unit: Disp
   const update = (e: Entity) => bus.execute({ type: "update-entity", entity: e });
   const area = useMemo(() => (entity.closed ? findClosedRegions([entity])[0]?.area ?? null : null), [entity]);
   const [showVertices, setShowVertices] = useState(false);
+  const [cutter, setCutter] = useState("6");
+  const [reliefNote, setReliefNote] = useState<string | null>(null);
+  const relieve = (style: ReliefStyle) => {
+    const diameter = Number(cutter) / factorFromMm(unit);
+    if (!(diameter > 0)) return setReliefNote("Type the cutter diameter first");
+    const r = relieveCorners(entity, diameter / 2, style);
+    if (r.relieved) update(r.entity);
+    setReliefNote(`${r.relieved} corner${r.relieved === 1 ? "" : "s"} relieved${r.skipped ? `, ${r.skipped} skipped (edge too short or not square)` : ""}`);
+  };
   return (
     <Section title="Polyline">
       <ReadRow label="Vertices" value={String(entity.points.length)} />
@@ -839,6 +848,19 @@ function PolylineGeometry({ entity, unit }: { entity: PolylineEntity; unit: Disp
           Reverse
         </button>
       </div>
+      {entity.closed && (
+        <div className="propspanel-row propspanel-actions" title="Widen a pocket's inside corners so a square part seats in a router-cut hole">
+          <span>Cutter Ø</span>
+          <input type="text" value={cutter} data-testid="prop-relief-cutter" style={{ width: 56 }} onChange={(e) => setCutter(e.target.value)} />
+          <button className="btn ghost sm" data-testid="prop-dogbone" onClick={() => relieve("dogbone")}>
+            Dogbone
+          </button>
+          <button className="btn ghost sm" data-testid="prop-tbone" onClick={() => relieve("t-bone")}>
+            T-bone
+          </button>
+        </div>
+      )}
+      {reliefNote && <ReadRow label="Relief" value={reliefNote} />}
       {showVertices &&
         entity.points.map((p, i) => (
           <div key={i} className="propspanel-vertex">

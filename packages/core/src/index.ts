@@ -148,3 +148,5 @@ export * from "./render2d/index";
 export * from "./dxfCustomProps";
 export * from "./constraintValue";
 export * from "./commandCatalogue";
+export * from "./cornerRelief";
+export * from "./axisAlignment";
