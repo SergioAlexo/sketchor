@@ -53,3 +53,12 @@ export const useTouchMode = create<TouchModeState>((set, get) => ({
   },
   toggle: () => get().setEnabled(!get().enabled),
 }));
+
+/** A phone-width screen: side panels open over the drawing there (styles.css), so they start closed. */
+export function isNarrowScreen(): boolean {
+  try {
+    return typeof matchMedia === "function" && matchMedia("(max-width: 700px)").matches;
+  } catch {
+    return false;
+  }
+}

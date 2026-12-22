@@ -38,7 +38,7 @@ fn is_step(path: &str) -> bool {
 }
 
 /// Where Sketchor drops sidecar previews. Must agree with
-/// `thumbnail_cache_dir` in apps/web/src-tauri/src/main.rs.
+/// `thumbnail_cache_dir` in apps/web/src-tauri/src/lib.rs.
 pub fn cache_dir() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA")?;
     Some(Path::new(&base).join("Sketchor").join("thumbs"))

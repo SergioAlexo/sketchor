@@ -1,3 +1,4 @@
+import { pickerAccept } from "../android/androidBridge";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTheme } from "../theme/themeStore";
 import { decodeDxfBytes, parseSvgText } from "@sketchor/core";
@@ -749,7 +750,7 @@ export function FileExplorerPanel({ hidden, onClose }: { hidden: boolean; onClos
         <input
           ref={fileInputRef}
           type="file"
-          accept={acceptList(browserAddFilter)}
+          accept={pickerAccept(acceptList(browserAddFilter))}
           multiple
           hidden
           onChange={(e) => void addFiles(e.target.files)}

@@ -1,3 +1,5 @@
+import { pickerAccept } from "../../android/androidBridge";
+
 /**
  * The "Sheet Nesting" panel (a ~380px docked, sandboxed iframe). It holds no
  * job logic: the plugin sends a `view` (the job, per-field status, parts with
@@ -98,7 +100,7 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
   </head>
   <body>
     <div id="app"></div>
-    <input type="file" id="file-parts" multiple accept=".dxf,.dwg,.svg" style="display:none">
+    <input type="file" id="file-parts" multiple accept="${pickerAccept(".dxf,.dwg,.svg")}" style="display:none">
     <input type="file" id="file-csv" accept=".csv,.txt,.tsv" style="display:none">
     <input type="file" id="file-job" accept=".sketchor-nest,.json" style="display:none">
     <input type="file" id="file-machine" accept=".sketchor-machine,.json" style="display:none">

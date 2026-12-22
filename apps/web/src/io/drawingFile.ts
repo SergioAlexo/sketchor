@@ -1,4 +1,5 @@
 import { emitFileSaved } from "./savedFiles";
+import { androidSave, isAndroidApp, pickerAccept } from "../android/androidBridge";
 import { type BlockDefinition, importPdf, type ForeignRecord, type TextStyle, decodeDxfBytes, sizeWarning, entitiesToDxf, entitiesToDxf2018, entitiesToEps, entitiesToEpsFile, entitiesToSvgDocument, flattenInserts, modelEntities, layoutList, layoutEntities, sheetSetAttributes, annotationViewOf, shownIn } from "@sketchor/core";
 import { DWG_UNREADABLE, dwgToDxfText } from "../browser/dwgImport";
 import { isModelFile, loadModel } from "../model3d/stepImport";
@@ -310,6 +311,16 @@ export async function saveDrawing(format: SaveFormat, suggestedName?: string, mo
     return;
   }
 
+  if (isAndroidApp()) {
+    // The system dialog can be cancelled, so only report a save it confirmed.
+    const saved = await androidSave(name, new Blob([text as BlobPart], { type: mime }));
+    if (saved === null) return;
+    finishSessionSave(saved);
+    noticeSaved(saved);
+    track("file_saved", { format, mode });
+    return;
+  }
+
   // Fallback (no File System Access API): trigger a browser download — there's
   // no real file handle to keep, so every save here prompts a download regardless of mode.
   const blob = new Blob([text as BlobPart], { type: mime });
@@ -415,7 +426,7 @@ export async function openDrawing(): Promise<void> {
   await new Promise<void>((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
-    input.accept = OPEN_ACCEPT;
+    input.accept = pickerAccept(OPEN_ACCEPT);
     input.onchange = async () => {
       const file = input.files?.[0];
       if (file) await loadDrawingFile(file.name, file);
@@ -482,7 +493,7 @@ export async function overlayDrawing(): Promise<{ count: number; warnings: strin
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
-    input.accept = acceptList((f) => f.kind === "2d");
+    input.accept = pickerAccept(acceptList((f) => f.kind === "2d"));
     input.onchange = async () => {
       const file = input.files?.[0];
       resolve(file ? await overlayDrawingFile(file.name, file) : null);
