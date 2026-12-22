@@ -3752,3 +3752,40 @@ kbd.shortcut-key-fixed {
 .propspanel-warning > div {
   flex-basis: 100%;
 }
+
+/* Phones: the drawing keeps the full width and side panels open over it. */
+@media (max-width: 700px) {
+  .topbar {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .topbar-actions {
+    flex-wrap: wrap;
+  }
+  .app.touch .action {
+    width: 36px;
+    height: 36px;
+  }
+  .app.touch .action-labeled {
+    width: auto;
+  }
+  .body {
+    position: relative;
+  }
+  .body > .center {
+    min-width: 0;
+  }
+  .body > :not(.center):not(.toolrail) {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 0;
+    max-width: 85%;
+    z-index: 30;
+    box-shadow: 0 0 24px rgba(0, 0, 0, 0.35);
+  }
+  .body > .filexplorer {
+    left: 0;
+    right: auto;
+  }
+}

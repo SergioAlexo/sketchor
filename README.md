@@ -2,6 +2,21 @@
 
 Modern parametric 2D sketching — web-first, desktop-capable, designed for AI integration from day one.
 
+## Android
+
+Sketchor also builds as an Android app (Android 7+) with the same UI. Open files with its Open button, or
+from another app with "Open with" / "Share". Saving asks where to put the file each time. Printing and
+in-app updates are not available on Android yet.
+
+```bash
+cd apps/web
+npx tauri android build --apk --target aarch64
+```
+
+This needs the Android SDK and NDK (`ANDROID_HOME`, `NDK_HOME`) and `rustup target add aarch64-linux-android`.
+The `android` GitHub workflow builds the APK too. Without a release key the APK is signed with the build
+machine's debug key, so Android will not install it over an APK built on another machine.
+
 ## Run it
 
 ```bash
