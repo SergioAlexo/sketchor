@@ -2,13 +2,15 @@ import { formatOf } from "../io/formats";
 
 /**
  * Android only: the web half of `MainActivity.kt`, which exposes
- * `window.SketchorAndroid`. Two things a WebView cannot do by itself:
+ * `window.SketchorAndroid`. Things a WebView cannot do by itself:
  *
  *  - receive a file from "Open with" / "Share" (the activity copies it into the
  *    app cache; we read it and load it like a dropped file, so every format
  *    the app reads works);
  *  - save one (`<a download>` does nothing in a WebView, so bytes go to the
  *    system's "Save to..." dialog).
+ *
+ * `window.print()` does nothing there either; `printPage` covers that.
  *
  * On every other platform the global is absent and all of this is inert.
  */
@@ -17,6 +19,7 @@ export interface SketchorAndroid {
   /** JSON `[{name, path}]` of files waiting to be opened; each is returned once. */
   takeOpenedFiles(): string;
   saveFile(id: string, name: string, mime: string, base64: string): void;
+  print(jobName: string): void;
 }
 
 type AndroidWindow = Window & {
@@ -34,6 +37,13 @@ export const isAndroidApp = (): boolean => bridge() !== undefined;
  * .dxf, .dwg, .step..., which would grey those files out, so it filters nothing.
  */
 export const pickerAccept = (accept: string): string => (isAndroidApp() ? "" : accept);
+
+/** Prints the current page: the system dialog on Android, `window.print()` elsewhere. */
+export function printPage(jobName: string): void {
+  const api = bridge();
+  if (api) api.print(jobName);
+  else window.print();
+}
 
 function toBase64(bytes: Uint8Array): string {
   let bin = "";

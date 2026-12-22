@@ -3,7 +3,7 @@
  * "Open with Sketchor" shows an empty drawing, or a save that silently goes nowhere.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { androidSave, openWaitingFiles, pickerAccept } from "./androidBridge";
+import { androidSave, openWaitingFiles, pickerAccept, printPage } from "./androidBridge";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -12,6 +12,17 @@ describe("androidBridge", () => {
     expect(pickerAccept(".dxf")).toBe(".dxf");
     vi.stubGlobal("window", { SketchorAndroid: {} });
     expect(pickerAccept(".dxf")).toBe("");
+  });
+
+  it("prints through the system dialog on Android, window.print elsewhere", () => {
+    const system = vi.fn();
+    const browser = vi.fn();
+    vi.stubGlobal("window", { print: browser });
+    printPage("plan");
+    vi.stubGlobal("window", { print: browser, SketchorAndroid: { print: system } });
+    printPage("plan");
+    expect(browser).toHaveBeenCalledTimes(1);
+    expect(system).toHaveBeenCalledWith("plan");
   });
 
   it("opens each waiting file and reports the ones it cannot", async () => {

@@ -1,8 +1,11 @@
 package com.sketchor.app
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.print.PrintAttributes
+import android.print.PrintManager
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.webkit.JavascriptInterface
@@ -20,8 +23,8 @@ import kotlin.concurrent.thread
 
 /**
  * The Android half of apps/web/src/android/androidBridge.ts, exposed to the page
- * as `window.SketchorAndroid`: files arriving from "Open with" / "Share", and
- * saving through the system's "Save to..." dialog.
+ * as `window.SketchorAndroid`: files arriving from "Open with" / "Share",
+ * saving through the system's "Save to..." dialog, and printing.
  */
 class MainActivity : TauriActivity() {
   private var webView: WebView? = null
@@ -88,6 +91,20 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun takeOpenedFiles(): String = synchronized(opened) {
       JSONArray(opened).toString().also { opened.clear() }
+    }
+
+    /** `window.print()` does nothing in a WebView; this opens the system print dialog. */
+    @JavascriptInterface
+    fun print(jobName: String) {
+      runOnUiThread {
+        val view = webView ?: return@runOnUiThread
+        try {
+          val manager = getSystemService(Context.PRINT_SERVICE) as PrintManager
+          manager.print(jobName, view.createPrintDocumentAdapter(jobName), PrintAttributes.Builder().build())
+        } catch (e: Exception) {
+          toast("Could not print: ${e.message}")
+        }
+      }
     }
 
     @JavascriptInterface
