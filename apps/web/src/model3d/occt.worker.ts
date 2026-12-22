@@ -182,7 +182,7 @@ async function handleSolidworks(req: ParseRequest, t0: number): Promise<void> {
   const model = buildModel(result, req.name, req.hash, req.format);
   model.detectedUp = "y"; // SolidWorks' default front view stands on Y
   model.importNotes = ["Showing SolidWorks' saved display mesh, not exact geometry: measurements on curved faces are approximate."];
-  if (req.format === "sldasm") model.importNotes.push("Assembly support is early: component positions are not applied yet, so moved parts may be in the wrong place.");
+  if (req.format === "sldasm" && !result.root?.children?.length) model.importNotes.push("This assembly has no component tree Sketchor can read, so parts may be missing or out of place.");
   try {
     await putCachedModel(model);
   } catch (err) {

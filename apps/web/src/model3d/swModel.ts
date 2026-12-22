@@ -1,10 +1,29 @@
-import { solidworksFaces } from "@sketchor/core";
-import type { OcctResult } from "./types";
+import { solidworksAssembly, solidworksFaces, type AssemblyNode, type FaceTessellation } from "@sketchor/core";
+import type { OcctMesh, OcctNode, OcctResult } from "./types";
 
-/** SolidWorks' cached tessellation in the shape `buildModel` takes: one mesh, one B-rep face per cached face. */
+/**
+ * SolidWorks' cached tessellation in the shape `buildModel` takes: one mesh per
+ * part or placed component, one B-rep face per cached face.
+ */
 export function solidworksToOcct(bytes: Uint8Array, name: string): OcctResult | null {
+  const label = name.replace(/\.[^.]*$/, "") || "Part";
+  const assembly = /\.sldasm$/i.test(name) ? solidworksAssembly(bytes) : null;
+  const meshes: OcctMesh[] = [];
+  if (assembly) {
+    const node = (from: AssemblyNode): OcctNode => {
+      const own = from.faces.length ? [meshes.push(toMesh(from.name, from.faces)) - 1] : [];
+      return { name: from.name, meshes: own, children: from.children.map(node) };
+    };
+    const root = node(assembly);
+    return { success: true, meshes, root };
+  }
   const faces = solidworksFaces(bytes);
   if (!faces.length) return null;
+  meshes.push(toMesh(label, faces));
+  return { success: true, meshes, root: { name: label, meshes: [0] } };
+}
+
+function toMesh(name: string, faces: FaceTessellation[]): OcctMesh {
   const position: number[] = [];
   const normal: number[] = [];
   const index: number[] = [];
@@ -19,12 +38,7 @@ export function solidworksToOcct(bytes: Uint8Array, name: string): OcctResult | 
     for (const i of face.indices) index.push(base + i);
     brep_faces.push({ first, last: index.length / 3 - 1 });
   }
-  const label = name.replace(/\.[^.]*$/, "") || "Part";
-  return {
-    success: true,
-    meshes: [{ name: label, brep_faces, attributes: { position: { array: position }, normal: { array: normal } }, index: { array: index } }],
-    root: { name: label, meshes: [0] },
-  };
+  return { name, brep_faces, attributes: { position: { array: position }, normal: { array: normal } }, index: { array: index } };
 }
 
 function flatNormals(p: number[], indices: number[]): number[] {

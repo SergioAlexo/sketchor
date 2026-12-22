@@ -485,11 +485,13 @@ Debug: `window.sketchor.openModel(name, arrayBuffer)` / `getModel()`.
 **SolidWorks and Inventor (`packages/core/src/mcad/`).** `streams.ts` reads both
 envelopes (OLE2 compound file; SolidWorks 2015+ ZIP-like blocks with
 nibble-swapped names), `preview.ts` the saved preview picture, `displayList.ts`
-SolidWorks' cached per-face triangle strips. `.sldprt/.sldasm` go through the
+SolidWorks' cached per-face triangle strips. `assembly.ts`
+places an assembly's per-component meshes (`FaceTessellations/`) with the
+transforms in `swXmlContents/COMPINSTANCETREE`. `.sldprt/.sldasm` go through the
 model worker (`swModel.ts`); `.slddrw/.ipt/.iam/.idw` never reach it -
 `openModelBytes` opens their preview as an image in a drawing tab. File-browser
 thumbnails are the saved preview. Not read: exact B-rep (Parasolid / ASM),
-assembly component placements, drawing geometry. Test files are public samples
+drawing geometry. Test files are public samples
 (e.g. cadmpeg's corpus) and are not committed; tests build fixtures inline.
 
 ## Printing and autosave (`apps/web/src/print/`, `io/autosaveFolder.ts`)

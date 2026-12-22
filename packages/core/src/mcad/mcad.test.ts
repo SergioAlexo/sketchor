@@ -6,7 +6,7 @@
 import { deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { readDisplayList } from "./displayList";
-import { mcadPreview, solidworksFaces } from "./index";
+import { mcadPreview, solidworksAssembly, solidworksFaces, type AssemblyNode } from "./index";
 
 const u32 = (...v: number[]) => Buffer.from(new Uint32Array(v).buffer);
 const f32 = (...v: number[]) => Buffer.from(new Float32Array(v).buffer);
@@ -64,5 +64,42 @@ describe("SolidWorks display tessellation", () => {
       expect(mcadPreview(bytes)).toBeNull();
     }
     for (let n = 0; n < faceTable.length; n += 7) expect(readDisplayList(new Uint8Array(faceTable.subarray(0, n)))).toEqual([]);
+  });
+});
+
+describe("SolidWorks assemblies", () => {
+  const xml =
+    `<swModel id="1" swName="Top"><swReference id="4" swName="Sub" swReferenceNumber="1" swModelRef="2" swTransform="1 0 0 0 0 1 0 0 0 0 1 0 1 0 0 1"/>` +
+    `<swReference id="5" swName="Sub" swReferenceNumber="2" swModelRef="2" swTransform="0 1 0 0 -1 0 0 0 0 0 1 0 0 0 0 1"/>` +
+    `<swReference id="6" swName="Gone" swReferenceNumber="1" swModelRef="3" swSuppressed="YES"/></swModel>` +
+    `<swModel id="2" swName="Sub"><swReference id="7" swName="Plate &amp; co" swReferenceNumber="1" swModelRef="3" swTransform="1 0 0 0 0 1 0 0 0 0 1 0 0 0.5 0 1"/></swModel>` +
+    `<swModel id="3" swName="Plate &amp; co"/>`;
+  const key = Buffer.from("k1k2k3k4");
+  const str = (s: string) => Buffer.concat([Buffer.from([0xff, 0xfe, 0xff, s.length]), Buffer.from(s, "utf16le")]);
+  // Only the first instance has a directory entry; the second shares its mesh by model.
+  const directory = Buffer.concat([u32(2), str("Sub-1@Top/Plate & co-1@Sub"), Buffer.alloc(20), key, str("000-000-001"), u32(0)]);
+  const file = part(
+    block("swXmlContents/COMPINSTANCETREE", Buffer.from(xml)),
+    block("FaceTessellations/Directory", directory),
+    block("FaceTessellations/000-000-001", Buffer.concat([u32(0), key, faceTable])),
+  );
+  const bounds = (n: AssemblyNode) =>
+    [0, 1].map((k) => {
+      const v = n.faces[0].positions.filter((_, i) => i % 3 === k);
+      return [Math.round(Math.min(...v)), Math.round(Math.max(...v))];
+    });
+
+  it("places every instance through its parents' transforms and skips suppressed ones", () => {
+    const top = solidworksAssembly(file)!;
+    expect(top.children.map((c) => c.name)).toEqual(["Sub-1", "Sub-2"]);
+    const [first, second] = top.children.map((c) => c.children[0]);
+    expect(first.name).toBe("Plate & co-1");
+    expect(bounds(first)).toEqual([[1000, 1010], [500, 510]]);
+    expect(bounds(second)).toEqual([[-510, -500], [0, 10]]);
+  });
+
+  it("returns null when the tree or the meshes are missing", () => {
+    expect(solidworksAssembly(part(block("Contents/DisplayLists", faceTable)))).toBeNull();
+    expect(solidworksAssembly(part(block("swXmlContents/COMPINSTANCETREE", Buffer.from(xml)), block("FaceTessellations/Directory", directory)))).toBeNull();
   });
 });

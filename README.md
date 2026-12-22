@@ -347,7 +347,8 @@ Editor" prompt, then never again. Declining is respected for a week.
 
 | File | What you see |
 |---|---|
-| `.sldprt`, `.sldasm` | the 3D display mesh SolidWorks saved in the file (not exact geometry; assembly component positions are not applied yet) |
+| `.sldprt` | the 3D display mesh SolidWorks saved in the file (not exact geometry) |
+| `.sldasm` | the same meshes, placed as a component tree; suppressed and hidden components are left out |
 | `.slddrw`, `.ipt`, `.iam`, `.idw` | the preview picture saved in the file, only |
 
 Their thumbnails in the file browser are that saved preview. Explorer and
