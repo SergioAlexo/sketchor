@@ -1,4 +1,5 @@
 import { constraintEntityIds, type Constraint, type ConstraintId, type PointRef } from "../constraints";
+import { isActive } from "../constraints";
 import type { Entity, EntityId } from "../entities";
 import type { Point } from "../geometry";
 import { applyModel, buildModel, freeIndices, freezeEntity, pointOf, type SketchModel } from "./model";
@@ -92,6 +93,8 @@ export function solveSketch(
   constraints: readonly Constraint[],
   options: SolveOptions = {},
 ): SolveResult {
+  // SK-05: a switched-off constraint holds nothing, costs no freedom and is never a conflict.
+  constraints = constraints.filter(isActive);
   const groups = components(constraints);
 
   const owner = new Map<EntityId, number>();

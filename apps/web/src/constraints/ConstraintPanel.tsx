@@ -209,7 +209,7 @@ export function ConstraintPanel({ onClose }: { onClose: () => void }) {
         {constraints.map((c) => (
           <div
             key={c.id}
-            className={`constraint-row ${conflicts.has(c.id) ? "conflict" : ""} ${redundant.has(c.id) ? "redundant" : ""} ${highlight === c.id ? "hovered" : ""}`}
+            className={`constraint-row ${conflicts.has(c.id) ? "conflict" : ""} ${redundant.has(c.id) ? "redundant" : ""} ${c.active === false ? "inactive" : ""} ${highlight === c.id ? "hovered" : ""}`}
             data-testid={`constraint-row-${c.id}`}
             onPointerEnter={() => setHighlight(c.id)}
             onClick={() => setSelection(constraintEntityIds(c).filter((id) => !!doc.get(id)))}
@@ -230,6 +230,30 @@ export function ConstraintPanel({ onClose }: { onClose: () => void }) {
             ) : (
               <span className="constraint-name">{describe(c)}</span>
             )}
+            <button
+              className="layer-del"
+              title={c.active === false ? "Off: switch this constraint back on" : "Switch off without removing"}
+              data-testid={`constraint-active-${c.id}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                const { active, ...rest } = c;
+                bus.execute({ type: "update-constraint", constraint: active === false ? rest : { ...rest, active: false } });
+              }}
+            >
+              {c.active === false ? "○" : "●"}
+            </button>
+            <button
+              className="layer-del"
+              title={c.hidden ? "Show this constraint's glyph" : "Hide this constraint's glyph"}
+              data-testid={`constraint-hide-${c.id}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                const { hidden, ...rest } = c;
+                bus.execute({ type: "update-constraint", constraint: hidden ? rest : { ...rest, hidden: true } });
+              }}
+            >
+              {c.hidden ? "◇" : "◆"}
+            </button>
             <button
               className="layer-del"
               title="Remove this constraint"

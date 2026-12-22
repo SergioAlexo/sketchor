@@ -739,6 +739,7 @@ export function Viewport() {
     const lookup = (id: EntityId) => doc.get(id);
     const out: { id: string; at: Point; glyph: string; state: "normal" | "conflict" | "highlight" }[] = [];
     for (const c of doc.constraints()) {
+      if (c.hidden) continue;
       const state = conflicts.has(c.id) ? "conflict" : app.highlightedConstraint === c.id ? "highlight" : "normal";
       for (const at of constraintAnchors(lookup, c)) out.push({ id: c.id, at, glyph: CONSTRAINT_GLYPHS[c.type], state });
     }

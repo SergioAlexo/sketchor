@@ -3805,3 +3805,8 @@ kbd.shortcut-key-fixed {
     right: auto;
   }
 }
+
+.constraint-row.inactive .constraint-glyph,
+.constraint-row.inactive .constraint-name {
+  opacity: 0.4;
+}

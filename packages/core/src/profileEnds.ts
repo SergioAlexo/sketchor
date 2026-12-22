@@ -1,4 +1,4 @@
-import type { Constraint, PointRef } from "./constraints";
+import { isActive, type Constraint, type PointRef } from "./constraints";
 import type { Entity, EntityId } from "./entities";
 import type { Point } from "./geometry";
 import { arcPointAt, dist } from "./geometry";
@@ -81,7 +81,7 @@ const CURVE_TEST_BUDGET = 4_000_000;
  */
 export function profileEnds(entities: readonly Entity[], constraints: readonly Constraint[] = [], tolerance = 1e-6): ProfileEnd[] {
   const held: PointRef[] = [];
-  for (const c of constraints) {
+  for (const c of constraints.filter(isActive)) {
     if (c.type === "coincident") held.push(c.a, c.b);
     else if (c.type === "point-on-curve" || c.type === "midpoint") held.push(c.point);
   }

@@ -41,6 +41,8 @@ export type Command =
   | { type: "ungroup"; groupId: GroupId }
   | { type: "add-constraint"; constraint: Constraint }
   | { type: "remove-constraint"; id: ConstraintId }
+  /** Replaces the constraint with that id (value, flags). A no-op when there is none. */
+  | { type: "update-constraint"; constraint: Constraint }
   /** Inserts or replaces the record of that name. `index` places a new record (used to undo a delete in its old position). */
   | { type: "put-table-record"; table: string; record: TableRecord; index?: number }
   | { type: "delete-table-record"; table: string; name: string }
@@ -367,6 +369,12 @@ export class CommandBus {
         if (!existing) return [];
         doc._removeConstraint(command.id);
         return [{ type: "add-constraint", constraint: existing }];
+      }
+      case "update-constraint": {
+        const existing = doc.getConstraint(command.constraint.id);
+        if (!existing) return [];
+        doc._putConstraint(command.constraint);
+        return [{ type: "update-constraint", constraint: existing }];
       }
       case "put-table-record": {
         const previous = doc.getRecord(command.table, command.record.name);
