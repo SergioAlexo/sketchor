@@ -31,6 +31,8 @@ export const FORMATS: readonly FormatInfo[] = [
   { ext: ["ai"], kind: "2d", label: "Illustrator drawing", mime: "application/illustrator", writable: false, association: true, nativeThumbnail: true },
   // PDF: vector import of one page (core/pdf, F-08); import-only, no Explorer association yet.
   { ext: ["pdf"], kind: "2d", label: "PDF drawing", mime: "application/pdf", writable: false, association: false, nativeThumbnail: false },
+  // FreeCAD sketches with their constraints (core/fcstd, IO-01); import-only, no OS association.
+  { ext: ["fcstd"], kind: "2d", label: "FreeCAD sketch", mime: "application/x-freecad", writable: false, association: false, nativeThumbnail: false },
   { ext: ["step", "stp"], kind: "3d", label: "STEP model", mime: "model/step", writable: false, association: true, nativeThumbnail: true },
   { ext: ["iges", "igs"], kind: "3d", label: "IGES model", mime: "model/iges", writable: false, association: true, nativeThumbnail: true },
   // OpenCascade BREP (F-06): read by the vendored occt-import-js (ReadBrepFile); no OS association or Explorer thumbnail yet.

@@ -1,6 +1,6 @@
 import { emitFileSaved } from "./savedFiles";
 import { androidSave, isAndroidApp, pickerAccept } from "../android/androidBridge";
-import { type BlockDefinition, type LayerRecord, importPdf, type ForeignRecord, type TextStyle, decodeDxfBytes, sizeWarning, entitiesToDxf, entitiesToDxf2018, entitiesToEps, entitiesToEpsFile, entitiesToSvgDocument, flattenInserts, modelEntities, layoutList, layoutEntities, sheetSetAttributes, annotationViewOf, shownIn, withByLayerStyle } from "@sketchor/core";
+import { type BlockDefinition, type LayerRecord, importPdf, importFcstd, type ForeignRecord, type TextStyle, decodeDxfBytes, sizeWarning, entitiesToDxf, entitiesToDxf2018, entitiesToEps, entitiesToEpsFile, entitiesToSvgDocument, flattenInserts, modelEntities, layoutList, layoutEntities, sheetSetAttributes, annotationViewOf, shownIn, withByLayerStyle } from "@sketchor/core";
 import { DWG_UNREADABLE, dwgToDxfText } from "../browser/dwgImport";
 import { isModelFile, loadModel } from "../model3d/stepImport";
 import { acceptList, allExtensions, formatOf } from "./formats";
@@ -12,7 +12,7 @@ import {
   getSessions,
   importDxfText,
   importEntities,
-  importEpsResult,
+  importEpsResult, importSketchResult,
   importSvgText,
   overlayEpsResult,
   overlaySvgText,
@@ -249,7 +249,7 @@ function defaultSaveName(format: SaveFormat): string {
   const base = target?.name ?? getSessions().find((s) => s.id === activeSessionId() && s.named)?.name;
   const ext = fileExtension(format);
   if (!base) return `drawing.${ext}`;
-  return `${base.replace(/\.(dxf|svg|dwg|eps|ai|pdf|step|stp|iges|igs)$/i, "")}.${ext}`;
+  return `${base.replace(/\.(dxf|svg|dwg|eps|ai|pdf|fcstd|step|stp|iges|igs)$/i, "")}.${ext}`;
 }
 
 /** Saves the current drawing as DXF or SVG. No-op if the location prompt is cancelled. */
@@ -396,6 +396,9 @@ async function loadDrawingFileInner(name: string, file: File): Promise<void> {
   } else if (/\.pdf$/i.test(name)) {
     const pdf = importPdf(new Uint8Array(await file.arrayBuffer()));
     openIntoSession(name, () => importEpsResult(pdf.entities, pdf.warnings));
+  } else if (/\.fcstd$/i.test(name)) {
+    const fc = await importFcstd(new Uint8Array(await file.arrayBuffer()));
+    openIntoSession(name, () => importSketchResult(fc.entities, fc.constraints, fc.warnings));
   } else if (/\.dwg$/i.test(name)) {
     const text = await dwgToDxfText(await file.arrayBuffer());
     openIntoSession(name, () => (text ? importDxfText(text) : importEntities([], [DWG_UNREADABLE])));
@@ -448,7 +451,7 @@ export async function openDrawing(): Promise<void> {
  * the other and toggle its layer to spot what changed.
  */
 export async function overlayDrawingFile(name: string, file: File): Promise<{ count: number; warnings: string[]; layer: string }> {
-  const label = name.replace(/\.(dxf|svg|dwg|eps|ai|pdf)$/i, "");
+  const label = name.replace(/\.(dxf|svg|dwg|eps|ai|pdf|fcstd)$/i, "");
   if (isModelFile(name)) {
     const warnings = ["3D models open in their own tab and can't be overlaid on a drawing"];
     useApp.getState().setFileWarnings(warnings);
@@ -465,6 +468,10 @@ export async function overlayDrawingFile(name: string, file: File): Promise<{ co
   if (/\.pdf$/i.test(name)) {
     const pdf = importPdf(new Uint8Array(await file.arrayBuffer()));
     return overlayEpsResult(pdf.entities, pdf.warnings, label);
+  }
+  if (/\.fcstd$/i.test(name)) {
+    const fc = await importFcstd(new Uint8Array(await file.arrayBuffer()));
+    return overlayEpsResult(fc.entities, fc.warnings, label);
   }
   if (/\.dwg$/i.test(name)) {
     const text = await dwgToDxfText(await file.arrayBuffer());

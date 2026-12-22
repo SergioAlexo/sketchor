@@ -43,6 +43,7 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-22 | **IO-01** done | `core/fcstd` (3 tests): every sketch of an .FCStd on its own layer with lines, arcs, circles, ellipses, points, construction flags, and coincident / H / V / parallel / perpendicular / tangent / equal / point-on / symmetric / block / radius / diameter / distance / angle constraints (axes and origin become fixed construction geometry). Open, drag-drop, overlay (geometry only) and `sketchor` CLI. Values arrive as plain constraints, not driving dimensions; 3D placement is not applied; B-splines are skipped. Tested against hand-built XML only, not a file saved by FreeCAD. |
 | 2026-12-22 | **SK-16** done | `axisAlignment.ts` (2 tests): replaces horizontal / vertical with parallel within each direction and one perpendicular between them, so the sketch can rotate without changing shape; button in the Constraints panel (selection or whole sketch, one undo step). |
 | 2026-12-22 | **QA-03** done | `fuzz.test.ts`: seeded random edit sequences (including constraints and validate-sketch fixes) must undo and redo exactly, random drawings survive the native and DXF round trips, and trim / split / extend / offset / fillet never throw or return non-finite numbers. No defects found on the first run. |
 | 2026-12-22 | **MF-01** done | `cornerRelief.ts` (5 tests): dogbone and T-bone arcs through the inside corners of a closed polyline read as a pocket; Properties has a cutter diameter with Dogbone / T-bone buttons. Lines only (corners beside arc legs are left); rectangles drawn as four separate lines must be joined first. |
@@ -129,7 +130,7 @@ Sizes as in the other plans: **S** ≤ 2 days · **M** ≤ 1 week · **L** 1–3
 | **DR-02** | Object fields and area labels (live length/area in text) | P2 | M | FreeCAD |
 | **DR-03** | Weld symbols (ISO 2553 / AWS A2.4) | P2 | M | SolidCraft, FreeCAD |
 | **DR-04** | Hidden-line projection of 3D models to 2D views (closes F-07) | P2 | L | FreeCAD, SolidCraft |
-| **IO-01** | FreeCAD `.FCStd` sketch import, constraints included | P2 | M | FreeCAD, FerroCAD |
+| **IO-01** | FreeCAD `.FCStd` sketch import, constraints included — ✅ 2026-12-22 | P2 | M | FreeCAD, FerroCAD |
 | **IO-02** | KiCad board outline import | P3 | M | SolidCraft |
 | **MF-01** | Dogbone / T-bone corner relief for CNC routers — ✅ 2026-12-22 | P2 | M | FreeCAD |
 | **QA-01** | Crash recovery for unsaved drawings — ✅ 2026-12-01 | P1 | M | SolidCraft |

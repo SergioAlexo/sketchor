@@ -181,7 +181,7 @@ export function scrubText(text: string): string {
       // Part.dxf — choose" becomes "<file> — choose". Losing a verb is
       // cheaper than keeping a customer's part name.
       .replace(
-        /(?:[^\s"'\\/<>:—(]+(?:'[^\s"'\\/<>:—(]+)* )*[^\s"'\\/<>:—(]+\.(?:dxf|dwg|svg|step|stp|iges|igs|png|jpe?g|gif|bmp|webp|pdf|txt|csv|json|zip)\b/gi,
+        /(?:[^\s"'\\/<>:—(]+(?:'[^\s"'\\/<>:—(]+)* )*[^\s"'\\/<>:—(]+\.(?:dxf|dwg|svg|step|stp|iges|igs|fcstd|kicad_pcb|png|jpe?g|gif|bmp|webp|pdf|txt|csv|json|zip)\b/gi,
         "<file>",
       )
       // Also caps the damage from a message that concatenated file contents.

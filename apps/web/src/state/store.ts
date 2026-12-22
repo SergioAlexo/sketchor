@@ -419,6 +419,15 @@ export function importEpsResult(entities: Entity[], warnings: string[]): { count
   return { count: entities.length, warnings };
 }
 
+/** IO-01: as {@link importEpsResult}, but the file's constraints come with the geometry. */
+export function importSketchResult(entities: Entity[], constraints: Constraint[], warnings: string[]): { count: number; warnings: string[] } {
+  applyImportedEntities(entities, true, [], [], { constraints });
+  useApp.getState().setImportReport(svgReport(entities));
+  useApp.getState().setFileWarnings(warnings);
+  useApp.getState().setImportUnits(null);
+  return { count: entities.length, warnings };
+}
+
 /** EPS/AI overlay: as {@link overlaySvgText} — the geometry goes on its own layer. */
 export function overlayEpsResult(entities: Entity[], warnings: string[], label: string): { count: number; warnings: string[]; layer: string } {
   useApp.getState().setImportReport(svgReport(entities));
