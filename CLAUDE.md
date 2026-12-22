@@ -11,6 +11,7 @@ isn't obvious from the README: how things are wired and how to build/run them.
 packages/core        framework-free document model, command bus, DXF/SVG/DWG IO, geometry analysis (pure TS)
 apps/web             React UI + custom Canvas2D viewport
 apps/web/src/model3d STEP/IGES viewer: OpenCascade wasm in a worker pool, three.js, IndexedDB cache
+packages/cli         `sketchor` headless CLI over core (scripts, sketch code, convert, inspect); see its README
 packages/embed       <sketchor-view> embed (E-xx) + the shared pure 3D renderer in src/three/
 apps/site            sketchor.sergioalexo.com (Next.js, not a workspace): landing page + web app at /app + embed at /embed; see its README
 apps/web/src-tauri   Tauri 2 desktop shell (Rust); same UI as a native app

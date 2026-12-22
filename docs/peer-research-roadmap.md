@@ -43,6 +43,7 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-22 | **AG-01** done | `packages/cli` (`@sketchor/cli`, 5 tests): `run` / `apply` / `code` / `convert` / `inspect` / `commands` over core; a failing step names itself, exits 1 and writes nothing. Import-to-document moved into core (`importDocument.ts`) so app and CLI load files the same way. AG-03 has its first half (`commandCatalogue.ts`: a description per command type, enforced by the type system); JSON schemas and `validateCommand` are still open, so a script step is only checked for a known type. Not published to npm. |
 | 2026-12-22 | **SK-02** done | `sketchAnalysis.ts` (3 tests): ends that meet within 0.01 mm, lines within 1° of horizontal / vertical, equal lengths and radii (optional, not part of Fix all) and zero-size geometry, leaving out what existing constraints already say. Constraints panel "Validate sketch" (per kind or Fix all, one undo step, over the selection or the drawing); command `autoconstrain`. Verified in the dev server. Tolerances are not yet editable. |
 | 2026-12-22 | **SK-05** done | Constraints take `active: false` (left out of solving, dry runs and profile health) and `hidden: true` (no glyph), toggled per row in the Constraints panel through the new `update-constraint` command; both survive DXF. |
 | 2026-12-22 | **SK-04** done | `dimensions/repoint.ts` (6 tests): trim, split, join and explode re-point associative dimensions in the same undo step; a reference with nowhere to go becomes a free point where it was, and a driving dimension that lost one becomes a reference. Fillet and chamfer are left to SK-07. |
@@ -99,7 +100,7 @@ Sizes as in the other plans: **S** ≤ 2 days · **M** ≤ 1 week · **L** 1–3
 
 | ID | Item | Pri | Size | From |
 |---|---|---|---|---|
-| **AG-01** | Headless CLI over `@sketchor/core` (open, run code/commands, export) | P1 | M | SolidCraft |
+| **AG-01** | Headless CLI over `@sketchor/core` (open, run code/commands, export) — ✅ 2026-12-22 | P1 | M | SolidCraft |
 | **AG-02** | MCP server for AI agents | P1 | L | SolidCraft |
 | **AG-03** | Command catalogue with JSON schemas | P1 | M | SolidCraft |
 | **AG-04** | Bridged mode: agent drives the open desktop/browser tab | P2 | M | SolidCraft |

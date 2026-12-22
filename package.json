@@ -9,7 +9,7 @@
   ],
   "scripts": {
     "dev": "npm run dev --workspace @sketchor/web",
-    "build": "npm run build --workspace @sketchor/core && npm run build --workspace @sketchor/web",
+    "build": "npm run build --workspace @sketchor/core && npm run build --workspace @sketchor/web && npm run build --workspace @sketchor/cli",
     "desktop": "npm run tauri dev --workspace @sketchor/web",
     "test": "vitest run",
     "dxf:audit": "python tools/dxf-audit/audit.py",
