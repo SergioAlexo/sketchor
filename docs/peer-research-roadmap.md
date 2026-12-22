@@ -43,6 +43,7 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-22 | **SK-02** done | `sketchAnalysis.ts` (3 tests): ends that meet within 0.01 mm, lines within 1° of horizontal / vertical, equal lengths and radii (optional, not part of Fix all) and zero-size geometry, leaving out what existing constraints already say. Constraints panel "Validate sketch" (per kind or Fix all, one undo step, over the selection or the drawing); command `autoconstrain`. Verified in the dev server. Tolerances are not yet editable. |
 | 2026-12-22 | **SK-05** done | Constraints take `active: false` (left out of solving, dry runs and profile health) and `hidden: true` (no glyph), toggled per row in the Constraints panel through the new `update-constraint` command; both survive DXF. |
 | 2026-12-22 | **SK-04** done | `dimensions/repoint.ts` (6 tests): trim, split, join and explode re-point associative dimensions in the same undo step; a reference with nowhere to go becomes a free point where it was, and a driving dimension that lost one becomes a reference. Fillet and chamfer are left to SK-07. |
 | 2026-12-01 | **QA-01** done | `io/recovery.ts` (6 tests) + `RecoveryBanner`: every 10 s (and when the page is hidden) each dirty tab whose revision changed is written to IndexedDB as format-v3 JSON, and removed again on save or close; a launch offers snapshots whose writing window stopped beating for 60 s as "(recovered)" unsaved tabs (Restore / Discard), never over the file. A tick only deletes what it wrote itself, 3D and block-editor tabs are skipped, drawings over 250,000 entities or 64 MB are not kept. Serialising is on the main thread (not a worker) - the entity cap is the guard; a worker is the follow-up if that proves slow. |
@@ -103,7 +104,7 @@ Sizes as in the other plans: **S** ≤ 2 days · **M** ≤ 1 week · **L** 1–3
 | **AG-03** | Command catalogue with JSON schemas | P1 | M | SolidCraft |
 | **AG-04** | Bridged mode: agent drives the open desktop/browser tab | P2 | M | SolidCraft |
 | **SK-01** | Autoscale the sketch on its first dimension — ✅ 2026-12-01 | P1 | S | FreeCAD |
-| **SK-02** | One-shot auto-constrain + "Validate sketch" for imported geometry | P1 | M | FreeCAD |
+| **SK-02** | One-shot auto-constrain + "Validate sketch" for imported geometry — ✅ 2026-12-22 | P1 | M | FreeCAD |
 | **SK-03** | Profile health: open vs untied ends (replaces the stale R2 hint) — ✅ 2026-12-01 | P1 | S | SolidCraft |
 | **SK-04** | Dimensions re-associate after trim/split/fillet — ✅ 2026-12-22 | P1 | M | FreeCAD |
 | **SK-05** | Inactive and hidden constraints — ✅ 2026-12-22 | P2 | S | FreeCAD |

@@ -12,6 +12,7 @@ import {
 import { constraintValueCommand, constraintValueKind, constraintValueText, paramEnv } from "@sketchor/core";
 import { bus, doc, useApp } from "../state/store";
 import { factorFromMm, formatLength } from "../units";
+import { ValidateSketch } from "./ValidateSketch";
 
 /**
  * T-45: a distance / radius / angle constraint's value, editable in place. Takes numbers (display unit / degrees),
@@ -164,6 +165,8 @@ export function ConstraintPanel({ onClose }: { onClose: () => void }) {
           </button>
         ))}
       </div>
+
+      <ValidateSketch />
 
       <div className="constraint-listhead">
         <span>{constraints.length} in this sketch</span>

@@ -12,6 +12,7 @@ import { runCommand as runPluginCommand } from "../plugins/host/registries";
 import { isPalletDeck, isPalletProduct } from "../plugins/builtins/palletSceneInteraction";
 import { autoConstrainSuppressed, withAutoConstraints } from "../tools/autoConstrain";
 import type { BoxSelectMode, ClosedRegion, Command, Entity, EntityId, InsertEntity, LayoutRecord, Point, TextEntity, ViewportEntity } from "@sketchor/core";
+import { applyFindings, scanSketch } from "../constraints/validate";
 import {
   applyGrip,
   gripPointRef,
@@ -1745,6 +1746,10 @@ export function Viewport() {
         const ids = selectSimilar(selectableEntities(), samples);
         app.setSelection(ids);
         return `${ids.length} selected`;
+      }
+      case "autoConstrain": {
+        const added = applyFindings(scanSketch());
+        return added === 0 ? "nothing missing" : `fixed ${added}`;
       }
       case "join": {
         const commands = joinCommands(entitiesOf(app.selection));
