@@ -53,7 +53,7 @@ jobs:
             Installed already? Sketchor updates itself — **Check for updates**
             in the toolbar, or accept the prompt on start-up.
 
-            First install: download the `.exe` below.
+            First install: download the `.exe` below (Windows) or the `.apk` (Android 7+).
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true

@@ -38,6 +38,15 @@ when a `.3dm` is opened (`apps/web/src/model3d/rhino3dm.ts`), and the 2.5 MB
 wasm is a separate lazily fetched asset. OpenCascade's native `.brep` format
 is read by the vendored occt-import-js described below.
 
+## SolidWorks and Inventor readers - format notes from cadmpeg (CC BY 4.0)
+
+`packages/core/src/mcad/` is Sketchor's own TypeScript. The byte layouts it
+follows (the SolidWorks block container, the compound-file wrappers and the
+DisplayLists face tables) are described in the format specifications of
+[cadmpeg](https://github.com/cadmpeg/cadmpeg) (`docs/formats/`, **CC BY 4.0**).
+No cadmpeg code is included. SolidWorks and Inventor are trademarks of their
+owners; Sketchor is not affiliated with them.
+
 ## STEP / IGES import — LGPL-2.1
 
 Sketchor reads `.step`/`.stp` and `.iges`/`.igs` 3D models with

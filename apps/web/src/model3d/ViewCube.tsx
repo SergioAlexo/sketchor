@@ -5,7 +5,7 @@
  */
 import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import type { ViewPreset } from "./modelScene";
-import { CUBE_FACES, faceMatrix, spotDirection, stepDegrees, stepDirection, toCss, type Vec } from "./viewCube";
+import { CUBE_FACES, faceMatrix, spotDirection, stepDegrees, stepDirection, toCss, type Vec } from "./viewCubeMath";
 
 const HALF = 32;
 const NAMED: readonly { preset: ViewPreset; label: string; key?: string }[] = [

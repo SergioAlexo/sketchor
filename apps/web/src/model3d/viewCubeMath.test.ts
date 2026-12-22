@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
-import { anglesOf, CUBE_FACES, directionOf, spotDirection, stepDirection, toCss, type Vec } from "./viewCube";
+import { anglesOf, CUBE_FACES, directionOf, spotDirection, stepDirection, toCss, type Vec } from "./viewCubeMath";
 
 /** The camera rotation the viewer would have when looking from `d` with Z up. */
 function viewRotation(d: Vec): number[] {

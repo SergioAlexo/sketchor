@@ -1,3 +1,4 @@
+import { printPage } from "../android/androidBridge";
 import {
   autosaveEnabled,
   autosaveFolderLabel,
@@ -133,7 +134,7 @@ export function printHtml(bodyHtml: string, options: PrintOptions = {}): void {
       else say(outcome.message, true);
       if (!outcome.ok && outcome.reason !== "no-folder") return; // let them see why before printing
     }
-    window.print();
+    printPage(title);
   });
 
   escHandler = (e: KeyboardEvent) => {
