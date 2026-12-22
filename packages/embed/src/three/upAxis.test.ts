@@ -78,6 +78,7 @@ function tiny(): Model3D {
       segCount: u32,
       length: z,
       kind: new Uint8Array(0),
+      seam: new Uint8Array(0),
       a: new Float32Array([1, 2, 3]),
       b: new Float32Array([4, 5, 6]),
       center: new Float32Array(3),

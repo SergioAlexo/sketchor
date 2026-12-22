@@ -2121,30 +2121,21 @@ kbd.shortcut-key-fixed {
 }
 
 .model-measure-panel {
-  position: absolute;
-  right: 12px;
-  bottom: 10px;
-  min-width: 190px;
-  max-width: 300px;
-  padding: 6px 10px 8px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--panel) 92%, transparent);
-  font-size: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 16px;
   font-variant-numeric: tabular-nums;
 }
 
-.model-measure-panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 4px;
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--border);
+/* No taller than the text, so the bar (and the canvas above it) doesn't jump when a pick appears. */
+.model-measure-panel .btn {
+  padding: 0 6px;
+  line-height: inherit;
 }
 
 .model-measure-panel-title {
+  max-width: 260px;
   color: var(--text-dim);
   font-weight: 600;
   white-space: nowrap;
@@ -2155,9 +2146,8 @@ kbd.shortcut-key-fixed {
 .model-measure-row {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 1px 0;
+  gap: 5px;
+  white-space: nowrap;
 }
 
 .model-measure-key {
@@ -2167,12 +2157,6 @@ kbd.shortcut-key-fixed {
 .model-measure-value {
   color: var(--text);
   font-weight: 600;
-}
-
-.model-measure-density {
-  margin-top: 4px;
-  padding-top: 4px;
-  border-top: 1px solid var(--border);
 }
 
 .model-density-input {
@@ -2185,12 +2169,6 @@ kbd.shortcut-key-fixed {
   font: inherit;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-}
-
-/* Touch: fingers need a bigger readout, and the bottom toolbar needs the room. */
-.app.touch .model-measure-panel {
-  bottom: 96px;
-  font-size: 14px;
 }
 
 .layerpanel .filexplorer-search {
@@ -2362,22 +2340,6 @@ kbd.shortcut-key-fixed {
     max-width: calc(100% - 24px);
     flex-wrap: wrap;
     row-gap: 2px;
-  }
-
-  .model-measure-panel {
-    font-size: 13px;
-  }
-}
-
-/* Narrow stage: the readout spans the width instead of crowding the corner. */
-@container (max-width: 640px) {
-  .model-measure-panel {
-    left: 12px;
-    max-width: none;
-  }
-
-  .model-stage:has(.model-measure-panel) .model-status {
-    display: none;
   }
 }
 

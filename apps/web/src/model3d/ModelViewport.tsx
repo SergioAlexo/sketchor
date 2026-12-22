@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { DocSession } from "../state/store";
@@ -8,6 +9,7 @@ import { formatArea, formatLength, formatMass, formatVolume } from "../units";
 import {
   buildLights,
   buildModelObjects,
+  drawnEdges,
   EDGE_COLOR,
   fitClipPlanes,
   framePerspective,
@@ -38,9 +40,9 @@ import { useViewer } from "./viewerStore";
  * Mouse: left-drag orbits, right/middle-drag pans, wheel zooms toward the
  * cursor, double-click frames what is under it. Clicking picks **topology**,
  * the way Onshape does — the vertex, edge or face under the cursor, in that
- * order of preference — and the corner readout says what it measures:
+ * order of preference — and the bottom bar says what it measures:
  * a length, a radius, an area, or the distance and angle between two picks.
- * Shift-click adds to the selection; the Structure panel picks whole parts. Touch: one finger
+ * Each click adds to the selection (again removes it, empty space clears); the Structure panel picks whole parts. Touch: one finger
  * orbits, two fingers pinch-zoom and pan, tap selects, double-tap frames,
  * long-press hides the part under the finger. Keys: F fits all,
  * H hides the selected part, Shift+H shows everything, E toggles edges,
@@ -239,6 +241,8 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
   /** The overlay's re-projection, so a new measurement can draw itself without waiting for a frame. */
   const syncOverlayRef = useRef<(() => void) | null>(null);
   const overlayRef = useRef<SVGSVGElement>(null);
+  const [measureSlot, setMeasureSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => setMeasureSlot(document.getElementById("model-measure-slot")), []);
   const labelRef = useRef<HTMLDivElement>(null);
   const displayUnit = useApp((s) => s.displayUnit);
   /** Surface point under a client position — refreshed every render so the scene's listeners see current hidden parts. */
@@ -537,7 +541,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
     idx.set(model.indices);
     const edgeAttr = s.objects.edgeGeometry.getAttribute("position") as THREE.BufferAttribute;
     const edges = edgeAttr.array as Float32Array;
-    edges.set(model.edges);
+    edges.set(drawnEdges(model));
     for (const pi of hidden) {
       const p = model.parts[pi];
       if (!p) continue;
@@ -547,6 +551,10 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
     index.needsUpdate = true;
     edgeAttr.needsUpdate = true;
     s.requestRender();
+    // Picks on something that is now hidden would go on being measured.
+    const { selection: picked, setSelection } = useViewer.getState();
+    const kept = picked.filter((r) => !hidden.has(partOf(model, r)));
+    if (kept.length !== picked.length) setSelection(kept);
   }, [hidden, model]);
 
   // The Structure panel can't drive the camera, so it asks through the store.
@@ -805,7 +813,11 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
       }
       lastTap.current = { at: now, x: e.clientX, y: e.clientY };
     }
-    pickInto(pickRef(e.clientX, e.clientY, d.touch), e.shiftKey || e.ctrlKey || e.metaKey);
+    // As in Onshape: each click adds to the selection (again on the same thing
+    // removes it), and a click on empty space clears it. A modifier keeps the
+    // selection through a miss.
+    const ref = pickRef(e.clientX, e.clientY, d.touch);
+    pickInto(ref, ref !== null || e.shiftKey || e.ctrlKey || e.metaKey);
   };
   const onPointerCancel = () => {
     cancelLongPress();
@@ -1175,17 +1187,12 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
           </label>
         )}
       </div>
-      {/* The corner readout: what the current picks measure. */}
-      {rows.length > 0 && (
+      {/* What the current picks measure, in the app's bottom bar. */}
+      {rows.length > 0 && measureSlot && createPortal(
         <div className="model-measure-panel" data-testid="model-measure-panel">
-          <div className="model-measure-panel-head">
-            <span className="model-measure-panel-title" title={readoutTitle}>
-              {readoutTitle}
-            </span>
-            <button className="btn ghost sm" title="Clear the selection (Esc)" onClick={() => pickInto(null, false)}>
-              ✕
-            </button>
-          </div>
+          <span className="model-measure-panel-title" title={readoutTitle}>
+            {readoutTitle}
+          </span>
           {rows.map((r) => (
             <div className="model-measure-row" key={r.label}>
               <span className="model-measure-key">{r.label}</span>
@@ -1196,9 +1203,9 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
             </div>
           ))}
           {/* Mass depends on a material nobody told the viewer — shown right
-              under the row it feeds, so the number and its assumption stay together. */}
+              after the value it feeds, so the number and its assumption stay together. */}
           {rows.some((r) => r.label === "Mass" || r.label.startsWith("Total mass")) && (
-            <div className="model-measure-row model-measure-density">
+            <div className="model-measure-row">
               <span className="model-measure-key">Density</span>
               <span>
                 <input
@@ -1218,7 +1225,11 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
               </span>
             </div>
           )}
-        </div>
+          <button className="btn ghost sm" title="Clear the selection (Esc)" onClick={() => pickInto(null, false)}>
+            ✕
+          </button>
+        </div>,
+        measureSlot,
       )}
     </div>
   );

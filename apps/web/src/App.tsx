@@ -1636,6 +1636,8 @@ export function App() {
           </span>
         )}
         <span data-testid="entity-count">{modelTab ? "3D model (view-only)" : `${doc.all().length} entities`}</span>
+        {/* The 3D viewer portals its measurement readout in here. */}
+        {modelTab && <span id="model-measure-slot" />}
         {!modelTab && solve && (
           <span
             className={`solve-state ${solve.status}`}
