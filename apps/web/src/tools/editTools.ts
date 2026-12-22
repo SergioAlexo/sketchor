@@ -2,6 +2,7 @@ import type { Command, Constraint, Entity, LineEntity, Point, PolylineEntity, Tr
 import {
   newConstraintId,
   trimConstraints,
+  withRepointedDimensions,
   alignTransform,
   applyAlign,
   chamferLines,
@@ -116,7 +117,7 @@ function replaceAll(
     for (const id of changes.remove) commands.push({ type: "remove-constraint", id });
     for (const constraint of [...changes.add, ...(extra?.(finals) ?? [])]) commands.push({ type: "add-constraint", constraint });
   }
-  ctx.commit(commands);
+  ctx.commit(withRepointedDimensions(ctx.doc, commands));
 }
 
 function replaceWith(ctx: ToolContext, original: Entity, pieces: Entity[], extra?: (finals: TrimReplacement[]) => Constraint[]): void {

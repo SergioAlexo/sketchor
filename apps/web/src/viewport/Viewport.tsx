@@ -46,6 +46,7 @@ import {
   type Grip,
   explodeCommands,
   joinCommands,
+  withRepointedDimensions,
   simplifyPolylineCommands,
   bulgeToArc,
   dist,
@@ -1299,14 +1300,14 @@ export function Viewport() {
         e.preventDefault();
         const commands = joinCommands(app.selection.map((id) => doc.get(id)).filter((en): en is Entity => !!en));
         if (commands.length > 0) {
-          bus.execute({ type: "batch", commands });
+          bus.execute({ type: "batch", commands: withRepointedDimensions(doc, commands) });
           app.setSelection(commands.filter((c) => c.type === "add-entity").map((c) => (c as { entity: Entity }).entity.id));
         }
       } else if (matchesBinding(e, "edit.explode")) {
         e.preventDefault();
         const commands = explodeCommands(app.selection.map((id) => doc.get(id)).filter((en): en is Entity => !!en));
         if (commands.length > 0) {
-          bus.execute({ type: "batch", commands });
+          bus.execute({ type: "batch", commands: withRepointedDimensions(doc, commands) });
           app.setSelection(commands.filter((c) => c.type === "add-entity").map((c) => (c as { entity: Entity }).entity.id));
         }
       } else if (matchesBinding(e, "edit.simplify")) {
@@ -1747,14 +1748,14 @@ export function Viewport() {
       case "join": {
         const commands = joinCommands(entitiesOf(app.selection));
         if (commands.length === 0) return "nothing to join";
-        bus.execute({ type: "batch", commands });
+        bus.execute({ type: "batch", commands: withRepointedDimensions(doc, commands) });
         app.setSelection(commands.filter((c) => c.type === "add-entity").map((c) => (c as { entity: Entity }).entity.id));
         return "joined";
       }
       case "explode": {
         const commands = explodeCommands(entitiesOf(app.selection));
         if (commands.length === 0) return "nothing to explode";
-        bus.execute({ type: "batch", commands });
+        bus.execute({ type: "batch", commands: withRepointedDimensions(doc, commands) });
         return "exploded";
       }
       case "simplify": {
