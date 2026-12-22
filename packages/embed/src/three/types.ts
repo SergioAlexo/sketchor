@@ -116,6 +116,8 @@ export interface EdgeTable {
   length: Float32Array;
   /** EDGE_LINE / EDGE_CIRCLE / EDGE_ARC / EDGE_CURVE (topology.ts). */
   kind: Uint8Array;
+  /** 1 = only splits one cylinder in two (topology.ts `cylinderSeams`): not drawn, not pickable. */
+  seam: Uint8Array;
   /** End points, xyz triplets (equal for a closed circle). */
   a: Float32Array;
   b: Float32Array;

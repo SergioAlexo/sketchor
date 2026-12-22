@@ -341,9 +341,18 @@ the `.dll` resource, the PowerShell `beforeBuildCommand`) live in
 `tauri.windows.conf.json`, which Tauri auto-merges on Windows. macOS-specific
 Info.plist keys live in `apps/web/src-tauri/Info.plist` (Tauri merges it).
 
-The Rust shell (`src-tauri/src/main.rs`) is fully cross-platform: it emits opened
+The Rust shell (`src-tauri/src/lib.rs`) is fully cross-platform: it emits opened
 files to the UI (DXF/SVG as text, DWG and STEP/IGES as base64) and exposes
 `list_drawings_in_dir` / `read_drawing_file` / `write_drawing_file` commands.
+
+## Android
+
+`src-tauri/src/lib.rs` is the shell for both desktop and Android (`main.rs` only calls it); updater, process and
+single-instance are desktop-only. The generated project `src-tauri/gen/android` is committed and hand-edited:
+`MainActivity.kt` (files from "Open with"/"Share", the save dialog, insets, Back), the intent filters in
+`AndroidManifest.xml`, and release signing in `app/build.gradle.kts`. A new format with its own MIME type goes
+in both intent filters. The web half is `src/android/androidBridge.ts`; file inputs need
+`pickerAccept(...)`, or Android greys out `.dxf` and friends. Window side panels are drawers under 700 px.
 
 ## 3D model tabs (`apps/web/src/model3d/`)
 

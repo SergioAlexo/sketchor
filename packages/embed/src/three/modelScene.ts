@@ -75,6 +75,16 @@ export interface ModelObjects {
   dispose(): void;
 }
 
+/** A copy of `model.edges` as drawn: seam edges collapse to nothing, so every range stays where it was. */
+export function drawnEdges(model: Model3D): Float32Array {
+  const out = model.edges.slice();
+  const t = model.edgeTable;
+  for (let e = 0; e < t.seam.length; e++) {
+    if (t.seam[e]) out.fill(0, t.segStart[e] * 6, (t.segStart[e] + t.segCount[e]) * 6);
+  }
+  return out;
+}
+
 /**
  * Builds the renderable objects for a model. The colour attribute is a
  * *copy* of the model's, so selection highlighting can write into it and
@@ -85,7 +95,8 @@ export function buildModelObjects(model: Model3D): ModelObjects {
   geometry.setAttribute("position", new THREE.BufferAttribute(model.positions, 3));
   geometry.setAttribute("normal", new THREE.BufferAttribute(model.normals, 3));
   geometry.setAttribute("color", new THREE.BufferAttribute(model.colors.slice(), 3, true));
-  geometry.setIndex(new THREE.BufferAttribute(model.indices, 1));
+  // A copy too: hiding a part collapses its triangles in place, and Show all restores them from the model.
+  geometry.setIndex(new THREE.BufferAttribute(model.indices.slice(), 1));
   geometry.boundingBox = toBox3(model.bounds);
   geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
 
@@ -104,7 +115,7 @@ export function buildModelObjects(model: Model3D): ModelObjects {
   mesh.frustumCulled = false;
 
   const edgeGeometry = new THREE.BufferGeometry();
-  edgeGeometry.setAttribute("position", new THREE.BufferAttribute(model.edges, 3));
+  edgeGeometry.setAttribute("position", new THREE.BufferAttribute(drawnEdges(model), 3));
   edgeGeometry.boundingBox = geometry.boundingBox;
   edgeGeometry.boundingSphere = geometry.boundingSphere;
   const edgeMaterial = new THREE.LineBasicMaterial({ color: EDGE_COLOR });
@@ -142,8 +153,13 @@ export function buildModelObjects(model: Model3D): ModelObjects {
   };
 }
 
-/** Fraction of the model's bounding radius that edges are drawn in front of the faces they sit on. */
-export const EDGE_BIAS_FRACTION = 0.003;
+/**
+ * Fraction of the model's bounding radius that edges are drawn in front of the
+ * faces they sit on. Keep it small: a hidden edge shows through as a stub whose
+ * length grows with this, and in an assembly the radius is the whole model's, so
+ * a small part gets a proportionally larger nudge.
+ */
+export const EDGE_BIAS_FRACTION = 0.0005;
 
 /** Edge depth bias in model units (mm) for a model of these bounds. */
 export function edgeBiasFor(bounds: Bounds3): number {

@@ -54,6 +54,8 @@ export function pickEdge(model: Model3D, part: number, cursor: { x: number; y: n
   let best: { index: number; d: number } | null = null;
   const end = (p.edgeStart + p.edgeCount) * 6;
   for (let o = p.edgeStart * 6; o < end; o += 6) {
+    // A seam isn't drawn, so it isn't there to click.
+    if (model.edgeTable.seam[model.edgeOfSegment[o / 6]]) continue;
     const a = project([model.edges[o], model.edges[o + 1], model.edges[o + 2]]);
     const b = project([model.edges[o + 3], model.edges[o + 4], model.edges[o + 5]]);
     if (!a.visible || !b.visible) continue;

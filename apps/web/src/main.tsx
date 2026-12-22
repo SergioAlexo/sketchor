@@ -10,6 +10,7 @@ import { initOpenFromUrl } from "./io/openFromUrl";
 import { initThemeFromUrl } from "./theme/themeFromUrl";
 import { installPluginDevHandle, loadFirstPartyPlugins, loadInstalledPlugins } from "./plugins";
 import { loadStoredFonts } from "./textstyles/fontStore";
+import { initAndroid } from "./android/androidBridge";
 import "./styles.css";
 
 createRoot(document.getElementById("root")!).render(
@@ -20,6 +21,8 @@ createRoot(document.getElementById("root")!).render(
 
 // Wire up "open .dxf / .svg / .dwg from Explorer" when running as the desktop app.
 initDesktopFileOpen();
+// Android: files from "Open with" / "Share", and saving.
+initAndroid();
 
 // Look for a newer release shortly after launch. On the desktop this uses the
 // signed Tauri updater (install in place); on the web it falls back to the

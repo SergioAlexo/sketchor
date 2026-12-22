@@ -1,7 +1,7 @@
 import { useMemo, Fragment, lazy, Suspense, useEffect, useState } from "react";
 import { CONSTRAINT_LABELS, profileEnds, profileSummary, setFieldContext } from "@sketchor/core";
 import { bus, doc, entityMeasurement, getSessions, isModelSession, measurementText, toggleEditLock, useApp, type ToolId } from "./state/store";
-import { useTouchMode } from "./touchMode";
+import { isNarrowScreen, useTouchMode } from "./touchMode";
 import { SnapPopover } from "./SnapPopover";
 import { SelectByPopover } from "./SelectByPopover";
 import { POLAR_INCREMENTS, useTracking } from "./tools/tracking";
@@ -607,7 +607,7 @@ export function App() {
     return () => clearTimeout(t);
   }, [saveNotice, setSaveNotice]);
   const [showCode, setShowCode] = useState(false);
-  const [showLayers, setShowLayers] = useState(true);
+  const [showLayers, setShowLayers] = useState(() => !isNarrowScreen());
   const [showProps, setShowProps] = useState(false);
   const [showConstraints, setShowConstraints] = useState(false);
   const [showVariables, setShowVariables] = useState(false);
@@ -1638,6 +1638,8 @@ export function App() {
           </span>
         )}
         <span data-testid="entity-count">{modelTab ? "3D model (view-only)" : `${doc.all().length} entities`}</span>
+        {/* The 3D viewer portals its measurement readout in here. */}
+        {modelTab && <span id="model-measure-slot" />}
         {!modelTab && solve && (
           <span
             className={`solve-state ${solve.status}`}

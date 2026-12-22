@@ -1,3 +1,4 @@
+import { pickerAccept } from "../android/androidBridge";
 import { useMemo, useRef, useState } from "react";
 import {
   blockFromEntities,
@@ -325,7 +326,7 @@ export function BlockLibraryPanel({ onClose }: { onClose: () => void }) {
             <input
               ref={fileRef}
               type="file"
-              accept=".dxf,.sketchor"
+              accept={pickerAccept(".dxf,.sketchor")}
               style={{ display: "none" }}
               onChange={(e) => {
                 const f = e.target.files?.[0];

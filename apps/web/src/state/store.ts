@@ -1,3 +1,4 @@
+import { isNarrowScreen } from "../touchMode";
 import type { HighlightMark, TextStyle } from "@sketchor/core";
 import { create } from "zustand";
 import { modeDefaults } from "../tools/drawingMode";
@@ -1232,7 +1233,7 @@ export const useApp = create<AppState>((set, get) => ({
   editLocked: false,
   enteredGroupId: null,
   setEnteredGroup: (id) => set({ enteredGroupId: id }),
-  fileBrowserVisible: true,
+  fileBrowserVisible: !isNarrowScreen(),
   setFileBrowserVisible: (v) => set({ fileBrowserVisible: v }),
   fileBrowserDesktopDir: null,
   setFileBrowserDesktopDir: (dir) => set({ fileBrowserDesktopDir: dir }),
