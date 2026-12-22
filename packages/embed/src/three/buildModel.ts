@@ -1,5 +1,5 @@
 import type { Bounds3, EdgeTable, FaceTable, MeshTopology, Model3D, ModelFormat, ModelNode, ModelPart, OcctMesh, OcctNode, OcctResult, VertexTable } from "./types";
-import { extractTopology, NO_FACE } from "./topology";
+import { cylinderSeams, extractTopology, NO_FACE } from "./topology";
 
 /**
  * Flattens an occt-import-js result into a `Model3D`: one merged buffer set
@@ -29,6 +29,7 @@ interface PreparedMesh {
   colors: Uint8Array;
   indices: Uint32Array;
   topo: MeshTopology;
+  seams: Uint8Array;
   bounds: Bounds3;
 }
 
@@ -119,6 +120,7 @@ export function buildModel(result: OcctResult, name: string, hash: string, forma
       edgeTable.segCount[ei] = t.edgeSegCount[e];
       edgeTable.length[ei] = t.edgeLength[e];
       edgeTable.kind[ei] = t.edgeKind[e];
+      edgeTable.seam[ei] = m.seams[e];
       edgeTable.radius[ei] = t.edgeRadius[e];
       copy3(edgeTable.a, ei, t.edgeA, e);
       copy3(edgeTable.b, ei, t.edgeB, e);
@@ -213,6 +215,7 @@ function emptyEdgeTable(n: number): EdgeTable {
     segCount: new Uint32Array(n),
     length: new Float32Array(n),
     kind: new Uint8Array(n),
+    seam: new Uint8Array(n),
     a: new Float32Array(n * 3),
     b: new Float32Array(n * 3),
     center: new Float32Array(n * 3),
@@ -295,13 +298,15 @@ function prepareMesh(mesh: OcctMesh | undefined): PreparedMesh | null {
   }
 
   const bounds = boundsOf(positions);
+  const topo = extractTopology(positions, keptIndices, faceOfTri, Math.max(1, faces.length), bounds);
   return {
     name: typeof mesh.name === "string" && mesh.name.trim() ? mesh.name.trim() : "Part",
     positions,
     normals,
     colors,
     indices: keptIndices,
-    topo: extractTopology(positions, keptIndices, faceOfTri, Math.max(1, faces.length), bounds),
+    topo,
+    seams: cylinderSeams(positions, normals, keptIndices, topo),
     bounds,
   };
 }

@@ -131,10 +131,7 @@ export const TRACKED_BUTTONS: Record<string, string> = {
   "plugins-tab-installed": "plugins.tabInstalled",
   "plugins-tab-browse": "plugins.tabBrowse",
   // The 3D viewer: toolbar, and the structure panel's context menu
-  "model-view-iso": "model.viewIso",
-  "model-view-top": "model.viewTop",
-  "model-view-front": "model.viewFront",
-  "model-view-right": "model.viewRight",
+  "view-cube-fit": "model.fit",
   "model-fit": "model.fit",
   "model-edges": "model.edges",
   "model-isolate": "model.isolate",
@@ -153,6 +150,10 @@ const TOOL_IDS = new Set<string>(ACTIONS.filter((a) => a.id.startsWith("tool."))
 
 /** "point-on-curve" -> "pointOnCurve", so a kind can be an id segment. */
 const camel = (s: string): string => s.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+
+/** The view cube's faces and named views; the same ids the old toolbar buttons reported. */
+const VIEWS = new Set(["iso", "top", "front", "right", "back", "left", "bottom"]);
+const view = (s: string): string | null => (VIEWS.has(s) ? `model.view${s[0].toUpperCase()}${s.slice(1)}` : null);
 
 /** Only counts a plugin's row button, not one of the app's own `install-*`/`update-*` ids. */
 const byPluginId =
@@ -196,6 +197,8 @@ export const TRACKED_PREFIXES: [prefix: string, action: (suffix: string) => stri
   ["hatch-swatch-", () => "hatch.swatch"],
   ["file-explorer-col-", () => "files.sortColumn"],
   // Plugin rows in the manage/browse lists.
+  ["view-cube-face-", view],
+  ["view-cube-named-", view],
   ["uninstall-", byPluginId("plugins.uninstall")],
   ["install-", byPluginId("plugins.installRegistry")],
   ["update-", byPluginId("plugins.updateRegistry")],
