@@ -25,7 +25,7 @@ import { useTheme } from "../theme/themeStore";
 import { formatBytes } from "./importError";
 import { measureSelection, partOf, refLabel, type MeasureSegment, type SelRef } from "./measure";
 import { ViewCube, type ViewCubeHandle } from "./ViewCube";
-import { anglesOf, directionOf, type Vec } from "./viewCube";
+import { anglesOf, directionOf, type Vec } from "./viewCubeMath";
 import { faceOutlineBlocker, outlineOfFace, outlineOfView } from "./faceTo2d";
 import { decimateParts, exportBytes, exportFileName, exportProblems, modelToMeshParts, repairParts, type MeshExportFormat, type MeshExportUnit } from "./exportMesh";
 import { saveBytesAs } from "../io/saveBytes";
