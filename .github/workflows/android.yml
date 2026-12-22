@@ -76,6 +76,11 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Sketchor $GITHUB_REF_NAME" --notes ""
+          # release.yml (Windows) creates the release with its notes; wait for it.
+          for _ in $(seq 90); do
+            gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && break
+            sleep 30
+          done
           gh release upload "$GITHUB_REF_NAME" Sketchor-*.apk --clobber
