@@ -8,6 +8,7 @@ import {
   setAutoUpdate,
   useUpdate,
 } from "./updateService";
+import { isAndroidApp } from "../android/androidBridge";
 import { isMetricsConfigured, setMetricsEnabled, useMetrics } from "../metrics/metrics";
 
 /**
@@ -161,7 +162,7 @@ export function UpdateButton({ open, onToggle }: { open: boolean; onToggle: () =
           )}
 
           {/* Only the desktop build can install anything by itself. */}
-          {isTauri() && (
+          {isTauri() && !isAndroidApp() && (
             <label className="update-auto" title="Download and install new versions on start-up">
               <input
                 type="checkbox"

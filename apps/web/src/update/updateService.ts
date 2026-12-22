@@ -22,6 +22,7 @@
  * `autoUpdate` turns the whole thing off.
  */
 
+import { isAndroidApp } from "../android/androidBridge";
 import { create } from "zustand";
 import { reportError, track } from "../metrics/metrics";
 
@@ -163,9 +164,10 @@ interface GithubRelease {
   assets?: { name: string; browser_download_url: string }[];
 }
 
-/** Prefer a Windows installer asset, else fall back to the release page. */
+/** Prefer this platform's installer asset (APK on Android, else Windows), else fall back to the release page. */
 function downloadUrl(release: GithubRelease): string {
-  const exe = release.assets?.find((a) => /\.(exe|msi)$/i.test(a.name));
+  const wanted = isAndroidApp() ? /\.apk$/i : /\.(exe|msi)$/i;
+  const exe = release.assets?.find((a) => wanted.test(a.name));
   return exe?.browser_download_url ?? release.html_url ?? RELEASES_PAGE;
 }
 
@@ -193,7 +195,8 @@ let pendingUpdate: TauriUpdate | null = null;
 
 /** Asks the signed updater. `undefined` means it couldn't answer at all. */
 async function checkViaPlugin(): Promise<TauriUpdate | null | undefined> {
-  if (!isTauri()) return undefined;
+  // Android has no updater plugin: it gets a download link instead.
+  if (!isTauri() || isAndroidApp()) return undefined;
   try {
     const { check } = await import("@tauri-apps/plugin-updater");
     return ((await check()) as unknown as TauriUpdate | null) ?? null;
