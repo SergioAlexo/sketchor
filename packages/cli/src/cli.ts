@@ -7,8 +7,10 @@ import {
   layerList,
   parseCode,
   solveSketch,
+  validateCommand,
   type Command,
 } from "@sketchor/core";
+import { serveMcp } from "./mcp";
 import { emptyDrawing, formatForName, FORMATS, readDrawing, writeDrawing, type Drawing, type Format } from "./drawing";
 
 export interface CliIo {
@@ -25,6 +27,7 @@ export const USAGE = `sketchor - headless Sketchor
   sketchor convert <drawing> <out> [--format <f>]
   sketchor inspect <drawing> [--json]
   sketchor commands
+  sketchor mcp [--allow-path <dir>]...
 
 A script is {"commands": [...]} or sketch code. Drawings read: dxf, svg, eps, ai, pdf, json.
 Formats written: ${FORMATS.join(", ")} (from the --out extension when --format is absent).`;
@@ -32,13 +35,14 @@ Formats written: ${FORMATS.join(", ")} (from the --out extension when --format i
 /** A failure the user can act on: printed without a stack, exit code 1. */
 class CliError extends Error {}
 
-const VALUE_FLAGS = new Set(["in", "out", "format"]);
+const VALUE_FLAGS = new Set(["in", "out", "format", "allow-path"]);
 const BOOL_FLAGS = new Set(["results", "script-relative", "json"]);
 
 function parseArgs(argv: readonly string[]) {
   const positional: string[] = [];
   const flags: Record<string, string> = {};
   const switches = new Set<string>();
+  const allowed: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (!a.startsWith("--")) positional.push(a);
@@ -47,9 +51,10 @@ function parseArgs(argv: readonly string[]) {
       const value = argv[++i];
       if (value === undefined) throw new CliError(`${a} needs a value`);
       flags[a.slice(2)] = value;
+      if (a === "--allow-path") allowed.push(value);
     } else throw new CliError(`unknown option ${a}`);
   }
-  return { positional, flags, switches };
+  return { positional, flags, switches, allowed };
 }
 
 async function read(path: string): Promise<Uint8Array> {
@@ -87,10 +92,9 @@ function applyCode(drawing: Drawing, text: string): number {
 function runCommands(drawing: Drawing, commands: unknown[], io: CliIo, results: boolean): void {
   commands.forEach((command, i) => {
     const step = i + 1;
-    const type = (command as { type?: unknown } | null)?.type;
-    if (typeof type !== "string" || !Object.prototype.hasOwnProperty.call(COMMAND_DESCRIPTIONS, type)) {
-      throw new CliError(`step ${step}: unknown command ${JSON.stringify(type)}`);
-    }
+    const bad = validateCommand(command);
+    if (bad) throw new CliError(`step ${step}: ${bad}`);
+    const { type } = command as Command;
     try {
       drawing.bus.execute(command as Command);
     } catch (e) {
@@ -128,7 +132,7 @@ function summary(drawing: Drawing) {
 }
 
 async function dispatch(argv: readonly string[], io: CliIo): Promise<void> {
-  const { positional, flags, switches } = parseArgs(argv);
+  const { positional, flags, switches, allowed } = parseArgs(argv);
   const [verb, ...rest] = positional;
   const at = (path: string, base = io.cwd) => resolve(base, path);
   const need = (value: string | undefined, what: string): string => {
@@ -192,6 +196,9 @@ async function dispatch(argv: readonly string[], io: CliIo): Promise<void> {
       for (const w of s.warnings) io.out(`warning: ${w}`);
       return;
     }
+    case "mcp":
+      await serveMcp(process.stdin, process.stdout, (allowed.length ? allowed : ["."]).map((p) => at(p)));
+      return;
     case "commands":
       for (const [type, what] of Object.entries(COMMAND_DESCRIPTIONS)) io.out(`${type}  ${what}`);
       return;

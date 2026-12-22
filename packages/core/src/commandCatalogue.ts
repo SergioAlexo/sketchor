@@ -1,4 +1,7 @@
 import type { Command } from "./commands";
+import type { Entity } from "./entities";
+import "./kinds/builtin";
+import { getKind, kindBounds } from "./kinds/registry";
 
 /**
  * AG-03, first half: every command type with what it does, for scripts and
@@ -34,3 +37,146 @@ export const COMMAND_DESCRIPTIONS: Record<Command["type"], string> = {
   "move-to-space": "Move entities between model space and a layout.",
   batch: "Run `commands` as one undo step.",
 };
+
+/** A JSON Schema fragment; only the keywords {@link validateCommand} reads. */
+export interface Schema {
+  type?: "string" | "number" | "boolean" | "object" | "array";
+  items?: Schema;
+  /** Allowed values (strings only). */
+  enum?: string[];
+  nullable?: boolean;
+  description?: string;
+}
+
+const str: Schema = { type: "string" };
+const num: Schema = { type: "number" };
+const bool: Schema = { type: "boolean" };
+const obj: Schema = { type: "object" };
+const ids: Schema = { type: "array", items: str };
+const entity: Schema = { type: "object", description: "entity" };
+const point: Schema = { type: "object", description: "point {x, y} in mm" };
+
+/** Each command's parameters; a name ending in `?` is optional. */
+const COMMAND_FIELDS: Record<Command["type"], Record<string, Schema>> = {
+  "add-entity": { entity },
+  "delete-entities": { ids },
+  "move-entities": { ids, dx: num, dy: num },
+  "update-entity": { entity },
+  "transform-entities": { ids, pivot: point, "dx?": num, "dy?": num, "rotation?": num, "scale?": num },
+  "group-entities": { groupId: str, ids, "name?": str, "parent?": str },
+  ungroup: { groupId: str },
+  "add-constraint": { constraint: obj },
+  "remove-constraint": { id: str },
+  "update-constraint": { constraint: obj },
+  "put-table-record": { table: str, record: obj, "index?": num },
+  "delete-table-record": { table: str, name: str },
+  "rename-table-record": { table: str, from: str, to: str, "rewrite?": bool },
+  "set-settings": { patch: obj },
+  "define-block": {
+    name: str,
+    basePoint: point,
+    ids,
+    insertId: str,
+    "mode?": { type: "string", enum: ["convert", "retain", "delete"] },
+    "description?": str,
+    "explodable?": bool,
+    "scaleUniformly?": bool,
+    "attributeDefs?": { type: "array", items: obj },
+    "attributeTexts?": bool,
+  },
+  "update-block": { name: str, changes: obj },
+  "rename-block": { from: str, to: str },
+  "delete-block": { name: str, "purge?": bool },
+  "explode-insert": { id: str },
+  "put-param": { name: str, expression: str, "comment?": str },
+  "delete-param": { name: str },
+  "add-layout": { layout: obj, "index?": num },
+  "rename-layout": { from: str, to: str },
+  "delete-layout": { name: str },
+  "reorder-layouts": { names: ids },
+  "move-to-space": { ids, space: { type: "string", nullable: true } },
+  batch: { commands: { type: "array", items: obj } },
+};
+
+const isCommandType = (type: unknown): type is Command["type"] => typeof type === "string" && Object.prototype.hasOwnProperty.call(COMMAND_DESCRIPTIONS, type);
+
+/** The JSON Schema of one command, or null for an unknown type. */
+export function commandSchema(type: string): { type: "object"; description: string; properties: Record<string, Schema | { const: string }>; required: string[] } | null {
+  if (!isCommandType(type)) return null;
+  const properties: Record<string, Schema | { const: string }> = { type: { const: type } };
+  const required = ["type"];
+  for (const [key, schema] of Object.entries(COMMAND_FIELDS[type])) {
+    const name = key.replace(/\?$/, "");
+    properties[name] = schema;
+    if (!key.endsWith("?")) required.push(name);
+  }
+  return { type: "object", description: COMMAND_DESCRIPTIONS[type], properties, required };
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+function mismatch(value: unknown, schema: Schema, path: string): string | null {
+  if (value === null && schema.nullable) return null;
+  switch (schema.type) {
+    case "string":
+      if (typeof value !== "string") return `${path} must be a string`;
+      return schema.enum && !schema.enum.includes(value) ? `${path} must be one of ${schema.enum.join(", ")}` : null;
+    case "number":
+      return typeof value === "number" && Number.isFinite(value) ? null : `${path} must be a finite number`;
+    case "boolean":
+      return typeof value === "boolean" ? null : `${path} must be true or false`;
+    case "array": {
+      if (!Array.isArray(value)) return `${path} must be an array`;
+      for (let i = 0; i < value.length; i++) {
+        const bad = schema.items && mismatch(value[i], schema.items, `${path}[${i}]`);
+        if (bad) return bad;
+      }
+      return null;
+    }
+    case "object":
+      if (!isObject(value)) return `${path} must be an object`;
+      if (schema === point) return mismatch(value.x, num, `${path}.x`) ?? mismatch(value.y, num, `${path}.y`);
+      return schema === entity ? badEntity(value, path) : null;
+    default:
+      return null;
+  }
+}
+
+/** An entity the drawing can actually work with: an id, a registered kind, and geometry that has finite bounds. */
+function badEntity(value: Record<string, unknown>, path: string): string | null {
+  if (typeof value.id !== "string" || !value.id) return `${path}.id must be a non-empty string`;
+  if (typeof value.type !== "string" || !getKind(value.type)) return `${path}.type "${String(value.type)}" is not an entity type`;
+  // A block instance's bounds come from its definition, which the command may be about to add.
+  if (value.type === "insert") return mismatch(value.insert, point, `${path}.insert`);
+  try {
+    const b = kindBounds(value as unknown as Entity);
+    if (b && ![b.minX, b.minY, b.maxX, b.maxY].every(Number.isFinite)) return `${path} has missing or non-finite geometry`;
+  } catch {
+    return `${path} has missing or malformed geometry`;
+  }
+  return null;
+}
+
+/** Why `value` is not a runnable command (naming the field), or null. Checks shape, not whether the ids exist. */
+export function validateCommand(value: unknown, path = "command"): string | null {
+  if (!isObject(value)) return `${path} must be an object`;
+  const type = value.type;
+  if (!isCommandType(type)) return `${path}.type ${JSON.stringify(type)} is not a command`;
+  for (const [key, schema] of Object.entries(COMMAND_FIELDS[type])) {
+    const name = key.replace(/\?$/, "");
+    if (value[name] === undefined) {
+      if (key.endsWith("?")) continue;
+      return `${path}.${name} is required`;
+    }
+    const bad = mismatch(value[name], schema, `${path}.${name}`);
+    if (bad) return bad;
+  }
+  if (type === "batch") {
+    const list = value.commands as unknown[];
+    for (let i = 0; i < list.length; i++) {
+      const bad = validateCommand(list[i], `${path}.commands[${i}]`);
+      if (bad) return bad;
+    }
+  }
+  return null;
+}

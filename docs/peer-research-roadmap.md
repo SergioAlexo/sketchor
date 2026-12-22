@@ -43,6 +43,8 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-22 | **AG-03** done | `commandCatalogue.ts`: description and JSON Schema per command (`commandSchema`), `validateCommand` (names the bad field; entities must have a known type and finite geometry), used by the CLI and MCP. Schemas are hand-written and type-checked for completeness rather than generated; record bodies (constraint, table record, layout) are only checked to be objects, and the plugin RPC boundary does not use it yet. |
+| 2026-12-22 | **AG-02** done | `sketchor mcp` (`packages/cli/src/mcp.ts`, 4 tests): stdio JSON-RPC written by hand (no SDK dependency); tools list/describe commands, execute, batch with rollback and dry run, get/apply code, inspect, set_param, render (SVG), undo/redo, new/open/save inside `--allow-path`; an agent guide resource. Not done: a `measure` tool, PNG render, tried against a real MCP client. |
 | 2026-12-22 | **AG-01** done | `packages/cli` (`@sketchor/cli`, 5 tests): `run` / `apply` / `code` / `convert` / `inspect` / `commands` over core; a failing step names itself, exits 1 and writes nothing. Import-to-document moved into core (`importDocument.ts`) so app and CLI load files the same way. AG-03 has its first half (`commandCatalogue.ts`: a description per command type, enforced by the type system); JSON schemas and `validateCommand` are still open, so a script step is only checked for a known type. Not published to npm. |
 | 2026-12-22 | **SK-02** done | `sketchAnalysis.ts` (3 tests): ends that meet within 0.01 mm, lines within 1° of horizontal / vertical, equal lengths and radii (optional, not part of Fix all) and zero-size geometry, leaving out what existing constraints already say. Constraints panel "Validate sketch" (per kind or Fix all, one undo step, over the selection or the drawing); command `autoconstrain`. Verified in the dev server. Tolerances are not yet editable. |
 | 2026-12-22 | **SK-05** done | Constraints take `active: false` (left out of solving, dry runs and profile health) and `hidden: true` (no glyph), toggled per row in the Constraints panel through the new `update-constraint` command; both survive DXF. |
@@ -101,8 +103,8 @@ Sizes as in the other plans: **S** ≤ 2 days · **M** ≤ 1 week · **L** 1–3
 | ID | Item | Pri | Size | From |
 |---|---|---|---|---|
 | **AG-01** | Headless CLI over `@sketchor/core` (open, run code/commands, export) — ✅ 2026-12-22 | P1 | M | SolidCraft |
-| **AG-02** | MCP server for AI agents | P1 | L | SolidCraft |
-| **AG-03** | Command catalogue with JSON schemas | P1 | M | SolidCraft |
+| **AG-02** | MCP server for AI agents — ✅ 2026-12-22 | P1 | L | SolidCraft |
+| **AG-03** | Command catalogue with JSON schemas — ✅ 2026-12-22 | P1 | M | SolidCraft |
 | **AG-04** | Bridged mode: agent drives the open desktop/browser tab | P2 | M | SolidCraft |
 | **SK-01** | Autoscale the sketch on its first dimension — ✅ 2026-12-01 | P1 | S | FreeCAD |
 | **SK-02** | One-shot auto-constrain + "Validate sketch" for imported geometry — ✅ 2026-12-22 | P1 | M | FreeCAD |
