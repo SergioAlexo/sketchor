@@ -4,6 +4,7 @@ import {
   buildConstraints,
   constraintEntityIds,
   constraintOptions,
+  removeAxisAlignment,
   newConstraintId,
   resolveConflictCommand,
   CONSTRAINT_LABELS,
@@ -167,6 +168,22 @@ export function ConstraintPanel({ onClose }: { onClose: () => void }) {
       </div>
 
       <ValidateSketch />
+
+      {constraints.some((c) => c.type === "horizontal" || c.type === "vertical") && (
+        <div className="constraint-listhead">
+          <button
+            className="btn ghost sm"
+            title="Replace horizontal / vertical with parallel and perpendicular, so the sketch can be rotated (the selection, or the whole sketch)"
+            data-testid="remove-axis-alignment"
+            onClick={() => {
+              const commands = removeAxisAlignment(doc.constraints(), selection);
+              if (commands.length) bus.execute({ type: "batch", commands });
+            }}
+          >
+            Remove axis alignment
+          </button>
+        </div>
+      )}
 
       <div className="constraint-listhead">
         <span>{constraints.length} in this sketch</span>

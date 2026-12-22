@@ -43,6 +43,9 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-22 | **SK-16** done | `axisAlignment.ts` (2 tests): replaces horizontal / vertical with parallel within each direction and one perpendicular between them, so the sketch can rotate without changing shape; button in the Constraints panel (selection or whole sketch, one undo step). |
+| 2026-12-22 | **QA-03** done | `fuzz.test.ts`: seeded random edit sequences (including constraints and validate-sketch fixes) must undo and redo exactly, random drawings survive the native and DXF round trips, and trim / split / extend / offset / fillet never throw or return non-finite numbers. No defects found on the first run. |
+| 2026-12-22 | **MF-01** done | `cornerRelief.ts` (5 tests): dogbone and T-bone arcs through the inside corners of a closed polyline read as a pocket; Properties has a cutter diameter with Dogbone / T-bone buttons. Lines only (corners beside arc legs are left); rectangles drawn as four separate lines must be joined first. |
 | 2026-12-22 | **AG-03** done | `commandCatalogue.ts`: description and JSON Schema per command (`commandSchema`), `validateCommand` (names the bad field; entities must have a known type and finite geometry), used by the CLI and MCP. Schemas are hand-written and type-checked for completeness rather than generated; record bodies (constraint, table record, layout) are only checked to be objects, and the plugin RPC boundary does not use it yet. |
 | 2026-12-22 | **AG-02** done | `sketchor mcp` (`packages/cli/src/mcp.ts`, 4 tests): stdio JSON-RPC written by hand (no SDK dependency); tools list/describe commands, execute, batch with rollback and dry run, get/apply code, inspect, set_param, render (SVG), undo/redo, new/open/save inside `--allow-path`; an agent guide resource. Not done: a `measure` tool, PNG render, tried against a real MCP client. |
 | 2026-12-22 | **AG-01** done | `packages/cli` (`@sketchor/cli`, 5 tests): `run` / `apply` / `code` / `convert` / `inspect` / `commands` over core; a failing step names itself, exits 1 and writes nothing. Import-to-document moved into core (`importDocument.ts`) so app and CLI load files the same way. AG-03 has its first half (`commandCatalogue.ts`: a description per command type, enforced by the type system); JSON schemas and `validateCommand` are still open, so a script step is only checked for a known type. Not published to npm. |
@@ -121,17 +124,17 @@ Sizes as in the other plans: **S** ≤ 2 days · **M** ≤ 1 week · **L** 1–3
 | **SK-13** | Sparse normal equations for very large components | P3 | M | SolidCraft |
 | **SK-14** | Equation curves (splines from formulas) | P3 | M | SolidCraft |
 | **SK-15** | Rounded and framed rectangles | P3 | S | FreeCAD |
-| **SK-16** | Remove axis alignment (make a constrained sketch rotatable) | P3 | S | FreeCAD |
+| **SK-16** | Remove axis alignment (make a constrained sketch rotatable) — ✅ 2026-12-22 | P3 | S | FreeCAD |
 | **DR-01** | TrueType/OpenType text to exact outlines (closes D-01) — ✅ 2026-12-01 as D-01 | P1 | M | SolidCraft, FreeCAD |
 | **DR-02** | Object fields and area labels (live length/area in text) | P2 | M | FreeCAD |
 | **DR-03** | Weld symbols (ISO 2553 / AWS A2.4) | P2 | M | SolidCraft, FreeCAD |
 | **DR-04** | Hidden-line projection of 3D models to 2D views (closes F-07) | P2 | L | FreeCAD, SolidCraft |
 | **IO-01** | FreeCAD `.FCStd` sketch import, constraints included | P2 | M | FreeCAD, FerroCAD |
 | **IO-02** | KiCad board outline import | P3 | M | SolidCraft |
-| **MF-01** | Dogbone / T-bone corner relief for CNC routers | P2 | M | FreeCAD |
+| **MF-01** | Dogbone / T-bone corner relief for CNC routers — ✅ 2026-12-22 | P2 | M | FreeCAD |
 | **QA-01** | Crash recovery for unsaved drawings — ✅ 2026-12-01 | P1 | M | SolidCraft |
 | **QA-02** | Reference corpus with analytic expected values | P2 | S | SolidCraft |
-| **QA-03** | Seeded fuzzing of geometry ops and command sequences | P2 | M | SolidCraft |
+| **QA-03** | Seeded fuzzing of geometry ops and command sequences — ✅ 2026-12-22 | P2 | M | SolidCraft |
 | **QA-04** | Opt-in profiler with Chrome trace export | P3 | S | SolidCraft |
 | **UX-01** | Localisation | P2 | L | SolidCraft, FreeCAD |
 

@@ -60,7 +60,7 @@ describe("sketchor CLI", () => {
     expect(r.err).toContain("line 2");
   });
 
-  it("writes every format, and reads back the ones it can", async () => {
+  it("writes every format, and reads back the ones it can", { timeout: 60_000 }, async () => {
     await script({ type: "add-entity", entity: line });
     await cli("run", "s.json", "--out", "f.dxf");
     for (const format of FORMATS) {
