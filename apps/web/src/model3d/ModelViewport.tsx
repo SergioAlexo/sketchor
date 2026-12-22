@@ -24,6 +24,8 @@ import {
 import { useTheme } from "../theme/themeStore";
 import { formatBytes } from "./importError";
 import { measureSelection, partOf, refLabel, type MeasureSegment, type SelRef } from "./measure";
+import { ViewCube, type ViewCubeHandle } from "./ViewCube";
+import { anglesOf, directionOf, type Vec } from "./viewCube";
 import { faceOutlineBlocker, outlineOfFace, outlineOfView } from "./faceTo2d";
 import { exportBytes, exportFileName, exportProblems, modelToMeshParts, repairParts, type MeshExportFormat, type MeshExportUnit } from "./exportMesh";
 import { saveBytesAs } from "../io/saveBytes";
@@ -47,7 +49,7 @@ import { useViewer } from "./viewerStore";
  * long-press hides the part under the finger. Keys: F fits all,
  * H hides the selected part, Shift+H shows everything, E toggles edges,
  * M toggles the measure tool, Esc clears the measurement / selection,
- * 1/2/3/4 jump to iso/top/front/right.
+ * 1/2/3/4 jump to iso/top/front/right; the view cube (ViewCube.tsx) does the rest.
  *
  * Measuring is not a separate mode: selecting *is* measuring. One pick
  * reports what that thing is (a length, a radius, an area, a volume); a
@@ -244,6 +246,9 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
   const [measureSlot, setMeasureSlot] = useState<HTMLElement | null>(null);
   useEffect(() => setMeasureSlot(document.getElementById("model-measure-slot")), []);
   const labelRef = useRef<HTMLDivElement>(null);
+  const cubeRef = useRef<ViewCubeHandle>(null);
+  /** The running view-cube turn, so a new one or a drag can stop it. */
+  const turnRef = useRef(0);
   const displayUnit = useApp((s) => s.displayUnit);
   /** Surface point under a client position — refreshed every render so the scene's listeners see current hidden parts. */
   const surfaceRef = useRef<(x: number, y: number) => THREE.Vector3 | null>(() => null);
@@ -376,6 +381,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
         // and a loose one costs depth precision (edges z-fight faces) once you zoom out.
         fitClipPlanes(camera, modelCenter, modelRadius);
         renderer.render(scene, camera);
+        cubeRef.current?.sync(camera.matrixWorldInverse.elements);
         afterRender.current?.();
       });
     };
@@ -739,13 +745,46 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
   const frame = (bounds: Model3D["bounds"], preset?: ViewPreset) => {
     const s = sceneRef.current;
     if (!s) return;
-    const from = preset ?? s.camera.position.clone().sub(s.controls.target).normalize();
+    cancelAnimationFrame(turnRef.current);
+    const from = preset
+      ? new THREE.Vector3(...directionOf(anglesOf(viewDirection(preset).toArray())))
+      : s.camera.position.clone().sub(s.controls.target).normalize();
+    // The orbit controls keep Z up; a different up would tilt every orbit after a top view.
+    s.camera.up.set(0, 0, 1);
     s.controls.target.copy(framePerspective(s.camera, bounds, from));
     s.controls.update();
     s.requestRender();
   };
   const fitAll = (preset?: ViewPreset) => frame(visibleBounds(model, hidden), preset);
   const fitPart = (part: number) => frame(model.parts[part].bounds);
+
+  const viewFrom = (): Vec | null => {
+    const s = sceneRef.current;
+    return s ? s.camera.position.clone().sub(s.controls.target).normalize().toArray() : null;
+  };
+  /** The view cube's turn: swings round what is on screen, keeping the zoom. */
+  const turnTo = (direction: Vec) => {
+    const s = sceneRef.current;
+    const now = viewFrom();
+    if (!s || !now) return;
+    cancelAnimationFrame(turnRef.current);
+    const a = anglesOf(now);
+    const b = anglesOf(direction);
+    const dAz = Math.atan2(Math.sin(b.az - a.az), Math.cos(b.az - a.az));
+    const dist = s.camera.position.distanceTo(s.controls.target);
+    const start = performance.now();
+    const step = () => {
+      const t = Math.min(1, Math.max(0, (performance.now() - start) / 250));
+      const k = t * t * (3 - 2 * t);
+      const d = directionOf({ az: a.az + dAz * k, el: a.el + (b.el - a.el) * k });
+      s.camera.position.set(...d).multiplyScalar(dist).add(s.controls.target);
+      s.controls.update();
+      s.requestRender();
+      if (t < 1) turnRef.current = requestAnimationFrame(step);
+    };
+    turnRef.current = requestAnimationFrame(step);
+  };
+  useEffect(() => () => cancelAnimationFrame(turnRef.current), [model]);
 
   // ---- pointer + keys -----------------------------------------------------
   // Taps and clicks share one path. Touch gets a wider "didn't move" budget
@@ -764,6 +803,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
 
   const onPointerDown = (e: React.PointerEvent) => {
     const touch = e.pointerType === "touch";
+    cancelAnimationFrame(turnRef.current);
     // A second finger means a pinch/pan gesture, never a tap.
     if (downAt.current && touch) {
       downAt.current = null;
@@ -994,6 +1034,11 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
       const d = s.camera.position.clone().sub(s.controls.target).normalize();
       dir = [d.x, d.y, d.z];
       up = [s.camera.up.x, s.camera.up.y, s.camera.up.z];
+      // A top or bottom view sits a hair off the pole; project it exactly, so circles stay circles.
+      if (Math.abs(d.z) > 0.999999) {
+        dir = [0, 0, Math.sign(d.z)];
+        up = [0, Math.sign(d.z), 0];
+      }
     } else {
       const d = viewDirection(preset);
       dir = [d.x, d.y, d.z];
@@ -1048,11 +1093,8 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
           </button>
         </div>
       )}
+      <ViewCube ref={cubeRef} direction={viewFrom} onDirection={turnTo} onNamed={(p) => fitAll(p)} onFit={() => fitAll()} />
       <div className="model-toolbar" data-testid="model-toolbar">
-        <ToolButton title="Isometric (1)" label="Iso" icon={ICONS.iso} onClick={() => fitAll("iso")} testId="model-view-iso" />
-        <ToolButton title="Top (2)" label="Top" icon={ICONS.top} onClick={() => fitAll("top")} testId="model-view-top" />
-        <ToolButton title="Front (3)" label="Front" icon={ICONS.front} onClick={() => fitAll("front")} testId="model-view-front" />
-        <ToolButton title="Right (4)" label="Right" icon={ICONS.right} onClick={() => fitAll("right")} testId="model-view-right" />
         <ToolButton
           title="Exported Y-up (SolidWorks)? Toggle which axis is up"
           label={up === "z" ? "Z up" : "Y up"}
@@ -1269,24 +1311,6 @@ const ICONS = {
   iso: (
     <svg viewBox="0 0 24 24" width="18" height="18">
       <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12L4 7.5M12 12v9" {...stroke} />
-    </svg>
-  ),
-  top: (
-    <svg viewBox="0 0 24 24" width="18" height="18">
-      <rect x="4" y="4" width="16" height="16" rx="1.5" {...stroke} />
-      <path d="M4 9h16" {...stroke} />
-    </svg>
-  ),
-  front: (
-    <svg viewBox="0 0 24 24" width="18" height="18">
-      <rect x="4" y="4" width="16" height="16" rx="1.5" {...stroke} />
-      <path d="M4 15h16" {...stroke} />
-    </svg>
-  ),
-  right: (
-    <svg viewBox="0 0 24 24" width="18" height="18">
-      <rect x="4" y="4" width="16" height="16" rx="1.5" {...stroke} />
-      <path d="M15 4v16" {...stroke} />
     </svg>
   ),
   upAxis: (

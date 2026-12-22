@@ -2076,6 +2076,148 @@ kbd.shortcut-key-fixed {
   width: max-content;
 }
 
+/* Room on the right for the view cube; centred in what is left. */
+.app:not(.touch) .model-toolbar {
+  left: 10px;
+  right: 148px;
+  margin: 0 auto;
+  transform: none;
+  max-width: none;
+  width: fit-content;
+}
+
+.viewcube {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 15;
+  width: 128px;
+  height: 128px;
+  user-select: none;
+}
+
+.model-stage.has-notes .viewcube {
+  top: 42px;
+}
+
+.viewcube-stage {
+  position: absolute;
+  inset: 4px;
+  pointer-events: none;
+}
+
+.viewcube-axes {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  stroke-width: 2;
+  font-size: 11px;
+  font-weight: 700;
+  text-anchor: middle;
+  dominant-baseline: middle;
+}
+
+.viewcube-axes .axis-x { stroke: #e5484d; fill: #e5484d; }
+.viewcube-axes .axis-y { stroke: #30a46c; fill: #30a46c; }
+.viewcube-axes .axis-z { stroke: #3e8bff; fill: #3e8bff; }
+.viewcube-axes text { stroke: none; }
+
+.viewcube-box {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform-style: preserve-3d;
+}
+
+.viewcube-face {
+  position: absolute;
+  left: -32px;
+  top: -32px;
+  width: 64px;
+  height: 64px;
+  display: grid;
+  grid-template: 14px 1fr 14px / 14px 1fr 14px;
+  background: #d9dce3;
+  border: 1px solid #6b7080;
+  box-sizing: border-box;
+  backface-visibility: hidden;
+  pointer-events: auto;
+}
+
+.viewcube-spot {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+  background: transparent;
+  color: #2b2e36;
+  font: 600 10px/1 inherit;
+  cursor: pointer;
+}
+
+.viewcube-spot.hover {
+  background: #7ea6f0;
+}
+
+.viewcube-arrow,
+.viewcube-menu-button {
+  position: absolute;
+  border: 0;
+  padding: 2px 4px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 9px;
+  cursor: pointer;
+  z-index: 1;
+}
+
+.viewcube-arrow:hover,
+.viewcube-menu-button:hover {
+  color: var(--accent);
+}
+
+.viewcube-arrow.up { top: 0; left: calc(50% - 9px); }
+.viewcube-arrow.down { bottom: 0; left: calc(50% - 9px); }
+.viewcube-arrow.left { left: 0; top: calc(50% - 8px); }
+.viewcube-arrow.right { right: 0; top: calc(50% - 8px); }
+
+.viewcube-menu-button {
+  right: 4px;
+  bottom: 0;
+  font-size: 14px;
+}
+
+.viewcube-menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 150px;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.viewcube-menu .btn {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.viewcube-key {
+  color: var(--text-dim);
+}
+
+/* Touch keeps the status at the top left, so the cube has the top right. */
+.app.touch .viewcube-arrow {
+  font-size: 13px;
+  padding: 6px;
+}
+
 .model-toolbar .btn.active {
   background: var(--accent-soft);
   border-color: var(--accent);
