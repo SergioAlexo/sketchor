@@ -43,6 +43,7 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-22 | **SK-11** not kept | Tried stepping changed values in 2/4/8/16 steps and did not keep it: conflicting and hard-to-reach sketches look the same to the solver, so over-constrained drawings paid many extra solves (the fuzz suite went from 65 s to 465 s) and redo no longer matched. Needs a real failing sketch first. Cancel and size limits not started. |
 | 2026-12-22 | **QA-02** done | `fixtures/reference/<case>/{recipe.sk, expected.json}` with a vitest runner: areas, lengths, bounds and counts worked out by hand (3 cases to start: plate with hole, triangle, arcs). No solver, hatch or fillet cases yet. |
 | 2026-12-22 | **AG-04** partial | Part 1 of 2: `window.sketchor.commands()` / `execute()` / `inspect()` answer like the MCP tools (checked in the app). The desktop loopback channel and `mcp --connect` are not built - they need a security decision (a local port that can drive the app). |
 | 2026-12-22 | **SK-06** done | `dragConstraints` (2 tests): releasing a grip in Sketch mode with AUTOCON on ties the dropped point (coincident, midpoint or on-curve) in the same undo step; Ctrl drops it free; checked in the app. The snap marker is the preview - no separate constraint glyph while dragging. |
