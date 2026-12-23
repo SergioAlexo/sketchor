@@ -29,7 +29,7 @@ import { setActiveLayout, setMspace, useSpaceState } from "./layoutState";
 import { PageSetupDialog } from "./PageSetupDialog";
 import { SheetsDialog } from "./SheetsDialog";
 import { LayoutWizard } from "./LayoutWizard";
-import { publishLayouts } from "./publish";
+import { publishLayouts, saveLayoutSvg } from "./publish";
 import { loadContributedTemplates } from "./templateStore";
 import { PublishDialog } from "./PublishDialog";
 
@@ -187,6 +187,11 @@ export function LayoutTabs() {
       {space.layout && (
         <button className="layout-tab" data-testid="layout-plot" title="Plot this layout to PDF at its paper size (1:1)" onClick={() => publishLayouts([space.layout!])}>
           Plot
+        </button>
+      )}
+      {space.layout && (
+        <button className="layout-tab" data-testid="layout-svg" title="Save this layout as an SVG sheet at its paper size (1:1)" onClick={() => void saveLayoutSvg(space.layout!)}>
+          SVG
         </button>
       )}
       {layouts.length > 1 && (

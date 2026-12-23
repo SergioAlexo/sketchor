@@ -12,12 +12,17 @@ import {
   dist,
   ellipseFromAxes,
   ellipseParamOfPoint,
+  isoCircle,
+  isoRadiusThrough,
+  type IsoPlane,
   clampedUniformKnots,
   interpolateNurbs,
   newEntityId,
   nextEntityName,
   rectFrom3Points,
   rectFromCenter,
+  roundedRect,
+  insetRect,
   regularPolygon,
   regularPolygonByEdge,
   straightSlot,
@@ -298,7 +303,8 @@ export function rectFromCorners(a: Point, b: Point): Point[] {
   ];
 }
 
-export type RectMode = "corners" | "center" | "3-point";
+export type RectMode = "corners" | "center" | "3-point" | "rounded" | "frame";
+const RECT_MODES: RectMode[] = ["corners", "center", "3-point", "rounded", "frame"];
 
 /**
  * Rectangle (T-05): two opposite corners (default), center + corner, or
@@ -309,10 +315,15 @@ export class RectangleTool implements Tool {
   readonly id = "rectangle" as const;
   mode: RectMode = "corners";
   private picks: Point[] = [];
+  /** Remembered corner radius (rounded) and wall thickness (frame), mm. */
+  radius = 5;
+  thickness = 5;
 
   prompt(): string {
-    const modes = "(Tab: corners / center / 3-point)";
+    const modes = "(Tab: corners / center / 3-point / rounded / frame)";
     const n = this.picks.length;
+    if (this.mode === "rounded") return n === 0 ? `Rounded rectangle (radius ${this.radius}; type to change): specify first corner ${modes}` : "Specify the opposite corner";
+    if (this.mode === "frame") return n === 0 ? `Framed rectangle (thickness ${this.thickness}; type to change): specify first corner ${modes}` : "Specify the opposite corner";
     if (this.mode === "center") return n === 0 ? `Rectangle by center: specify the center ${modes}` : "Specify a corner";
     if (this.mode === "3-point") {
       return n === 0 ? `Rotated rectangle: specify the first corner ${modes}` : n === 1 ? "Specify the end of the first edge" : "Specify the width (a point on the far side)";
@@ -330,9 +341,17 @@ export class RectangleTool implements Tool {
   }
   key(ctx: ToolContext, e: KeyboardEvent): boolean {
     if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey) return false;
-    const order: RectMode[] = ["corners", "center", "3-point"];
-    this.mode = order[(order.indexOf(this.mode) + (e.shiftKey ? 2 : 1)) % 3];
+    this.mode = RECT_MODES[(RECT_MODES.indexOf(this.mode) + (e.shiftKey ? RECT_MODES.length - 1 : 1)) % RECT_MODES.length];
     this.cancel();
+    ctx.redraw();
+    return true;
+  }
+  typed(ctx: ToolContext, text: string): boolean {
+    if (this.picks.length > 0 || (this.mode !== "rounded" && this.mode !== "frame")) return false;
+    const v = parseLength(text, ctx.displayUnit());
+    if (v === null || v <= 0) return false;
+    if (this.mode === "rounded") this.radius = v;
+    else this.thickness = v;
     ctx.redraw();
     return true;
   }
@@ -342,30 +361,41 @@ export class RectangleTool implements Tool {
     this.picks.push(p.point);
     const needed = this.mode === "3-point" ? 3 : 2;
     if (this.picks.length < needed) return;
-    const points = this.resolve(this.picks);
-    if (points) {
-      ctx.execute({
-        type: "add-entity",
-        entity: {
-          id: newEntityId(),
-          type: "polyline",
-          name: nextEntityName(ctx.doc, "polyline"),
-          ...layerProp(ctx.activeLayer()),
-          points,
-          closed: true,
-        },
-      });
-      this.picks = [];
-    } else {
+    const shapes = this.outlines(this.picks);
+    if (shapes.length === 0) {
       this.picks.pop();
+      return;
     }
+    const name = nextEntityName(ctx.doc, "polyline");
+    // A frame's second outline takes the next number; neither is in the document yet.
+    const [, stem, n] = /^(.*?)(\d+)$/.exec(name) ?? [name, name, "0"];
+    const commands = shapes.map((shape, i) => ({
+      type: "add-entity" as const,
+      entity: { id: newEntityId(), type: "polyline" as const, name: i ? `${stem}${Number(n) + i}` : name, ...layerProp(ctx.activeLayer()), ...shape, closed: true },
+    }));
+    ctx.execute(commands.length === 1 ? commands[0] : { type: "batch", commands });
+    this.picks = [];
   }
   preview(_ctx: ToolContext, cursor: Point | null): Entity[] {
     if (this.picks.length === 0 || !cursor) return [];
-    const points = this.resolve([...this.picks, cursor]);
-    if (points) return [{ id: PREVIEW, type: "polyline", points, closed: true }];
+    const shapes = this.outlines([...this.picks, cursor]);
+    if (shapes.length) return shapes.map((shape, i) => ({ id: i ? `${PREVIEW}-${i}` : PREVIEW, type: "polyline", ...shape, closed: true }));
     if (this.mode === "3-point" && this.picks.length === 1) return [{ id: PREVIEW, type: "line", a: this.picks[0], b: cursor }];
     return [];
+  }
+  /** The closed outlines the picks make: one, or two for a frame. */
+  private outlines(picks: Point[]): { points: Point[]; bulges?: number[] }[] {
+    const corners = this.resolve(picks);
+    if (!corners) return [];
+    if (this.mode === "rounded") {
+      const rounded = roundedRect(corners, this.radius);
+      return rounded ? [rounded] : [];
+    }
+    if (this.mode === "frame") {
+      const inner = insetRect(corners, this.thickness);
+      return inner ? [{ points: corners }, { points: inner }] : [];
+    }
+    return [{ points: corners }];
   }
   private resolve(picks: Point[]): Point[] | null {
     if (this.mode === "center") return picks.length >= 2 ? rectFromCenter(picks[0], picks[1]) : null;
@@ -543,7 +573,9 @@ export class PointTool implements Tool {
 
 /* --------------------------------- ellipse -------------------------------- */
 
-export type EllipseMode = "axis-end" | "center" | "arc";
+export type EllipseMode = "axis-end" | "center" | "arc" | "iso-top" | "iso-left" | "iso-right";
+
+const isoPlaneOf = (m: EllipseMode): IsoPlane | null => (m === "iso-top" ? "top" : m === "iso-left" ? "left" : m === "iso-right" ? "right" : null);
 
 /**
  * Ellipse (C-05), AutoCAD's ELLIPSE: axis-end — the two ends of one axis,
@@ -560,8 +592,10 @@ export class EllipseTool implements Tool {
   private picks: Point[] = [];
 
   prompt(): string {
-    const modes = "(Tab: axis end / center / elliptical arc)";
+    const modes = "(Tab: axis end / center / elliptical arc / isocircle top, left, right)";
     const n = this.picks.length;
+    const plane = isoPlaneOf(this.mode);
+    if (plane) return n === 0 ? `Isocircle (${plane} plane): specify the center ${modes}` : "Specify the isometric radius (pick a point on the circle, or type it)";
     if (n === 0) return this.mode === "axis-end" ? `Ellipse: specify one end of an axis ${modes}` : `${this.mode === "arc" ? "Elliptical arc" : "Ellipse"}: specify the center ${modes}`;
     if (n === 1) return this.mode === "axis-end" ? "Specify the other end of the axis" : "Specify one end of an axis";
     if (n === 2) return "Specify the distance to the other axis (or type it)";
@@ -578,13 +612,24 @@ export class EllipseTool implements Tool {
   }
   key(ctx: ToolContext, e: KeyboardEvent): boolean {
     if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey) return false;
-    const order: EllipseMode[] = ["axis-end", "center", "arc"];
-    this.mode = order[(order.indexOf(this.mode) + (e.shiftKey ? 2 : 1)) % 3];
+    const order: EllipseMode[] = ["axis-end", "center", "arc", "iso-top", "iso-left", "iso-right"];
+    this.mode = order[(order.indexOf(this.mode) + (e.shiftKey ? order.length - 1 : 1)) % order.length];
     this.cancel();
     ctx.redraw();
     return true;
   }
   typed(ctx: ToolContext, text: string): boolean {
+    const plane = isoPlaneOf(this.mode);
+    if (plane) {
+      // C-05: a typed number after the centre is the isometric radius.
+      if (this.picks.length !== 1) return false;
+      const r = parseLength(text, ctx.displayUnit());
+      const g = r !== null ? isoCircle(this.picks[0], r, plane) : null;
+      if (!g) return false;
+      this.add(ctx, g);
+      this.picks = [];
+      return true;
+    }
     if (this.picks.length !== 2) return false;
     const v = parseLength(text, ctx.displayUnit());
     if (v === null || v <= 0) return false;
@@ -602,6 +647,15 @@ export class EllipseTool implements Tool {
     if (last && dist(last, p.point) === 0) return;
     this.picks.push(p.point);
     const n = this.picks.length;
+    const plane = isoPlaneOf(this.mode);
+    if (plane) {
+      if (n === 2) {
+        const g = isoCircle(this.picks[0], isoRadiusThrough(this.picks[0], this.picks[1], plane), plane);
+        if (g) this.add(ctx, g);
+        this.picks = [];
+      }
+      return;
+    }
     if (n === 3 && this.mode !== "arc") this.commit(ctx);
     else if (n === 5) this.commit(ctx);
   }
@@ -638,6 +692,11 @@ export class EllipseTool implements Tool {
   preview(_ctx: ToolContext, cursor: Point | null): Entity[] {
     if (!cursor || this.picks.length === 0) return [];
     const n = this.picks.length;
+    const plane = isoPlaneOf(this.mode);
+    if (plane) {
+      const g = isoCircle(this.picks[0], isoRadiusThrough(this.picks[0], cursor, plane), plane);
+      return g ? [{ id: PREVIEW, type: "ellipse", ...g }, { id: PREVIEW + "-r", type: "line", a: this.picks[0], b: cursor }] : [];
+    }
     if (n === 1) return [{ id: PREVIEW, type: "line", a: this.picks[0], b: cursor }];
     if (n === 2) {
       const g = this.geometry(cursor);

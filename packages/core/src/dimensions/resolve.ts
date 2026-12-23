@@ -1,3 +1,4 @@
+import { withObjectFields } from "./objectFields";
 import { pointRefAt } from "../constraintDisplay";
 import type { DimensionEntity, Entity, EntityId } from "../entities";
 import type { Point } from "../geometry";
@@ -48,7 +49,8 @@ export function dimStyleFor(e: DimensionEntity, host?: Pick<DimHost, "getRecord"
 
 /** Layout of `e` against a host (default: the active document). */
 export function layoutOf(e: DimensionEntity, host: DimHost | null = activeDimHost()): DimLayout {
-  return layoutDimension(e, dimStyleFor(e, host), resolveGeometry(e, host ? (id) => host.get(id) : undefined));
+  const lookup = host ? (id: string) => host.get(id) : undefined;
+  return layoutDimension(lookup ? withObjectFields(e, lookup) : e, dimStyleFor(e, host), resolveGeometry(e, lookup));
 }
 
 /** The measured value of `e` right now (mm or radians); NaN if its geometry is degenerate. */

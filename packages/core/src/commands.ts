@@ -8,6 +8,7 @@ import type { Point } from "./geometry";
 import type { SketchDocument } from "./document";
 import { setActiveBlocks } from "./blocks/context";
 import { setActiveDimHost } from "./dimensions/context";
+import { setActiveLinetypes } from "./linetypes";
 import { planDefineBlock, planDeleteBlock, planExplode, planRenameBlock, planUpdateBlock } from "./blocks/ops";
 import type { AttributeDef, BlockDefinition } from "./blocks/types";
 import { planAddLayout, planDeleteLayout, planMoveToSpace, planRenameLayout, planReorderLayouts } from "./layouts/ops";
@@ -40,6 +41,8 @@ export type Command =
   | { type: "ungroup"; groupId: GroupId }
   | { type: "add-constraint"; constraint: Constraint }
   | { type: "remove-constraint"; id: ConstraintId }
+  /** Replaces the constraint with that id (value, flags). A no-op when there is none. */
+  | { type: "update-constraint"; constraint: Constraint }
   /** Inserts or replaces the record of that name. `index` places a new record (used to undo a delete in its old position). */
   | { type: "put-table-record"; table: string; record: TableRecord; index?: number }
   | { type: "delete-table-record"; table: string; name: string }
@@ -136,6 +139,7 @@ export class CommandBus {
   constructor(readonly doc: SketchDocument) {
     setActiveBlocks(doc);
     setActiveDimHost(doc);
+    setActiveLinetypes(doc);
   }
 
   onChange(fn: () => void): () => void {
@@ -147,6 +151,7 @@ export class CommandBus {
   notify(): void {
     setActiveBlocks(this.doc);
     setActiveDimHost(this.doc);
+    setActiveLinetypes(this.doc);
     this.emit();
   }
 
@@ -159,6 +164,7 @@ export class CommandBus {
     if (this.activeSpace) command = stampSpace(command, this.activeSpace);
     setActiveBlocks(this.doc);
     setActiveDimHost(this.doc);
+    setActiveLinetypes(this.doc);
     const assoc = associationState(this.doc);
     const inverse = this.apply(command);
     // The solver runs as a middleware here (roadmap T-40): whatever the
@@ -238,6 +244,7 @@ export class CommandBus {
     if (this.locked) return this.onBlocked?.();
     setActiveBlocks(this.doc);
     setActiveDimHost(this.doc);
+    setActiveLinetypes(this.doc);
     const entry = this.undoStack.pop();
     if (!entry) return;
     for (const inv of entry.inverse) this.apply(inv);
@@ -259,6 +266,7 @@ export class CommandBus {
     if (this.locked) return this.onBlocked?.();
     setActiveBlocks(this.doc);
     setActiveDimHost(this.doc);
+    setActiveLinetypes(this.doc);
     const entry = this.redoStack.pop();
     if (!entry) return;
     // Redo re-solves for the same reason execute does: the command alone
@@ -361,6 +369,12 @@ export class CommandBus {
         if (!existing) return [];
         doc._removeConstraint(command.id);
         return [{ type: "add-constraint", constraint: existing }];
+      }
+      case "update-constraint": {
+        const existing = doc.getConstraint(command.constraint.id);
+        if (!existing) return [];
+        doc._putConstraint(command.constraint);
+        return [{ type: "update-constraint", constraint: existing }];
       }
       case "put-table-record": {
         const previous = doc.getRecord(command.table, command.record.name);

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  isoCircle,
+  isoPlaneAxes,
+  isoRadiusThrough,
   distToEllipse,
   ellipseFromAxes,
   ellipseParamOfPoint,
@@ -271,5 +274,41 @@ describe("ellipse persistence", () => {
   it("a document JSON round trip carries the ellipse as-is", () => {
     const again = SketchDocument.fromJSON(docWith(ell({ id: "a" })).toJSON());
     expect(again.get("a")).toMatchObject({ type: "ellipse", ratio: 0.5, majorAxis: { x: 8, y: 6 } });
+  });
+});
+
+// C-05 isocircles: an isometric drawing's holes and bosses. A wrong ratio or
+// tilt is visible at once next to iso lines, and the radius picked or typed
+// must be the true length along the iso axes, not the screen distance.
+describe("isoCircle", () => {
+  const onEllipse = (g: NonNullable<ReturnType<typeof isoCircle>>, p: { x: number; y: number }) => {
+    const a = Math.hypot(g.majorAxis.x, g.majorAxis.y);
+    const b = a * g.ratio;
+    const ux = g.majorAxis.x / a, uy = g.majorAxis.y / a;
+    const dx = p.x - g.center.x, dy = p.y - g.center.y;
+    const x = dx * ux + dy * uy, y = -dx * uy + dy * ux;
+    return (x / a) ** 2 + (y / b) ** 2;
+  };
+
+  for (const plane of ["top", "left", "right"] as const) {
+    it(`is exactly the circle drawn along the ${plane} plane's iso axes`, () => {
+      const c = { x: 3, y: -2 };
+      const g = isoCircle(c, 10, plane)!;
+      const [u, v] = isoPlaneAxes(plane);
+      for (let k = 0; k < 12; k++) {
+        const t = (k / 12) * Math.PI * 2;
+        const p = { x: c.x + 10 * (Math.cos(t) * u.x + Math.sin(t) * v.x), y: c.y + 10 * (Math.cos(t) * u.y + Math.sin(t) * v.y) };
+        expect(onEllipse(g, p)).toBeCloseTo(1, 9);
+        expect(isoRadiusThrough(c, p, plane)).toBeCloseTo(10, 9);
+      }
+      expect(g.ratio).toBeCloseTo(1 / Math.sqrt(3), 12);
+      expect(Math.hypot(g.majorAxis.x, g.majorAxis.y)).toBeCloseTo(10 * Math.sqrt(1.5), 9);
+    });
+  }
+
+  it("rejects a radius that is not positive", () => {
+    expect(isoCircle({ x: 0, y: 0 }, 0, "top")).toBeNull();
+    expect(isoCircle({ x: 0, y: 0 }, -1, "left")).toBeNull();
+    expect(isoCircle({ x: 0, y: 0 }, NaN, "right")).toBeNull();
   });
 });

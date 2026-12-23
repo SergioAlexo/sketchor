@@ -9,6 +9,9 @@ import {
   entityPoints,
   gripMenuActions,
   gripsOf,
+  gripPointRef,
+  dragConstraints,
+  type Command,
   resolveSelection,
   simplifyPath,
   wholeGroupSelected,
@@ -373,10 +376,18 @@ export class SelectTool implements Tool {
     } else if (g.kind === "grip") {
       const moved = dist(e.screen, g.startScreen) >= (touch ? 10 : 3);
       const previews = g.preview;
-      if (moved && previews.length === 1) ctx.select.executeRaw({ type: "update-entity", entity: previews[0] });
-      else if (moved && previews.length > 1) {
-        // A drag-solve moved several entities: one batch, one undo step.
-        ctx.select.executeRaw({ type: "batch", commands: previews.map((entity) => ({ type: "update-entity" as const, entity })) });
+      if (moved && previews.length) {
+        // A drag-solve may move several entities: one batch, one undo step.
+        const commands: Command[] = previews.map((entity) => ({ type: "update-entity" as const, entity }));
+        // SK-06: a point dropped onto something in a sketch is tied to it (Ctrl drops it free).
+        const edited = previews.find((p) => p.id === g.entityId);
+        const ref = edited && gripPointRef(edited, g.grip);
+        if (edited && ref && app.autoConstrain && app.drawingMode === "sketch" && !noSnap(e)) {
+          const moving = new Map(previews.map((p) => [p.id, p]));
+          const others = ctx.doc.all().map((o) => moving.get(o.id) ?? o);
+          for (const constraint of dragConstraints(edited, ref, others, ctx.doc.constraints())) commands.push({ type: "add-constraint", constraint });
+        }
+        ctx.select.executeRaw(commands.length === 1 ? commands[0] : { type: "batch", commands });
       }
     }
   }

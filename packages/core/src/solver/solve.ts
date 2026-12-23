@@ -1,10 +1,12 @@
 import { constraintEntityIds, type Constraint, type ConstraintId, type PointRef } from "../constraints";
+import { isActive } from "../constraints";
 import type { Entity, EntityId } from "../entities";
 import type { Point } from "../geometry";
 import { applyModel, buildModel, freeIndices, freezeEntity, pointOf, type SketchModel } from "./model";
 import { addFootParams } from "./footCurves";
 import { allRows, type Row } from "./residuals";
 import { konst, sub, type Num } from "./num";
+import { span } from "../profile";
 
 /**
  * The constraint solver (roadmap T-40).
@@ -92,6 +94,16 @@ export function solveSketch(
   constraints: readonly Constraint[],
   options: SolveOptions = {},
 ): SolveResult {
+  return span("solve", () => solveSketchTimed(entities, constraints, options));
+}
+
+function solveSketchTimed(
+  entities: readonly Entity[],
+  constraints: readonly Constraint[],
+  options: SolveOptions = {},
+): SolveResult {
+  // SK-05: a switched-off constraint holds nothing, costs no freedom and is never a conflict.
+  constraints = constraints.filter(isActive);
   const groups = components(constraints);
 
   const owner = new Map<EntityId, number>();

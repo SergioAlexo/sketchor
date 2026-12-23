@@ -1,8 +1,9 @@
 import { isNarrowScreen } from "../touchMode";
 import type { HighlightMark, TextStyle } from "@sketchor/core";
+import { COMMAND_DESCRIPTIONS, commandSchema, inspectDrawing, startProfiling, stopProfiling, validateCommand } from "@sketchor/core";
 import { create } from "zustand";
 import { modeDefaults } from "../tools/drawingMode";
-import { newEntityId, type Group, type Constraint, type TableRecord, scaleBlockDefinition, scaleEntityKeepingInserts, setActiveBlocks, setActiveDimHost, blockEditChanges, blockEditDocument, getBlock, inPlaceBackdrop, instancesOf, type AttributeDef, type BlockDefinition, type DynamicSpec, dynamicSpecOf, specForSave } from "@sketchor/core";
+import { importCommands, type ImportExtras, newEntityId, type Group, type Constraint, type TableRecord, scaleBlockDefinition, scaleEntityKeepingInserts, setActiveBlocks, setActiveDimHost, blockEditChanges, blockEditDocument, getBlock, inPlaceBackdrop, instancesOf, type AttributeDef, type BlockDefinition, type DynamicSpec, dynamicSpecOf, specForSave } from "@sketchor/core";
 import type { Model3D } from "../model3d/types";
 import {
   displayUnitToDxfCode,
@@ -45,6 +46,7 @@ import {
   MM_PER_INSUNIT,
   parseDxf,
   parseSvgText,
+  patternConstraints,
   patternCommands,
   polylineLength,
   entityLength,
@@ -210,47 +212,9 @@ export function lastImportedEntities(): Entity[] {
   return lastImportedIds.map((id) => doc.get(id)).filter((e): e is Entity => !!e);
 }
 
-function applyImportedEntities(entities: Entity[], replace: boolean, blocks: BlockDefinition[] = [], textStyles: TextStyle[] = [], extras: { groups?: Group[]; constraints?: Constraint[]; params?: TableRecord[]; foreign?: TableRecord[]; dimStyles?: TableRecord[]; layouts?: TableRecord[]; paperEntities?: Entity[]; sheetSet?: Record<string, string>; annotation?: { scale?: string; scales?: string[]; allVisible?: boolean } } = {}): void {
-  const commands: Command[] = [];
-  if (!replace) {
-    // Ids restored from SKETCHOR XDATA may already exist here: an add-import gets fresh ids, and the id-keyed extras are dropped.
-    entities = entities.map((e) => (doc.get(e.id) ? { ...e, id: newEntityId() } : e));
-    extras = { dimStyles: extras.dimStyles };
-  }
-  if (replace) {
-    const ids = doc.all().map((e) => e.id);
-    if (ids.length) commands.push({ type: "delete-entities", ids });
-    // A fresh file brings its own layers: what was hidden or locked in the old drawing must not carry over by name.
-    for (const r of doc.records("layers")) commands.push({ type: "delete-table-record", table: "layers", name: r.name });
-    for (const r of doc.records("blocks")) commands.push({ type: "delete-table-record", table: "blocks", name: r.name });
-    for (const r of doc.records("textStyles")) commands.push({ type: "delete-table-record", table: "textStyles", name: r.name });
-    for (const r of doc.records("dimStyles")) commands.push({ type: "delete-table-record", table: "dimStyles", name: r.name });
-    for (const r of doc.records("params")) commands.push({ type: "delete-table-record", table: "params", name: r.name });
-    for (const r of doc.records("foreign")) commands.push({ type: "delete-table-record", table: "foreign", name: r.name });
-    for (const r of doc.records("layouts")) commands.push({ type: "delete-table-record", table: "layouts", name: r.name });
-    if (doc.settings.sheetSet) commands.push({ type: "set-settings", patch: { sheetSet: null as unknown as undefined } });
-  }
-  // D-01: the file's text styles; an add-import never overwrites an existing style of the same name.
-  for (const s of textStyles) if (replace || !doc.hasRecord("textStyles", s.name)) commands.push({ type: "put-table-record", table: "textStyles", record: s });
-  // D-10: the file's dimension styles, before the dimensions that name them; an add-import never overwrites one of the same name.
-  for (const r of extras.dimStyles ?? []) if (replace || !doc.hasRecord("dimStyles", r.name)) commands.push({ type: "put-table-record", table: "dimStyles", record: r });
-  // B-07: the file's block definitions come before the inserts that name them; an existing block of the same name is never overwritten by an add-import.
-  for (const b of blocks) if (replace || !doc.hasRecord("blocks", b.name)) commands.push({ type: "put-table-record", table: "blocks", record: b });
-  for (const entity of entities) commands.push({ type: "add-entity", entity });
-  lastImportedIds = [...entities, ...(extras.paperEntities ?? [])].map((e) => e.id);
-  // L-07: the file's layouts, then what is drawn on them (each entity names its layout in `space`); the sheet set's shared attributes.
-  for (const record of extras.layouts ?? []) commands.push({ type: "put-table-record", table: "layouts", record });
-  for (const entity of extras.paperEntities ?? []) commands.push({ type: "add-entity", entity });
-  if (extras.sheetSet) commands.push({ type: "set-settings", patch: { sheetSet: extras.sheetSet } });
-  if (extras.annotation) {
-    const a = extras.annotation;
-    commands.push({ type: "set-settings", patch: { ...(a.scale ? { annotationScale: a.scale } : {}), ...(a.scales ? { annotationScales: a.scales } : {}), ...(a.allVisible !== undefined ? { annoAllVisible: a.allVisible } : {}) } });
-  }
-  // X-05/X-08: groups (parents before children), the `params` table and constraints a Sketchor-written DXF carries.
-  for (const record of extras.params ?? []) commands.push({ type: "put-table-record", table: "params", record });
-  for (const record of extras.foreign ?? []) commands.push({ type: "put-table-record", table: "foreign", record });
-  for (const g of extras.groups ?? []) commands.push({ type: "group-entities", groupId: g.id, ids: g.members, name: g.name, ...(g.parent ? { parent: g.parent } : {}) });
-  for (const constraint of extras.constraints ?? []) commands.push({ type: "add-constraint", constraint });
+function applyImportedEntities(entities: Entity[], replace: boolean, blocks: BlockDefinition[] = [], textStyles: TextStyle[] = [], extras: ImportExtras = {}): void {
+  const { commands, added } = importCommands(doc, entities, replace, blocks, textStyles, extras);
+  lastImportedIds = added;
   if (commands.length === 1) bus.execute(commands[0]);
   else if (commands.length > 1) bus.execute({ type: "batch", commands });
   useApp.getState().syncLayersFromDoc(replace);
@@ -320,7 +284,7 @@ export function importDxfText(text: string, replace = true): { count: number; wa
 /** {@link importDxfText} for an already-parsed file. */
 function importParsedDxf(result: DxfParseResult, replace: boolean): { count: number; warnings: string[] } {
   const { entities, warnings, report, insUnits, unitSource } = result;
-  applyImportedEntities(entities, replace, result.blocks, result.textStyles, { groups: result.groups, constraints: result.constraints, params: result.params, foreign: result.foreign, dimStyles: result.dimStyles, layouts: result.layouts, paperEntities: result.paperEntities, ...(result.sheetSet ? { sheetSet: result.sheetSet } : {}), ...(result.annotation ? { annotation: result.annotation } : {}) });
+  applyImportedEntities(entities, replace, result.blocks, result.textStyles, { groups: result.groups, constraints: result.constraints, params: result.params, configurations: result.configurations, foreign: result.foreign, dimStyles: result.dimStyles, linetypes: result.linetypes as unknown as TableRecord[], layers: result.layers, layouts: result.layouts, paperEntities: result.paperEntities, ...(result.sheetSet ? { sheetSet: result.sheetSet } : {}), ...(result.annotation ? { annotation: result.annotation } : {}) });
   useApp.getState().setImportReport(report);
   useApp.getState().setFileWarnings(warnings.filter((w) => !w.startsWith("unsupported entity")));
   useApp.getState().setImportUnits({ code: insUnits, source: unitSource });
@@ -424,8 +388,8 @@ function svgImportUnits(units: SvgUnits, layer?: string): ImportUnits {
  * `$INSUNITS` does.
  */
 export function importSvgText(text: string): { count: number; warnings: string[] } {
-  const { entities, warnings, units, blocks, groups } = parseSvgText(text, { blocks: "keep", groups: "keep" });
-  applyImportedEntities(entities, true, blocks, [], { groups });
+  const { entities, warnings, units, blocks, groups, textStyles } = parseSvgText(text, { blocks: "keep", groups: "keep" });
+  applyImportedEntities(entities, true, blocks, textStyles, { groups });
   useApp.getState().setImportReport(svgReport(entities));
   useApp.getState().setFileWarnings(warnings);
   useApp.getState().setImportUnits(svgImportUnits(units));
@@ -450,6 +414,15 @@ export function overlaySvgText(text: string, label: string): { count: number; wa
  */
 export function importEpsResult(entities: Entity[], warnings: string[]): { count: number; warnings: string[] } {
   applyImportedEntities(entities, true);
+  useApp.getState().setImportReport(svgReport(entities));
+  useApp.getState().setFileWarnings(warnings);
+  useApp.getState().setImportUnits(null);
+  return { count: entities.length, warnings };
+}
+
+/** IO-01: as {@link importEpsResult}, but the file's constraints come with the geometry. */
+export function importSketchResult(entities: Entity[], constraints: Constraint[], warnings: string[]): { count: number; warnings: string[] } {
+  applyImportedEntities(entities, true, [], [], { constraints });
   useApp.getState().setImportReport(svgReport(entities));
   useApp.getState().setFileWarnings(warnings);
   useApp.getState().setImportUnits(null);
@@ -501,6 +474,8 @@ export type ToolId =
   | "balloon"
   | "leaderadd"
   | "tolerance"
+  | "weld"
+  | "eqcurve"
   | "viewport"
   | "pan"
   | "move"
@@ -523,7 +498,8 @@ export type ToolId =
   | "block"
   | "blockbase"
   | "insert"
-  | "attdef";
+  | "attdef"
+  | "table";
 
 export const TOOL_HINTS: Record<ToolId, string> = {
   select: "Click to select (Shift adds; click again to cycle what's underneath) - drag left-to-right to window-select, right-to-left to crossing-select - Alt-drag lassos, Ctrl+Alt-drag fences - drag to move - Del deletes - G groups - U ungroups - Shift+C toggles construction",
@@ -538,6 +514,7 @@ export const TOOL_HINTS: Record<ToolId, string> = {
   slot: "Click the two centres, then type the width or pick a point at half the width from the centreline - Tab switches to an arc slot (center, start, end, width)",
   arc: "Three-point arc: click start, end, then a point on the arc - Tab cycles to center-start-end (Shift-click for clockwise) and tangent arc (click near the end of a line or arc, then the end point)",
   point: "Click to place a point",
+  table: "Click the table's top-left corner - start it with the table / bom command (a parts list of the selected block instances, else all of them)",
   image: "Click where the image goes, then pick a picture file — drops back to the select tool once it's placed",
   measure: "Click two points to measure distance (snaps to endpoints, midpoints, centers, on-line points, intersections) - Ctrl-click a line to set it as the angle reference - Alt-click a line/circle/arc for its whole length/radius, Shift-Alt-click more lines/arcs to total - click inside a closed area for its area+perimeter - Ctrl+C copies the readout",
   straighten: "Select the part with V, switch here, click the reference edge — a line or a straight polyline segment — then Enter to apply",
@@ -559,6 +536,8 @@ export const TOOL_HINTS: Record<ToolId, string> = {
   dimcontinue: "Continue dimension: click an existing linear dimension, then each next point - Esc finishes",
   leader: "Leader: click the arrow tip, then the landing point (Alt-click adds a bend) - type text after the command, e.g. leader NOTE 4",
   viewport: "Viewport (layout tabs only): click two corners - Tab switches to polygon / from-object - the window shows the model at a standard scale (double-click inside to work on the model, outside to return to the sheet)",
+  eqcurve: "Curve from formulas: eqcurve x(t) ; y(t) ; from ; to [; samples], then click the origin",
+  weld: "Weld symbol: type the content after the command (weld fillet 5 | v | around field | MAG), then click the joint and the reference line",
   tolerance: "Feature control frame: type the content after the command (tol position *0.5(M) A B, * = diameter, / = next row), then click where it goes",
   leaderadd: "Add leader line: click a leader, then each new arrow tip - Esc finishes",
   balloon: "Balloon: click the part, then where the numbered callout goes (Alt-click adds a bend) - numbers count up by themselves",
@@ -703,8 +682,17 @@ export function applyPattern(spec: PatternSpec): number {
   if (selection.length === 0) return 0;
   const commands = patternCommands(doc, selection, spec);
   if (commands.length === 0) return 0;
+  // T-46: in Sketch mode the copies stay tied to their originals (size, direction, spacing) - one undo step with the array.
+  const constraints =
+    useApp.getState().drawingMode === "sketch"
+      ? patternConstraints(
+          selection.map((id) => doc.get(id)).filter((e): e is Entity => !!e),
+          commands.flatMap((c) => (c.type === "add-entity" ? [c.entity] : [])),
+          spec,
+        ).map((constraint): Command => ({ type: "add-constraint", constraint }))
+      : [];
 
-  bus.execute({ type: "batch", commands });
+  bus.execute({ type: "batch", commands: [...commands, ...constraints] });
   const added = commands
     .map((c) => (c.type === "add-entity" ? c.entity.id : null))
     .filter((id): id is EntityId => id !== null);
@@ -1486,6 +1474,29 @@ export function newTab(): void {
   bumpSessionsVersion();
 }
 
+/**
+ * QA-01: opens a recovered drawing (`SketchDocument.toJSON()` text) as a new unsaved tab. False when the text cannot be
+ * read as a document, so the caller keeps the snapshot instead of dropping it.
+ */
+export function restoreRecoveredTab(name: string, json: string): boolean {
+  let restored: SketchDocument;
+  try {
+    restored = SketchDocument.fromJSON(JSON.parse(json));
+  } catch {
+    return false;
+  }
+  const s = newSession(name);
+  s.doc = restored;
+  s.bus = new CommandBus(restored);
+  s.dirty = true;
+  sessions.push(s);
+  switchToSession(s.id);
+  useApp.getState().syncLayersFromDoc(true);
+  useApp.getState().requestFit();
+  bumpSessionsVersion();
+  return true;
+}
+
 /** Opens a new, empty tab with a given display name (a plugin's result) and switches to it. */
 export function openNamedTab(name: string): void {
   const s = newSession(name);
@@ -1628,6 +1639,12 @@ declare global {
       bus: CommandBus;
       toCode: typeof sketchToCode;
       applyCode: typeof applySketchCode;
+      /** AG-04: every command's schema; run one (checked, one undo step); summarise the drawing. */
+      commands: () => NonNullable<ReturnType<typeof commandSchema>>[];
+      execute: (command: unknown) => { ok: true } | { ok: false; error: string };
+      inspect: () => ReturnType<typeof inspectDrawing>;
+      /** QA-04: `profile(true)` starts timing; `profile(false)` returns the Chrome trace. */
+      profile: (on: boolean) => ReturnType<typeof stopProfiling>;
       importDxf: typeof importDxfText;
       dxfToSvg: typeof dxfToSvg;
       rescanHeal: typeof rescanHeal;
@@ -1651,6 +1668,24 @@ window.sketchor = {
   bus,
   toCode: sketchToCode,
   applyCode: applySketchCode,
+  // AG-04: the same commands, checks and answers as the `sketchor mcp` tools, on the open drawing.
+  commands: () => Object.keys(COMMAND_DESCRIPTIONS).map((type) => commandSchema(type)!),
+  execute: (command: unknown): { ok: true } | { ok: false; error: string } => {
+    const bad = validateCommand(command);
+    if (bad) return { ok: false, error: bad };
+    try {
+      bus.execute(command as Command);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  },
+  inspect: () => inspectDrawing(doc),
+  profile: (on: boolean) => {
+    if (!on) return stopProfiling();
+    startProfiling();
+    return null;
+  },
   importDxf: importDxfText,
   dxfToSvg,
   rescanHeal,

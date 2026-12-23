@@ -32,7 +32,7 @@ describe("SKETCHOR XDATA / record round trip", () => {
   ];
   const constraints: Constraint[] = [
     { id: "k1", type: "parallel", a: "e1", b: "e3" },
-    { id: "k2", type: "radius", entityId: "e2", value: 3 },
+    { id: "k2", type: "radius", entityId: "e2", value: 3, active: false, hidden: true },
   ];
   const params = [{ name: "width", value: 12.5, expr: "w*2" }];
   const text = entitiesToDxf2018(entities, { groups, constraints, params });

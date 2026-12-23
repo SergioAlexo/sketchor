@@ -142,15 +142,38 @@ export function rhinoToOcct(rh: Rhino, bytes: Uint8Array, fileName: string): Rhi
     const objs = file.objects();
     const count = objs.count as number;
     const anyType = rh.MeshType.Any;
-    for (let i = 0; i < count; i++) {
-      const obj = objs.get(i);
-      if (!obj) continue;
-      const g = obj.geometry();
-      if (!g) continue;
-      const attrs = obj.attributes();
-      const name = (attrs?.name as string) || `Object ${i + 1}`;
-      if (attrs && attrs.visible === false) continue;
+    const instanceType = rh.ObjectType.InstanceReference?.value;
+    /** F-06: one object's geometry (already in world coordinates for an instance's member). Returns nothing; fills meshes / wires / points. */
+    const emit = (g: any, name: string, depth: number): void => {
       const type = (g.objectType?.value ?? g.objectType) as number;
+      if (instanceType !== undefined && type === instanceType) {
+        // A block instance: every member of its definition, placed by the instance transform (nested ones too, depth-capped).
+        const def = depth < 8 ? file.instanceDefinitions?.().findId?.(g.parentIdefId) : null;
+        const ids: string[] = def?.getObjectIds?.() ?? [];
+        if (!def || ids.length === 0) {
+          skipped.set("InstanceReference", (skipped.get("InstanceReference") ?? 0) + 1);
+          return;
+        }
+        for (const id of ids) {
+          const member = objs.findId?.(id);
+          const mg = member?.geometry?.();
+          if (!mg) continue;
+          const copy = mg.duplicate ? mg.duplicate() : mg;
+          if (copy === mg || copy.transform?.(g.xform) === false) {
+            skipped.set("InstanceReference", (skipped.get("InstanceReference") ?? 0) + 1);
+            continue;
+          }
+          const memberName = (member.attributes?.()?.name as string) || "";
+          // An unnamed instance is called after its block.
+          const label = /^Object \d+$/.test(name) && typeof def.name === "string" && def.name ? def.name : name;
+          emit(copy, memberName ? `${label} / ${memberName}` : label, depth + 1);
+          copy.delete?.();
+        }
+        return;
+      }
+      body(g, type, name);
+    };
+    const body = (g: any, type: number, name: string): void => {
       const acc: Acc = { positions: [], index: [], faces: [] };
       if (type === rh.ObjectType.Brep.value) {
         const faces = g.faces();
@@ -165,7 +188,7 @@ export function rhinoToOcct(rh: Rhino, bytes: Uint8Array, fileName: string): Rhi
         }
         if (acc.faces.length === 0) {
           noRender += 1;
-          continue;
+          return;
         }
         meshes.push({
           name,
@@ -173,16 +196,16 @@ export function rhinoToOcct(rh: Rhino, bytes: Uint8Array, fileName: string): Rhi
           attributes: { position: { array: Float32Array.from(acc.positions) } },
           index: { array: Uint32Array.from(acc.index) },
         });
-        continue;
+        return;
       }
       if (type === rh.ObjectType.Curve?.value) {
         if (!appendCurve(wires, g, k)) skipped.set("Curve", (skipped.get("Curve") ?? 0) + 1);
-        continue;
+        return;
       }
       if (type === rh.ObjectType.Point?.value) {
         const p = g.location as number[];
         if (p && p.every(Number.isFinite)) points.push(p[0] * k, p[1] * k, p[2] * k);
-        continue;
+        return;
       }
       let mesh: any = null;
       if (type === rh.ObjectType.Mesh.value) mesh = g;
@@ -193,16 +216,28 @@ export function rhinoToOcct(rh: Rhino, bytes: Uint8Array, fileName: string): Rhi
             segmentMesh({ name, positions: Float32Array.from(acc.positions), indices: Uint32Array.from(acc.index) }) as OcctMesh,
           );
         } else noRender += 1;
-        continue;
+        return;
       }
       const label = rh.ObjectType.values ? (Object.entries(rh.ObjectType).find(([, v]: any) => v?.value === type)?.[0] ?? `type ${type}`) : `type ${type}`;
       skipped.set(label, (skipped.get(label) ?? 0) + 1);
+    };
+    for (let i = 0; i < count; i++) {
+      const obj = objs.get(i);
+      if (!obj) continue;
+      const g = obj.geometry();
+      if (!g) continue;
+      const attrs = obj.attributes();
+      // A block definition's own geometry is drawn only through its instances.
+      if (attrs?.isInstanceDefinitionObject === true) continue;
+      const name = (attrs?.name as string) || `Object ${i + 1}`;
+      if (attrs && attrs.visible === false) continue;
+      emit(g, name, 0);
     }
   } finally {
     file.delete?.();
   }
   if (noRender > 0) warnings.push(`${noRender} object(s) have no render mesh saved (re-save from Rhino with render meshes) and were skipped`);
-  for (const [label, n] of skipped) warnings.push(`${n} ${label} object(s) not shown (3dm SubD, blocks and annotations are not drawn yet)`);
+  for (const [label, n] of skipped) warnings.push(`${n} ${label} object(s) not shown (3dm SubD and annotations are not drawn yet; a block instance whose definition is missing is skipped)`);
   if (points.length) {
     // A point is a 3D cross 1 % of the model's extent across (curves and points only: 1 % of theirs).
     const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];

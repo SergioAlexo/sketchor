@@ -3,12 +3,14 @@ import { CommandBus } from "../commands";
 import { SketchDocument } from "../document";
 import { entitiesToDxf2018 } from "../dxfw";
 import { parseDxf } from "../dxf";
+import { diffToCommands, parseCode, toCode } from "../sketchtext";
 import type { Entity, TextEntity } from "../entities";
 import "../kinds/builtin";
 import { kindHitDistance } from "../kinds/registry";
 import {
   addScaleCommands, annotatedFor, annotationFactor, annotationScaleList, annotationViewOf, fromAnnotated, shownIn, parseAnnotationScale, removeScaleCommands,
   sameAnnotationScale, scaledForAnnotation, setAnnotationScaleCommands, setAnnotativeCommands, supportsScale, viewportAnnotationScale, withScaleRemoved,
+  moveAtScaleCommands, resetScaleOffsetsCommands, scaleOffsetOf, withAnnotative, withScaleOffset,
 } from "./annotative";
 
 /**
@@ -191,5 +193,88 @@ describe("picking and editing at the drawn size", () => {
     const back = fromAnnotated({ ...shownDim, textOverride: "x" } as Entity, dim, shownDim);
     expect("scale" in back).toBe(false);
     expect(back).toMatchObject({ textOverride: "x" });
+  });
+});
+
+describe("per-scale position overrides", () => {
+  const two = (o: Partial<TextEntity> = {}) => text({ annoScales: ["1:50", "1:100"], ...o });
+
+  it("an override moves the object at its own scale only, and is matched like the scale list", () => {
+    const t = withScaleOffset(two(), "1:100", { x: 30, y: -10 }) as TextEntity;
+    expect((annotatedFor(t, "1:100") as TextEntity).at).toEqual({ x: 35, y: -5 });
+    expect((annotatedFor(t, "1 : 100") as TextEntity).at).toEqual({ x: 35, y: -5 });
+    expect((annotatedFor(t, "1:50") as TextEntity).at).toEqual({ x: 5, y: 5 });
+    expect(t.at).toEqual({ x: 5, y: 5 });
+    // Same object back on every frame (caches downstream key on identity).
+    expect(annotatedFor(t, "1:100")).toBe(annotatedFor(t, "1:100"));
+  });
+
+  it("offsets accumulate; moving back to zero drops the entry, and nothing is set where the object does not show", () => {
+    let t = withScaleOffset(two(), "1:100", { x: 3, y: 0 })!;
+    t = withScaleOffset(t, "1:100", { x: 2, y: 1 })!;
+    expect(scaleOffsetOf(t, "1:100")).toEqual({ x: 5, y: 1 });
+    t = withScaleOffset(t, "1:100", { x: -5, y: -1 })!;
+    expect("annoOffsets" in t).toBe(false);
+    expect(withScaleOffset(two(), "1:20", { x: 1, y: 1 })).toBeNull();
+    expect(withScaleOffset(two({ annotative: false }), "1:100", { x: 1, y: 1 })).toBeNull();
+  });
+
+  it("a dimension's override moves its line location and moved text, not the measured points", () => {
+    const d: Entity = { id: "d", type: "dimension", kind: "linear", defPoints: [{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 20, y: 8 }], textPos: { x: 20, y: 9 }, angle: 0, driving: false, annotative: true };
+    const shown = annotatedFor(withScaleOffset(d, "1:10", { x: 0, y: 5 })!, "1:10")!;
+    expect(shown.type === "dimension" && shown.defPoints).toEqual([{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 20, y: 13 }]);
+    expect(shown.type === "dimension" && shown.textPos).toEqual({ x: 20, y: 14 });
+  });
+
+  it("a grip edit on the shown copy moves the stored object and keeps the override (no double offset)", () => {
+    const t = withScaleOffset(two(), "1:100", { x: 30, y: 0 }) as TextEntity;
+    const shown = annotatedFor(t, "1:100") as TextEntity;
+    const moved = { ...shown, at: { x: shown.at.x + 1, y: shown.at.y + 2 } };
+    const back = fromAnnotated(moved, t, shown) as TextEntity;
+    expect(back.at).toEqual({ x: 6, y: 7 });
+    expect(back.height).toBe(2.5);
+    expect(back.annoOffsets).toEqual(t.annoOffsets);
+  });
+
+  it("removing a scale drops its override, turning annotative off drops them all", () => {
+    const t = withScaleOffset(withScaleOffset(two(), "1:100", { x: 1, y: 0 })!, "1:50", { x: 2, y: 0 })!;
+    const r = withScaleRemoved(t, "1:100") as TextEntity;
+    expect(Object.keys(r.annoOffsets!)).toEqual(["1:50"]);
+    expect("annoOffsets" in withAnnotative(t, false, "1:50")).toBe(false);
+  });
+
+  it("move-at-scale and reset are one undo step each", () => {
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    bus.execute({ type: "add-entity", entity: two() });
+    for (const c of moveAtScaleCommands(doc, ["t1"], "1:100", { x: 4, y: 4 })) bus.execute(c);
+    expect(scaleOffsetOf(doc.get("t1")!, "1:100")).toEqual({ x: 4, y: 4 });
+    for (const c of resetScaleOffsetsCommands(doc, ["t1"])) bus.execute(c);
+    expect(scaleOffsetOf(doc.get("t1")!, "1:100")).toBeUndefined();
+    bus.undo();
+    expect(scaleOffsetOf(doc.get("t1")!, "1:100")).toEqual({ x: 4, y: 4 });
+    bus.undo();
+    expect(scaleOffsetOf(doc.get("t1")!, "1:100")).toBeUndefined();
+  });
+
+  it("overrides survive an AC1032 round trip (SKETCHOR record)", () => {
+    const t = withScaleOffset(two(), "1:100", { x: 12.5, y: -3 }) as TextEntity;
+    const back = parseDxf(entitiesToDxf2018([t])).entities.find((e) => e.id === "t1") as TextEntity;
+    expect(back.annoOffsets).toEqual({ "1:100": { x: 12.5, y: -3 } });
+  });
+});
+
+describe("per-scale overrides and sketch code", () => {
+  it("a code edit of the text keeps its overrides (code has no word for them)", () => {
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    bus.execute({ type: "add-entity", entity: withScaleOffset(text({ name: "T1", text: "Note", annoScales: ["1:50", "1:100"] }), "1:100", { x: 7, y: 0 })! });
+    const code = toCode(doc).replace("Note", "Changed");
+    for (const c of diffToCommands(doc, parseCode(code).entities)) bus.execute(c);
+    const t = doc.get("t1") as TextEntity;
+    expect(t.text).toBe("Changed");
+    expect(t.annotative).toBe(true);
+    expect(t.annoScales).toEqual(["1:50", "1:100"]);
+    expect(t.annoOffsets).toEqual({ "1:100": { x: 7, y: 0 } });
   });
 });

@@ -203,3 +203,37 @@ export function ellipseParamOfPoint(e: EllipseGeom, p: Point): number {
   const dy = p.y - e.center.y;
   return Math.atan2((dx * n.x + dy * n.y) / b2, (dx * e.majorAxis.x + dy * e.majorAxis.y) / a2);
 }
+
+/** C-05: the three isometric drawing planes (AutoCAD's ISOPLANE top / left / right). */
+export type IsoPlane = "top" | "left" | "right";
+
+/** The two isometric axis directions spanning a plane (unit vectors at 30 / 150 / 90 degrees). */
+export function isoPlaneAxes(plane: IsoPlane): [Point, Point] {
+  const at = (deg: number): Point => ({ x: Math.cos((deg * Math.PI) / 180), y: Math.sin((deg * Math.PI) / 180) });
+  return plane === "top" ? [at(30), at(150)] : plane === "left" ? [at(150), at(90)] : [at(30), at(90)];
+}
+
+/**
+ * An isometric circle (isocircle): a circle of `radius` drawn in an isometric plane at true length along the iso
+ * axes, i.e. the ellipse `c + r(cos t u + sin t v)` for the plane's axes u, v. Its semi-axes are r*sqrt(3/2) and
+ * r*sqrt(1/2) (ratio 1/sqrt(3)); the major axis is horizontal in the top plane, at 120 degrees in the left one and
+ * at 60 degrees in the right one. Null for a radius that is not positive.
+ */
+export function isoCircle(center: Point, radius: number, plane: IsoPlane): EllipseGeom | null {
+  if (!(radius > 0) || !Number.isFinite(radius)) return null;
+  const a = radius * Math.sqrt(1.5);
+  const deg = plane === "top" ? 0 : plane === "left" ? 120 : 60;
+  const th = (deg * Math.PI) / 180;
+  return { center, majorAxis: { x: a * Math.cos(th), y: a * Math.sin(th) }, ratio: 1 / Math.sqrt(3), start: 0, end: TAU };
+}
+
+/** The isometric radius of the isocircle centred on `center` that passes through `p` (true length along the plane's axes). */
+export function isoRadiusThrough(center: Point, p: Point, plane: IsoPlane): number {
+  const [u, v] = isoPlaneAxes(plane);
+  const det = u.x * v.y - u.y * v.x;
+  const dx = p.x - center.x;
+  const dy = p.y - center.y;
+  const s = (dx * v.y - dy * v.x) / det;
+  const t = (u.x * dy - u.y * dx) / det;
+  return Math.hypot(s, t);
+}

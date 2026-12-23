@@ -1,4 +1,4 @@
-import { isThemeBundle, loadThemeBundle, themeBundleFor, validateTheme, type ThemeBundle } from "@sketchor/core";
+import { isThemeBundle, loadThemeBundle, themeBundleFor, themeBundleFromZip, validateTheme, type ThemeBundle } from "@sketchor/core";
 
 /**
  * TH-05: what a dropped or picked file means as a theme. A theme-only plugin
@@ -11,7 +11,17 @@ export type ThemeFileParse =
   | { ok: true; bundle: ThemeBundle; titles: string[] }
   | { ok: false; reason: string; notATheme: boolean };
 
-export const isThemeFileName = (name: string): boolean => /\.sketchor-theme(\.json)?$/i.test(name);
+export const isThemeFileName = (name: string): boolean => /\.sketchor-theme(\.json|\.zip)?$/i.test(name);
+
+/** TH-04: a picked or dropped theme file of either form - the editor's `.sketchor-theme.zip` package or JSON text. */
+export async function parseThemeFile(file: File): Promise<ThemeFileParse> {
+  if (!/\.zip$/i.test(file.name)) return parseThemeFileText(await file.text());
+  const z = await themeBundleFromZip(new Uint8Array(await file.arrayBuffer()));
+  if ("error" in z) return { ok: false, reason: z.error, notATheme: false };
+  const r = loadThemeBundle(z.bundle);
+  if (!r.ok) return { ok: false, reason: r.errors.join("; "), notATheme: false };
+  return { ok: true, bundle: z.bundle, titles: r.themes.map((t) => t.title) };
+}
 
 export function parseThemeFileText(text: string): ThemeFileParse {
   let parsed: unknown;

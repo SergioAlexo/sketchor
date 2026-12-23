@@ -157,6 +157,20 @@ export function nearestLinetype(dashMm: number[]): string {
   return best;
 }
 
+/**
+ * SV-04: a CSS `font-family` list → the text style an imported text should use: the first family (quotes and
+ * `!important` stripped) as a system font (`ttf:<family>`), named after the family with the characters a DXF
+ * table name cannot hold replaced. Null when the list is empty or unusable.
+ */
+export function fontFamilyStyle(value: string | undefined): { name: string; font: string } | null {
+  if (!value) return null;
+  const first = value.replace(/!important/i, "").split(",")[0]?.trim().replace(/^(['"])(.*)\1$/, "$2").trim() ?? "";
+  if (!first || first.length > 64 || /^(inherit|initial|unset|revert)$/i.test(first)) return null;
+  const name = first.replace(/[<>/\\":;?*|,=`\r\n]/g, "_");
+  if (name.toLowerCase() === "standard") return null;
+  return { name, font: `ttf:${first}` };
+}
+
 /** A CSS `font-size` in user units (px = unitless; pt/mm/cm/in converted at 96 dpi, `em` against 16); null when unusable. */
 export function parseFontSize(value: string | undefined): number | null {
   if (!value) return null;

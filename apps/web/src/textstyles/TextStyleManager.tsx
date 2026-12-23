@@ -9,11 +9,14 @@ import {
   renameTextStyleCommand,
   textStyleList,
   textStyleUsage,
+  ttfFontFor,
+  shxFontFor,
   type Command,
   type TextStyle,
 } from "@sketchor/core";
 import { bus, doc, useApp } from "../state/store";
 import { useTextStyleUi } from "./textStyleUi";
+import { addFontFile } from "./fontStore";
 
 /**
  * D-01: the text style manager - the drawing's styles, the properties of the selected one with a sample, and
@@ -75,6 +78,7 @@ export function TextStyleManager() {
   );
 
   const ttf = style.font.startsWith("ttf:");
+  const fontLoaded = ttf ? !!ttfFontFor(style.font) : !!shxFontFor(style.font);
   return (
     <div className="cmdpalette-backdrop" onMouseDown={() => setOpen(false)} data-testid="textstyle-manager">
       <div className="shortcuts-panel dimstyle-panel textstyle-panel" onMouseDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
@@ -148,6 +152,29 @@ export function TextStyleManager() {
                   onBlur={(e) => e.target.value.trim() && edit({ font: `ttf:${e.target.value.trim()}` })}
                   onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
                 />
+              )}
+              {(ttf || style.font.startsWith("shx:")) && (
+                // D-01: a loaded .ttf gives the canvas the real face and laser SVG / TXTEXP the real letter outlines; a loaded .shx its strokes.
+                <button
+                  className="btn ghost sm"
+                  data-testid="textstyle-load-font"
+                  title={fontLoaded ? "Loaded: laser SVG and TXTEXP use this font's own lettering" : "Load the font file so laser SVG and TXTEXP can use its lettering"}
+                  onClick={() => {
+                    const input = document.createElement("input");
+                    input.type = "file";
+                    input.accept = ttf ? ".ttf,.ttc,font/ttf" : ".shx";
+                    input.onchange = async () => {
+                      const file = input.files?.[0];
+                      if (!file) return;
+                      const got = await addFontFile(file);
+                      if ("error" in got) window.alert(got.error);
+                      else edit({ font: got.font });
+                    };
+                    input.click();
+                  }}
+                >
+                  {fontLoaded ? "Font loaded" : ttf ? "Load .ttf..." : "Load .shx..."}
+                </button>
               )}
             </label>
             {number("Height", "height", "0 = set on each text")}

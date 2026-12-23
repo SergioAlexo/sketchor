@@ -3,6 +3,7 @@ import { dist, type Point } from "../geometry";
 import { kindTessellate } from "../kinds/registry";
 import { pointInPolygon } from "../regions";
 import { loopFromCircle, loopFromPolyline, polygonArea } from "./loops";
+import { span } from "../profile";
 
 /**
  * Hatch boundary detection (H-04): a planar-graph face search over the
@@ -357,6 +358,10 @@ function outerWalk(pl: Planar, comp: number): Face | null {
  * too large to analyse).
  */
 export function detectBoundary(entities: readonly Entity[], p: Point, opts: BoundaryOptions = {}): BoundaryResult | null {
+  return span("hatch.boundary", () => detectBoundaryTimed(entities, p, opts));
+}
+
+function detectBoundaryTimed(entities: readonly Entity[], p: Point, opts: BoundaryOptions = {}): BoundaryResult | null {
   const ents = geometryEntities(entities);
   const pl = build(ents, opts);
   if (!pl) return null;

@@ -135,3 +135,63 @@ describe("rhinoToOcct", () => {
     expect(Array.from(m.index!.array as ArrayLike<number>).slice(6, 9)).toEqual([4, 6, 5]);
   });
 });
+
+// F-06 block instances. rhino3dm's JS API cannot author an instance definition,
+// so the file is real (a member mesh + two real InstanceReference objects) and
+// only the definition table is supplied by a thin wrapper, the way Rhino's
+// reader exposes it: a definition id listing its member object ids, and the
+// member flagged `isInstanceDefinitionObject`.
+describe("rhinoToOcct block instances (F-06)", () => {
+  async function withInstances(placements: [number, number, number][], defined = true) {
+    const r = await rh();
+    const f = new r.File3dm();
+    const at = new r.ObjectAttributes();
+    at.name = "Bolt";
+    const memberId = f.objects().addMesh(boxMesh(r, 10, 10, 10), at);
+    const defId = "0b1c2d3e-0000-4000-8000-000000000001";
+    for (const [x, y, z] of placements) f.objects().add(new r.InstanceReference(defId, r.Transform.translationXYZ(x, y, z)), new r.ObjectAttributes());
+    const bytes = f.toByteArray();
+    const wrapped = Object.create(r);
+    wrapped.File3dm = {
+      fromByteArray: (b: Uint8Array) => {
+        const file = r.File3dm.fromByteArray(b);
+        const objects = file.objects();
+        const wrapObj = (o: any) =>
+          o && {
+            geometry: () => o.geometry(),
+            attributes: () => {
+              const a = o.attributes();
+              return a.id === memberId ? { isInstanceDefinitionObject: true, name: a.name, visible: a.visible } : a;
+            },
+            get id() {
+              return o.id;
+            },
+          };
+        return Object.assign(Object.create(file), {
+          settings: () => file.settings(),
+          delete: () => file.delete(),
+          objects: () => ({ count: objects.count, get: (i: number) => wrapObj(objects.get(i)), findId: (id: string) => wrapObj(objects.findId(id)) }),
+          instanceDefinitions: () => ({ findId: (id: string) => (defined && id === defId ? { id: defId, name: "BOLT", getObjectIds: () => [memberId] } : null) }),
+        });
+      },
+    };
+    return rhinoToOcct(wrapped, bytes, "blk.3dm");
+  }
+
+  it("draws each instance's members at the instance transform, and not the definition at the origin", async () => {
+    const { result, warnings } = await withInstances([[100, 20, 0], [30, 50, 0]]);
+    expect(warnings).toEqual([]);
+    expect(result.meshes).toHaveLength(2);
+    const model = buildModel(result, "blk.3dm", "h", "3dm");
+    // A copy of the definition left at the origin would pull the minimum to 0.
+    expect(model.bounds.min).toEqual([30, 20, 0]);
+    expect(model.bounds.max).toEqual([110, 60, 10]);
+    expect(model.parts.map((p) => p.name)).toEqual(["BOLT / Bolt", "BOLT / Bolt"]);
+  });
+
+  it("an instance whose definition is missing is skipped with a warning", async () => {
+    const { result, warnings } = await withInstances([[100, 0, 0]], false);
+    expect(result.meshes).toHaveLength(0);
+    expect(warnings.some((w) => /InstanceReference/.test(w))).toBe(true);
+  });
+});

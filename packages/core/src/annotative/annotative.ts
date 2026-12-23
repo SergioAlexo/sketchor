@@ -126,10 +126,116 @@ export interface AnnotatedForOptions {
  */
 export function annotatedFor(e: Entity, scale: string, opts: AnnotatedForOptions = {}): Entity | null {
   if (!isAnnotative(e)) return e;
-  if (supportsScale(e, scale)) return scaledForAnnotation(e, annotationFactor(scale));
+  if (supportsScale(e, scale)) return shiftedForScale(scaledForAnnotation(e, annotationFactor(scale)), scaleOffsetOf(e, scale));
   if (!opts.allVisible) return null;
   const own = (e as Annotatable).annoScales?.[0];
-  return scaledForAnnotation(e, annotationFactor(own));
+  return shiftedForScale(scaledForAnnotation(e, annotationFactor(own)), own === undefined ? undefined : scaleOffsetOf(e, own));
+}
+
+/* ------------------------- per-scale position overrides ------------------------- */
+
+type Vec = { x: number; y: number };
+
+/** The position override `e` has at `scale` (matched like the scale list), or undefined. */
+export function scaleOffsetOf(e: Entity, scale: string): Vec | undefined {
+  if (!canBeAnnotative(e) || !e.annoOffsets) return undefined;
+  for (const [name, v] of Object.entries(e.annoOffsets)) if (sameAnnotationScale(name, scale) && Number.isFinite(v?.x) && Number.isFinite(v?.y)) return v;
+  return undefined;
+}
+
+const addVec = (p: Vec, d: Vec, k = 1): Vec => ({ x: p.x + k * d.x, y: p.y + k * d.y });
+
+/** `e` with its overridable position moved by `d` (times `k`): the anchor of a text / mtext / insert, a dimension's line location and moved text. */
+function moveAnchor<T extends Entity>(e: T, d: Vec, k = 1): T {
+  const x = e as Entity;
+  switch (x.type) {
+    case "text":
+    case "mtext":
+      return { ...x, at: addVec(x.at, d, k) } as T;
+    case "insert":
+      return { ...x, insert: addVec(x.insert, d, k) } as T;
+    case "dimension": {
+      const pts = x.defPoints.slice();
+      if (pts.length) pts[pts.length - 1] = addVec(pts[pts.length - 1], d, k);
+      return { ...x, defPoints: pts, ...(x.textPos ? { textPos: addVec(x.textPos, d, k) } : {}) } as T;
+    }
+    default:
+      return e;
+  }
+}
+
+const shiftedCache = new WeakMap<Entity, Map<string, Entity>>();
+
+/** `e` moved by a per-scale override (same object back for none, cached per entity like {@link scaledForAnnotation}). */
+function shiftedForScale(e: Entity, off: Vec | undefined): Entity {
+  if (!off || (off.x === 0 && off.y === 0)) return e;
+  const key = `${off.x},${off.y}`;
+  let byOff = shiftedCache.get(e);
+  if (!byOff) shiftedCache.set(e, (byOff = new Map()));
+  let out = byOff.get(key);
+  if (!out) byOff.set(key, (out = moveAnchor(e, off)));
+  return out;
+}
+
+/** The point {@link moveAnchor} moves, to measure how far a shown copy sits from the stored entity. */
+function anchorOf(e: Entity): Vec | undefined {
+  switch (e.type) {
+    case "text":
+    case "mtext":
+      return e.at;
+    case "insert":
+      return e.insert;
+    case "dimension":
+      return e.defPoints[e.defPoints.length - 1];
+    default:
+      return undefined;
+  }
+}
+
+/** "Move at this scale only": adds `delta` to `e`'s override at `scale`. Null when `e` is not annotative, cannot move, or does not show at `scale`. */
+export function withScaleOffset(e: Entity, scale: string, delta: Vec): Entity | null {
+  if (!isAnnotative(e) || anchorOf(e) === undefined || !supportsScale(e, scale)) return null;
+  if (!Number.isFinite(delta.x) || !Number.isFinite(delta.y) || (delta.x === 0 && delta.y === 0)) return null;
+  const { annoOffsets: old, ...rest } = e as Annotatable;
+  const offsets: Record<string, Vec> = {};
+  let key = scale;
+  for (const [name, v] of Object.entries(old ?? {})) {
+    if (sameAnnotationScale(name, scale)) key = name;
+    else offsets[name] = v;
+  }
+  const now = addVec(scaleOffsetOf(e, scale) ?? { x: 0, y: 0 }, delta);
+  if (Math.abs(now.x) > 1e-12 || Math.abs(now.y) > 1e-12) offsets[key] = now;
+  return (Object.keys(offsets).length ? { ...rest, annoOffsets: offsets } : rest) as Entity;
+}
+
+/** ANNORESET: every scale back to the stored position. Null when there is nothing to reset. */
+export function withScaleOffsetsReset(e: Entity): Entity | null {
+  if (!canBeAnnotative(e) || !e.annoOffsets) return null;
+  const { annoOffsets: old, ...rest } = e;
+  void old;
+  return rest as Entity;
+}
+
+/** Command: move the selection at `scale` only (one undo step). */
+export function moveAtScaleCommands(doc: SketchDocument, ids: readonly string[], scale: string, delta: Vec): Command[] {
+  const out: Command[] = [];
+  for (const id of ids) {
+    const e = doc.get(id);
+    const next = e && withScaleOffset(e, scale, delta);
+    if (next) out.push({ type: "update-entity", entity: next });
+  }
+  return batch(out);
+}
+
+/** Command: ANNORESET on the selection. */
+export function resetScaleOffsetsCommands(doc: SketchDocument, ids: readonly string[]): Command[] {
+  const out: Command[] = [];
+  for (const id of ids) {
+    const e = doc.get(id);
+    const next = e && withScaleOffsetsReset(e);
+    if (next) out.push({ type: "update-entity", entity: next });
+  }
+  return batch(out);
 }
 
 /** Which annotation scale a view shows, and whether objects that do not support it are shown anyway. */
@@ -159,6 +265,14 @@ export function shownIn(e: Entity, view: AnnotationView | null): Entity | null {
  */
 export function fromAnnotated(edited: Entity, stored: Entity, shown: Entity): Entity {
   if (shown === stored || edited.type !== stored.type || shown.type !== stored.type) return edited;
+  // A per-scale override moved the shown copy; the edit moves the stored entity, so the override stays as it was.
+  const a = anchorOf(shown);
+  const b = anchorOf(stored);
+  const back = resizedBack(edited, stored, shown);
+  return a && b && (a.x !== b.x || a.y !== b.y) ? moveAnchor(back, { x: a.x - b.x, y: a.y - b.y }, -1) : back;
+}
+
+function resizedBack(edited: Entity, stored: Entity, shown: Entity): Entity {
   const back = (now: number, drawn: number, own: number) => (now === drawn ? own : drawn !== 0 ? (now * own) / drawn : now);
   switch (edited.type) {
     case "text": {
@@ -210,9 +324,10 @@ export function viewportAnnotationScale(vp: { annotationScale?: string; scale: n
 export function withAnnotative(e: Entity, on: boolean, scale: string): Entity {
   if (!canBeAnnotative(e)) return e;
   if (!on) {
-    const { annotative, annoScales, ...rest } = e;
+    const { annotative, annoScales, annoOffsets, ...rest } = e;
     void annotative;
     void annoScales;
+    void annoOffsets;
     return rest as Entity;
   }
   return { ...e, annotative: true, annoScales: e.annoScales && e.annoScales.length > 0 ? e.annoScales : [scale] } as Entity;
@@ -233,7 +348,10 @@ export function withScaleRemoved(e: Entity, scale: string): Entity | null {
   const l = (e as Annotatable).annoScales;
   if (!l || l.length <= 1) return null;
   const rest = l.filter((s) => !sameAnnotationScale(s, scale));
-  return rest.length === l.length || rest.length === 0 ? null : ({ ...e, annoScales: rest } as Entity);
+  if (rest.length === l.length || rest.length === 0) return null;
+  const { annoOffsets: old, ...base } = e as Annotatable;
+  const offsets = Object.entries(old ?? {}).filter(([name]) => !sameAnnotationScale(name, scale));
+  return { ...base, annoScales: rest, ...(offsets.length ? { annoOffsets: Object.fromEntries(offsets) } : {}) } as Entity;
 }
 
 function batch(commands: Command[]): Command[] {

@@ -9,6 +9,7 @@ import { initFirstOpenDemo } from "./demo/firstOpen";
 import { initOpenFromUrl } from "./io/openFromUrl";
 import { initThemeFromUrl } from "./theme/themeFromUrl";
 import { installPluginDevHandle, loadFirstPartyPlugins, loadInstalledPlugins } from "./plugins";
+import { loadStoredFonts } from "./textstyles/fontStore";
 import { initAndroid } from "./android/androidBridge";
 import "./styles.css";
 
@@ -51,3 +52,5 @@ initFirstOpenDemo();
 void initOpenFromUrl();
 // TH-07: /app?theme=<id | theme file URL> (the theme gallery's "Open in Sketchor" link).
 void initThemeFromUrl();
+// D-01: TrueType fonts the user loaded for text styles.
+void loadStoredFonts();

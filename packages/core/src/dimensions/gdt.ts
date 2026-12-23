@@ -130,6 +130,67 @@ export function fcfFromTyped(typed: string): string {
   return rows.join("\n");
 }
 
+// ---------------------------------------------------------------- editing (D-06 picker)
+
+/** The frame text with row `row`'s characteristic symbol replaced (an empty frame becomes `key|`). Other cells are kept as typed. */
+export function fcfWithSymbol(content: string | undefined, key: string, row = 0): string {
+  const lines = (content ?? "").split(/\r?\n/);
+  if (lines.length === 1 && lines[0].trim() === "") return `${key}|`;
+  if (row < 0 || row >= lines.length) return content ?? "";
+  const parts = lines[row].split("|");
+  parts[0] = key;
+  if (parts.length === 1) parts.push("");
+  lines[row] = parts.join("|");
+  return lines.join("\n");
+}
+
+const DIA_AT_START = /^\s*(Ø|⌀|%%[cC])/;
+
+/**
+ * Toggles a circled modifier (`M L S F P T U`) or the diameter sign (`Ø`) in
+ * row `row`'s tolerance cell: the Ø goes at the front, a modifier at the end;
+ * pressing it again removes it. The material modifiers M/L/S exclude each other.
+ */
+export function fcfToggleTolerance(content: string | undefined, mark: string, row = 0): string {
+  const lines = (content ?? "").split(/\r?\n/);
+  if (row < 0 || row >= lines.length) return content ?? "";
+  const parts = lines[row].split("|");
+  while (parts.length < 2) parts.push("");
+  let cell = parts[1];
+  if (mark === "Ø") cell = DIA_AT_START.test(cell) ? cell.replace(DIA_AT_START, "") : `Ø${cell.trimStart()}`;
+  else {
+    const ch = mark.toUpperCase();
+    if (!(FCF_MODIFIERS as readonly string[]).includes(ch)) return content ?? "";
+    const tag = `(${ch})`;
+    const at = cell.toUpperCase().indexOf(tag);
+    if (at >= 0) cell = cell.slice(0, at) + cell.slice(at + 3);
+    else {
+      if ("MLS".includes(ch)) cell = cell.replace(/\([MLSmls]\)/g, "");
+      cell = `${cell}${tag}`;
+    }
+  }
+  parts[1] = cell;
+  lines[row] = parts.join("|");
+  return lines.join("\n");
+}
+
+/** A frame with its own lettering height (`overrides.textHeight`); `null` goes back to the style's. */
+export function toleranceWithTextHeight(e: DimensionEntity, h: number | null): DimensionEntity {
+  const { textHeight: _old, ...rest } = e.overrides ?? {};
+  void _old;
+  const overrides = h !== null && Number.isFinite(h) && h > 0 ? { ...rest, textHeight: h } : rest;
+  const out: DimensionEntity = { ...e, overrides };
+  if (Object.keys(overrides).length === 0) delete out.overrides;
+  return out;
+}
+
+/** A symbol as an SVG path in a `-1..1` box (y down), for picker buttons. */
+export function gdtSymbolSvgPath(key: string): string {
+  return gdtSymbolStrokes(key, 0.8)
+    .map((run) => run.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(3)} ${(-p.y).toFixed(3)}`).join(""))
+    .join("");
+}
+
 export function buildTolerance(content: string, at: Point, o: DimBuildOptions = {}): DimensionEntity {
   return {
     id: o.id ?? newEntityId(),

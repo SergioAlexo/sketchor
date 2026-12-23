@@ -122,6 +122,10 @@ const CASES: { name: string; command: Command }[] = [
     command: { type: "add-constraint", constraint: { id: "k2", type: "radius", entityId: "e2", value: 4 } },
   },
   { name: "remove-constraint", command: { type: "remove-constraint", id: "k1" } },
+  {
+    name: "update-constraint",
+    command: { type: "update-constraint", constraint: { id: "k1", type: "horizontal", entityId: "e1", active: false } },
+  },
   { name: "put-table-record (new)", command: { type: "put-table-record", table: "layers", record: { name: "dims", visible: true } } },
   { name: "put-table-record (replace)", command: { type: "put-table-record", table: "layers", record: { name: "outline", visible: false } } },
   { name: "put-table-record (at an index)", command: { type: "put-table-record", table: "layers", record: { name: "first", visible: true }, index: 0 } },
@@ -581,5 +585,21 @@ describe("CommandBus.locked", () => {
     bus.locked = false;
     bus.redo();
     expect(doc.all().map((e) => e.id)).toEqual(["a"]);
+  });
+});
+
+describe("switched-off constraints (SK-05)", () => {
+  it("are kept in the document but left out of solving until switched back on", () => {
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    bus.execute({ type: "add-entity", entity: { id: "l", type: "line", a: { x: 0, y: 0 }, b: { x: 10, y: 3 } } });
+    bus.execute({ type: "add-constraint", constraint: { id: "h", type: "horizontal", entityId: "l", active: false } });
+    expect(doc.get("l")).toMatchObject({ b: { x: 10, y: 3 } });
+    expect(doc.solverConstraints()).toEqual([]);
+    expect(doc.constraints()).toHaveLength(1);
+
+    bus.execute({ type: "update-constraint", constraint: { id: "h", type: "horizontal", entityId: "l" } });
+    const l = doc.get("l") as LineEntity;
+    expect(l.a.y).toBeCloseTo(l.b.y, 6);
   });
 });

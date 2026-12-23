@@ -28,4 +28,22 @@ describe("block instances as nest parts", () => {
     expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(10, 6);
     expect(Math.max(...ys) - Math.min(...ys)).toBeCloseTo(20, 6);
   });
+  it("a block of several separate outlines is ONE part (convex envelope, every hole kept), not one part per outline", () => {
+    const spacer: PolylineEntity = { id: "s", type: "polyline", closed: true, points: [{ x: 30, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 10 }, { x: 30, y: 10 }] };
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    bus.execute({ type: "put-table-record", table: "blocks", record: blockFromEntities("KIT", [plate, hole, spacer]) });
+    bus.execute({ type: "add-entity", entity: makeInsert("i1", "KIT", { x: 0, y: 0 }) });
+    bus.execute({ type: "add-entity", entity: { ...plate, id: "loose", points: plate.points.map((q) => ({ x: q.x, y: q.y + 100 })) } });
+    const parts = extractParts(doc.all(), new Set(["i1", "loose"]));
+    expect(parts).toHaveLength(2);
+    const kit = parts.find((p) => p.sourceIds.includes("i1"))!;
+    expect(kit.sourceIds).toEqual(["i1"]);
+    expect(kit.outerSourceIds).toEqual(["i1"]);
+    expect(kit.holes).toHaveLength(1);
+    expect(kit.pierceCount).toBe(3); // two outlines + one hole are still three contours to cut
+    const xs = kit.outer.map((p) => p.x);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(40, 6);
+    expect(parts.find((p) => p.sourceIds.includes("loose"))!.outerSourceIds).toEqual(["loose"]);
+  });
 });

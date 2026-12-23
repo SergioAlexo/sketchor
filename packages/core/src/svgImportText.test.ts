@@ -145,3 +145,41 @@ describe("parseSvgText: <use>", () => {
     expect(r.warnings.some((w) => /clip-path, mask or filter/.test(w))).toBe(true);
   });
 });
+
+// A label set in a named font came back in the default stroke font, so an
+// Inkscape title block lost its typography; the family now becomes a text style.
+describe("parseSvgText: font family (SV-04)", () => {
+  it("the first family becomes a system-font text style the text uses, inherited through <g> and CSS", () => {
+    const r = parseSvgText(svgOf(
+      "<style>.t{font-family:'DejaVu Sans', Arial, sans-serif}</style>" +
+        '<text class="t" x="0" y="10" font-size="4">A</text>' +
+        '<g font-family="Courier New"><text x="0" y="20" font-size="4">B</text></g>' +
+        '<text x="0" y="30" font-size="4" style="font-family: &quot;Times New Roman&quot; !important">C</text>' +
+        '<text x="0" y="40" font-size="4">D</text>',
+    ));
+    const byText = Object.fromEntries(r.entities.filter((e): e is TextEntity => e.type === "text").map((t) => [t.text, t.style]));
+    expect(byText).toEqual({ A: "DejaVu Sans", B: "Courier New", C: "Times New Roman", D: undefined });
+    expect(r.textStyles.map((s) => [s.name, s.font]).sort()).toEqual([["Courier New", "ttf:Courier New"], ["DejaVu Sans", "ttf:DejaVu Sans"], ["Times New Roman", "ttf:Times New Roman"]]);
+    for (const s of r.textStyles) expect(s).toMatchObject({ height: 0, widthFactor: 1, oblique: 0 });
+  });
+
+  it("only styles a text actually uses are returned; unusable family names are ignored", () => {
+    const r = parseSvgText(svgOf('<g font-family="Unused"></g><text x="0" y="0" font-family="inherit">x</text><text x="0" y="5" font-family="a/b:c">y</text>'));
+    expect(r.textStyles.map((s) => s.name)).toEqual(["a_b_c"]);
+    expect(r.textStyles[0].font).toBe("ttf:a/b:c");
+    expect(parseSvgText("").textStyles).toEqual([]);
+  });
+});
+
+describe("SVG export: font family (SV-04)", () => {
+  it("a text in a system-font style is written with its font-family and reads back into the same style", () => {
+    const r = parseSvgText(svgOf('<text x="0" y="10" font-size="4" font-family="DejaVu Sans">Hi</text><text x="0" y="20" font-size="4">Plain</text>'));
+    const out = entitiesToSvgDocument(r.entities, { textStyles: r.textStyles });
+    expect(out).toContain('font-family="DejaVu Sans"');
+    expect((out.match(/font-family=/g) ?? []).length).toBe(1);
+    const back = parseSvgText(out);
+    expect(back.entities.filter((e): e is TextEntity => e.type === "text").map((t) => [t.text, t.style])).toEqual([["Hi", "DejaVu Sans"], ["Plain", undefined]]);
+    // Without the style table (or for stroke-font styles) nothing extra is written.
+    expect(entitiesToSvgDocument(r.entities)).not.toContain("font-family");
+  });
+});

@@ -1,6 +1,7 @@
 import { getSimplifyTolerance, parseSimplifyTolerance, setSimplifyTolerance } from "../simplifySettings";
 import { settingsFromHatch } from "../tools/hatchTool";
 import { runDimEdit } from "../tools/dimEditCommands";
+import { setPendingTable } from "../tools/tableTool";
 import { dropBlockCommand, endBlockDrag, isBlockDrag } from "../blocks/blockDrag";
 import { layerProp } from "../tools/tool";
 import { useTextStyleUi } from "../textstyles/textStyleUi";
@@ -10,7 +11,8 @@ import { useEffect, useRef, useState } from "react";
 import { runCommand as runPluginCommand } from "../plugins/host/registries";
 import { isPalletDeck, isPalletProduct } from "../plugins/builtins/palletSceneInteraction";
 import { autoConstrainSuppressed, withAutoConstraints } from "../tools/autoConstrain";
-import type { BoxSelectMode, ClosedRegion, Command, Entity, EntityId, LayoutRecord, Point, TextEntity, ViewportEntity } from "@sketchor/core";
+import type { BoxSelectMode, ClosedRegion, Command, Entity, EntityId, InsertEntity, LayoutRecord, Point, TextEntity, ViewportEntity } from "@sketchor/core";
+import { applyFindings, scanSketch } from "../constraints/validate";
 import {
   applyGrip,
   gripPointRef,
@@ -26,6 +28,9 @@ import {
   dimValueKind,
   drivingCheck,
   layoutOf,
+  onHatchFillReady,
+  explodeTextCommands,
+  partsListSpec,
   paramEnv,
   parseDimValue,
   withDimValue,
@@ -33,6 +38,7 @@ import {
   type DimensionEntity,
   drawOrderOf,
   currentTextStyleFields,
+  autoscaleCommands,
   fromAnnotated,
   getBlock,
   paramChoices,
@@ -41,6 +47,8 @@ import {
   type Grip,
   explodeCommands,
   joinCommands,
+  measureLabels,
+  withRepointedDimensions,
   simplifyPolylineCommands,
   bulgeToArc,
   dist,
@@ -61,7 +69,7 @@ import {
   selectSimilar,
   entityPoints,
   findClosedRegions,
-  freeEndpointEntityIds,
+  profileEnds,
   imageCorners,
   regionContainingPoint,
   resolveSelection,
@@ -111,6 +119,7 @@ import { factorFromMm, formatArea, formatLength } from "../units";
 import { CONSTRAINT_GLYPH_OFFSET, CONSTRAINT_GLYPH_SIZE, render } from "./renderer";
 import { CONSTRAINT_GLYPHS } from "../constraints/ConstraintPanel";
 import { setImageDecodeCallback } from "./imageCache";
+import { installHatchOffload } from "./hatchOffload";
 import { findSnap, snapMovingSelection, snapRotation, SNAP_PX, type Snap } from "./snapping";
 import { acquireLine, acquirePoint, parallelTrack, trackAlignment, trackingAngles, type TrackLine } from "./objectTracking";
 import { fitToBounds, gridStep, screenToWorld, wheelZoomFactor, worldToScreen, zoomAt, type View } from "./view";
@@ -520,7 +529,7 @@ export function Viewport() {
         .flatMap((h) => h.marks),
       groupHandle: groupBounds && groupPivot ? { bounds: groupBounds, pivot: groupPivot } : null,
       gripPreview: overlay?.gripPreview ?? [],
-      freeEndpointIds: state.showConnectivityHint ? freeEndpointEntityIds(doc) : null,
+      profileEnds: state.showConnectivityHint ? profileEnds(doc.all().filter(inActiveSpace), doc.constraints()).filter((end) => end.status !== "tied") : null,
       closedRegions: state.showClosedRegions ? closedRegionsRef.current.map((r) => r.points) : [],
       fmtLength: (n: number) => formatLength(n, state.displayUnit),
       fmtArea: (n: number) => formatArea(n, state.displayUnit),
@@ -604,7 +613,9 @@ export function Viewport() {
   };
 
   const finishDimEdit = (dim: DimensionEntity, value: number, expression: string | undefined, driving: boolean) => {
-    bus.execute({ type: "update-entity", entity: withDimValue(dim, value, expression, (id) => doc.get(id), driving) });
+    // SK-01: in Sketch mode the first real size scales the whole sketch in proportion (`autoscale off` turns it off).
+    const scaled = driving && useApp.getState().drawingMode === "sketch" && doc.settings.autoscale !== false ? autoscaleCommands(doc, dim.id, value, expression) : null;
+    bus.execute(scaled ?? { type: "update-entity", entity: withDimValue(dim, value, expression, (id) => doc.get(id), driving) });
     setDimEdit(null);
     redraw();
   };
@@ -730,6 +741,7 @@ export function Viewport() {
     const lookup = (id: EntityId) => doc.get(id);
     const out: { id: string; at: Point; glyph: string; state: "normal" | "conflict" | "highlight" }[] = [];
     for (const c of doc.constraints()) {
+      if (c.hidden) continue;
       const state = conflicts.has(c.id) ? "conflict" : app.highlightedConstraint === c.id ? "highlight" : "normal";
       for (const at of constraintAnchors(lookup, c)) out.push({ id: c.id, at, glyph: CONSTRAINT_GLYPHS[c.type], state });
     }
@@ -842,7 +854,13 @@ export function Viewport() {
   // once a decode finishes so the placeholder box is replaced by the picture.
   useEffect(() => {
     setImageDecodeCallback(redraw);
-    return () => setImageDecodeCallback(null);
+    // H-02: a hatch fill generated in the worker repaints when it lands.
+    installHatchOffload();
+    const offHatch = onHatchFillReady(requestRedraw);
+    return () => {
+      setImageDecodeCallback(null);
+      offHatch();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1285,14 +1303,14 @@ export function Viewport() {
         e.preventDefault();
         const commands = joinCommands(app.selection.map((id) => doc.get(id)).filter((en): en is Entity => !!en));
         if (commands.length > 0) {
-          bus.execute({ type: "batch", commands });
+          bus.execute({ type: "batch", commands: withRepointedDimensions(doc, commands) });
           app.setSelection(commands.filter((c) => c.type === "add-entity").map((c) => (c as { entity: Entity }).entity.id));
         }
       } else if (matchesBinding(e, "edit.explode")) {
         e.preventDefault();
         const commands = explodeCommands(app.selection.map((id) => doc.get(id)).filter((en): en is Entity => !!en));
         if (commands.length > 0) {
-          bus.execute({ type: "batch", commands });
+          bus.execute({ type: "batch", commands: withRepointedDimensions(doc, commands) });
           app.setSelection(commands.filter((c) => c.type === "add-entity").map((c) => (c as { entity: Entity }).entity.id));
         }
       } else if (matchesBinding(e, "edit.simplify")) {
@@ -1730,17 +1748,27 @@ export function Viewport() {
         app.setSelection(ids);
         return `${ids.length} selected`;
       }
+      case "autoConstrain": {
+        const added = applyFindings(scanSketch());
+        return added === 0 ? "nothing missing" : `fixed ${added}`;
+      }
+      case "areaLabel": {
+        const labels = measureLabels(entitiesOf(app.selection), app.activeLayer);
+        if (labels.length === 0) return "select shapes or lines to label first";
+        bus.execute({ type: "batch", commands: labels.map((entity) => ({ type: "add-entity" as const, entity })) });
+        return `${labels.length} label${labels.length === 1 ? "" : "s"} added`;
+      }
       case "join": {
         const commands = joinCommands(entitiesOf(app.selection));
         if (commands.length === 0) return "nothing to join";
-        bus.execute({ type: "batch", commands });
+        bus.execute({ type: "batch", commands: withRepointedDimensions(doc, commands) });
         app.setSelection(commands.filter((c) => c.type === "add-entity").map((c) => (c as { entity: Entity }).entity.id));
         return "joined";
       }
       case "explode": {
         const commands = explodeCommands(entitiesOf(app.selection));
         if (commands.length === 0) return "nothing to explode";
-        bus.execute({ type: "batch", commands });
+        bus.execute({ type: "batch", commands: withRepointedDimensions(doc, commands) });
         return "exploded";
       }
       case "simplify": {
@@ -1812,6 +1840,26 @@ export function Viewport() {
         const r = id === "drawOrder" ? runDrawOrder(doc, app.selection, argument) : runAnnotationOrder(doc, id, bus.activeSpace);
         if (r.command) bus.execute(r.command);
         return r.message;
+      }
+      case "partsTable": {
+        // D-12: a parts list of the selected block instances (else all of them), placed where the user clicks.
+        const picked = app.selection.map((i) => doc.get(i)).filter((e): e is InsertEntity => e?.type === "insert");
+        const spec = partsListSpec(doc, picked.length ? { inserts: picked } : {});
+        if (!spec) return "no block instances to list";
+        setPendingTable(spec);
+        app.setTool("table");
+        return `parts list: ${spec.rows.length} row${spec.rows.length === 1 ? "" : "s"} - click its top-left corner`;
+      }
+      case "textExplode": {
+        const r = explodeTextCommands(doc, app.selection);
+        if (r.command) bus.execute(r.command);
+        if (r.exploded === 0) return r.skipped ? "the selected text has characters no loaded font can draw" : "select one or more texts first";
+        return `${r.exploded} text${r.exploded === 1 ? "" : "s"} exploded${r.skipped ? `, ${r.skipped} left (characters no font can draw)` : ""}`;
+      }
+      case "autoscale": {
+        const on = argument?.trim().toLowerCase() !== "off";
+        bus.execute({ type: "set-settings", patch: { autoscale: on } });
+        return on ? "autoscale on: the first dimension typed in Sketch mode scales the sketch" : "autoscale off";
       }
       case "textStyles":
         useTextStyleUi.getState().setOpen(true);
@@ -1923,7 +1971,7 @@ export function Viewport() {
 
     // D-02b: double-click a dimension to edit its value (a reference one becomes driving).
     const dblDim = hit ? doc.get(hit) : null;
-    if (dblDim && dblDim.type === "dimension" && app.tool === "select" && !["leader", "tolerance", "centermark", "centerline"].includes(dblDim.kind)) {
+    if (dblDim && dblDim.type === "dimension" && app.tool === "select" && !["leader", "tolerance", "weld", "centermark", "centerline"].includes(dblDim.kind)) {
       openDimEdit(dblDim);
       return;
     }

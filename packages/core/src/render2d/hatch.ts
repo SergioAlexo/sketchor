@@ -1,6 +1,6 @@
 import type { HatchEntity } from "../entities";
 import { gradientSpec } from "../hatch/gradient";
-import { hatchFillCached } from "../hatch/fillLines";
+import { hatchFillForDisplay } from "../hatch/fillLines";
 import { hatchPolygons, paintedPolygons } from "../hatch/loops";
 import { worldToScreen, type View } from "./view";
 
@@ -103,7 +103,8 @@ export function drawHatchEntity(ctx: CanvasRenderingContext2D, view: View, h: Ha
       ctx.fill("evenodd");
     }
   } else {
-    const fill = hatchFillCached(h);
+    // H-02: a very large fill may still be generating in a worker; until then it shows as its tint.
+    const fill = hatchFillForDisplay(h);
     ctx.strokeStyle = color;
     if (fill.truncated || fill.minSpacing * view.scale < TINT_BELOW_PX) {
       tinted = true;

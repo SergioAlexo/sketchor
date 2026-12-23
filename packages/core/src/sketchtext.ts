@@ -315,12 +315,12 @@ export interface ParsedDimension {
   spline?: boolean;
 }
 
-const DIM_KINDS: readonly DimKind[] = ["linear", "aligned", "angular2l", "angular3p", "radial", "diametric", "arclength", "ordinate", "jogged", "centermark", "centerline", "leader", "tolerance"];
+const DIM_KINDS: readonly DimKind[] = ["linear", "aligned", "angular2l", "angular3p", "radial", "diametric", "arclength", "ordinate", "jogged", "centermark", "centerline", "leader", "tolerance", "weld"];
 const DIM_HEAD_RE = /^dimension\s+([A-Za-z_]\w*)\s+([a-z0-9]+)\s*(.*)$/;
 const ANGULAR_KINDS = new Set<DimKind>(["angular2l", "angular3p"]);
 
 /** Points each dimension kind needs. */
-const DIM_POINTS: Record<DimKind, number> = { linear: 3, aligned: 3, angular2l: 5, angular3p: 4, radial: 2, diametric: 2, arclength: 4, ordinate: 3, jogged: 3, centermark: 2, centerline: 4, leader: 2, tolerance: 1 };
+const DIM_POINTS: Record<DimKind, number> = { linear: 3, aligned: 3, angular2l: 5, angular3p: 4, radial: 2, diametric: 2, arclength: 4, ordinate: 3, jogged: 3, centermark: 2, centerline: 4, leader: 2, tolerance: 1, weld: 2 };
 
 function parseDimension(row: string): ParsedDimension | string {
   const head = DIM_HEAD_RE.exec(row);
@@ -975,6 +975,7 @@ export function diffToCommands(doc: SketchDocument, parsed: ParsedEntity[], para
           // Code carries neither attribute values nor dynamic-block params: keep them.
           updated.attributes = existing.attributes;
           if (existing.params !== undefined) updated.params = existing.params;
+          if (existing.attributePositions !== undefined) updated.attributePositions = existing.attributePositions; // B-10
         }
         if (existing.type === "hatch" && updated.type === "hatch") {
           // Code carries neither a pattern's own line families nor association/background: keep them.
@@ -1003,9 +1004,10 @@ export function diffToCommands(doc: SketchDocument, parsed: ParsedEntity[], para
         if (existing.construction !== undefined) updated.construction = existing.construction;
         if (existing.drawOrder !== undefined) updated.drawOrder = existing.drawOrder;
         // D-08: the annotative flag and its scale list have no code word.
-        if ("annotative" in existing && existing.annotative && "annotative" in updated) {
+        if ("annotative" in existing && existing.annotative && updated.type === existing.type) {
           (updated as { annotative?: boolean }).annotative = true;
           if (existing.annoScales) (updated as { annoScales?: string[] }).annoScales = existing.annoScales;
+          if (existing.annoOffsets) (updated as { annoOffsets?: Record<string, { x: number; y: number }> }).annoOffsets = existing.annoOffsets;
         }
         { const sp = spaceOf(existing); if (sp) (updated as { space?: string }).space = sp; } // L-01: sketch code has no word for the sheet an entity is on
         if (existing.type === "line" && existing.infinite && updated.type === "line") updated.infinite = true;

@@ -23,6 +23,7 @@ import { bezierPieces } from "../nurbs";
 import { ellipsePointAt, ellipseSweep, minorAxisOf } from "../ellipse";
 import { paintedPolygons } from "../hatch/loops";
 import { boundsOf } from "../dxf";
+import { withLoadedFontLettering } from "../textOutline";
 
 const PT_PER_MM = 72 / 25.4;
 const MAX_SEG = Math.PI / 4;
@@ -34,6 +35,8 @@ export interface EpsExportOptions {
   defaultLineweight?: number;
   /** Page margin around the geometry, in mm (default 0). */
   margin?: number;
+  /** D-01: the drawing's text styles; a text whose style names a loaded TrueType / SHX font is written as that lettering. */
+  textStyles?: readonly { name: string; font: string }[];
   /** Prepend a DOS binary header with a TIFF preview — {@link entitiesToEpsFile} only. */
   tiffPreview?: boolean;
   /** Longest side of the preview, in pixels (default 256). */
@@ -176,7 +179,7 @@ function extent(entities: Entity[]): { minX: number; minY: number; maxX: number;
 
 /** The EPS text for `entities` (inserts must already be flattened — see `flattenInserts`). */
 export function entitiesToEps(entitiesIn: Entity[], opts: EpsExportOptions = {}): string {
-  const entities = explodeDimensions(inDrawOrder(entitiesIn));
+  const entities = withLoadedFontLettering(explodeDimensions(inDrawOrder(entitiesIn)), opts.textStyles);
   const ext = extent(entities) ?? { minX: 0, minY: 0, maxX: 10, maxY: 10 };
   const margin = opts.margin ?? 0;
   const ox = ext.minX - margin;

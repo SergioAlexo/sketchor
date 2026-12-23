@@ -13,6 +13,46 @@ import type { BlockDefinition } from "./types";
 export interface LibraryEntry {
   def: BlockDefinition;
   deps: BlockDefinition[];
+  /** B-06: the user's own labels for finding the entry again ("M8", "electrical", ...). */
+  tags?: string[];
+}
+
+/** B-06: typed tags (comma or semicolon separated) - trimmed, inner spaces collapsed, duplicates (any case) and empties dropped, at most 20 of up to 40 characters. */
+export function parseTags(text: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of text.split(/[,;]/)) {
+    const t = raw.trim().replace(/\s+/g, " ").slice(0, 40);
+    if (!t || seen.has(t.toLowerCase())) continue;
+    seen.add(t.toLowerCase());
+    out.push(t);
+    if (out.length === 20) break;
+  }
+  return out;
+}
+
+/** Every tag in the library with how many entries carry it, most used first (ties by name; the first spelling seen wins). */
+export function libraryTags(entries: readonly LibraryEntry[]): { tag: string; count: number }[] {
+  const byKey = new Map<string, { tag: string; count: number }>();
+  for (const e of entries) for (const t of e.tags ?? []) {
+    const k = t.toLowerCase();
+    const hit = byKey.get(k);
+    if (hit) hit.count++;
+    else byKey.set(k, { tag: t, count: 1 });
+  }
+  return [...byKey.values()].sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+}
+
+/** Entries matching a search (name, description or a tag contains it) and, when given, carrying `tag` (any case). */
+export function filterLibrary(entries: readonly LibraryEntry[], query: string, tag?: string | null): LibraryEntry[] {
+  const q = query.trim().toLowerCase();
+  const t = tag?.toLowerCase();
+  return entries.filter((e) => {
+    const tags = (e.tags ?? []).map((x) => x.toLowerCase());
+    if (t && !tags.includes(t)) return false;
+    if (!q) return true;
+    return e.def.name.toLowerCase().includes(q) || (e.def.description ?? "").toLowerCase().includes(q) || tags.some((x) => x.includes(q));
+  });
 }
 
 /** How many top-level inserts of each block the drawing holds. */

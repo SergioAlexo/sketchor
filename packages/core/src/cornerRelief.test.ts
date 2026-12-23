@@ -1,0 +1,65 @@
+/**
+ * MF-01: a relief that bulges the wrong way or misses the corner leaves the
+ * part not seating in the pocket, found only after the sheet is cut.
+ */
+import { describe, expect, it } from "vitest";
+import { relieveCorners } from "./cornerRelief";
+import type { PolylineEntity } from "./entities";
+import { bulgeToArc, dist, type Point } from "./geometry";
+
+const pocket = (points: Point[], closed = true): PolylineEntity => ({ id: "p", type: "polyline", points, closed });
+const square = [{ x: 0, y: 0 }, { x: 50, y: 0 }, { x: 50, y: 30 }, { x: 0, y: 30 }];
+
+/** The arcs of a result, each with the circle it is on. */
+const arcs = (e: PolylineEntity) =>
+  e.points.flatMap((a, i) => {
+    const arc = bulgeToArc(a, e.points[(i + 1) % e.points.length], e.bulges?.[i] ?? 0);
+    return arc ? [{ ...arc, from: a, to: e.points[(i + 1) % e.points.length] }] : [];
+  });
+
+describe("relieveCorners", () => {
+  it.each([["counter-clockwise", square], ["clockwise", [...square].reverse()]])("dogbones every corner of a %s pocket, through the corner and outward", (_name, points) => {
+    const r = relieveCorners(pocket(points), 3);
+    expect(r).toMatchObject({ relieved: 4, skipped: 0 });
+    const found = arcs(r.entity);
+    expect(found).toHaveLength(4);
+    for (const arc of found) {
+      expect(arc.radius).toBeCloseTo(3, 9);
+      const corner = square.reduce((best, c) => (dist(c, arc.center) < dist(best, arc.center) ? c : best));
+      expect(dist(arc.center, corner)).toBeCloseTo(3, 9);
+      // The cutter centre is inside the pocket, and the arc reaches beyond it past the corner.
+      expect(arc.center.x).toBeGreaterThan(0);
+      expect(arc.center.x).toBeLessThan(50);
+      const sweep = (arc.ccw ? arc.endAngle - arc.startAngle : arc.startAngle - arc.endAngle) + 4 * Math.PI;
+      const half = ((arc.ccw ? 1 : -1) * (sweep % (2 * Math.PI))) / 2;
+      const apex = { x: arc.center.x + 3 * Math.cos(arc.startAngle + half), y: arc.center.y + 3 * Math.sin(arc.startAngle + half) };
+      expect(dist(apex, corner)).toBeCloseTo(0, 9);
+    }
+    // A half circle per right-angle corner.
+    for (const b of r.entity.bulges!.filter((x) => x)) expect(Math.abs(b)).toBeCloseTo(1, 9);
+  });
+
+  it("t-bones along the longer edge", () => {
+    const r = relieveCorners(pocket(square), 3, "t-bone");
+    expect(r.relieved).toBe(4);
+    for (const arc of arcs(r.entity)) {
+      expect(arc.radius).toBeCloseTo(3, 9);
+      expect(arc.from.y).toBeCloseTo(arc.to.y, 9); // both ends on a 50 mm edge
+    }
+  });
+
+  it("leaves outside corners alone", () => {
+    // An L-shaped pocket has five inside corners and one that the cutter clears.
+    const l = [{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 20 }, { x: 20, y: 20 }, { x: 20, y: 40 }, { x: 0, y: 40 }];
+    const r = relieveCorners(pocket(l), 2);
+    expect(r.relieved).toBe(5);
+    expect(r.entity.points).toContainEqual({ x: 20, y: 20 });
+  });
+
+  it("skips corners whose edges are too short, and ignores open or arc-cornered outlines", () => {
+    expect(relieveCorners(pocket(square), 40)).toMatchObject({ relieved: 0, skipped: 4 });
+    expect(relieveCorners(pocket(square, false), 3).relieved).toBe(0);
+    expect(relieveCorners({ ...pocket(square), bulges: [1, 1, 1, 1] }, 3).relieved).toBe(0);
+    expect(relieveCorners(pocket(square), 0).relieved).toBe(0);
+  });
+});

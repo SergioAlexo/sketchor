@@ -9,6 +9,7 @@ export * from "./manifest";
 export * from "./hostApi";
 export * from "./signing";
 export * from "./themeBundle";
+export * from "./themeZip";
 export * from "./patternBundle";
 export * from "./blockBundle";
 export * from "./layoutTemplateBundle";

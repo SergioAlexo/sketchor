@@ -23,7 +23,17 @@ export interface PointRef {
   index?: number;
 }
 
-export type Constraint =
+/** SK-05: flags any constraint may carry. */
+export interface ConstraintFlags {
+  /** `false` = kept in the drawing but left out of solving ("what if I drop this one?"). Absent = active. */
+  active?: false;
+  /** `true` = no glyph on the canvas. Absent = shown. */
+  hidden?: true;
+}
+
+export type Constraint = ConstraintKind & ConstraintFlags;
+
+type ConstraintKind =
   | { id: ConstraintId; type: "coincident"; a: PointRef; b: PointRef }
   | { id: ConstraintId; type: "horizontal"; entityId: EntityId }
   | { id: ConstraintId; type: "vertical"; entityId: EntityId }
@@ -48,6 +58,8 @@ export type Constraint =
   | { id: ConstraintId; type: "point-on-curve"; point: PointRef; entityId: EntityId }
   /** K-01: a text or block insert is turned to `value` radians (CCW) — placement of a block as an angle. */
   | { id: ConstraintId; type: "rotation"; entityId: EntityId; value: number };
+
+export const isActive = (c: Constraint): boolean => c.active !== false;
 
 let counter = 0;
 export function newConstraintId(): ConstraintId {

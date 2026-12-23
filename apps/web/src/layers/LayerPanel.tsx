@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState } from "react";
-import { layerOf, DEFAULT_LAYER } from "@sketchor/core";
+import { layerOf, layerRecordWith, DEFAULT_LAYER, type LayerRecord } from "@sketchor/core";
 import { bus, doc, useApp } from "../state/store";
 import { useTargetViewport } from "../layouts/targetViewport";
 import { ViewportLayerOverride } from "./ViewportLayerOverride";
@@ -110,6 +110,7 @@ export function LayerPanel() {
               >
                 {layer.locked ? <LockIcon /> : <UnlockIcon />}
               </button>
+              <LayerColorSwatch name={layer.name} />
 
               {vp && (
                 <button
@@ -260,5 +261,37 @@ function TrashIcon() {
         strokeLinejoin="round"
       />
     </svg>
+  );
+}
+
+/**
+ * X-04: the layer's colour - what its BYLAYER entities draw in. Empty swatch = automatic (the canvas colour);
+ * a pick is one undoable `put-table-record`, and right-click puts it back to automatic.
+ */
+function LayerColorSwatch({ name }: { name: string }) {
+  const rec = doc.getRecord("layers", name) as LayerRecord | undefined;
+  const color = typeof rec?.color === "string" ? rec.color : undefined;
+  const set = (next: string | undefined) => {
+    const base = layerRecordWith(doc, name, {});
+    const { color: _old, ...rest } = base;
+    void _old;
+    bus.execute({ type: "put-table-record", table: "layers", record: next ? { ...rest, color: next } : rest });
+  };
+  return (
+    <label
+      className="layer-eye"
+      title={color ? `Layer colour ${color} (right-click: automatic)` : "Layer colour: automatic - click to choose"}
+      data-testid={`layer-color-${name}`}
+      onClick={(e) => e.stopPropagation()}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (color) set(undefined);
+      }}
+      style={{ position: "relative", display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+    >
+      <span style={{ width: 10, height: 10, borderRadius: 2, border: "1px solid var(--border, #555)", background: color ?? "transparent" }} />
+      <input type="color" value={color ?? "#ffffff"} onChange={(e) => set(e.target.value)} style={{ position: "absolute", inset: 0, opacity: 0, cursor: "pointer" }} />
+    </label>
   );
 }

@@ -32,6 +32,8 @@ export interface BlockExtras {
   units?: number;
   dynamic?: unknown;
   constraints?: Constraint[];
+  /** D-12: a table block's cell data. */
+  table?: unknown;
 }
 
 export interface SketchorDocData {
@@ -39,6 +41,8 @@ export interface SketchorDocData {
   groups?: Group[];
   constraints?: Constraint[];
   params?: TableRecord[];
+  /** SK-12: the named rows of parameter values. */
+  configurations?: TableRecord[];
   blocks?: Record<string, BlockExtras>;
   /** D-10: dimension fields DXF has no group for (associations, driving value, per-dimension overrides…), by entity id. */
   dims?: Record<string, Record<string, unknown>>;
@@ -52,6 +56,8 @@ export interface SketchorDocData {
   viewports?: Record<string, Record<string, unknown>>;
   /** D-08: annotative flag + supported scales by entity id (`[]` = every scale), and the drawing's annotation scale settings. */
   annotative?: Record<string, string[]>;
+  /** D-08: per-scale position overrides by entity id (scale name -> offset, mm). */
+  annoOffsets?: Record<string, Record<string, { x: number; y: number }>>;
   annotation?: { scale?: string; scales?: string[]; allVisible?: boolean };
   /** L-04: the sheet set's shared title-block attributes. */
   sheetSet?: Record<string, string>;

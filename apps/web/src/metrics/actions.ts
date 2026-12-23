@@ -273,6 +273,9 @@ export const COMMAND_LINE_ACTIONS: Record<AppCommandId, string> = {
   attExport: "block.attout",
   dimStyles: "dim.styles",
   textStyles: "text.styles",
+  autoscale: "sketch.autoscale",
+  autoConstrain: "sketch.autoconstrain",
+  areaLabel: "dim.areaLabel",
   dimTextReset: "dim.textReset",
   dimTextLeader: "dim.textLeader",
   dimFlip: "dim.flipArrows",
@@ -286,6 +289,8 @@ export const COMMAND_LINE_ACTIONS: Record<AppCommandId, string> = {
   drawOrder: "edit.drawOrder",
   textToFront: "edit.textToFront",
   hatchToBack: "edit.hatchToBack",
+  textExplode: "edit.textExplode",
+  partsTable: "insert.partsTable",
 };
 
 /** "palette"/"command-line" are sent by their own components; the listeners here only see the other two. */

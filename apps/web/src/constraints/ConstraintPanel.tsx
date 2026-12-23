@@ -1,16 +1,62 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Constraint, Entity } from "@sketchor/core";
 import {
   buildConstraints,
   constraintEntityIds,
   constraintOptions,
+  removeAxisAlignment,
   newConstraintId,
   resolveConflictCommand,
   CONSTRAINT_LABELS,
   type ConstraintKind,
 } from "@sketchor/core";
+import { constraintValueCommand, constraintValueKind, constraintValueText, paramEnv } from "@sketchor/core";
 import { bus, doc, useApp } from "../state/store";
-import { formatLength } from "../units";
+import { factorFromMm, formatLength } from "../units";
+import { ValidateSketch } from "./ValidateSketch";
+
+/**
+ * T-45: a distance / radius / angle constraint's value, editable in place. Takes numbers (display unit / degrees),
+ * unit suffixes and expressions over the drawing's parameters; Enter or leaving the field applies it in one undo
+ * step, Esc puts the old value back, and text that cannot be read stays red with the reason as its tooltip.
+ */
+function ConstraintValueField({ c, unitToMm }: { c: Constraint; unitToMm: number }) {
+  const shown = constraintValueText(c, unitToMm);
+  const [draft, setDraft] = useState(shown);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setDraft(shown);
+    setError(null);
+  }, [shown]);
+  const commit = () => {
+    if (draft.trim() === shown) return setError(null);
+    const r = constraintValueCommand(c, draft, paramEnv(doc.records("params")), unitToMm);
+    if ("error" in r) return setError(r.error);
+    setError(null);
+    bus.execute(r.command);
+  };
+  return (
+    <input
+      className="propspanel-input constraint-value"
+      value={draft}
+      spellCheck={false}
+      data-testid={`constraint-value-${c.id}`}
+      title={error ?? (constraintValueKind(c) === "angle" ? "Degrees, or an expression such as  a/2" : "A length, or an expression such as  width/2 + 5")}
+      style={{ width: 72, ...(error ? { borderColor: "var(--danger, #e5484d)" } : {}) }}
+      onClick={(e) => e.stopPropagation()}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") commit();
+        else if (e.key === "Escape") {
+          setDraft(shown);
+          setError(null);
+        }
+      }}
+    />
+  );
+}
 
 /**
  * The constraints panel (roadmap T-41): apply a constraint to what's
@@ -121,6 +167,24 @@ export function ConstraintPanel({ onClose }: { onClose: () => void }) {
         ))}
       </div>
 
+      <ValidateSketch />
+
+      {constraints.some((c) => c.type === "horizontal" || c.type === "vertical") && (
+        <div className="constraint-listhead">
+          <button
+            className="btn ghost sm"
+            title="Replace horizontal / vertical with parallel and perpendicular, so the sketch can be rotated (the selection, or the whole sketch)"
+            data-testid="remove-axis-alignment"
+            onClick={() => {
+              const commands = removeAxisAlignment(doc.constraints(), selection);
+              if (commands.length) bus.execute({ type: "batch", commands });
+            }}
+          >
+            Remove axis alignment
+          </button>
+        </div>
+      )}
+
       <div className="constraint-listhead">
         <span>{constraints.length} in this sketch</span>
         <label title="Draw a glyph next to each constrained entity">
@@ -165,7 +229,7 @@ export function ConstraintPanel({ onClose }: { onClose: () => void }) {
         {constraints.map((c) => (
           <div
             key={c.id}
-            className={`constraint-row ${conflicts.has(c.id) ? "conflict" : ""} ${redundant.has(c.id) ? "redundant" : ""} ${highlight === c.id ? "hovered" : ""}`}
+            className={`constraint-row ${conflicts.has(c.id) ? "conflict" : ""} ${redundant.has(c.id) ? "redundant" : ""} ${c.active === false ? "inactive" : ""} ${highlight === c.id ? "hovered" : ""}`}
             data-testid={`constraint-row-${c.id}`}
             onPointerEnter={() => setHighlight(c.id)}
             onClick={() => setSelection(constraintEntityIds(c).filter((id) => !!doc.get(id)))}
@@ -178,7 +242,38 @@ export function ConstraintPanel({ onClose }: { onClose: () => void }) {
             }
           >
             <span className="constraint-glyph">{CONSTRAINT_GLYPHS[c.type]}</span>
-            <span className="constraint-name">{describe(c)}</span>
+            {constraintValueKind(c) ? (
+              <>
+                <span className="constraint-name">{CONSTRAINT_LABELS[c.type]}</span>
+                <ConstraintValueField c={c} unitToMm={1 / factorFromMm(unit)} />
+              </>
+            ) : (
+              <span className="constraint-name">{describe(c)}</span>
+            )}
+            <button
+              className="layer-del"
+              title={c.active === false ? "Off: switch this constraint back on" : "Switch off without removing"}
+              data-testid={`constraint-active-${c.id}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                const { active, ...rest } = c;
+                bus.execute({ type: "update-constraint", constraint: active === false ? rest : { ...rest, active: false } });
+              }}
+            >
+              {c.active === false ? "○" : "●"}
+            </button>
+            <button
+              className="layer-del"
+              title={c.hidden ? "Show this constraint's glyph" : "Hide this constraint's glyph"}
+              data-testid={`constraint-hide-${c.id}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                const { hidden, ...rest } = c;
+                bus.execute({ type: "update-constraint", constraint: hidden ? rest : { ...rest, hidden: true } });
+              }}
+            >
+              {c.hidden ? "◇" : "◆"}
+            </button>
             <button
               className="layer-del"
               title="Remove this constraint"
