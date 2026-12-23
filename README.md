@@ -5,8 +5,9 @@ Modern parametric 2D sketching — web-first, desktop-capable, designed for AI i
 ## Android
 
 Sketchor also builds as an Android app (Android 7+) with the same UI. Open files with its Open button, or
-from another app with "Open with" / "Share". Saving asks where to put the file each time. Printing and
-in-app updates are not available on Android yet.
+from another app with "Open with" / "Share". Saving asks where to put the file each time, and printing
+opens the system print dialog. Updates are not installed for you: "Open download page" fetches the new APK,
+and Android asks you to install it.
 
 ```bash
 cd apps/web
@@ -343,8 +344,17 @@ for a file type: the installer asks for it, and if that was skipped (or the
 update arrived silently) Sketchor asks at its next launch — one "Registry
 Editor" prompt, then never again. Declining is respected for a week.
 
-There is no SAT or Parasolid support: those are proprietary kernels with no
-open-source reader. Export STEP from the source CAD instead (Onshape does).
+**SolidWorks and Inventor** files open too, with limits:
+
+| File | What you see |
+|---|---|
+| `.sldprt` | the 3D display mesh SolidWorks saved in the file (not exact geometry) |
+| `.sldasm` | the same meshes, placed as a component tree; suppressed and hidden components are left out |
+| `.slddrw`, `.ipt`, `.iam`, `.idw` | the preview picture saved in the file, only |
+
+Their thumbnails in the file browser are that saved preview. Explorer and
+Finder icons are not covered. Parasolid (`.x_t`, `.x_b`) and SAT are not
+supported yet: export STEP from the source CAD instead.
 
 ### The file browser
 

@@ -60,7 +60,7 @@ export interface Model3D {
   importNotes?: string[];
 }
 
-export type ModelFormat = "step" | "iges" | "brep" | "3dm" | "stl" | "obj" | "ply" | "3mf" | "gltf" | "glb";
+export type ModelFormat = "step" | "iges" | "brep" | "3dm" | "stl" | "obj" | "ply" | "3mf" | "gltf" | "glb" | "sldprt" | "sldasm";
 
 export interface ModelPart {
   name: string;

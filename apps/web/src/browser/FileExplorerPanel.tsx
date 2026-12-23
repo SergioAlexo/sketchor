@@ -5,7 +5,8 @@ import { decodeDxfBytes, parseSvgText } from "@sketchor/core";
 import { getSessions, importDxfText, importEpsResult, importSvgText, openIntoSession, useApp } from "../state/store";
 import { TextCache, entryMatchesSaved, onFileSaved, type SavedFile } from "../io/savedFiles";
 import { bindDxfVersion, bindSaveHandle, bindSavePath, fileDxfText, openModelBytes } from "../io/drawingFile";
-import { isModelFile } from "../model3d/stepImport";
+import { isMcadFile, mcadPreviewUrl } from "../io/mcadPreview";
+import { isModelFile, isPreviewOnlyFile } from "../model3d/stepImport";
 import { acceptList, browserAddFilter, mimeOf } from "../io/formats";
 import { epsThumbnail, fileThumbnail, fileToSvg, isDrawingFile, isEpsFile, queueThumbnail } from "./thumbnail";
 import { blobReader, epsThumbnailDataUrl, importEpsFromReader, tauriReader, type RangeReader } from "../io/epsImport";
@@ -1024,6 +1025,14 @@ function useThumbnail(
               // slow assembly stalling every card behind it.
               const fallback = `<span class="filecard-model-fallback">3D</span>`;
               try {
+                if (isMcadFile(entry.name)) {
+                  // SolidWorks / Inventor files carry their own preview picture.
+                  const url = mcadPreviewUrl(new Uint8Array(await readEntryBytes(entry)));
+                  if (url || isPreviewOnlyFile(entry.name)) {
+                    if (!unmounted) setSvg(url ? `<img src="${url}" alt="" draggable="false" />` : fallback);
+                    return;
+                  }
+                }
                 const [{ thumbnailForModelFile }, bytes] = await Promise.all([
                   import("../model3d/modelThumbnail"),
                   readEntryBytes(entry),

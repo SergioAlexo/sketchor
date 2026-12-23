@@ -12,7 +12,8 @@
       "allow": [
         { "url": "https://sketchor.sergioalexo.com" },
         { "url": "https://sketchor.sergioalexo.com/*" },
-        { "url": "https://github.com/sergioalexo/*" }
+        { "url": "https://github.com/sergioalexo/*" },
+        { "url": "https://github.com/SergioAlexo/*" }
       ]
     }
   ]
