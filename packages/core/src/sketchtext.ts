@@ -1011,6 +1011,8 @@ export function diffToCommands(doc: SketchDocument, parsed: ParsedEntity[], para
         }
         { const sp = spaceOf(existing); if (sp) (updated as { space?: string }).space = sp; } // L-01: sketch code has no word for the sheet an entity is on
         if (existing.type === "line" && existing.infinite && updated.type === "line") updated.infinite = true;
+        // SK-14: code has no word for a curve's formulas.
+        if (existing.type === "spline" && updated.type === "spline" && existing.equation) updated.equation = existing.equation;
         if (existing.type === "dimension" && updated.type === "dimension") {
           // Code carries neither the associations to geometry nor style overrides / expressions: keep them.
           if (existing.refs) updated.refs = existing.refs;

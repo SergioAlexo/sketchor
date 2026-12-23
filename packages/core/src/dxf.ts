@@ -1523,6 +1523,13 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
       }
     }
   }
+  // SK-14: the formulas behind a curve.
+  if (sketchor.data?.equations) {
+    for (const e of entities) {
+      const q = e.type === "spline" ? sketchor.data.equations[e.id] : undefined;
+      if (e.type === "spline" && q && [q.x, q.y, q.from, q.to].every((s) => typeof s === "string") && Number.isInteger(q.samples)) e.equation = { x: q.x, y: q.y, from: q.from, to: q.to, samples: q.samples };
+    }
+  }
   // D-08: annotative flags by entity id.
   if (sketchor.data?.annotative) {
     for (const e of entities) {

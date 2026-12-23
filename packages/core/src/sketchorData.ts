@@ -65,6 +65,8 @@ export interface SketchorDocData {
   sheetSet?: Record<string, string>;
   /** X-08: the boundary entities an associative hatch follows, by hatch id (the writer emits HATCH as non-associative). */
   hatches?: Record<string, string[]>;
+  /** SK-14: the formulas of a curve-from-formulas spline, by entity id. */
+  equations?: Record<string, { x: string; y: string; from: string; to: string; samples: number }>;
 }
 
 export const SKETCHOR_DICT_KEY = "SKETCHOR_DATA";

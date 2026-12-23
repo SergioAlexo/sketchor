@@ -1,4 +1,5 @@
 import { evaluateExpr, type ParamEnv } from "./expr";
+import type { SplineEntity } from "./entities";
 import type { Point } from "./geometry";
 import { interpolateNurbs, type NurbsData } from "./nurbs";
 
@@ -27,6 +28,68 @@ export function parseCurveText(text: string): CurveSpec | { error: string } {
   const n = samples === undefined ? CURVE_SAMPLES : Number(samples);
   if (!Number.isInteger(n) || n < 4 || n > MAX_SAMPLES) return { error: `samples must be a whole number from 4 to ${MAX_SAMPLES}` };
   return { x, y, from, to, samples: n };
+}
+
+/**
+ * The map (as a function) that carries `from` onto `to` point for point: a
+ * direct or mirrored similarity, else any affine map. Null when none does.
+ */
+function mapBetween(from: readonly Point[], to: readonly Point[]): ((p: Point) => Point) | null {
+  const n = from.length;
+  if (n !== to.length || n < 2) return null;
+  const mean = (ps: readonly Point[]) => ({ x: ps.reduce((s, p) => s + p.x, 0) / n, y: ps.reduce((s, p) => s + p.y, 0) / n });
+  const cf = mean(from);
+  const ct = mean(to);
+  const a = from.map((p) => ({ x: p.x - cf.x, y: p.y - cf.y }));
+  const b = to.map((p) => ({ x: p.x - ct.x, y: p.y - ct.y }));
+  const sum = (f: (i: number) => number) => a.reduce((s, _, i) => s + f(i), 0);
+  const sxx = sum((i) => a[i].x * a[i].x);
+  const syy = sum((i) => a[i].y * a[i].y);
+  const sxy = sum((i) => a[i].x * a[i].y);
+  const size = sxx + syy;
+  if (size === 0) return null;
+  const xx = sum((i) => a[i].x * b[i].x);
+  const xy = sum((i) => a[i].x * b[i].y);
+  const yx = sum((i) => a[i].y * b[i].x);
+  const yy = sum((i) => a[i].y * b[i].y);
+  const det = sxx * syy - sxy * sxy;
+  const candidates: [number, number, number, number][] = [
+    [(xx + yy) / size, -(xy - yx) / size, (xy - yx) / size, (xx + yy) / size],
+    [(xx - yy) / size, (xy + yx) / size, (xy + yx) / size, -(xx - yy) / size],
+  ];
+  if (det > 1e-9 * size * size) {
+    candidates.push([(xx * syy - yx * sxy) / det, (yx * sxx - xx * sxy) / det, (xy * syy - yy * sxy) / det, (yy * sxx - xy * sxy) / det]);
+  }
+  const spread = Math.sqrt(b.reduce((s, p) => Math.max(s, p.x * p.x + p.y * p.y), 0));
+  const tolerance = 1e-6 * Math.max(1, spread);
+  for (const [m11, m12, m21, m22] of candidates) {
+    const map = (p: Point): Point => ({ x: ct.x + m11 * (p.x - cf.x) + m12 * (p.y - cf.y), y: ct.y + m21 * (p.x - cf.x) + m22 * (p.y - cf.y) });
+    if (from.every((p, i) => Math.hypot(map(p).x - to[i].x, map(p).y - to[i].y) <= tolerance)) return map;
+  }
+  return null;
+}
+
+/**
+ * The spline redrawn for the new variable values, or null when nothing changes:
+ * the formulas do not use a changed value, they fail with the new one, or the
+ * curve is no longer the formula's.
+ */
+export function followEquation(spline: SplineEntity, before: ParamEnv, after: ParamEnv): SplineEntity | null {
+  const spec = spline.equation;
+  if (!spec || !spline.fitPoints) return null;
+  const old = equationCurve(spec, before);
+  const next = equationCurve(spec, after);
+  if (!("spline" in old) || !("spline" in next)) return null;
+  const was = old.spline.fitPoints;
+  const now = next.spline.fitPoints;
+  if (was.length === now.length && was.every((p, i) => p.x === now[i].x && p.y === now[i].y)) return null;
+  const map = mapBetween(was, spline.fitPoints);
+  if (!map) return null;
+  const fitPoints = now.map(map);
+  const nurbs = interpolateNurbs(fitPoints);
+  if (!nurbs) return null;
+  const { weights: _weights, startTangent: _start, endTangent: _end, ...rest } = spline;
+  return { ...rest, ...nurbs, fitPoints };
 }
 
 /** The spline through the curve's points, offset by `origin`; never throws. */

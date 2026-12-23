@@ -255,6 +255,12 @@ export interface SplineEntity extends DrawOrdered {
    * editing a control point drops them, as AutoCAD does.
    */
   fitPoints?: Point[];
+  /**
+   * SK-14: the formulas a fit spline was sampled from. It is redrawn when a
+   * variable changes, as long as the fit points are still the formula's (moved,
+   * turned, scaled or mirrored); a hand-edited curve is left alone.
+   */
+  equation?: { x: string; y: string; from: string; to: string; samples: number };
   /** The ends meet (or the data is periodic): the curve closes on itself. */
   closed: boolean;
 }

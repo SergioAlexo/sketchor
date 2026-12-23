@@ -43,6 +43,7 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-23 | **SK-14** done | A curve from formulas keeps them (`equation` on the spline, carried by the native format, sketch-code edits and AC1032) and is redrawn in the same undo step when a variable it uses changes - also after it was moved, turned, scaled or mirrored; a hand-edited curve is left alone. The formulas cannot yet be edited after drawing. |
 | 2026-12-23 | **DR-02** done | Fields also work in TEXT and MTEXT (canvas, SVG, PDF, EPS, both DXF writers), take a unit (`{{obj:id.area:m}}`), follow a paste, and survive an AC1032 round trip (`field=` XDATA); `arealabel` uses the drawing's unit. R12 files keep only the number. |
 | 2026-12-22 | **SK-07** partial | `virtualSharp.ts` (2 tests): when a fillet or chamfer between two lines cuts a corner that a dimension or constraint uses, a construction point stays at the old corner on both extensions and the references move to it; the old corner joint is dropped either way. Two-line fillet and chamfer only (not polyline corners); no extension lines are drawn to the point; fillet checked in the app. |
 | 2026-12-22 | **DR-02** partial | `dimensions/objectFields.ts` (2 tests): `{{obj:<id>.area|length|radius|name}}` in leader text, filled at layout time (canvas and exports), and the `arealabel` command for the selection. Leaders only (not TEXT / MTEXT), mm and mm² only; a label pasted with its shape follows the copy. A reopened DXF keeps the number, not the field. |
@@ -136,7 +137,7 @@ Sizes as in the other plans: **S** ≤ 2 days · **M** ≤ 1 week · **L** 1–3
 | **SK-11** | Continuation, cancel and size limits for hard solves | P2 | M | SolidCraft |
 | **SK-12** | Configurations (named parameter sets, batch export) — ✅ 2026-12-22 | P2 | M | SolidCraft |
 | **SK-13** | Sparse normal equations for very large components | P3 | M | SolidCraft |
-| **SK-14** | Equation curves (splines from formulas) — 🟡 2026-12-22 | P3 | M | SolidCraft |
+| **SK-14** | Equation curves (splines from formulas) — ✅ 2026-12-23 | P3 | M | SolidCraft |
 | **SK-15** | Rounded and framed rectangles — ✅ 2026-12-22 | P3 | S | FreeCAD |
 | **SK-16** | Remove axis alignment (make a constrained sketch rotatable) — ✅ 2026-12-22 | P3 | S | FreeCAD |
 | **DR-01** | TrueType/OpenType text to exact outlines (closes D-01) — ✅ 2026-12-01 as D-01 | P1 | M | SolidCraft, FreeCAD |
