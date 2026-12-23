@@ -1,5 +1,6 @@
 import { isNarrowScreen } from "../touchMode";
 import type { HighlightMark, TextStyle } from "@sketchor/core";
+import { COMMAND_DESCRIPTIONS, commandSchema, inspectDrawing, validateCommand } from "@sketchor/core";
 import { create } from "zustand";
 import { modeDefaults } from "../tools/drawingMode";
 import { importCommands, type ImportExtras, newEntityId, type Group, type Constraint, type TableRecord, scaleBlockDefinition, scaleEntityKeepingInserts, setActiveBlocks, setActiveDimHost, blockEditChanges, blockEditDocument, getBlock, inPlaceBackdrop, instancesOf, type AttributeDef, type BlockDefinition, type DynamicSpec, dynamicSpecOf, specForSave } from "@sketchor/core";
@@ -1634,6 +1635,10 @@ declare global {
       bus: CommandBus;
       toCode: typeof sketchToCode;
       applyCode: typeof applySketchCode;
+      /** AG-04: every command's schema; run one (checked, one undo step); summarise the drawing. */
+      commands: () => NonNullable<ReturnType<typeof commandSchema>>[];
+      execute: (command: unknown) => { ok: true } | { ok: false; error: string };
+      inspect: () => ReturnType<typeof inspectDrawing>;
       importDxf: typeof importDxfText;
       dxfToSvg: typeof dxfToSvg;
       rescanHeal: typeof rescanHeal;
@@ -1657,6 +1662,19 @@ window.sketchor = {
   bus,
   toCode: sketchToCode,
   applyCode: applySketchCode,
+  // AG-04: the same commands, checks and answers as the `sketchor mcp` tools, on the open drawing.
+  commands: () => Object.keys(COMMAND_DESCRIPTIONS).map((type) => commandSchema(type)!),
+  execute: (command: unknown): { ok: true } | { ok: false; error: string } => {
+    const bad = validateCommand(command);
+    if (bad) return { ok: false, error: bad };
+    try {
+      bus.execute(command as Command);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  },
+  inspect: () => inspectDrawing(doc),
   importDxf: importDxfText,
   dxfToSvg,
   rescanHeal,
