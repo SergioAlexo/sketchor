@@ -1,0 +1,70 @@
+/**
+ * SK-09: changing an array's count must not throw away the copies a drawing
+ * already refers to, or leave strays behind.
+ */
+import { describe, expect, it } from "vitest";
+import { CommandBus } from "./commands";
+import { SketchDocument } from "./document";
+import { parseDxf } from "./dxf";
+import { entitiesToDxf2018 } from "./dxfw";
+import type { CircleEntity, Entity } from "./entities";
+import type { PatternSpec } from "./pattern";
+import { createPatternCommands, patternOf, patternRecords, updatePatternCommands } from "./patternRecord";
+
+const source: Entity = { id: "c", type: "circle", center: { x: 0, y: 0 }, radius: 5 };
+const grid = (columns: number, columnSpacing = 20, rows = 1): PatternSpec => ({ kind: "rectangular", columns, rows, columnSpacing, rowSpacing: 30 });
+
+const build = (constrained = false) => {
+  const doc = new SketchDocument();
+  const bus = new CommandBus(doc);
+  bus.execute({ type: "add-entity", entity: source });
+  bus.execute({ type: "batch", commands: createPatternCommands(doc, ["c"], grid(3), constrained) });
+  const circles = () => doc.all().filter((e): e is CircleEntity => e.type === "circle");
+  const centres = () => circles().map((e) => `${Math.round(e.center.x)},${Math.round(e.center.y)}`).sort();
+  const change = (spec: PatternSpec) => bus.execute({ type: "batch", commands: updatePatternCommands(doc, "P1", spec) });
+  return { doc, bus, circles, centres, change };
+};
+
+describe("editable patterns", () => {
+  it("keeps copy ids while growing, shrinking and respacing, and undoes", () => {
+    const { doc, bus, circles, centres, change } = build();
+    const first = circles().map((e) => e.id);
+    change(grid(4, 10, 2));
+    expect(circles()).toHaveLength(8);
+    expect(circles().map((e) => e.id)).toEqual(expect.arrayContaining(first));
+    change(grid(2, 25));
+    expect(centres()).toEqual(["0,0", "25,0"]);
+    expect(circles()[1].id).toBe(first[1]);
+    bus.undo();
+    expect(circles()).toHaveLength(8);
+    bus.undo();
+    expect(centres()).toEqual(["0,0", "20,0", "40,0"]);
+    expect(patternOf(doc, first[2])?.name).toBe("P1");
+  });
+
+  it("follows the original, and leaves a deleted copy deleted", () => {
+    const { doc, bus, circles, centres, change } = build();
+    bus.execute({ type: "delete-entities", ids: [circles()[1].id] });
+    bus.execute({ type: "update-entity", entity: { ...source, center: { x: 1, y: 2 }, radius: 8 } as Entity });
+    expect(centres()).toEqual(["1,2", "41,2"]);
+    expect(circles().every((e) => e.radius === 8)).toBe(true);
+    change(grid(4));
+    expect(centres()).toEqual(["1,2", "41,2", "61,2"]);
+    expect(patternRecords(doc)[0].copies).toHaveLength(3);
+  });
+
+  it("re-ties a constrained pattern to its new spacing without conflicts", () => {
+    const { bus, centres, change } = build(true);
+    change(grid(3, 50));
+    expect(centres()).toEqual(["0,0", "100,0", "50,0"]);
+    expect(bus.lastSolve?.conflicts).toEqual([]);
+    bus.execute({ type: "update-entity", entity: { ...source, center: { x: 0, y: 7 } } as Entity });
+    expect(centres()).toEqual(["0,7", "100,7", "50,7"]);
+  });
+
+  it("survives a DXF round trip", () => {
+    const { doc } = build();
+    const back = parseDxf(entitiesToDxf2018(doc.all(), { patterns: doc.records("patterns") }));
+    expect(back.patterns).toEqual(patternRecords(doc));
+  });
+});

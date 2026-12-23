@@ -99,6 +99,8 @@ export const TRACKED_BUTTONS: Record<string, string> = {
   "pattern-kind-circular": "pattern.kindCircular",
   "pattern-rotate": "pattern.rotate",
   "pattern-apply": "pattern.apply",
+  "pattern-update": "pattern.update",
+  "pattern-explode": "pattern.explode",
   "straighten-apply": "straighten.apply",
   "hatch-convert": "hatch.convertFills",
   "code-apply": "code.apply",

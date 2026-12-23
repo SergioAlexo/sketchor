@@ -9,8 +9,8 @@ import type { SketchDocument } from "./document";
 /**
  * Patterns (arrays): repeat a selection in a grid or around a circle. Every
  * copy is a genuinely new entity produced through `add-entity` commands, so a
- * pattern is one undoable step and the copies are independently editable
- * afterwards — there's no live "array object" linking them back to the source.
+ * pattern is one undoable step and the copies are ordinary entities. What makes
+ * it editable afterwards is a record beside them (`patternRecord.ts`, SK-09).
  *
  * The source entities are left untouched and are not counted as a copy: a
  * 3x2 rectangular pattern yields 6 total (5 new), matching how CAD tools
@@ -50,17 +50,19 @@ export function patternCopyCount(spec: PatternSpec, sourceCount: number): number
   return (instances - 1) * sourceCount;
 }
 
-/**
- * The commands that lay out `ids` according to `spec`. Empty when the pattern
- * would produce nothing (no selection, or a single instance).
- */
 export function patternCommands(doc: SketchDocument, ids: EntityId[], spec: PatternSpec): Command[] {
   const sources = ids.map((id) => doc.get(id)).filter((e): e is Entity => !!e);
-  if (sources.length === 0) return [];
+  return patternPlacements(sources, spec).map(({ entity }) => ({ type: "add-entity", entity: { ...entity, id: newEntityId(), name: undefined } }) as Command);
+}
 
-  const copies: Entity[] = [];
-  const stamp = (place: (e: Entity) => Entity) => {
-    for (const source of sources) copies.push({ ...place(source), id: newEntityId(), name: undefined });
+/**
+ * Where every copy of `sources` goes: instance by instance, each source in
+ * turn. `entity` still carries its source's id; `key` names the instance.
+ */
+export function patternPlacements(sources: readonly Entity[], spec: PatternSpec): { key: string; entity: Entity }[] {
+  const out: { key: string; entity: Entity }[] = [];
+  const stamp = (instance: string, place: (e: Entity) => Entity) => {
+    sources.forEach((source, i) => out.push({ key: `${instance}:${i}`, entity: place(source) }));
   };
 
   if (spec.kind === "rectangular") {
@@ -69,7 +71,7 @@ export function patternCommands(doc: SketchDocument, ids: EntityId[], spec: Patt
     for (let c = 0; c < cols; c++) {
       for (let r = 0; r < rows; r++) {
         if (c === 0 && r === 0) continue; // the originals stay as they are
-        stamp((e) => translated(e, c * spec.columnSpacing, r * spec.rowSpacing));
+        stamp(`${c},${r}`, (e) => translated(e, c * spec.columnSpacing, r * spec.rowSpacing));
       }
     }
   } else {
@@ -81,7 +83,7 @@ export function patternCommands(doc: SketchDocument, ids: EntityId[], spec: Patt
 
     for (let i = 1; i < count; i++) {
       const angle = step * i;
-      stamp((e) => {
+      stamp(`${i}`, (e) => {
         if (spec.rotateItems) return transformed(e, spec.center, 0, 0, angle, 1);
         // Orientation preserved: carry the entity along the arc by translating
         // it, using how far its own anchor point travels under the rotation.
@@ -91,8 +93,7 @@ export function patternCommands(doc: SketchDocument, ids: EntityId[], spec: Patt
       });
     }
   }
-
-  return copies.map((entity) => ({ type: "add-entity", entity }) as Command);
+  return out;
 }
 
 const rotateAbout = (p: Point, pivot: Point, angle: number): Point => rotatePoint(p, pivot, angle);

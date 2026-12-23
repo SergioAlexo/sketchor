@@ -695,6 +695,7 @@ export interface DxfParseResult {
   constraints: Constraint[];
   params: TableRecord[];
   configurations?: TableRecord[];
+  patterns?: TableRecord[];
   /** X-09: unmodelled entities kept verbatim for re-save. */
   foreign: ForeignRecord[];
   /** X-04: the LAYER table as layer records (colour, on/off, locked, default linetype and lineweight); layers with only defaults are left out. */
@@ -1575,6 +1576,7 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     constraints: sketchor.data?.constraints ?? [],
     params: sketchor.data?.params ?? [],
     ...(sketchor.data?.configurations ? { configurations: sketchor.data.configurations } : {}),
+    ...(sketchor.data?.patterns ? { patterns: sketchor.data.patterns } : {}),
     layouts: paper.layouts,
     paperEntities: sortByDrawOrderTable(paper.entities, handleToId, sortents),
     ...(sketchor.data?.sheetSet ? { sheetSet: sketchor.data.sheetSet } : !sketchor.data ? foreignSheetSet(allPairs) : {}),

@@ -24,6 +24,7 @@ export type TableName =
   | "layouts"
   | "params"
   | "configurations"
+  | "patterns"
   | "foreign";
 
 export const TABLE_NAMES: readonly TableName[] = [
@@ -36,6 +37,7 @@ export const TABLE_NAMES: readonly TableName[] = [
   "layouts",
   "params",
   "configurations",
+  "patterns",
   "foreign",
 ];
 

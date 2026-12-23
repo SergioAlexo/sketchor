@@ -1,12 +1,12 @@
-import { useState } from "react";
-import { centroidOfEntities, patternCopyCount, type Entity, type PatternSpec } from "@sketchor/core";
-import { applyPattern, doc, useApp } from "../state/store";
+import { useEffect, useState } from "react";
+import { centroidOfEntities, patternCopyCount, patternOf, type Entity, type PatternSpec } from "@sketchor/core";
+import { applyPattern, doc, explodePattern, updatePattern, useApp } from "../state/store";
 
 /**
  * Pattern (array) panel: repeats the current selection in a grid or around a
- * circle. Copies are ordinary independent entities added in one undoable
- * step — there's no live array object linking them to the source, so each
- * copy can be edited afterwards like anything else.
+ * circle. The copies are ordinary entities added in one undoable step; the
+ * array is also recorded (SK-09), so selecting any of its members brings its
+ * parameters back here to be changed.
  */
 export function PatternPanel({ onClose }: { onClose: () => void }) {
   const selection = useApp((s) => s.selection);
@@ -29,6 +29,27 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
   const center = centerOverride
     ? { x: Number(centerOverride.x) || 0, y: Number(centerOverride.y) || 0 }
     : centroid;
+
+  // SK-09: the recorded array the selection belongs to, whose values the fields then show.
+  const current = selection.map((id) => patternOf(doc, id)).find((p) => !!p) ?? null;
+  const currentKey = current ? JSON.stringify([current.name, current.spec]) : "";
+  useEffect(() => {
+    if (!current) return;
+    const s = current.spec;
+    setKind(s.kind);
+    if (s.kind === "rectangular") {
+      setColumns(s.columns);
+      setRows(s.rows);
+      setColumnSpacing(s.columnSpacing);
+      setRowSpacing(s.rowSpacing);
+    } else {
+      setCount(s.count);
+      setTotalAngle(Math.round(((s.totalAngle * 180) / Math.PI) * 1e6) / 1e6);
+      setRotateItems(s.rotateItems);
+      setCenterOverride({ x: String(s.center.x), y: String(s.center.y) });
+    }
+    // Only when another pattern (or new values of this one) comes into view, not on every render.
+  }, [currentKey]);
 
   const spec: PatternSpec =
     kind === "rectangular"
@@ -169,6 +190,16 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
       </div>
 
       <div className="diagpanel-actions">
+        {current && (
+          <>
+            <button className="btn primary" onClick={() => updatePattern(current.name, spec)} data-testid="pattern-update">
+              Update {current.name}
+            </button>
+            <button className="btn" onClick={() => explodePattern(current.name)} title="Keep the copies, forget the pattern" data-testid="pattern-explode">
+              Explode
+            </button>
+          </>
+        )}
         <button
           className="btn primary"
           onClick={() => applyPattern(spec)}

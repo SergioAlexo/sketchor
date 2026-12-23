@@ -46,8 +46,9 @@ import {
   MM_PER_INSUNIT,
   parseDxf,
   parseSvgText,
-  patternConstraints,
-  patternCommands,
+  createPatternCommands,
+  explodePatternCommands,
+  updatePatternCommands,
   polylineLength,
   entityLength,
   setSplineShowCvs,
@@ -284,7 +285,7 @@ export function importDxfText(text: string, replace = true): { count: number; wa
 /** {@link importDxfText} for an already-parsed file. */
 function importParsedDxf(result: DxfParseResult, replace: boolean): { count: number; warnings: string[] } {
   const { entities, warnings, report, insUnits, unitSource } = result;
-  applyImportedEntities(entities, replace, result.blocks, result.textStyles, { groups: result.groups, constraints: result.constraints, params: result.params, configurations: result.configurations, foreign: result.foreign, dimStyles: result.dimStyles, linetypes: result.linetypes as unknown as TableRecord[], layers: result.layers, layouts: result.layouts, paperEntities: result.paperEntities, ...(result.sheetSet ? { sheetSet: result.sheetSet } : {}), ...(result.annotation ? { annotation: result.annotation } : {}) });
+  applyImportedEntities(entities, replace, result.blocks, result.textStyles, { groups: result.groups, constraints: result.constraints, params: result.params, configurations: result.configurations, patterns: result.patterns, foreign: result.foreign, dimStyles: result.dimStyles, linetypes: result.linetypes as unknown as TableRecord[], layers: result.layers, layouts: result.layouts, paperEntities: result.paperEntities, ...(result.sheetSet ? { sheetSet: result.sheetSet } : {}), ...(result.annotation ? { annotation: result.annotation } : {}) });
   useApp.getState().setImportReport(report);
   useApp.getState().setFileWarnings(warnings.filter((w) => !w.startsWith("unsupported entity")));
   useApp.getState().setImportUnits({ code: insUnits, source: unitSource });
@@ -680,24 +681,29 @@ export function fixAllHeal(): void {
 export function applyPattern(spec: PatternSpec): number {
   const { selection } = useApp.getState();
   if (selection.length === 0) return 0;
-  const commands = patternCommands(doc, selection, spec);
-  if (commands.length === 0) return 0;
   // T-46: in Sketch mode the copies stay tied to their originals (size, direction, spacing) - one undo step with the array.
-  const constraints =
-    useApp.getState().drawingMode === "sketch"
-      ? patternConstraints(
-          selection.map((id) => doc.get(id)).filter((e): e is Entity => !!e),
-          commands.flatMap((c) => (c.type === "add-entity" ? [c.entity] : [])),
-          spec,
-        ).map((constraint): Command => ({ type: "add-constraint", constraint }))
-      : [];
+  // SK-09: the array is recorded, so its count and spacing can be changed afterwards.
+  const commands = createPatternCommands(doc, selection, spec, useApp.getState().drawingMode === "sketch");
+  if (commands.length === 0) return 0;
 
-  bus.execute({ type: "batch", commands: [...commands, ...constraints] });
+  bus.execute({ type: "batch", commands });
   const added = commands
     .map((c) => (c.type === "add-entity" ? c.entity.id : null))
     .filter((id): id is EntityId => id !== null);
   useApp.getState().setSelection([...selection, ...added]);
   return added.length;
+}
+
+/** SK-09: gives a recorded array new parameters, as one undo step. */
+export function updatePattern(name: string, spec: PatternSpec): void {
+  const commands = updatePatternCommands(doc, name, spec);
+  if (commands.length) bus.execute({ type: "batch", commands });
+  useApp.getState().setSelection(useApp.getState().selection.filter((id) => !!doc.get(id)));
+}
+
+/** SK-09: forgets a recorded array; its copies stay as ordinary entities. */
+export function explodePattern(name: string): void {
+  bus.execute({ type: "batch", commands: explodePatternCommands(name) });
 }
 
 /* ---------------------------- duplicate geometry -------------------------- */
