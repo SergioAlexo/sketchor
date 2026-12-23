@@ -40,6 +40,7 @@ export type AppCommandId =
   | "textStyles"
   | "autoscale"
   | "autoConstrain"
+  | "areaLabel"
   | "dimTextReset"
   | "dimTextLeader"
   | "dimFlip"
@@ -214,6 +215,7 @@ export const APP_ALIASES: Record<string, AppCommandId> = {
   invert: "invertSelection",
   similar: "selectSimilar",
   autoconstrain: "autoConstrain",
+  arealabel: "areaLabel",
   j: "join",
   join: "join",
   x: "explode",

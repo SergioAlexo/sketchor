@@ -1,3 +1,4 @@
+import { withObjectFields } from "./objectFields";
 import type { DimensionEntity } from "../entities";
 import type { Point } from "../geometry";
 import { pair } from "../dxfw/write";
@@ -47,7 +48,8 @@ export function leaderDxfInfo(e: DimensionEntity, host: DimHost | null, scale: n
   const k = (e.scale && e.scale > 0 ? e.scale : 1) * (st.scale > 0 ? st.scale : 1);
   const lay = layoutOf(e, host);
   const arrow = st.arrowSize * k;
-  const text = leaderPlainText(e.textOverride);
+  const filled = host ? withObjectFields(e, (id) => host.get(id)).textOverride : e.textOverride;
+  const text = leaderPlainText(filled);
   return {
     style: e.style || "Standard",
     arrow: arrow * scale,
@@ -55,7 +57,7 @@ export function leaderDxfInfo(e: DimensionEntity, host: DimHost | null, scale: n
     landing: (e.landing !== undefined ? Math.max(0, e.landing) : 2 * arrow) * scale,
     textWidth: (lay.text?.width ?? 0) * scale,
     textAt: lay.text ? { x: lay.text.at.x * scale, y: lay.text.at.y * scale } : null,
-    text: text ? (e.textOverride ?? "") : "",
+    text: text ? (filled ?? "") : "",
     side: leaderSide(e.defPoints),
   };
 }

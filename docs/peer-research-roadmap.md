@@ -43,6 +43,7 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-22 | **DR-02** partial | `dimensions/objectFields.ts` (2 tests): `{{obj:<id>.area|length|radius|name}}` in leader text, filled at layout time (canvas and exports), and the `arealabel` command for the selection. Leaders only (not TEXT / MTEXT), mm and mm² only, and a pasted copy shows ? because ids are not remapped. A reopened DXF keeps the number, not the field. |
 | 2026-12-22 | **QA-04** done | `profile.ts` (2 tests): off-by-default spans around solve, DXF parse/write, hatch fill, boundary detection and frame render; `window.sketchor.profile(true/false)` and CLI `--profile trace.json` give a Chrome trace. Kept in memory only. |
 | 2026-12-22 | **SK-14** partial | `equationCurve.ts` (2 tests) and the `eqcurve x(t) ; y(t) ; from ; to` command: samples the formulas (drawing variables allowed) and fits one spline. The formula is not kept on the spline, so changing a variable does not re-draw it. |
 | 2026-12-22 | **DR-03** done | `dimensions/weld.ts` (4 tests): dimension kind `weld` with fillet / square / single-V on arrow and other side (ISO 2553 B / AWS placement), size, length, all-round, field flag and tail; `weld` command, Properties text field; exports as plain geometry (no DXF weld entity). ISO 2553 system A (dashed line) not offered. Checked in the app. |
@@ -137,7 +138,7 @@ Sizes as in the other plans: **S** ≤ 2 days · **M** ≤ 1 week · **L** 1–3
 | **SK-15** | Rounded and framed rectangles — ✅ 2026-12-22 | P3 | S | FreeCAD |
 | **SK-16** | Remove axis alignment (make a constrained sketch rotatable) — ✅ 2026-12-22 | P3 | S | FreeCAD |
 | **DR-01** | TrueType/OpenType text to exact outlines (closes D-01) — ✅ 2026-12-01 as D-01 | P1 | M | SolidCraft, FreeCAD |
-| **DR-02** | Object fields and area labels (live length/area in text) | P2 | M | FreeCAD |
+| **DR-02** | Object fields and area labels (live length/area in text) — 🟡 2026-12-22 | P2 | M | FreeCAD |
 | **DR-03** | Weld symbols (ISO 2553 / AWS A2.4) — ✅ 2026-12-22 | P2 | M | SolidCraft, FreeCAD |
 | **DR-04** | Hidden-line projection of 3D models to 2D views (closes F-07) | P2 | L | FreeCAD, SolidCraft |
 | **IO-01** | FreeCAD `.FCStd` sketch import, constraints included — ✅ 2026-12-22 | P2 | M | FreeCAD, FerroCAD |

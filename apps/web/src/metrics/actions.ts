@@ -275,6 +275,7 @@ export const COMMAND_LINE_ACTIONS: Record<AppCommandId, string> = {
   textStyles: "text.styles",
   autoscale: "sketch.autoscale",
   autoConstrain: "sketch.autoconstrain",
+  areaLabel: "dim.areaLabel",
   dimTextReset: "dim.textReset",
   dimTextLeader: "dim.textLeader",
   dimFlip: "dim.flipArrows",

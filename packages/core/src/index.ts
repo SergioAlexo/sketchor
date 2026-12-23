@@ -157,3 +157,4 @@ export * from "./configurations";
 export * from "./inspect";
 export * from "./equationCurve";
 export * from "./profile";
+export * from "./dimensions/objectFields";
