@@ -92,6 +92,7 @@ export const CONSTRAINT_GLYPHS: Record<ConstraintKind, string> = {
   midpoint: "◐",
   symmetric: "⋈",
   collinear: "⋯",
+  rigid: "▣",
   "point-on-curve": "⊙",
 };
 

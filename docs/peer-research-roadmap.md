@@ -43,6 +43,7 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-23 | **SK-08** done | Constraint kind `rigid` (button in the Constraints panel): the members share three unknowns, so the group solves as one body and other constraints may still reference its members; moving or turning one member carries the rest, reshaping one changes the group's shape. No separate frame line and no special handling of dimensions inside the group. |
 | 2026-12-23 | **AG-02**, **QA-02** follow-up | MCP `measure` tool (length, area, bounds and totals by id); reference cases can carry constraints (`commands.json`, expected DOF) - added a constrained rectangle and a parameters case. |
 | 2026-12-23 | **SK-07** polyline corners | Rounding a polyline corner now moves constraints and dimensions on it to a virtual sharp (held by `point-on-curve` with a new `segment` field naming the leg) and renumbers the references to later vertices - before this they silently held the wrong corner. No extension lines are drawn to the point. |
 | 2026-12-23 | **SK-14** done | A curve from formulas keeps them (`equation` on the spline, carried by the native format, sketch-code edits and AC1032) and is redrawn in the same undo step when a variable it uses changes - also after it was moved, turned, scaled or mirrored; a hand-edited curve is left alone. The formulas cannot yet be edited after drawing. |
@@ -133,7 +134,7 @@ Sizes as in the other plans: **S** ≤ 2 days · **M** ≤ 1 week · **L** 1–3
 | **SK-05** | Inactive and hidden constraints — ✅ 2026-12-22 | P2 | S | FreeCAD |
 | **SK-06** | Constraint suggestions while dragging a grip — ✅ 2026-12-22 | P2 | S | FreeCAD |
 | **SK-07** | Virtual sharps: fillets keep the corner dimensions measured to — 🟡 2026-12-22 | P2 | M | SolidCraft |
-| **SK-08** | Rigid groups (constrain an imported logo or text as one body) | P2 | M | FreeCAD |
+| **SK-08** | Rigid groups (constrain an imported logo or text as one body) — ✅ 2026-12-23 | P2 | M | FreeCAD |
 | **SK-09** | Associative patterns and mirrors with editable parameters (🟡 copies constrained 2026-12-01) | P2 | L | SolidCraft |
 | **SK-10** | Constructive seed before LM (fewer flips, faster) | P2 | L | SolidCraft |
 | **SK-11** | Continuation, cancel and size limits for hard solves | P2 | M | SolidCraft |

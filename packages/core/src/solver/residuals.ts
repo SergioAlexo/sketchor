@@ -235,6 +235,8 @@ export function rowsFor(model: SketchModel, c: Constraint): Row[] {
       // Parallel, and one of the second line's points on the first line.
       return [row(sinBetween(u, v)), row(pointToLine(other, at, u))];
     }
+    case "rigid":
+      return []; // SK-08: held by the model itself (the members share three unknowns)
     case "point-on-curve": {
       const p = pointOf(model, c.point);
       if (!p) return [];

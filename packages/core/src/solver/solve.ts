@@ -183,6 +183,22 @@ function components(constraints: readonly Constraint[]): { constraints: Constrai
   return [...byRoot.values()];
 }
 
+/** SK-08: the rigid groups among the constraints, with groups that share a member made one. */
+function rigidSets(constraints: readonly Constraint[]): Set<EntityId>[] {
+  const sets: Set<EntityId>[] = [];
+  for (const c of constraints) {
+    if (c.type !== "rigid") continue;
+    const merged = new Set(c.entityIds);
+    for (let i = sets.length - 1; i >= 0; i--) {
+      if (![...sets[i]].some((id) => merged.has(id))) continue;
+      for (const id of sets[i]) merged.add(id);
+      sets.splice(i, 1);
+    }
+    sets.push(merged);
+  }
+  return sets;
+}
+
 function solveComponent(
   entities: readonly Entity[],
   constraints: readonly Constraint[],
@@ -192,7 +208,7 @@ function solveComponent(
   const maxIterations = options.maxIterations ?? DEFAULT_MAX_ITERATIONS;
   const referenced = new Set<EntityId>();
   for (const c of constraints) for (const id of constraintEntityIds(c)) referenced.add(id);
-  const model = buildModel(entities, referenced);
+  const model = buildModel(entities, referenced, rigidSets(constraints));
   addFootParams(model, constraints);
   for (const c of constraints) if (c.type === "fix") freezeEntity(model, c.entityId);
   for (const id of options.fixed ?? []) freezeEntity(model, id);
@@ -277,6 +293,9 @@ function solveComponent(
 
   const under = underDefinedColumns(constraintRows, column, free.length);
   const underDefined: EntityId[] = [];
+  for (const [id, group] of model.rigid ?? []) {
+    if ([0, 1, 2].some((i) => under.has(column.get(group.start + i) ?? -1))) underDefined.push(id);
+  }
   for (const [id, ep] of model.byEntity) {
     for (let k = ep.start; k < ep.start + ep.count; k++) {
       const col = column.get(k);

@@ -13,6 +13,7 @@ import { planDefineBlock, planDeleteBlock, planExplode, planRenameBlock, planUpd
 import type { AttributeDef, BlockDefinition } from "./blocks/types";
 import { planAddLayout, planDeleteLayout, planMoveToSpace, planRenameLayout, planReorderLayouts } from "./layouts/ops";
 import { withSpace, type LayoutRecord } from "./layouts/types";
+import { carryRigid, rigidSnapshot } from "./rigidCarry";
 import { followEquation } from "./equationCurve";
 import { PARAMS_TABLE, paramEnv, refreshExpressions, validateParam, type ParamEnv } from "./expr";
 import { entityRefRewritersFor, recordRefRewritersFor, type DocSettings, type TableRecord } from "./tables";
@@ -167,12 +168,13 @@ export class CommandBus {
     setActiveDimHost(this.doc);
     setActiveLinetypes(this.doc);
     const assoc = associationState(this.doc);
+    const rigid = rigidSnapshot(this.doc);
     const inverse = this.apply(command);
     // The solver runs as a middleware here (roadmap T-40): whatever the
     // command did, the constraints then have their say, and the moves
     // they cause join the *same* undo entry. Anything else would make
     // Ctrl+Z leave a sketch that satisfies nothing.
-    this.undoStack.push({ command, inverse: [...this.afterApply(assoc), ...inverse] });
+    this.undoStack.push({ command, inverse: [...this.afterApply(assoc, rigid), ...inverse] });
     this.redoStack = [];
     this.emit();
   }
@@ -197,11 +199,14 @@ export class CommandBus {
   }
 
   /** Middleware after a command: the solver, then H-05 associative hatches following their boundary. Returns the inverse commands. */
-  private afterApply(assoc: ReturnType<typeof associationState>): Command[] {
+  private afterApply(assoc: ReturnType<typeof associationState>, rigid: ReadonlyMap<EntityId, Entity>): Command[] {
+    // SK-08: members a command left behind follow their rigid group before anything is solved.
+    const carried: Command[] = [];
+    for (const entity of carryRigid(this.doc, rigid)) carried.unshift(...this.apply({ type: "update-entity", entity }));
     const solved = this.solveAfterCommand();
     const followed: Command[] = [];
     for (const entity of reassociate(this.doc, assoc)) followed.unshift(...this.apply({ type: "update-entity", entity }));
-    return [...followed, ...solved];
+    return [...followed, ...solved, ...carried];
   }
 
   /**
@@ -279,8 +284,9 @@ export class CommandBus {
     // Redo re-solves for the same reason execute does: the command alone
     // doesn't describe where the constraints then put the geometry.
     const assoc = associationState(this.doc);
+    const rigid = rigidSnapshot(this.doc);
     const inverse = this.apply(entry.command);
-    entry.inverse = [...this.afterApply(assoc), ...inverse];
+    entry.inverse = [...this.afterApply(assoc, rigid), ...inverse];
     this.undoStack.push(entry);
     this.emit();
   }

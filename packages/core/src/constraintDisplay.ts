@@ -113,6 +113,8 @@ export function constraintAnchors(lookup: EntityLookup, c: Constraint): Point[] 
     case "fix":
     case "rotation":
       return ofEntity(c.entityId);
+    case "rigid":
+      return ofEntity(c.entityIds[0]);
     case "parallel":
     case "perpendicular":
     case "tangent":

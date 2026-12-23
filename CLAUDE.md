@@ -609,6 +609,10 @@ exports only `solveSketch` so the engine stays replaceable.
   solve, never written back). A new curve kind joins by adding a `curveEval`
   case (point + derivative as `Num`s); `solve.ts` calls `addFootParams` once.
 
+**Rigid groups** (SK-08): a `rigid` constraint gives its members three shared unknowns (`model.ts` `RigidGroup`)
+instead of their own, so no solver code elsewhere knows about them; `rigidCarry.ts` (bus middleware, before the
+solve) carries members a command left behind when another was moved or turned.
+
 **Creating them** (T-41) is selection-driven, as in Onshape: select the
 geometry, then press the constraint. `constraintBuilder.ts` (pure, tested)
 decides what applies — `constraintOptions(selection)` for which buttons
