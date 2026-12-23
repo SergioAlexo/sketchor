@@ -204,6 +204,7 @@ export function LayoutTabs() {
           Page setup
         </button>
       )}
+      {space.layout && <ViewportControls layout={space.layout} />}
       {menu && (
         <div className="layout-menu" style={{ left: menu.x, bottom: window.innerHeight - menu.y + 4 }} onPointerDown={(e) => e.stopPropagation()}>
           <button onClick={() => { setRenaming(menu.name); setMenu(null); }}>Rename</button>
