@@ -475,6 +475,7 @@ export type ToolId =
   | "leaderadd"
   | "tolerance"
   | "weld"
+  | "eqcurve"
   | "viewport"
   | "pan"
   | "move"
@@ -535,6 +536,7 @@ export const TOOL_HINTS: Record<ToolId, string> = {
   dimcontinue: "Continue dimension: click an existing linear dimension, then each next point - Esc finishes",
   leader: "Leader: click the arrow tip, then the landing point (Alt-click adds a bend) - type text after the command, e.g. leader NOTE 4",
   viewport: "Viewport (layout tabs only): click two corners - Tab switches to polygon / from-object - the window shows the model at a standard scale (double-click inside to work on the model, outside to return to the sheet)",
+  eqcurve: "Curve from formulas: eqcurve x(t) ; y(t) ; from ; to [; samples], then click the origin",
   weld: "Weld symbol: type the content after the command (weld fillet 5 | v | around field | MAG), then click the joint and the reference line",
   tolerance: "Feature control frame: type the content after the command (tol position *0.5(M) A B, * = diameter, / = next row), then click where it goes",
   leaderadd: "Add leader line: click a leader, then each new arrow tip - Esc finishes",

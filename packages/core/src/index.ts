@@ -155,3 +155,4 @@ export * from "./fcstd";
 export * from "./kicad";
 export * from "./configurations";
 export * from "./inspect";
+export * from "./equationCurve";

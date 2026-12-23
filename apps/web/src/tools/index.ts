@@ -14,6 +14,7 @@ import { LeaderAddTool, LeaderTool } from "./leaderTool";
 import { ArrayPathTool } from "./arrayPathTool";
 import { ToleranceTool } from "./toleranceTool";
 import { WeldTool } from "./weldTool";
+import { CurveTool } from "./curveTool";
 import { ViewportTool } from "./viewportTool";
 import { PanTool } from "./panTool";
 import { StraightenTool } from "./straightenTool";
@@ -81,6 +82,7 @@ const TOOLS: Partial<Record<ToolId, Tool>> = {
   leaderadd: new LeaderAddTool(),
   tolerance: new ToleranceTool(),
   weld: new WeldTool(),
+  eqcurve: new CurveTool(),
   viewport: new ViewportTool(),
   pan: new PanTool(),
   select: new SelectTool(),

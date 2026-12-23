@@ -138,6 +138,7 @@ export const TOOL_ALIASES: Record<string, ToolId> = {
   gdt: "tolerance",
   fcf: "tolerance",
   weld: "weld",
+  eqcurve: "eqcurve",
   leaderadd: "leaderadd",
   mleaderadd: "leaderadd",
   centerline: "dimcenterline",

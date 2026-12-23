@@ -43,6 +43,7 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-22 | **SK-14** partial | `equationCurve.ts` (2 tests) and the `eqcurve x(t) ; y(t) ; from ; to` command: samples the formulas (drawing variables allowed) and fits one spline. The formula is not kept on the spline, so changing a variable does not re-draw it. |
 | 2026-12-22 | **DR-03** done | `dimensions/weld.ts` (4 tests): dimension kind `weld` with fillet / square / single-V on arrow and other side (ISO 2553 B / AWS placement), size, length, all-round, field flag and tail; `weld` command, Properties text field; exports as plain geometry (no DXF weld entity). ISO 2553 system A (dashed line) not offered. Checked in the app. |
 | 2026-12-22 | **SK-11** not kept | Tried stepping changed values in 2/4/8/16 steps and did not keep it: conflicting and hard-to-reach sketches look the same to the solver, so over-constrained drawings paid many extra solves (the fuzz suite went from 65 s to 465 s) and redo no longer matched. Needs a real failing sketch first. Cancel and size limits not started. |
 | 2026-12-22 | **QA-02** done | `fixtures/reference/<case>/{recipe.sk, expected.json}` with a vitest runner: areas, lengths, bounds and counts worked out by hand (3 cases to start: plate with hole, triangle, arcs). No solver, hatch or fillet cases yet. |
@@ -131,7 +132,7 @@ Sizes as in the other plans: **S** ≤ 2 days · **M** ≤ 1 week · **L** 1–3
 | **SK-11** | Continuation, cancel and size limits for hard solves | P2 | M | SolidCraft |
 | **SK-12** | Configurations (named parameter sets, batch export) — ✅ 2026-12-22 | P2 | M | SolidCraft |
 | **SK-13** | Sparse normal equations for very large components | P3 | M | SolidCraft |
-| **SK-14** | Equation curves (splines from formulas) | P3 | M | SolidCraft |
+| **SK-14** | Equation curves (splines from formulas) — 🟡 2026-12-22 | P3 | M | SolidCraft |
 | **SK-15** | Rounded and framed rectangles — ✅ 2026-12-22 | P3 | S | FreeCAD |
 | **SK-16** | Remove axis alignment (make a constrained sketch rotatable) — ✅ 2026-12-22 | P3 | S | FreeCAD |
 | **DR-01** | TrueType/OpenType text to exact outlines (closes D-01) — ✅ 2026-12-01 as D-01 | P1 | M | SolidCraft, FreeCAD |
