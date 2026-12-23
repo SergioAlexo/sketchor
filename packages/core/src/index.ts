@@ -151,3 +151,4 @@ export * from "./commandCatalogue";
 export * from "./cornerRelief";
 export * from "./axisAlignment";
 export * from "./fcstd";
+export * from "./kicad";

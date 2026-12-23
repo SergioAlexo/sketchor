@@ -10,6 +10,7 @@ import {
   importCommands,
   importEps,
   importFcstd,
+  importKicad,
   importPdf,
   kindBounds,
   layoutEntities,
@@ -119,13 +120,18 @@ export async function readDrawing(name: string, bytes: Uint8Array): Promise<Draw
     if (r.error) throw new Error(r.error);
     drawing.warnings = r.warnings;
     load([r.entities, true]);
+  } else if (ext === "kicad_pcb") {
+    const r = importKicad(bytes);
+    if (r.error) throw new Error(r.error);
+    drawing.warnings = r.warnings;
+    load([r.entities, true]);
   } else if (ext === "fcstd") {
     const r = await importFcstd(bytes);
     if (r.error) throw new Error(r.error);
     drawing.warnings = r.warnings;
     load([r.entities, true, [], [], { constraints: r.constraints }]);
   } else {
-    throw new Error(`cannot read ".${ext}" files (dxf, svg, eps, ai, pdf, fcstd, json)`);
+    throw new Error(`cannot read ".${ext}" files (dxf, svg, eps, ai, pdf, fcstd, kicad_pcb, json)`);
   }
   return drawing;
 }

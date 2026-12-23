@@ -33,6 +33,8 @@ export const FORMATS: readonly FormatInfo[] = [
   { ext: ["pdf"], kind: "2d", label: "PDF drawing", mime: "application/pdf", writable: false, association: false, nativeThumbnail: false },
   // FreeCAD sketches with their constraints (core/fcstd, IO-01); import-only, no OS association.
   { ext: ["fcstd"], kind: "2d", label: "FreeCAD sketch", mime: "application/x-freecad", writable: false, association: false, nativeThumbnail: false },
+  // KiCad board outline and drills (core/kicad, IO-02); import-only.
+  { ext: ["kicad_pcb"], kind: "2d", label: "KiCad board", mime: "application/x-kicad-pcb", writable: false, association: false, nativeThumbnail: false },
   { ext: ["step", "stp"], kind: "3d", label: "STEP model", mime: "model/step", writable: false, association: true, nativeThumbnail: true },
   { ext: ["iges", "igs"], kind: "3d", label: "IGES model", mime: "model/iges", writable: false, association: true, nativeThumbnail: true },
   // OpenCascade BREP (F-06): read by the vendored occt-import-js (ReadBrepFile); no OS association or Explorer thumbnail yet.
