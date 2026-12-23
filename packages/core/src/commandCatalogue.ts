@@ -142,10 +142,24 @@ function mismatch(value: unknown, schema: Schema, path: string): string | null {
   }
 }
 
+/** The path of the first NaN or infinite number inside a value, as a message. */
+function nonFinite(value: unknown, path: string, depth: number): string | null {
+  if (typeof value === "number") return Number.isFinite(value) ? null : `${path} must be a finite number`;
+  if (typeof value !== "object" || value === null || depth > 12) return null;
+  for (const [key, item] of Object.entries(value)) {
+    const bad = nonFinite(item, `${path}.${key}`, depth + 1);
+    if (bad) return bad;
+  }
+  return null;
+}
+
 /** An entity the drawing can actually work with: an id, a registered kind, and geometry that has finite bounds. */
 function badEntity(value: Record<string, unknown>, path: string): string | null {
   if (typeof value.id !== "string" || !value.id) return `${path}.id must be a non-empty string`;
   if (typeof value.type !== "string" || !getKind(value.type)) return `${path}.type "${String(value.type)}" is not an entity type`;
+  // Bounds skip a NaN point, so the numbers are checked one by one.
+  const bad = nonFinite(value, path, 0);
+  if (bad) return bad;
   // A block instance's bounds come from its definition, which the command may be about to add.
   if (value.type === "insert") return mismatch(value.insert, point, `${path}.insert`);
   try {

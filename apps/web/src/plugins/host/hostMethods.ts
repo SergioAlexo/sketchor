@@ -8,6 +8,7 @@ import {
   type SaveFileFilter,
   type SaveFileResult,
   type UiShowOptions,
+  validateCommand,
 } from "@sketchor/core";
 import { bus, doc, openNamedTab, useApp } from "../../state/store";
 import { factorFromMm, type DisplayUnit } from "../../units";
@@ -164,6 +165,9 @@ export function assertCommands(value: unknown): asserts value is Command[] {
       throw new Error(`invalid command: ${JSON.stringify(c)}`);
     }
     if ((c as Command).type === "batch") assertCommands((c as { commands: unknown }).commands);
+    // AG-03: the shape too - a missing field or a NaN coordinate would otherwise reach the drawing.
+    const bad = validateCommand(c);
+    if (bad) throw new Error(`invalid command: ${bad}`);
   }
 }
 

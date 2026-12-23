@@ -43,6 +43,7 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-23 | **AG-03** follow-up | The plugin sandbox boundary now runs `validateCommand` too. Found on the way: a NaN coordinate passed validation (bounds skip it), so entity numbers are now checked one by one. |
 | 2026-12-23 | **SK-13** done | A 300-line connected sketch took 323 ms (150 ms already solved), over the 50 ms target. Components of 120+ free parameters now use a skyline Cholesky and a sparse row reduction (`solver/sparse.ts`): 85 ms / 17 ms; redundant constraints are read off the reduction's dependencies. The whole core suite passes with the sparse path forced on. A first solve of 300 lines is still above 50 ms. |
 | 2026-12-23 | **SK-09** done | Every pattern is recorded in a `patterns` table (`patternRecord.ts`): the Pattern panel updates its count and spacing in place (copies keep their ids, a deleted copy stays deleted), Explode forgets it, copies follow edits to the originals, and the record survives DXF. Sketch-mode constraints are re-made on update. Not done: SolidCraft's extent / centred distance types, picked direction lines, mirrors and path arrays. |
 | 2026-12-23 | **SK-08** done | Constraint kind `rigid` (button in the Constraints panel): the members share three unknowns, so the group solves as one body and other constraints may still reference its members; moving or turning one member carries the rest, reshaping one changes the group's shape. No separate frame line and no special handling of dimensions inside the group. |
