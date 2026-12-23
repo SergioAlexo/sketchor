@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parseDxf } from "@sketchor/core";
-import { serveMcp } from "./mcp";
+import { createMcpServer, serveMcp } from "./mcp";
 
 let root: string;
 let allowed: string;
@@ -79,5 +79,20 @@ describe("MCP server", () => {
     expect(r[1].isError).toBe(true);
     expect(r[2].content[0].text).toContain("line L1 from (0, 0) to (5, 0)");
     expect(JSON.parse(r[3].content[0].text).entities).toBe(0);
+  });
+});
+
+describe("MCP measure", () => {
+  it("reports length, area and totals, and names ids that do not exist", async () => {
+    const server = createMcpServer([process.cwd()]);
+    const call = async (name: string, args: object = {}) => {
+      const r = (await server.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })) as { result: { content: { text: string }[] } };
+      return JSON.parse(r.result.content[0].text);
+    };
+    await call("execute", { command: { type: "add-entity", entity: { id: "c", type: "circle", center: { x: 0, y: 0 }, radius: 10 } } });
+    const out = await call("measure", { ids: ["c", "gone"] });
+    expect(out.totalLength).toBeCloseTo(20 * Math.PI, 6);
+    expect(out.totalArea).toBeCloseTo(100 * Math.PI, 6);
+    expect(out.missing).toEqual(["gone"]);
   });
 });

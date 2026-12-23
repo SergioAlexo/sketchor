@@ -1,3 +1,4 @@
+import { entityArea, entityLength } from "./curveMeasure";
 import type { SketchDocument } from "./document";
 import "./kinds/builtin";
 import { kindBounds } from "./kinds/registry";
@@ -28,4 +29,21 @@ export function inspectDrawing(doc: SketchDocument) {
     constraints: constraints.length,
     solve: solve ? { dof: solve.dof, conflicts: solve.conflicts, redundant: solve.redundant } : null,
   };
+}
+
+/**
+ * Lengths, areas and bounds of the named entities (all of them when no ids are
+ * given), in mm and mm², with their totals. Ids that do not exist are listed.
+ */
+export function measureEntities(doc: SketchDocument, ids?: readonly string[]) {
+  const wanted = ids ?? doc.all().map((e) => e.id);
+  const items: { id: string; type: string; length: number | null; area: number | null; bounds: ReturnType<typeof kindBounds> }[] = [];
+  const missing: string[] = [];
+  for (const id of wanted) {
+    const e = doc.get(id);
+    if (e) items.push({ id, type: e.type, length: entityLength(e), area: entityArea(e), bounds: kindBounds(e) });
+    else missing.push(id);
+  }
+  const total = (key: "length" | "area") => items.reduce((sum, i) => sum + (i[key] ?? 0), 0);
+  return { items, totalLength: total("length"), totalArea: total("area"), ...(missing.length ? { missing } : {}) };
 }

@@ -1,0 +1,5 @@
+# sizes from named parameters are plain numbers in the geometry
+param w = 80
+param h = w / 2
+polyline P1 pts (0, 0) (80, 0) (80, 40) (0, 40) closed
+circle C1 at (40, 20) r 10

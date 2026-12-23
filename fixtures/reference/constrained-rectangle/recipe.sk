@@ -1,0 +1,5 @@
+# a roughly drawn 30 x 20 rectangle that constraints make exact; only the first side is right to start with
+line L1 from (0, 0) to (30, 0)
+line L2 from (30, 0) to (31, 19)
+line L3 from (31, 19) to (1, 21)
+line L4 from (1, 21) to (0, 0)
