@@ -44,7 +44,7 @@ dimension`) and tick them off in the progress log.
 | Date | Items | Notes |
 |---|---|---|
 | 2026-12-22 | **QA-02** done | `fixtures/reference/<case>/{recipe.sk, expected.json}` with a vitest runner: areas, lengths, bounds and counts worked out by hand (3 cases to start: plate with hole, triangle, arcs). No solver, hatch or fillet cases yet. |
-| 2026-12-22 | **AG-04** done | Part 1 of 2: `window.sketchor.commands()` / `execute()` / `inspect()` answer like the MCP tools (checked in the app). The desktop loopback channel and `mcp --connect` are not built - they need a security decision (a local port that can drive the app). |
+| 2026-12-22 | **AG-04** partial | Part 1 of 2: `window.sketchor.commands()` / `execute()` / `inspect()` answer like the MCP tools (checked in the app). The desktop loopback channel and `mcp --connect` are not built - they need a security decision (a local port that can drive the app). |
 | 2026-12-22 | **SK-06** done | `dragConstraints` (2 tests): releasing a grip in Sketch mode with AUTOCON on ties the dropped point (coincident, midpoint or on-curve) in the same undo step; Ctrl drops it free; checked in the app. The snap marker is the preview - no separate constraint glyph while dragging. |
 | 2026-12-22 | **SK-12** done | `configurations` table and `configurations.ts` (3 tests): save the current parameter values as a named row, activate it in one undo step; Variables panel section; kept in the native format and AC1032 DXF; CLI `convert --configuration <name>` / `--each-configuration "{name}.dxf"`. |
 | 2026-12-22 | **SK-15** done | Rectangle tool has two more Tab modes: rounded (typed radius; one closed polyline with quarter-arc bulges) and frame (typed thickness; outer and inner outline in one undo step). `roundedRect` / `insetRect` in `shapes.ts` (3 tests); checked in the app. No radius constraints are added in Sketch mode. |
@@ -115,7 +115,7 @@ Sizes as in the other plans: **S** ≤ 2 days · **M** ≤ 1 week · **L** 1–3
 | **AG-01** | Headless CLI over `@sketchor/core` (open, run code/commands, export) — ✅ 2026-12-22 | P1 | M | SolidCraft |
 | **AG-02** | MCP server for AI agents — ✅ 2026-12-22 | P1 | L | SolidCraft |
 | **AG-03** | Command catalogue with JSON schemas — ✅ 2026-12-22 | P1 | M | SolidCraft |
-| **AG-04** | Bridged mode: agent drives the open desktop/browser tab — ✅ 2026-12-22 | P2 | M | SolidCraft |
+| **AG-04** | Bridged mode: agent drives the open desktop/browser tab — 🟡 2026-12-22 | P2 | M | SolidCraft |
 | **SK-01** | Autoscale the sketch on its first dimension — ✅ 2026-12-01 | P1 | S | FreeCAD |
 | **SK-02** | One-shot auto-constrain + "Validate sketch" for imported geometry — ✅ 2026-12-22 | P1 | M | FreeCAD |
 | **SK-03** | Profile health: open vs untied ends (replaces the stale R2 hint) — ✅ 2026-12-01 | P1 | S | SolidCraft |
