@@ -35,6 +35,7 @@ export function locatorIndex(e: DimensionEntity): number {
     case "centermark":
     case "centerline":
     case "tolerance":
+    case "weld":
       return -1; // nothing to place: they follow their geometry / the one point is the frame itself
     case "leader":
       return e.defPoints.length - 1; // the attach point carries the content

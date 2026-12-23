@@ -13,6 +13,7 @@ import { DimTool } from "./dimTools";
 import { LeaderAddTool, LeaderTool } from "./leaderTool";
 import { ArrayPathTool } from "./arrayPathTool";
 import { ToleranceTool } from "./toleranceTool";
+import { WeldTool } from "./weldTool";
 import { ViewportTool } from "./viewportTool";
 import { PanTool } from "./panTool";
 import { StraightenTool } from "./straightenTool";
@@ -79,6 +80,7 @@ const TOOLS: Partial<Record<ToolId, Tool>> = {
   balloon: new LeaderTool("balloon"),
   leaderadd: new LeaderAddTool(),
   tolerance: new ToleranceTool(),
+  weld: new WeldTool(),
   viewport: new ViewportTool(),
   pan: new PanTool(),
   select: new SelectTool(),

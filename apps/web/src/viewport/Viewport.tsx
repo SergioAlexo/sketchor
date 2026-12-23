@@ -1964,7 +1964,7 @@ export function Viewport() {
 
     // D-02b: double-click a dimension to edit its value (a reference one becomes driving).
     const dblDim = hit ? doc.get(hit) : null;
-    if (dblDim && dblDim.type === "dimension" && app.tool === "select" && !["leader", "tolerance", "centermark", "centerline"].includes(dblDim.kind)) {
+    if (dblDim && dblDim.type === "dimension" && app.tool === "select" && !["leader", "tolerance", "weld", "centermark", "centerline"].includes(dblDim.kind)) {
       openDimEdit(dblDim);
       return;
     }

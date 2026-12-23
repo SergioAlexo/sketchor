@@ -173,6 +173,12 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
           {entities.length === 1 && entities[0]!.type === "insert" && <TableCells insert={entities[0] as InsertEntity} />}
           <AnnotativeSection entities={entities} applyAll={applyAll} unit={unit} />
           {entities.length === 1 && entities[0].type === "dimension" && entities[0].kind === "tolerance" && <ToleranceFrame key={entities[0].id} dim={entities[0]} />}
+          {entities.length === 1 && entities[0].type === "dimension" && entities[0].kind === "weld" && (
+            <div className="propspanel-row" title="arrow side | other side | around field | tail">
+              <span>Weld</span>
+              <input key={entities[0].id + entities[0].textOverride} type="text" data-testid="prop-weld" defaultValue={entities[0].textOverride ?? ""} onBlur={(e) => e.target.value !== (entities[0] as DimensionEntity).textOverride && bus.execute({ type: "update-entity", entity: { ...(entities[0] as DimensionEntity), textOverride: e.target.value } })} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
+            </div>
+          )}
           {entities.length === 1 && entities[0].type === "dimension" && <DimensionDriving key={entities[0].id} dim={entities[0]} unit={unit} />}
           {entities.length === 1 && <Geometry entity={entities[0]} unit={unit} />}
         </div>
@@ -1087,7 +1093,7 @@ function LoadLinButton() {
  */
 function DimensionDriving({ dim, unit }: { dim: DimensionEntity; unit: DisplayUnit }) {
   const [over, setOver] = useState<string | null>(null);
-  if (["leader", "tolerance", "centermark", "centerline"].includes(dim.kind)) return null;
+  if (["leader", "tolerance", "weld", "centermark", "centerline"].includes(dim.kind)) return null;
   const lookup = (id: string) => doc.get(id);
   const why = cannotDrive(dim, lookup);
   const v = dimEditValue(dim, lookup);

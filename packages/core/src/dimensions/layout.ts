@@ -1,5 +1,6 @@
 import type { DimensionEntity } from "../entities";
 import type { Point } from "../geometry";
+import { layoutWeld } from "./weld";
 import { arrowShape, isStrokeArrow } from "./arrows";
 import { formatDimText } from "./format";
 import { layoutFcf } from "./gdt";
@@ -550,6 +551,15 @@ function layoutKind(e: DimensionEntity, st: DimStyle, geo: DimGeometry): DimLayo
       // D-06: a feature control frame - strokes only (symbols, boxes, lettering), so every renderer draws the same frame.
       if (!need(1)) return empty;
       return { lines: layoutFcf(e.textOverride, pts[0], st.textHeight * k, e.angle ?? 0), fills: [], text: null, measure: NaN };
+    }
+    case "weld": {
+      // DR-03: strokes like the frame, with the style's leader arrow at the tip.
+      if (!need(2)) return empty;
+      const h = st.textHeight * k;
+      const w = layoutWeld(e.textOverride, pts[0], pts[1], h);
+      const b = new Builder(st, k, e.flipArrows);
+      b.arrow(pts[0], sub(pts[1], pts[0]), "leader");
+      return { lines: [...w.lines, ...b.lines], fills: [...w.dots, ...b.fills], text: null, measure: NaN };
     }
     case "centermark": {
       // D-07: a cross at the centre; "mark" style = a short cross, otherwise it runs past the circle by the mark size.

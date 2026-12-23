@@ -51,6 +51,7 @@ export * from "./dimensions/repoint";
 export * from "./dimensions/leader";
 export * from "./dimensions/leaderOps";
 export * from "./dimensions/gdt";
+export * from "./dimensions/weld";
 export * from "./layerTable";
 export * from "./commands";
 export * from "./sketchtext";

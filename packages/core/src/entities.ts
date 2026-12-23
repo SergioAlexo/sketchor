@@ -569,7 +569,7 @@ export interface ViewportEntity extends DrawOrdered {
 }
 
 /** The dimension forms (D-02). */
-export type DimKind = "linear" | "aligned" | "angular2l" | "angular3p" | "radial" | "diametric" | "arclength" | "ordinate" | "jogged" | "centermark" | "centerline" | "leader" | "tolerance";
+export type DimKind = "linear" | "aligned" | "angular2l" | "angular3p" | "radial" | "diametric" | "arclength" | "ordinate" | "jogged" | "centermark" | "centerline" | "leader" | "tolerance" | "weld";
 
 /**
  * A dimension (D-02a): measured value, extension lines, dimension line,
