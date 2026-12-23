@@ -43,6 +43,7 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-22 | **SK-07** partial | `virtualSharp.ts` (2 tests): when a fillet or chamfer between two lines cuts a corner that a dimension or constraint uses, a construction point stays at the old corner on both extensions and the references move to it; the old corner joint is dropped either way. Two-line fillet and chamfer only (not polyline corners); no extension lines are drawn to the point; not clicked through in the app. |
 | 2026-12-22 | **DR-02** partial | `dimensions/objectFields.ts` (2 tests): `{{obj:<id>.area|length|radius|name}}` in leader text, filled at layout time (canvas and exports), and the `arealabel` command for the selection. Leaders only (not TEXT / MTEXT), mm and mm² only, and a pasted copy shows ? because ids are not remapped. A reopened DXF keeps the number, not the field. |
 | 2026-12-22 | **QA-04** done | `profile.ts` (2 tests): off-by-default spans around solve, DXF parse/write, hatch fill, boundary detection and frame render; `window.sketchor.profile(true/false)` and CLI `--profile trace.json` give a Chrome trace. Kept in memory only. |
 | 2026-12-22 | **SK-14** partial | `equationCurve.ts` (2 tests) and the `eqcurve x(t) ; y(t) ; from ; to` command: samples the formulas (drawing variables allowed) and fits one spline. The formula is not kept on the spline, so changing a variable does not re-draw it. |
@@ -127,7 +128,7 @@ Sizes as in the other plans: **S** ≤ 2 days · **M** ≤ 1 week · **L** 1–3
 | **SK-04** | Dimensions re-associate after trim/split/fillet — ✅ 2026-12-22 | P1 | M | FreeCAD |
 | **SK-05** | Inactive and hidden constraints — ✅ 2026-12-22 | P2 | S | FreeCAD |
 | **SK-06** | Constraint suggestions while dragging a grip — ✅ 2026-12-22 | P2 | S | FreeCAD |
-| **SK-07** | Virtual sharps: fillets keep the corner dimensions measured to | P2 | M | SolidCraft |
+| **SK-07** | Virtual sharps: fillets keep the corner dimensions measured to — 🟡 2026-12-22 | P2 | M | SolidCraft |
 | **SK-08** | Rigid groups (constrain an imported logo or text as one body) | P2 | M | FreeCAD |
 | **SK-09** | Associative patterns and mirrors with editable parameters (🟡 copies constrained 2026-12-01) | P2 | L | SolidCraft |
 | **SK-10** | Constructive seed before LM (fewer flips, faster) | P2 | L | SolidCraft |

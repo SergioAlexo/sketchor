@@ -3,6 +3,7 @@ import {
   newConstraintId,
   trimConstraints,
   withRepointedDimensions,
+  virtualSharpCommands,
   alignTransform,
   applyAlign,
   chamferLines,
@@ -345,6 +346,8 @@ export class FilletTool implements Tool {
     ];
     const arc = r.arc ? { ...r.arc, id: newEntityId() } : null;
     if (arc) commands.push({ type: "add-entity", entity: arc });
+    // SK-07: what was measured to the old corner stays on it.
+    if (r.arc) commands.push(...virtualSharpCommands(ctx.doc, [this.first.entity, target], [r.line1, r.line2]));
     // T-46: tangent + coincident (+ radius dimension) so the corner stays rounded when the lines move.
     if (associativeOn())
       for (const constraint of filletConstraints(r.line1, r.line2, arc, true)) commands.push({ type: "add-constraint", constraint });
@@ -428,6 +431,8 @@ export class ChamferTool implements Tool {
       { type: "update-entity", entity: r.line1 },
       { type: "update-entity", entity: r.line2 },
       { type: "add-entity", entity: { ...r.chamfer, id: newEntityId() } },
+      // SK-07: what was measured to the old corner stays on it.
+      ...virtualSharpCommands(ctx.doc, [this.first.entity as LineEntity, target as LineEntity], [r.line1, r.line2]),
     ]);
     this.first = null;
   }
