@@ -43,6 +43,7 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-23 | **SK-07** polyline corners | Rounding a polyline corner now moves constraints and dimensions on it to a virtual sharp (held by `point-on-curve` with a new `segment` field naming the leg) and renumbers the references to later vertices - before this they silently held the wrong corner. No extension lines are drawn to the point. |
 | 2026-12-23 | **SK-14** done | A curve from formulas keeps them (`equation` on the spline, carried by the native format, sketch-code edits and AC1032) and is redrawn in the same undo step when a variable it uses changes - also after it was moved, turned, scaled or mirrored; a hand-edited curve is left alone. The formulas cannot yet be edited after drawing. |
 | 2026-12-23 | **DR-02** done | Fields also work in TEXT and MTEXT (canvas, SVG, PDF, EPS, both DXF writers), take a unit (`{{obj:id.area:m}}`), follow a paste, and survive an AC1032 round trip (`field=` XDATA); `arealabel` uses the drawing's unit. R12 files keep only the number. |
 | 2026-12-22 | **SK-07** partial | `virtualSharp.ts` (2 tests): when a fillet or chamfer between two lines cuts a corner that a dimension or constraint uses, a construction point stays at the old corner on both extensions and the references move to it; the old corner joint is dropped either way. Two-line fillet and chamfer only (not polyline corners); no extension lines are drawn to the point; fillet checked in the app. |

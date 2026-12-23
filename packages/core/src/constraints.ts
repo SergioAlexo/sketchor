@@ -55,7 +55,7 @@ type ConstraintKind =
   /** Two lines lie on the same infinite line. */
   | { id: ConstraintId; type: "collinear"; a: EntityId; b: EntityId }
   /** `point` lies somewhere on `entityId` (a line, circle or arc). */
-  | { id: ConstraintId; type: "point-on-curve"; point: PointRef; entityId: EntityId }
+  | { id: ConstraintId; type: "point-on-curve"; point: PointRef; entityId: EntityId; segment?: number /* a polyline's leg: vertex `segment` to the next, extended */ }
   /** K-01: a text or block insert is turned to `value` radians (CCW) — placement of a block as an angle. */
   | { id: ConstraintId; type: "rotation"; entityId: EntityId; value: number };
 

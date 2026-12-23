@@ -2,6 +2,10 @@
  * SK-07: after a fillet, a 40 mm dimension must still read 40 to the corner the
  * part was designed around, and the sketch must not become over-constrained.
  */
+import { filletCorners, filletPolylineCorner } from "./fillet";
+import { polylineCornerCommands } from "./virtualSharp";
+import type { PolylineEntity } from "./entities";
+import type { PointRef } from "./constraints";
 import { describe, expect, it } from "vitest";
 import { CommandBus, type Command } from "./commands";
 import { SketchDocument } from "./document";
@@ -61,5 +65,44 @@ describe("virtualSharpCommands", () => {
     expect(doc.all().some((e) => e.type === "point")).toBe(false);
     expect(doc.getConstraint("j")).toBeUndefined();
     expect(bus.lastSolve!.conflicts).toEqual([]);
+  });
+});
+
+describe("virtual sharps on polyline corners", () => {
+  const square: PolylineEntity = { id: "p", type: "polyline", points: [{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 30 }, { x: 0, y: 30 }], closed: true };
+  const vertex = (index: number) => ({ entityId: "p", point: "vertex" as const, index });
+
+  const build = (cut: (pl: PolylineEntity) => { polyline: PolylineEntity; cut: number[] }) => {
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    bus.execute({ type: "add-entity", entity: square });
+    // The diagonal across two corners, and a later vertex that will be renumbered.
+    bus.execute({ type: "add-constraint", constraint: { id: "d", type: "distance", a: vertex(0), b: vertex(2), value: 50 } });
+    bus.execute({ type: "add-constraint", constraint: { id: "w", type: "distance", a: vertex(2), b: vertex(3), value: 40 } });
+    const { polyline, cut: corners } = cut(square);
+    bus.execute({ type: "batch", commands: [{ type: "update-entity", entity: polyline }, ...polylineCornerCommands(doc, [{ before: square, cut: corners }])] });
+    const at = (id: string, side: "a" | "b") => {
+      const ref = (doc.getConstraint(id) as { a: PointRef; b: PointRef })[side];
+      const e = doc.get(ref.entityId)!;
+      return e.type === "point" ? e.p : (e as PolylineEntity).points[ref.index!];
+    };
+    return { doc, bus, at };
+  };
+
+  it("keeps the diagonal on the sharp corners and renumbers the rest, with a solvable sketch", () => {
+    const { bus, at } = build((pl) => ({ polyline: filletPolylineCorner(pl, 2, 5)!, cut: [2] }));
+    expect(at("d", "b")).toEqual({ x: 40, y: 30 });
+    expect(at("w", "a")).toEqual({ x: 40, y: 30 });
+    expect(at("w", "b")).toEqual({ x: 0, y: 30 });
+    expect(bus.lastSolve?.status).not.toBe("conflict");
+    expect(bus.lastSolve?.updates).toEqual([]);
+  });
+
+  it("works with every corner rounded at once, and undoes in one step", () => {
+    const { doc, bus, at } = build((pl) => filletCorners(pl, 5));
+    for (const [id, side, p] of [["d", "a", { x: 0, y: 0 }], ["d", "b", { x: 40, y: 30 }], ["w", "b", { x: 0, y: 30 }]] as const) expect(at(id, side)).toEqual(p);
+    expect(bus.lastSolve?.updates).toEqual([]);
+    bus.undo();
+    expect(doc.all()).toEqual([square]);
   });
 });
