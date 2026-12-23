@@ -1,5 +1,5 @@
 import { attachPoints } from "./constraintBuilder";
-import type { PatternSpec } from "./pattern";
+import { gridCells, type PatternSpec } from "./pattern";
 import { newConstraintId, type Constraint } from "./constraints";
 import type { ArcEntity, Entity, LineEntity } from "./entities";
 import { arcPointAt, dist, type Point } from "./geometry";
@@ -139,13 +139,8 @@ export function filletCurveConstraints(r: CurveFillet, arc: ArcEntity | null, dr
 export function patternConstraints(sources: readonly Entity[], copies: readonly Entity[], spec: PatternSpec): Constraint[] {
   const n = sources.length;
   if (n === 0 || copies.length % n !== 0) return [];
-  const offsets: { dx: number; dy: number }[] = [];
-  if (spec.kind === "rectangular") {
-    const cols = Math.max(1, Math.floor(spec.columns));
-    const rows = Math.max(1, Math.floor(spec.rows));
-    for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) if (c !== 0 || r !== 0) offsets.push({ dx: c * spec.columnSpacing, dy: r * spec.rowSpacing });
-    if (offsets.length * n !== copies.length) return [];
-  }
+  const offsets = spec.kind === "rectangular" ? gridCells(spec) : [];
+  if (spec.kind === "rectangular" && offsets.length * n !== copies.length) return [];
   const out: Constraint[] = [];
   copies.forEach((copy, k) => {
     const source = sources[k % n];

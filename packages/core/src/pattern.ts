@@ -26,6 +26,10 @@ export interface RectangularPattern {
   /** Centre-to-centre spacing; negative values array left/down. */
   columnSpacing: number;
   rowSpacing: number;
+  /** The two spacings are the distance from the first to the last instance, shared out between them. */
+  extent?: boolean;
+  /** Instances go alternately to both sides of the originals (+1, −1, +2, …) instead of one way. */
+  centred?: boolean;
 }
 
 export interface CircularPattern {
@@ -40,6 +44,28 @@ export interface CircularPattern {
 }
 
 export type PatternSpec = RectangularPattern | CircularPattern;
+
+/** Every cell of a grid but the originals' own, with how far it sits from them. */
+export function gridCells(spec: RectangularPattern): { key: string; dx: number; dy: number }[] {
+  const cols = Math.max(1, Math.floor(spec.columns));
+  const rows = Math.max(1, Math.floor(spec.rows));
+  // Positions along one axis, in steps: 0, 1, 2… or 0, 1, −1, 2, −2… when centred.
+  const steps = (count: number) => Array.from({ length: count }, (_, i) => (spec.centred ? (i % 2 ? (i + 1) / 2 : -i / 2 || 0) : i));
+  const pitch = (spacing: number, count: number) => {
+    if (!spec.extent || count < 2) return spacing;
+    const at = steps(count);
+    return spacing / (Math.max(...at) - Math.min(...at));
+  };
+  const dx = pitch(spec.columnSpacing, cols);
+  const dy = pitch(spec.rowSpacing, rows);
+  const out: { key: string; dx: number; dy: number }[] = [];
+  for (const c of steps(cols)) {
+    for (const r of steps(rows)) {
+      if (c !== 0 || r !== 0) out.push({ key: `${c},${r}`, dx: c * dx, dy: r * dy });
+    }
+  }
+  return out;
+}
 
 /** How many new entities a spec would create for `sourceCount` selected entities. */
 export function patternCopyCount(spec: PatternSpec, sourceCount: number): number {
@@ -66,14 +92,7 @@ export function patternPlacements(sources: readonly Entity[], spec: PatternSpec)
   };
 
   if (spec.kind === "rectangular") {
-    const cols = Math.max(1, Math.floor(spec.columns));
-    const rows = Math.max(1, Math.floor(spec.rows));
-    for (let c = 0; c < cols; c++) {
-      for (let r = 0; r < rows; r++) {
-        if (c === 0 && r === 0) continue; // the originals stay as they are
-        stamp(`${c},${r}`, (e) => translated(e, c * spec.columnSpacing, r * spec.rowSpacing));
-      }
-    }
+    for (const cell of gridCells(spec)) stamp(cell.key, (e) => translated(e, cell.dx, cell.dy));
   } else {
     const count = Math.max(1, Math.floor(spec.count));
     // A sweep that closes on itself shouldn't stack a duplicate on the

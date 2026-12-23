@@ -20,6 +20,8 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
   const [count, setCount] = useState(6);
   const [totalAngle, setTotalAngle] = useState(360);
   const [rotateItems, setRotateItems] = useState(true);
+  const [extent, setExtent] = useState(false);
+  const [centred, setCentred] = useState(false);
 
   // Default the circular centre to the selection's centroid, recomputed as the
   // selection changes so it stays sensible without extra fiddling.
@@ -42,6 +44,8 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
       setRows(s.rows);
       setColumnSpacing(s.columnSpacing);
       setRowSpacing(s.rowSpacing);
+      setExtent(!!s.extent);
+      setCentred(!!s.centred);
     } else {
       setCount(s.count);
       setTotalAngle(Math.round(((s.totalAngle * 180) / Math.PI) * 1e6) / 1e6);
@@ -53,7 +57,7 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
 
   const spec: PatternSpec =
     kind === "rectangular"
-      ? { kind, columns, rows, columnSpacing, rowSpacing }
+      ? { kind, columns, rows, columnSpacing, rowSpacing, ...(extent ? { extent } : {}), ...(centred ? { centred } : {}) }
       : { kind, count, center, totalAngle: (totalAngle * Math.PI) / 180, rotateItems };
 
   const willAdd = selection.length ? patternCopyCount(spec, selection.length) : 0;
@@ -100,7 +104,7 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
               />
             </label>
             <label>
-              Column spacing
+              {extent ? "Total width" : "Column spacing"}
               <input
                 type="number"
                 value={columnSpacing}
@@ -119,13 +123,21 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
               />
             </label>
             <label>
-              Row spacing
+              {extent ? "Total height" : "Row spacing"}
               <input
                 type="number"
                 value={rowSpacing}
                 onChange={(e) => setRowSpacing(Number(e.target.value) || 0)}
                 data-testid="pattern-row-spacing"
               />
+            </label>
+            <label className="checkbox">
+              <input type="checkbox" checked={extent} onChange={(e) => setExtent(e.target.checked)} data-testid="pattern-extent" />
+              Spread over a total size
+            </label>
+            <label className="checkbox">
+              <input type="checkbox" checked={centred} onChange={(e) => setCentred(e.target.checked)} data-testid="pattern-centred" />
+              Copies on both sides
             </label>
           </>
         ) : (

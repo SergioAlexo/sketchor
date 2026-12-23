@@ -8,7 +8,7 @@ import { SketchDocument } from "./document";
 import { parseDxf } from "./dxf";
 import { entitiesToDxf2018 } from "./dxfw";
 import type { CircleEntity, Entity } from "./entities";
-import type { PatternSpec } from "./pattern";
+import { gridCells, type PatternSpec } from "./pattern";
 import { createPatternCommands, patternOf, patternRecords, updatePatternCommands } from "./patternRecord";
 
 const source: Entity = { id: "c", type: "circle", center: { x: 0, y: 0 }, radius: 5 };
@@ -66,5 +66,26 @@ describe("editable patterns", () => {
     const { doc } = build();
     const back = parseDxf(entitiesToDxf2018(doc.all(), { patterns: doc.records("patterns") }));
     expect(back.patterns).toEqual(patternRecords(doc));
+  });
+});
+
+describe("grid spacing modes", () => {
+  it("spreads over a total size and centres on the original", () => {
+    const at = (spec: Partial<Extract<PatternSpec, { kind: "rectangular" }>>) =>
+      gridCells({ kind: "rectangular", columns: 5, rows: 1, columnSpacing: 40, rowSpacing: 0, ...spec }).map((c) => c.dx);
+    expect(at({})).toEqual([40, 80, 120, 160]);
+    expect(at({ extent: true })).toEqual([10, 20, 30, 40]);
+    expect(at({ centred: true })).toEqual([40, -40, 80, -80]);
+    expect(at({ centred: true, extent: true })).toEqual([10, -10, 20, -20]);
+    expect(at({ columns: 1, extent: true })).toEqual([]);
+  });
+
+  it("ties a centred constrained grid without conflicts", () => {
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    bus.execute({ type: "add-entity", entity: source });
+    bus.execute({ type: "batch", commands: createPatternCommands(doc, ["c"], { kind: "rectangular", columns: 3, rows: 1, columnSpacing: 20, rowSpacing: 0, centred: true }, true) });
+    expect(bus.lastSolve?.conflicts).toEqual([]);
+    expect(doc.all().map((e) => Math.round((e as CircleEntity).center.x)).sort((a, b) => a - b)).toEqual([-20, 0, 20]);
   });
 });
