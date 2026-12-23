@@ -43,6 +43,7 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-22 | **SK-06** done | `dragConstraints` (2 tests): releasing a grip in Sketch mode with AUTOCON on ties the dropped point (coincident, midpoint or on-curve) in the same undo step; Ctrl drops it free; checked in the app. The snap marker is the preview - no separate constraint glyph while dragging. |
 | 2026-12-22 | **SK-12** done | `configurations` table and `configurations.ts` (3 tests): save the current parameter values as a named row, activate it in one undo step; Variables panel section; kept in the native format and AC1032 DXF; CLI `convert --configuration <name>` / `--each-configuration "{name}.dxf"`. |
 | 2026-12-22 | **SK-15** done | Rectangle tool has two more Tab modes: rounded (typed radius; one closed polyline with quarter-arc bulges) and frame (typed thickness; outer and inner outline in one undo step). `roundedRect` / `insetRect` in `shapes.ts` (3 tests); checked in the app. No radius constraints are added in Sketch mode. |
 | 2026-12-22 | **IO-02** done | `core/kicad` (4 tests): Edge.Cuts lines, rectangles, arcs (KiCad 5 and 6+ forms), circles, polygons and Béziers, board level and in footprints, joined within 0.01 mm; pad and via drills as circles on DRILLS. Open, drag-drop, overlay and CLI. Slotted holes are only counted. Tested on hand-written files, not one saved by KiCad. |
@@ -118,7 +119,7 @@ Sizes as in the other plans: **S** ≤ 2 days · **M** ≤ 1 week · **L** 1–3
 | **SK-03** | Profile health: open vs untied ends (replaces the stale R2 hint) — ✅ 2026-12-01 | P1 | S | SolidCraft |
 | **SK-04** | Dimensions re-associate after trim/split/fillet — ✅ 2026-12-22 | P1 | M | FreeCAD |
 | **SK-05** | Inactive and hidden constraints — ✅ 2026-12-22 | P2 | S | FreeCAD |
-| **SK-06** | Constraint suggestions while dragging a grip | P2 | S | FreeCAD |
+| **SK-06** | Constraint suggestions while dragging a grip — ✅ 2026-12-22 | P2 | S | FreeCAD |
 | **SK-07** | Virtual sharps: fillets keep the corner dimensions measured to | P2 | M | SolidCraft |
 | **SK-08** | Rigid groups (constrain an imported logo or text as one body) | P2 | M | FreeCAD |
 | **SK-09** | Associative patterns and mirrors with editable parameters (🟡 copies constrained 2026-12-01) | P2 | L | SolidCraft |
