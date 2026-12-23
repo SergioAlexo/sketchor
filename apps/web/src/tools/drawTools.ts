@@ -21,6 +21,8 @@ import {
   nextEntityName,
   rectFrom3Points,
   rectFromCenter,
+  roundedRect,
+  insetRect,
   regularPolygon,
   regularPolygonByEdge,
   straightSlot,
@@ -301,7 +303,8 @@ export function rectFromCorners(a: Point, b: Point): Point[] {
   ];
 }
 
-export type RectMode = "corners" | "center" | "3-point";
+export type RectMode = "corners" | "center" | "3-point" | "rounded" | "frame";
+const RECT_MODES: RectMode[] = ["corners", "center", "3-point", "rounded", "frame"];
 
 /**
  * Rectangle (T-05): two opposite corners (default), center + corner, or
@@ -312,10 +315,15 @@ export class RectangleTool implements Tool {
   readonly id = "rectangle" as const;
   mode: RectMode = "corners";
   private picks: Point[] = [];
+  /** Remembered corner radius (rounded) and wall thickness (frame), mm. */
+  radius = 5;
+  thickness = 5;
 
   prompt(): string {
-    const modes = "(Tab: corners / center / 3-point)";
+    const modes = "(Tab: corners / center / 3-point / rounded / frame)";
     const n = this.picks.length;
+    if (this.mode === "rounded") return n === 0 ? `Rounded rectangle (radius ${this.radius}; type to change): specify first corner ${modes}` : "Specify the opposite corner";
+    if (this.mode === "frame") return n === 0 ? `Framed rectangle (thickness ${this.thickness}; type to change): specify first corner ${modes}` : "Specify the opposite corner";
     if (this.mode === "center") return n === 0 ? `Rectangle by center: specify the center ${modes}` : "Specify a corner";
     if (this.mode === "3-point") {
       return n === 0 ? `Rotated rectangle: specify the first corner ${modes}` : n === 1 ? "Specify the end of the first edge" : "Specify the width (a point on the far side)";
@@ -333,9 +341,17 @@ export class RectangleTool implements Tool {
   }
   key(ctx: ToolContext, e: KeyboardEvent): boolean {
     if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey) return false;
-    const order: RectMode[] = ["corners", "center", "3-point"];
-    this.mode = order[(order.indexOf(this.mode) + (e.shiftKey ? 2 : 1)) % 3];
+    this.mode = RECT_MODES[(RECT_MODES.indexOf(this.mode) + (e.shiftKey ? RECT_MODES.length - 1 : 1)) % RECT_MODES.length];
     this.cancel();
+    ctx.redraw();
+    return true;
+  }
+  typed(ctx: ToolContext, text: string): boolean {
+    if (this.picks.length > 0 || (this.mode !== "rounded" && this.mode !== "frame")) return false;
+    const v = parseLength(text, ctx.displayUnit());
+    if (v === null || v <= 0) return false;
+    if (this.mode === "rounded") this.radius = v;
+    else this.thickness = v;
     ctx.redraw();
     return true;
   }
@@ -345,30 +361,41 @@ export class RectangleTool implements Tool {
     this.picks.push(p.point);
     const needed = this.mode === "3-point" ? 3 : 2;
     if (this.picks.length < needed) return;
-    const points = this.resolve(this.picks);
-    if (points) {
-      ctx.execute({
-        type: "add-entity",
-        entity: {
-          id: newEntityId(),
-          type: "polyline",
-          name: nextEntityName(ctx.doc, "polyline"),
-          ...layerProp(ctx.activeLayer()),
-          points,
-          closed: true,
-        },
-      });
-      this.picks = [];
-    } else {
+    const shapes = this.outlines(this.picks);
+    if (shapes.length === 0) {
       this.picks.pop();
+      return;
     }
+    const name = nextEntityName(ctx.doc, "polyline");
+    // A frame's second outline takes the next number; neither is in the document yet.
+    const [, stem, n] = /^(.*?)(\d+)$/.exec(name) ?? [name, name, "0"];
+    const commands = shapes.map((shape, i) => ({
+      type: "add-entity" as const,
+      entity: { id: newEntityId(), type: "polyline" as const, name: i ? `${stem}${Number(n) + i}` : name, ...layerProp(ctx.activeLayer()), ...shape, closed: true },
+    }));
+    ctx.execute(commands.length === 1 ? commands[0] : { type: "batch", commands });
+    this.picks = [];
   }
   preview(_ctx: ToolContext, cursor: Point | null): Entity[] {
     if (this.picks.length === 0 || !cursor) return [];
-    const points = this.resolve([...this.picks, cursor]);
-    if (points) return [{ id: PREVIEW, type: "polyline", points, closed: true }];
+    const shapes = this.outlines([...this.picks, cursor]);
+    if (shapes.length) return shapes.map((shape, i) => ({ id: i ? `${PREVIEW}-${i}` : PREVIEW, type: "polyline", ...shape, closed: true }));
     if (this.mode === "3-point" && this.picks.length === 1) return [{ id: PREVIEW, type: "line", a: this.picks[0], b: cursor }];
     return [];
+  }
+  /** The closed outlines the picks make: one, or two for a frame. */
+  private outlines(picks: Point[]): { points: Point[]; bulges?: number[] }[] {
+    const corners = this.resolve(picks);
+    if (!corners) return [];
+    if (this.mode === "rounded") {
+      const rounded = roundedRect(corners, this.radius);
+      return rounded ? [rounded] : [];
+    }
+    if (this.mode === "frame") {
+      const inner = insetRect(corners, this.thickness);
+      return inner ? [{ points: corners }, { points: inner }] : [];
+    }
+    return [{ points: corners }];
   }
   private resolve(picks: Point[]): Point[] | null {
     if (this.mode === "center") return picks.length >= 2 ? rectFromCenter(picks[0], picks[1]) : null;

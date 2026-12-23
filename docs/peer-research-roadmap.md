@@ -43,6 +43,7 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-22 | **SK-15** done | Rectangle tool has two more Tab modes: rounded (typed radius; one closed polyline with quarter-arc bulges) and frame (typed thickness; outer and inner outline in one undo step). `roundedRect` / `insetRect` in `shapes.ts` (3 tests); checked in the app. No radius constraints are added in Sketch mode. |
 | 2026-12-22 | **IO-02** done | `core/kicad` (4 tests): Edge.Cuts lines, rectangles, arcs (KiCad 5 and 6+ forms), circles, polygons and Béziers, board level and in footprints, joined within 0.01 mm; pad and via drills as circles on DRILLS. Open, drag-drop, overlay and CLI. Slotted holes are only counted. Tested on hand-written files, not one saved by KiCad. |
 | 2026-12-22 | **IO-01** done | `core/fcstd` (3 tests): every sketch of an .FCStd on its own layer with lines, arcs, circles, ellipses, points, construction flags, and coincident / H / V / parallel / perpendicular / tangent / equal / point-on / symmetric / block / radius / diameter / distance / angle constraints (axes and origin become fixed construction geometry). Open, drag-drop, overlay (geometry only) and `sketchor` CLI. Values arrive as plain constraints, not driving dimensions; 3D placement is not applied; B-splines are skipped. Tested against hand-built XML only, not a file saved by FreeCAD. |
 | 2026-12-22 | **SK-16** done | `axisAlignment.ts` (2 tests): replaces horizontal / vertical with parallel within each direction and one perpendicular between them, so the sketch can rotate without changing shape; button in the Constraints panel (selection or whole sketch, one undo step). |
@@ -125,7 +126,7 @@ Sizes as in the other plans: **S** ≤ 2 days · **M** ≤ 1 week · **L** 1–3
 | **SK-12** | Configurations (named parameter sets, batch export) | P2 | M | SolidCraft |
 | **SK-13** | Sparse normal equations for very large components | P3 | M | SolidCraft |
 | **SK-14** | Equation curves (splines from formulas) | P3 | M | SolidCraft |
-| **SK-15** | Rounded and framed rectangles | P3 | S | FreeCAD |
+| **SK-15** | Rounded and framed rectangles — ✅ 2026-12-22 | P3 | S | FreeCAD |
 | **SK-16** | Remove axis alignment (make a constrained sketch rotatable) — ✅ 2026-12-22 | P3 | S | FreeCAD |
 | **DR-01** | TrueType/OpenType text to exact outlines (closes D-01) — ✅ 2026-12-01 as D-01 | P1 | M | SolidCraft, FreeCAD |
 | **DR-02** | Object fields and area labels (live length/area in text) | P2 | M | FreeCAD |
