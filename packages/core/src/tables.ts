@@ -23,6 +23,7 @@ export type TableName =
   | "hatchPatterns"
   | "layouts"
   | "params"
+  | "configurations"
   | "foreign";
 
 export const TABLE_NAMES: readonly TableName[] = [
@@ -34,6 +35,7 @@ export const TABLE_NAMES: readonly TableName[] = [
   "hatchPatterns",
   "layouts",
   "params",
+  "configurations",
   "foreign",
 ];
 

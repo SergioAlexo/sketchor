@@ -41,6 +41,8 @@ export interface SketchorDocData {
   groups?: Group[];
   constraints?: Constraint[];
   params?: TableRecord[];
+  /** SK-12: the named rows of parameter values. */
+  configurations?: TableRecord[];
   blocks?: Record<string, BlockExtras>;
   /** D-10: dimension fields DXF has no group for (associations, driving value, per-dimension overrides…), by entity id. */
   dims?: Record<string, Record<string, unknown>>;

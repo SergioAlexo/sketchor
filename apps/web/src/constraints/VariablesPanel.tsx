@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { DimensionEntity } from "@sketchor/core";
-import { evaluateValue, paramEnv, PARAMS_TABLE, resolveParams, validateParam } from "@sketchor/core";
+import { activateConfiguration, captureConfiguration, configurations, matchesConfiguration, evaluateValue, paramEnv, PARAMS_TABLE, resolveParams, validateParam } from "@sketchor/core";
 import { bus, doc, useApp } from "../state/store";
 
 /**
@@ -75,6 +75,55 @@ function DimensionExpression({ dim }: { dim: DimensionEntity }) {
   );
 }
 
+/** SK-12: named rows of the values above; picking one re-drives the sketch in one undo step. */
+function Configurations() {
+  useApp((s) => s.revision);
+  const [name, setName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const rows = configurations(doc);
+  const save = (rowName: string) => {
+    const commands = captureConfiguration(doc, rowName);
+    if (commands.length) bus.execute({ type: "batch", commands });
+    setName("");
+  };
+  const use = (rowName: string) => {
+    const r = activateConfiguration(doc, rowName);
+    setError("error" in r ? r.error : null);
+    if ("commands" in r && r.commands.length) bus.execute({ type: "batch", commands: r.commands });
+  };
+  return (
+    <>
+      <div className="constraint-listhead">
+        <span>Configurations — saved sets of these values</span>
+      </div>
+      {rows.map((row) => (
+        <div className="variable-row" key={row.name} data-testid={`configuration-${row.name}`}>
+          <span className="variable-name" title={Object.entries(row.values).map(([k, v]) => `${k} = ${v}`).join("\n")}>
+            {matchesConfiguration(doc, row.name) ? "● " : ""}
+            {row.name}
+          </span>
+          <button className="btn ghost sm" data-testid="configuration-use" onClick={() => use(row.name)}>
+            Use
+          </button>
+          <button className="btn ghost sm" title="Overwrite with the current values" onClick={() => save(row.name)}>
+            Update
+          </button>
+          <button className="btn ghost sm" title="Delete configuration" onClick={() => bus.execute({ type: "delete-table-record", table: "configurations", name: row.name })}>
+            ✕
+          </button>
+        </div>
+      ))}
+      <div className="variable-row">
+        <input className="propspanel-input" placeholder="configuration name" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && save(name)} data-testid="configuration-name" />
+        <button className="btn sm" onClick={() => save(name)} data-testid="configuration-save">
+          Save current
+        </button>
+      </div>
+      {error && <div className="constraint-listhead">{error}</div>}
+    </>
+  );
+}
+
 export function VariablesPanel({ onClose }: { onClose: () => void }) {
   const revision = useApp((s) => s.revision);
   const selection = useApp((s) => s.selection);
@@ -127,6 +176,7 @@ export function VariablesPanel({ onClose }: { onClose: () => void }) {
         </button>
       </div>
       {error && <div className="constraint-listhead">{error}</div>}
+      {records.length > 0 && <Configurations />}
       {dim && (
         <>
           <div className="constraint-listhead">

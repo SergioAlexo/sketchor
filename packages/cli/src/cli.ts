@@ -1,7 +1,9 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import {
+  activateConfiguration,
   COMMAND_DESCRIPTIONS,
+  configurations,
   diffToCommands,
   kindBounds,
   layerList,
@@ -24,7 +26,7 @@ export const USAGE = `sketchor - headless Sketchor
   sketchor run <script> [--in <drawing>] [--out <file>] [--format <f>] [--results] [--script-relative]
   sketchor apply <edit.sk> [--in <drawing>] [--out <file>] [--format <f>]
   sketchor code <drawing>
-  sketchor convert <drawing> <out> [--format <f>]
+  sketchor convert <drawing> <out> [--format <f>] [--configuration <name> | --each-configuration]
   sketchor inspect <drawing> [--json]
   sketchor commands
   sketchor mcp [--allow-path <dir>]...
@@ -35,8 +37,8 @@ Formats written: ${FORMATS.join(", ")} (from the --out extension when --format i
 /** A failure the user can act on: printed without a stack, exit code 1. */
 class CliError extends Error {}
 
-const VALUE_FLAGS = new Set(["in", "out", "format", "allow-path"]);
-const BOOL_FLAGS = new Set(["results", "script-relative", "json"]);
+const VALUE_FLAGS = new Set(["in", "out", "format", "allow-path", "configuration"]);
+const BOOL_FLAGS = new Set(["results", "script-relative", "json", "each-configuration"]);
 
 function parseArgs(argv: readonly string[]) {
   const positional: string[] = [];
@@ -77,6 +79,15 @@ async function save(drawing: Drawing, out: string, format: Format): Promise<void
   const bytes = writeDrawing(drawing, format);
   await mkdir(dirname(out), { recursive: true });
   await writeFile(out, bytes);
+}
+
+/** SK-12: gives the drawing's parameters a saved row's values. */
+function activate(drawing: Drawing, name: string): void {
+  const r = activateConfiguration(drawing.doc, name);
+  if ("error" in r) throw new CliError(r.error);
+  if (r.commands.length) drawing.bus.execute({ type: "batch", commands: r.commands });
+  const conflicts = drawing.bus.lastSolve?.conflicts.length;
+  if (conflicts) throw new CliError(`configuration '${name}': the sketch cannot satisfy ${conflicts} constraints`);
 }
 
 /** Applies sketch code as one undo step, reporting its line numbers on error. */
@@ -178,8 +189,20 @@ async function dispatch(argv: readonly string[], io: CliIo): Promise<void> {
       return;
     case "convert": {
       const drawing = await open(at(need(rest[0], "drawing")));
-      const out = at(need(rest[1], "output file"));
-      await save(drawing, out, outputFormat(out, flags.format));
+      const out = need(rest[1], "output file");
+      const format = outputFormat(out, flags.format);
+      if (switches.has("each-configuration")) {
+        const rows = configurations(drawing.doc);
+        if (!rows.length) throw new CliError("the drawing has no configurations");
+        if (!out.includes("{name}")) throw new CliError("with --each-configuration the output needs {name}, e.g. {name}.dxf");
+        for (const row of rows) {
+          activate(drawing, row.name);
+          await save(drawing, at(out.replaceAll("{name}", row.name.replace(/[\\/:*?"<>|]+/g, "_"))), format);
+        }
+      } else {
+        if (flags.configuration) activate(drawing, flags.configuration);
+        await save(drawing, at(out), format);
+      }
       for (const w of drawing.warnings) io.err(`warning: ${w}`);
       return;
     }

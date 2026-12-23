@@ -50,6 +50,20 @@ describe("sketchor CLI", () => {
     expect(existsSync(join(dir, "none.dxf"))).toBe(false);
   });
 
+  it("writes one file per configuration", async () => {
+    await script(
+      { type: "add-entity", entity: line },
+      { type: "put-param", name: "w", expression: "1" },
+      { type: "put-table-record", table: "configurations", record: { name: "small", values: { w: "10" } } },
+      { type: "put-table-record", table: "configurations", record: { name: "large/2", values: { w: "20" } } },
+    );
+    expect((await cli("run", "s.json", "--out", "family.dxf")).code).toBe(0);
+    expect((await cli("convert", "family.dxf", "part-{name}.dxf", "--each-configuration")).code).toBe(0);
+    expect(existsSync(join(dir, "part-small.dxf"))).toBe(true);
+    expect(existsSync(join(dir, "part-large_2.dxf"))).toBe(true);
+    expect((await cli("convert", "family.dxf", "x.dxf", "--configuration", "none")).err).toContain("no configuration");
+  });
+
   it("applies sketch code and reports the line of a mistake", async () => {
     await writeFile(join(dir, "ok.sk"), "line L1 from (0, 0) to (10, 0)\n");
     expect((await cli("apply", "ok.sk", "--out", "c.dxf")).code).toBe(0);
