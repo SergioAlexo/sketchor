@@ -49,3 +49,11 @@ export function measureLabels(entities: readonly Entity[], layer?: string): Dime
     return leader ? [leader] : [];
   });
 }
+
+/** The text with its field ids renamed where `rename` knows them (a paste gives the copies new ids). */
+export function remapObjectFields(text: string, rename: (id: EntityId) => EntityId | undefined): string {
+  return text.replace(FIELD, (field: string, id: string, what: string) => {
+    const next = rename(id);
+    return next ? `{{obj:${next}.${what}}}` : field;
+  });
+}

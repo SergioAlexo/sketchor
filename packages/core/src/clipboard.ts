@@ -1,4 +1,5 @@
 import type { Command } from "./commands";
+import { remapObjectFields } from "./dimensions/objectFields";
 import { SketchDocument } from "./document";
 import { boundsOf } from "./dxf";
 import { migrateDashedEntity, newEntityId, translated, type Entity, type EntityId } from "./entities";
@@ -131,6 +132,8 @@ function rewireDimension(e: Entity, idMap: Map<string, string>): Entity {
   const { refs, target, targets, ...rest } = e;
   const out = { ...rest } as typeof e;
   const mapped = (id: string) => idMap.get(id);
+  // DR-02: a label copied with its shape reads the copy.
+  if (out.textOverride?.includes("{{obj:")) out.textOverride = remapObjectFields(out.textOverride, mapped);
   if (refs && refs.every((r) => !r || mapped(r.entityId))) out.refs = refs.map((r) => (r ? { ...r, entityId: mapped(r.entityId)! } : r));
   if (target && mapped(target)) out.target = mapped(target)!;
   if (targets && mapped(targets[0]) && mapped(targets[1])) out.targets = [mapped(targets[0])!, mapped(targets[1])!];

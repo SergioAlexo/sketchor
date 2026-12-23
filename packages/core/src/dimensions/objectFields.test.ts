@@ -4,7 +4,8 @@
 import { describe, expect, it } from "vitest";
 import { CommandBus } from "../commands";
 import { SketchDocument } from "../document";
-import type { Entity } from "../entities";
+import { pasteCommands } from "../clipboard";
+import type { DimensionEntity, Entity } from "../entities";
 import { explodeDimensions } from "./explode";
 import { expandObjectFields, measureLabels } from "./objectFields";
 import { layoutOf } from "./resolve";
@@ -16,6 +17,13 @@ describe("object fields", () => {
   it("reads area, length and radius, and shows ? for what is not there", () => {
     const find = (id: string) => [circle, line].find((e) => e.id === id);
     expect(expandObjectFields("{{obj:c.area}} / {{obj:l.length}} / {{obj:c.radius}} / {{obj:l.area}} / {{obj:gone.area}}", find)).toBe("314.16 / 50 / 10 / ? / ?");
+  });
+
+  it("follows the copy when label and shape are pasted together", () => {
+    const [label] = measureLabels([circle]);
+    const { commands, ids } = pasteCommands({ entities: [circle, label], groups: [] }, { x: 5, y: 5 });
+    const pasted = commands.flatMap((c) => (c.type === "add-entity" ? [c.entity] : []));
+    expect((pasted[1] as DimensionEntity).textOverride).toBe(`A = {{obj:${ids[0]}.area}} mm²`);
   });
 
   it("keeps an area label current as the shape changes, on screen and in exports", () => {
