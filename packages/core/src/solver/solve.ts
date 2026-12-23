@@ -6,6 +6,7 @@ import { applyModel, buildModel, freeIndices, freezeEntity, pointOf, type Sketch
 import { addFootParams } from "./footCurves";
 import { allRows, type Row } from "./residuals";
 import { konst, sub, type Num } from "./num";
+import { span } from "../profile";
 
 /**
  * The constraint solver (roadmap T-40).
@@ -89,6 +90,14 @@ const DEFAULT_MAX_ITERATIONS = 64;
  * only contribute their free parameters to the DoF count.
  */
 export function solveSketch(
+  entities: readonly Entity[],
+  constraints: readonly Constraint[],
+  options: SolveOptions = {},
+): SolveResult {
+  return span("solve", () => solveSketchTimed(entities, constraints, options));
+}
+
+function solveSketchTimed(
   entities: readonly Entity[],
   constraints: readonly Constraint[],
   options: SolveOptions = {},

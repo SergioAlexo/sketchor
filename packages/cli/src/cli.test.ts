@@ -50,6 +50,13 @@ describe("sketchor CLI", () => {
     expect(existsSync(join(dir, "none.dxf"))).toBe(false);
   });
 
+  it("writes a trace with --profile", async () => {
+    await script({ type: "add-entity", entity: line });
+    expect((await cli("run", "s.json", "--out", "p.dxf", "--profile", "trace.json")).code).toBe(0);
+    const trace = JSON.parse(await readFile(join(dir, "trace.json"), "utf8")) as { traceEvents: { name: string }[] };
+    expect(trace.traceEvents.map((e) => e.name)).toContain("dxf.write");
+  });
+
   it("writes one file per configuration", async () => {
     await script(
       { type: "add-entity", entity: line },

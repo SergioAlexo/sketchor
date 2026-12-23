@@ -30,6 +30,7 @@ import type { Constraint } from "../constraints";
 import type { LayerRecord, TableRecord } from "../tables";
 import { hexToRgb, nearestAci } from "../aci";
 import { SKETCHOR_DICT_KEY, encodeDocData, type BlockExtras, type SketchorDocData } from "../sketchorData";
+import { span } from "../profile";
 
 /**
  * X-01: a modern DXF writer (AC1032 — "DXF 2018"), alongside the R12 writer
@@ -356,6 +357,10 @@ export interface DxfWriteOptions2018 {
  * modern use and CAM shops reading it don't want the extra data anyway.
  */
 export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions2018 = {}): string {
+  return span("dxf.write", () => entitiesToDxf2018Timed(entitiesIn, options));
+}
+
+function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions2018 = {}): string {
   const { insUnits = 0, scale = 1 } = options;
   // D-10: dimensions with a DXF record type (linear, aligned, angular, radial, diametric, ordinate) are written as DIMENSION plus an anonymous `*D<n>` block holding their laid-out parts, so readers that do not recompute still draw our rendering; the rest (arc length, jogged) go in as their parts.
   const dimHost = activeDimHost();

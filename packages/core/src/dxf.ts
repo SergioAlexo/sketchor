@@ -34,6 +34,7 @@ import { layoutDimension } from "./dimensions/layout";
 import { DEFAULT_DIM_STYLE } from "./dimensions/style";
 import { collectForeignObjects, type ForeignRecord } from "./foreign";
 import { planDynamicImport, type DynamicImportPlan } from "./blocks/dynamicImport";
+import { span } from "./profile";
 
 /** Minimal XML text-content escape for the thumbnail SVG. */
 function escapeXml(s: string): string {
@@ -1396,6 +1397,10 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
 }
 
 export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseResult {
+  return span("dxf.parse", () => parseDxfTimed(text, options));
+}
+
+function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseResult {
   const warnings: string[] = [];
   if (text.startsWith("AutoCAD Binary DXF")) {
     // X-11: a caller that decoded the bytes as text (one char per byte) can still be read; otherwise the bytes are gone.

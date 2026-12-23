@@ -7,6 +7,8 @@ import {
   configurations,
   diffToCommands,
   parseCode,
+  startProfiling,
+  stopProfiling,
   validateCommand,
   type Command,
 } from "@sketchor/core";
@@ -29,13 +31,14 @@ export const USAGE = `sketchor - headless Sketchor
   sketchor commands
   sketchor mcp [--allow-path <dir>]...
 
-A script is {"commands": [...]} or sketch code. Drawings read: dxf, svg, eps, ai, pdf, json.
+A script is {"commands": [...]} or sketch code. --profile <trace.json> on any command writes a Chrome trace of where the time went.
+Drawings read: dxf, svg, eps, ai, pdf, json.
 Formats written: ${FORMATS.join(", ")} (from the --out extension when --format is absent).`;
 
 /** A failure the user can act on: printed without a stack, exit code 1. */
 class CliError extends Error {}
 
-const VALUE_FLAGS = new Set(["in", "out", "format", "allow-path", "configuration"]);
+const VALUE_FLAGS = new Set(["in", "out", "format", "allow-path", "configuration", "profile"]);
 const BOOL_FLAGS = new Set(["results", "script-relative", "json", "each-configuration"]);
 
 function parseArgs(argv: readonly string[]) {
@@ -209,11 +212,16 @@ async function dispatch(argv: readonly string[], io: CliIo): Promise<void> {
 
 /** Returns the exit code. */
 export async function run(argv: readonly string[], io: CliIo): Promise<number> {
+  const at = argv.indexOf("--profile");
+  const trace = at >= 0 && argv[at + 1] ? resolve(io.cwd, argv[at + 1]) : null;
+  if (trace) startProfiling();
   try {
     await dispatch(argv, io);
     return 0;
   } catch (e) {
     io.err(e instanceof CliError ? e.message : `error: ${(e as Error).message}`);
     return 1;
+  } finally {
+    if (trace) await writeFile(trace, JSON.stringify(stopProfiling())).catch((e) => io.err(`could not write the trace: ${(e as Error).message}`));
   }
 }

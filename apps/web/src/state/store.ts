@@ -1,6 +1,6 @@
 import { isNarrowScreen } from "../touchMode";
 import type { HighlightMark, TextStyle } from "@sketchor/core";
-import { COMMAND_DESCRIPTIONS, commandSchema, inspectDrawing, validateCommand } from "@sketchor/core";
+import { COMMAND_DESCRIPTIONS, commandSchema, inspectDrawing, startProfiling, stopProfiling, validateCommand } from "@sketchor/core";
 import { create } from "zustand";
 import { modeDefaults } from "../tools/drawingMode";
 import { importCommands, type ImportExtras, newEntityId, type Group, type Constraint, type TableRecord, scaleBlockDefinition, scaleEntityKeepingInserts, setActiveBlocks, setActiveDimHost, blockEditChanges, blockEditDocument, getBlock, inPlaceBackdrop, instancesOf, type AttributeDef, type BlockDefinition, type DynamicSpec, dynamicSpecOf, specForSave } from "@sketchor/core";
@@ -1643,6 +1643,8 @@ declare global {
       commands: () => NonNullable<ReturnType<typeof commandSchema>>[];
       execute: (command: unknown) => { ok: true } | { ok: false; error: string };
       inspect: () => ReturnType<typeof inspectDrawing>;
+      /** QA-04: `profile(true)` starts timing; `profile(false)` returns the Chrome trace. */
+      profile: (on: boolean) => ReturnType<typeof stopProfiling>;
       importDxf: typeof importDxfText;
       dxfToSvg: typeof dxfToSvg;
       rescanHeal: typeof rescanHeal;
@@ -1679,6 +1681,11 @@ window.sketchor = {
     }
   },
   inspect: () => inspectDrawing(doc),
+  profile: (on: boolean) => {
+    if (!on) return stopProfiling();
+    startProfiling();
+    return null;
+  },
   importDxf: importDxfText,
   dxfToSvg,
   rescanHeal,

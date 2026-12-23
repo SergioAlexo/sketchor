@@ -31,6 +31,7 @@ import { classifyForView, regionWorthDrawing, viewWorldRect, type WorldRect } fr
 import type { Snap } from "./snapping";
 import { getCachedImage } from "./imageCache";
 import { beginHatchFrame } from "./hatchRender";
+import { span } from "@sketchor/core";
 
 /** A pending rigid transform (rotate about a pivot) previewed dashed over the real geometry. */
 export interface TransformPreview {
@@ -140,6 +141,17 @@ function fmtNum(n: number): string {
 }
 
 export function render(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  view: View,
+  doc: SketchDocument,
+  ui: RenderUiState,
+): void {
+  span("render", () => renderTimed(ctx, width, height, view, doc, ui));
+}
+
+function renderTimed(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,

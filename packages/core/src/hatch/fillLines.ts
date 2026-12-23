@@ -3,6 +3,7 @@ import type { Point } from "../geometry";
 import { hatchPolygonsTagged, paintedAtDepth, type BoundaryConic, type BoundaryCurve, type BoundarySpline } from "./loops";
 import { nurbsDomain, nurbsPointAt } from "../nurbs";
 import { lookupPattern } from "./registry";
+import { span } from "../profile";
 
 /**
  * The hatch fill engine (H-02): the strokes a pattern hatch is made of.
@@ -195,6 +196,10 @@ function familyFrame(f: PatternFamily, paint: Extract<HatchPaint, { kind: "patte
 
 /** Generates the strokes of a pattern hatch. Solid and gradient paints have none (an empty result). */
 export function hatchFill(h: HatchEntity, opts: { maxSegments?: number; tol?: number } = {}): HatchFill {
+  return span("hatch.fill", () => hatchFillTimed(h, opts));
+}
+
+function hatchFillTimed(h: HatchEntity, opts: { maxSegments?: number; tol?: number } = {}): HatchFill {
   const paint = h.paint;
   if (paint.kind !== "pattern") return EMPTY;
   const families = paintFamilies(paint);
