@@ -43,6 +43,7 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-23 | **SK-13** done | A 300-line connected sketch took 323 ms (150 ms already solved), over the 50 ms target. Components of 120+ free parameters now use a skyline Cholesky and a sparse row reduction (`solver/sparse.ts`): 85 ms / 17 ms; redundant constraints are read off the reduction's dependencies. The whole core suite passes with the sparse path forced on. A first solve of 300 lines is still above 50 ms. |
 | 2026-12-23 | **SK-09** done | Every pattern is recorded in a `patterns` table (`patternRecord.ts`): the Pattern panel updates its count and spacing in place (copies keep their ids, a deleted copy stays deleted), Explode forgets it, copies follow edits to the originals, and the record survives DXF. Sketch-mode constraints are re-made on update. Not done: SolidCraft's extent / centred distance types, picked direction lines, mirrors and path arrays. |
 | 2026-12-23 | **SK-08** done | Constraint kind `rigid` (button in the Constraints panel): the members share three unknowns, so the group solves as one body and other constraints may still reference its members; moving or turning one member carries the rest, reshaping one changes the group's shape. No separate frame line and no special handling of dimensions inside the group. |
 | 2026-12-23 | **AG-02**, **QA-02** follow-up | MCP `measure` tool (length, area, bounds and totals by id); reference cases can carry constraints (`commands.json`, expected DOF) - added a constrained rectangle and a parameters case. |
@@ -140,7 +141,7 @@ Sizes as in the other plans: **S** ≤ 2 days · **M** ≤ 1 week · **L** 1–3
 | **SK-10** | Constructive seed before LM (fewer flips, faster) | P2 | L | SolidCraft |
 | **SK-11** | Continuation, cancel and size limits for hard solves | P2 | M | SolidCraft |
 | **SK-12** | Configurations (named parameter sets, batch export) — ✅ 2026-12-22 | P2 | M | SolidCraft |
-| **SK-13** | Sparse normal equations for very large components | P3 | M | SolidCraft |
+| **SK-13** | Sparse normal equations for very large components — ✅ 2026-12-23 | P3 | M | SolidCraft |
 | **SK-14** | Equation curves (splines from formulas) — ✅ 2026-12-23 | P3 | M | SolidCraft |
 | **SK-15** | Rounded and framed rectangles — ✅ 2026-12-22 | P3 | S | FreeCAD |
 | **SK-16** | Remove axis alignment (make a constrained sketch rotatable) — ✅ 2026-12-22 | P3 | S | FreeCAD |
