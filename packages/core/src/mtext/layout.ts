@@ -1,6 +1,7 @@
 import { rotatePoint, type Point } from "../geometry";
 import { textWidth } from "../entities";
 import type { MTextEntity } from "../entities";
+import { shownText } from "../dimensions/context";
 import { parseMtext, type MFmt, type MParagraph } from "./parse";
 
 /**
@@ -87,7 +88,7 @@ export function layoutMText(e: MTextEntity): MTextLayout {
   const wrap = e.width > 0 ? e.width : Infinity;
   const spacing = e.lineSpacing && e.lineSpacing > 0 ? e.lineSpacing : 1;
   const lines: { items: Piece[]; w: number; h: number }[] = [];
-  for (const para of parseMtext(e.text)) {
+  for (const para of parseMtext(shownText(e.text))) {
     let cur: Piece[] = [];
     let w = 0;
     const push = () => {

@@ -1,3 +1,4 @@
+import { shownText } from "../dimensions/context";
 import type { HatchEntity, ArcEntity, CircleEntity, EllipseEntity, Entity, SplineEntity, ImageEntity, LineEntity, PointEntity, PolylineEntity, TextEntity, MTextEntity } from "../entities";
 import { imageCorners, layerOf } from "../entities";
 import { dist } from "../geometry";
@@ -172,7 +173,7 @@ export function textEntity2018(e: TextEntity, handle: string, owner: string): st
     `100\nAcDbText\n` +
     pair(10, e.at.x) + pair(20, e.at.y) + pair(30, 0) +
     pair(40, e.height) +
-    pair(1, e.text) +
+    pair(1, shownText(e.text)) +
     (e.rotation ? pair(50, (e.rotation * 180) / Math.PI) : "") +
     (e.widthFactor && e.widthFactor !== 1 ? pair(41, e.widthFactor) : "") +
     (e.oblique ? pair(51, e.oblique) : "") +
@@ -186,7 +187,7 @@ export function textEntity2018(e: TextEntity, handle: string, owner: string): st
 /** D-10: a real MTEXT record - codes verbatim (chunks of 250 in group 3, the rest in group 1), wrap width, attachment, spacing, background mask. */
 export function mtextEntity2018(e: MTextEntity, handle: string, owner: string): string {
   const chunks: string[] = [];
-  let rest = e.text;
+  let rest = shownText(e.text);
   while ([...rest].length > 250) {
     const head = [...rest].slice(0, 250).join("");
     // Never split an escape: a trailing lone backslash moves to the next chunk.

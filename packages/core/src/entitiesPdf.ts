@@ -1,3 +1,4 @@
+import { shownText } from "./dimensions/context";
 import { explodeDimensions } from "./dimensions/explode";
 import { inDrawOrder } from "./drawOrder";
 import { blendWithWhite, hatchArt } from "./hatch/render";
@@ -136,7 +137,7 @@ export function drawEntitiesToPdf(
       // The baseline start is `at` shifted by the vertical alignment (cap height ~0.7 em) along the text's own up axis.
       const lift = e.valign === "middle" ? -0.35 * e.height : e.valign === "top" ? -0.7 * e.height : 0;
       const p = at({ x: e.at.x - Math.sin(e.rotation) * lift, y: e.at.y + Math.cos(e.rotation) * lift });
-      pdf.text(p.x, p.y, e.text, { size: e.height * scale, color: e.color ?? stroke, align: e.halign ?? "left", ...(e.rotation ? { rotation: e.rotation } : {}) });
+      pdf.text(p.x, p.y, shownText(e.text), { size: e.height * scale, color: e.color ?? stroke, align: e.halign ?? "left", ...(e.rotation ? { rotation: e.rotation } : {}) });
     } else if (e.type === "polyline") {
       pdf.polyline(polylinePoints(e), paint, e.closed);
     } else if (e.type === "hatch") {

@@ -1,3 +1,4 @@
+import { shownText } from "./dimensions/context";
 import { attributeFromDxf } from "./blocks/evaluate";
 import { parseDxfHatch } from "./hatch/hatchDxf";
 import { hatchArt } from "./hatch/render";
@@ -1370,6 +1371,7 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
       if (x.name) target.name = x.name;
       if (x.fill) target.fill = x.fill;
       if (x.construction) target.construction = true;
+      if (x.field && (target.type === "text" || target.type === "mtext")) target.text = x.field;
       if (x.drawOrder !== undefined) target.drawOrder = x.drawOrder;
       // X-08: the entity's own id comes back, so constraints/groups saved by id still resolve. A duplicate (an entity copied in another CAD app carries the same XDATA) keeps its fresh id.
       if (x.id && ctx.usedIds && !ctx.usedIds.has(x.id)) {
@@ -2070,7 +2072,7 @@ export function entitiesToSvg(entities: Entity[], opts: ThumbnailOptions = {}): 
         body.push(`<circle cx="${f(sx(e.p.x))}" cy="${f(sy(e.p.y))}" r="1.5" fill="${stroke}"/>`);
       } else if (e.type === "text") {
         body.push(
-          `<text x="${f(sx(e.at.x))}" y="${f(sy(e.at.y))}" font-size="${f(e.height * scale)}" fill="${stroke}">${escapeXml(e.text)}</text>`,
+          `<text x="${f(sx(e.at.x))}" y="${f(sy(e.at.y))}" font-size="${f(e.height * scale)}" fill="${stroke}">${escapeXml(shownText(e.text))}</text>`,
         );
       } else if (e.type === "image") {
         // A placeholder box, not the embedded pixels — this is a small,

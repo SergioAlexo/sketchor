@@ -1,3 +1,4 @@
+import { shownText } from "./dimensions/context";
 import { attributeToDxf } from "./blocks/evaluate";
 import { explodeDimensions } from "./dimensions/explode";
 import { inDrawOrder } from "./drawOrder";
@@ -179,7 +180,7 @@ function textEntity(e: TextEntity): string {
     pair(20, e.at.y) +
     pair(30, 0) +
     pair(40, e.height) +
-    pair(1, e.text) +
+    pair(1, shownText(e.text)) +
     (e.rotation ? pair(50, (e.rotation * 180) / Math.PI) : "") +
     textStyleGroups(e)
   );

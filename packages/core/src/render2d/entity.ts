@@ -1,3 +1,4 @@
+import { shownText } from "../dimensions/context";
 import type { Entity, TextEntity } from "../entities";
 import { entityPoints, polylineSegments, textWidth } from "../entities";
 import { bulgeToArc, type Point } from "../geometry";
@@ -94,7 +95,7 @@ export function drawEntity(
     const px = entity.height * view.scale;
     if (px < GREEK_TEXT_PX) {
       // Greeked: a faint stroke where the string sits, so a zoomed-out sheet keeps its texture without drawing glyphs nobody can read.
-      const w = textWidth(entity.text, entity.height) * view.scale;
+      const w = textWidth(shownText(entity.text), entity.height) * view.scale;
       const x0 = entity.halign === "center" ? -w / 2 : entity.halign === "right" ? -w : 0;
       const yMid = entity.valign === "top" ? px / 2 : entity.valign === "middle" ? 0 : -px / 2;
       ctx.save();
@@ -114,7 +115,7 @@ export function drawEntity(
     const look = resolveTextLook(entity, env.textStyle);
     // A loaded SHX shape font draws its own single-stroke lettering (what laser SVG and TXTEXP produce).
     const shx = look.font.startsWith("shx:") ? shxFontFor(look.font) : undefined;
-    const strokes = shx ? shxCanvasStrokes(entity, shx, look.widthFactor, look.oblique) : null;
+    const strokes = shx ? shxCanvasStrokes({ ...entity, text: shownText(entity.text) }, shx, look.widthFactor, look.oblique) : null;
     if (strokes) {
       ctx.strokeStyle = color;
       ctx.lineWidth = lineWidth;
@@ -135,7 +136,7 @@ export function drawEntity(
     if (look.widthFactor !== 1 || look.backwards || look.upsideDown) {
       ctx.scale(look.widthFactor * (look.backwards ? -1 : 1), look.upsideDown ? -1 : 1);
     }
-    ctx.fillText(entity.text, 0, 0);
+    ctx.fillText(shownText(entity.text), 0, 0);
     ctx.restore();
     return;
   }

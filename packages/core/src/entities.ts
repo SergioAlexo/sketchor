@@ -1,3 +1,4 @@
+import { shownText } from "./dimensions/context";
 import type { Point } from "./geometry";
 import type { PointRef } from "./constraints";
 import { arcPointAt, arcSweep, bulgeToArc, dist, rotatePoint } from "./geometry";
@@ -705,7 +706,7 @@ export function textWidth(text: string, height: number): number {
 
 /** The four corners of a text entity's bounding box, in world space (rotated about `at`). */
 export function textCorners(entity: TextEntity): Point[] {
-  const w = textWidth(entity.text, entity.height) * (entity.widthFactor && entity.widthFactor > 0 ? entity.widthFactor : 1);
+  const w = textWidth(shownText(entity.text), entity.height) * (entity.widthFactor && entity.widthFactor > 0 ? entity.widthFactor : 1);
   const h = entity.height;
   const ox = entity.at.x + (entity.halign === "center" ? -w / 2 : entity.halign === "right" ? -w : 0);
   const oy = entity.at.y + (entity.valign === "middle" ? -h / 2 : entity.valign === "top" ? -h : 0);

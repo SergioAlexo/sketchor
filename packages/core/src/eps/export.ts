@@ -1,3 +1,4 @@
+import { shownText } from "../dimensions/context";
 import { explodeDimensions } from "../dimensions/explode";
 import { inDrawOrder, layerRuns } from "../drawOrder";
 /**
@@ -275,7 +276,7 @@ export function entitiesToEps(entitiesIn: Entity[], opts: EpsExportOptions = {})
         P(`/Helvetica findfont ${f6(e.height * PT_PER_MM)} scalefont setfont`);
         const lift = e.valign === "middle" ? -0.35 * e.height * PT_PER_MM : e.valign === "top" ? -0.7 * e.height * PT_PER_MM : 0;
         P(`${X(e.at)} ${Y(e.at)} translate ${f6((e.rotation * 180) / Math.PI)} rotate 0 ${f6(lift)} moveto`);
-        P(e.halign === "center" ? `${psString(e.text)} dup stringwidth pop 2 div neg 0 rmoveto show` : e.halign === "right" ? `${psString(e.text)} dup stringwidth pop neg 0 rmoveto show` : `${psString(e.text)} show`);
+        P(e.halign === "center" ? `${psString(shownText(e.text))} dup stringwidth pop 2 div neg 0 rmoveto show` : e.halign === "right" ? `${psString(shownText(e.text))} dup stringwidth pop neg 0 rmoveto show` : `${psString(shownText(e.text))} show`);
         P("grestore");
         continue;
       }
