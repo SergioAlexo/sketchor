@@ -37,6 +37,11 @@ export function newStyleCommand(existing: readonly TableRecord[], source: TableR
   const n = name.trim();
   if (!n || existing.some((r) => r.name === n)) return null;
   const copy = dimStyleRecord(dimStyleOf(source));
+  if (copy.mleader) {
+    // D-05: the copy of a leader style goes by its own name.
+    const { name: _old, ...extras } = copy.mleader as Record<string, unknown>;
+    copy.mleader = extras;
+  }
   return { type: "put-table-record", table: "dimStyles", record: { ...copy, name: n } };
 }
 

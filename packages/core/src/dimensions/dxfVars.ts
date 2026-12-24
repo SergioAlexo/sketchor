@@ -40,6 +40,11 @@ const ARROW_NAMES: Partial<Record<ArrowKind, string>> = {
 };
 const ARROW_BY_NAME = new Map<string, ArrowKind>([...Object.entries(ARROW_NAMES).map(([k, v]) => [v!, k as ArrowKind] as const), ["_CLOSED", "closed"], ["", "closed"]]);
 
+/** The standard arrow block of a kind ("" when it has none, or is the default). */
+export const arrowBlockName = (kind: ArrowKind): string => ARROW_NAMES[kind] ?? "";
+/** The kind a standard arrow block stands for; undefined for any other block. */
+export const arrowKindOf = (block: string | undefined): ArrowKind | undefined => (block === undefined ? undefined : ARROW_BY_NAME.get(block.trim().toUpperCase()));
+
 const ZIN: Record<DimStyle["zeroSuppress"], number> = { none: 0, leading: 4, trailing: 8, both: 12 };
 const LUNIT: Record<UnitFormat, number> = { scientific: 1, decimal: 2, engineering: 3, architectural: 4, fractional: 5 };
 const AUNIT: Record<AngleFormat, number> = { degrees: 0, dms: 1, gradians: 2, radians: 3 };

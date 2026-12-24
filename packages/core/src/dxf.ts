@@ -27,6 +27,8 @@ import { newGroupId, type Group } from "./groups";
 import type { Constraint } from "./constraints";
 import type { TableRecord } from "./tables";
 import { dimensionFromRecord } from "./dimensions/dxfDim";
+import { adoptLeaderStyle, leaderExtras, leaderStyleName, leaderStylesFromDxf } from "./dimensions/dxfLeaderStyle";
+import { arrowKindOf } from "./dimensions/dxfVars";
 import { leaderFromRecord, mleaderFromRecord } from "./dimensions/dxfLeader";
 import { toleranceFromRecord } from "./dimensions/gdt";
 import { dimStyleFromDxf } from "./dimensions/dxfVars";
@@ -764,6 +766,14 @@ function applyForeignDimStyle(e: DimensionEntity, base: TableRecord | undefined,
   if (Object.keys(next).length) e.overrides = next;
 }
 
+/** A handle among a MULTILEADER's own groups, which follow its CONTEXT_DATA (that has the same codes for other things). */
+function mleaderHandle(raw: RawEntity, code: number): string {
+  const end = raw.pairs.findIndex((p) => p.code === 301);
+  return (raw.pairs.find((p, i) => i > end && p.code === code)?.value ?? "").trim().toUpperCase();
+}
+const mleaderStyleHandle = (raw: RawEntity): string => mleaderHandle(raw, 340);
+const mleaderArrowHandle = (raw: RawEntity): string => mleaderHandle(raw, 342);
+
 /** D-10: the DIMSTYLE table as `dimStyles` records, lengths in mm (`k` mm per file unit). A bare default Standard carries no information. */
 function collectDimStyles(pairs: Pair[], k: number): TableRecord[] {
   const out: TableRecord[] = [];
@@ -1026,6 +1036,8 @@ interface ConvertContext {
   dynImport?: DynamicImportPlan;
   /** D-10: the records of dimensions carrying `ACAD` XDATA (style overrides), by entity id; applied once the styles are known. */
   dstyle?: Map<string, RawEntity["pairs"]>;
+  /** D-05: the records of the MULTILEADERs read, by entity id. */
+  mleaders?: Map<string, RawEntity>;
   /** D-12: the drawing's TABLESTYLEs by handle, and the tables read so far (file units) by the block name each was given. */
   tableStyles?: Map<string, RawEntity>;
   tables?: Map<string, TableSpec>;
@@ -1456,6 +1468,7 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
       const linetypeScale = rawLinetypeScale(raw);
       if (linetypeScale !== undefined) entities[entities.length - 1].linetypeScale = linetypeScale;
       if (target.type === "dimension" && raw.pairs.some((p) => p.code === 1001 && p.value.trim().toUpperCase() === "ACAD")) ctx.dstyle?.set(target.id, raw.pairs);
+      if (raw.type === "MULTILEADER" && target.type === "dimension") ctx.mleaders?.set(target.id, raw);
     }
   }
 
@@ -1506,9 +1519,10 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
   const dynPlan = keep ? planDynamicImport(collectSectionRecords(allPairs, "TABLES"), collectSectionRecords(allPairs, "OBJECTS"), MM_PER_INSUNIT[insUnits] || 1) : undefined;
   const bodyHandles = new Map<string, string>();
   const dstyle = new Map<string, RawEntity["pairs"]>();
+  const mleaders = new Map<string, RawEntity>();
   const tables = new Map<string, TableSpec>();
   const tableStyles = new Map(collectSectionRecords(allPairs, "OBJECTS").filter((r) => r.type === "TABLESTYLE").map((r) => [str(r, 5, "").toUpperCase(), r] as const));
-  const converted = convertRecords(raws, { tables, tableStyles, blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, foreign: foreignRaws, dynImport: dynPlan, dstyle });
+  const converted = convertRecords(raws, { tables, tableStyles, blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, foreign: foreignRaws, dynImport: dynPlan, dstyle, mleaders });
   // H-09: an associative HATCH follows its boundary objects only when every one of them came through as an entity.
   for (const e of converted) {
     const handles = e.type === "hatch" ? hatchSources.get(e.id) : undefined;
@@ -1520,7 +1534,7 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     }
   }
   const entities = scaleToMm(converted, insUnits);
-  const paper = importPaperSpace(allPairs, paperRaws, blocks, { tables, tableStyles, blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, dynImport: dynPlan, dstyle }, insUnits, sheetInDrawingUnits(allPairs));
+  const paper = importPaperSpace(allPairs, paperRaws, blocks, { tables, tableStyles, blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, dynImport: dynPlan, dstyle, mleaders }, insUnits, sheetInDrawingUnits(allPairs));
   /** X-09: what the anonymous block an unmodelled record names draws, in mm. */
   const foreignBody = (raw: RawEntity, units: number): ForeignRecord["body"] => {
     const name = str(raw, 2, "");
@@ -1584,13 +1598,39 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
   }
   // D-10: another program's per-dimension overrides, and sizes in the units of the space they sit in. A Sketchor record for the dimension is the exact truth and wins.
   const foreignDims = [...entities, ...paper.entities].filter((e): e is DimensionEntity => e.type === "dimension" && !sketchor.data?.dims?.[e.id]);
-  if (foreignDims.length > 0) {
-    const blockRecords = new Map(collectSectionRecords(allPairs, "TABLES").filter((r) => r.type === "BLOCK_RECORD").map((r) => [str(r, 5, "").toUpperCase(), str(r, 2, "")] as const));
-    for (const e of foreignDims) {
-      const raw = dstyle.get(e.id);
-      const over = raw ? readDstyleXdata(raw, (h) => blockRecords.get(h)) : [];
-      applyForeignDimStyle(e, dimStyles.find((r) => r.name === (e.style || "Standard")), over, MM_PER_INSUNIT[insUnits] || 1, paper.dimUnits.get(e.id));
-    }
+  const styleTables = collectSectionRecords(allPairs, "TABLES");
+  const namesOf = (type: string) => new Map(styleTables.filter((r) => r.type === type).map((r) => [str(r, 5, "").toUpperCase(), str(r, 2, "")] as const));
+  const blockRecords = namesOf("BLOCK_RECORD");
+  // D-05: MLEADERSTYLEs as style records: those a MULTILEADER uses, and any other the author made. A Sketchor-written file's
+  // own (made from a style that is here already) add nothing.
+  const fontNames = namesOf("STYLE");
+  const leaderStyles = leaderStylesFromDxf(collectSectionRecords(allPairs, "OBJECTS"), MM_PER_INSUNIT[insUnits] || 1, (h) => blockRecords.get(h), (h) => fontNames.get(h));
+  const leaderStyleUsed = new Map<string, string>();
+  for (const e of foreignDims) {
+    const handle = mleaders.has(e.id) ? mleaderStyleHandle(mleaders.get(e.id)!) : "";
+    const rec = leaderStyles.get(handle);
+    if (rec) leaderStyleUsed.set(handle, (e.style = adoptLeaderStyle(dimStyles, rec)));
+  }
+  for (const [handle, rec] of leaderStyles) {
+    if (leaderStyleUsed.has(handle) || /^(standard|annotative)$/i.test(rec.name)) continue;
+    if (sketchor.data && dimStyles.some((r) => r.name === rec.name || leaderStyleName(r) === rec.name)) continue;
+    adoptLeaderStyle(dimStyles, rec);
+  }
+  for (const e of foreignDims) {
+    const raw = dstyle.get(e.id);
+    const over = raw ? readDstyleXdata(raw, (h) => blockRecords.get(h)) : [];
+    const base = dimStyles.find((r) => r.name === (e.style || "Standard"));
+    applyForeignDimStyle(e, base, over, MM_PER_INSUNIT[insUnits] || 1, paper.dimUnits.get(e.id));
+    const ml = mleaders.get(e.id);
+    if (!ml || !e.style || !leaderExtras(base)) continue;
+    // The record states every value it is drawn with; only those that differ from the style are the leader's own.
+    const st = dimStyleOf(base);
+    const own: Partial<DimStyle> = { ...e.overrides };
+    for (const key of ["textHeight", "arrowSize"] as const) if (own[key] !== undefined && Math.abs(own[key]! - st[key]) <= 1e-5 * st[key]) delete own[key];
+    const arrow = arrowKindOf(blockRecords.get(mleaderArrowHandle(ml))) ?? "closed";
+    if (arrow !== (st.leaderArrow || st.arrow)) own.leaderArrow = arrow;
+    if (Object.keys(own).length > 0) e.overrides = own;
+    else delete e.overrides;
   }
   // X-08: an associative hatch gets its boundary back when every boundary entity is still in the file.
   if (sketchor.data?.hatches) {

@@ -48,6 +48,7 @@ interface Drawing {
   groups?: Group[];
   constraints?: Constraint[];
   params?: { name: string; [k: string]: unknown }[];
+  dimStyles?: { name: string; [k: string]: unknown }[];
   insUnits?: number;
   /** File units per mm. */
   scale?: number;
@@ -185,6 +186,20 @@ function corpus(): Drawing[] {
       entities: [{ id: id(), type: "dimension", ...base, kind: "tolerance", driving: false, defPoints: [P(0, 0)], textOverride: "position|Ø0.5(M)|A|B(M)|C\n|Ø0.2|A" } as unknown as Entity],
     },
     { name: "17-sheet-dims-m", what: "dimensions, leaders and a GD&T frame on the sheet of a metre drawing", entities: [line([0, 0], [1000, 0])], insUnits: 6, scale: 0.001, layouts: annotatedSheet() },
+    {
+      name: "18-leader-styles",
+      what: "a one-line and a two-line MULTILEADER in their own MLEADERSTYLEs, inch file",
+      entities: [
+        { id: id(), type: "dimension", ...base, kind: "leader", driving: false, defPoints: [P(0, 0), P(20, 20)], textOverride: "WELD", style: "Callout" } as unknown as Entity,
+        { id: id(), type: "dimension", ...base, kind: "leader", driving: false, defPoints: [P(60, 0), P(80, 20)], branches: [[P(60, 30)]], textOverride: "TYP", style: "Big" } as unknown as Entity,
+      ],
+      dimStyles: [
+        { name: "Big", textHeight: 7, arrowSize: 5 },
+        { name: "Callout", textHeight: 4, arrowSize: 3, lineColor: "#ff0000", mleader: { landing: 6, only: true } },
+      ],
+      insUnits: 1,
+      scale: 1 / 25.4,
+    },
   ];
 }
 
@@ -210,7 +225,7 @@ for (const d of corpus()) {
   const unitsTo = d.insUnits ?? 4;
   const text = d.r12
     ? entitiesToDxf(d.entities, unitsTo, 1, d.blocks)
-    : entitiesToDxf2018(d.entities, { insUnits: unitsTo, scale: d.scale, layouts: d.layouts, blocks: d.blocks, groups: d.groups, constraints: d.constraints, params: d.params });
+    : entitiesToDxf2018(d.entities, { insUnits: unitsTo, scale: d.scale, layouts: d.layouts, blocks: d.blocks, groups: d.groups, constraints: d.constraints, params: d.params, dimStyles: d.dimStyles });
   const file = join(OUT, `${d.name}.dxf`);
   writeFileSync(file, text);
   const back = parseDxf(text);
@@ -230,6 +245,7 @@ for (const d of corpus()) {
   if (d.groups && JSON.stringify(back.groups) !== JSON.stringify(d.groups)) diff.push("groups differ");
   if (d.constraints && JSON.stringify(back.constraints) !== JSON.stringify(d.constraints)) diff.push("constraints differ");
   if (d.params && JSON.stringify(back.params) !== JSON.stringify(d.params)) diff.push("params differ");
+  if (d.dimStyles && JSON.stringify(back.dimStyles) !== JSON.stringify(d.dimStyles)) diff.push("styles differ");
   if (d.blocks && back.blocks.map((b) => b.name).sort().join() !== d.blocks.map((b) => b.name).sort().join()) diff.push("block names differ");
   if (d.blocks) {
     for (const b of d.blocks) {
