@@ -163,3 +163,21 @@ describe("linked mirrors", () => {
     expect(copy().center.x).toBeCloseTo(20, 9);
   });
 });
+
+describe("a grid that follows a line", () => {
+  it("lays columns along the line and turns with it", () => {
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    const guide: Entity = { id: "g", type: "line", a: { x: 0, y: 0 }, b: { x: 0, y: 9 } };
+    bus.execute({ type: "add-entity", entity: source });
+    bus.execute({ type: "add-entity", entity: guide });
+    bus.execute({ type: "batch", commands: createPatternCommands(doc, ["c", "g"], { ...grid(3), direction: "g" } as PatternSpec, true) });
+    const ends = () => doc.all().filter((e): e is CircleEntity => e.type === "circle" && e.id !== "c").map((e) => `${Math.round(e.center.x)},${Math.round(e.center.y)}`).sort();
+    expect(ends()).toEqual(["0,20", "0,40"]);
+    expect(doc.constraints()).toEqual([]);
+    bus.execute({ type: "update-entity", entity: { ...guide, b: { x: -9, y: 0 } } as Entity });
+    expect(ends()).toEqual(["-20,0", "-40,0"]);
+    bus.undo();
+    expect(ends()).toEqual(["0,20", "0,40"]);
+  });
+});

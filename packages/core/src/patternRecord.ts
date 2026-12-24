@@ -74,6 +74,11 @@ function mirrorPlacements(doc: SketchDocument, sources: Entity[], spec: MirrorSp
 function placementsOf(doc: SketchDocument, sources: Entity[], spec: ArraySpec): { key: string; entity: Entity }[] {
   if (spec.kind === "path") return pathPatternPlacements(doc, sources, spec);
   if (spec.kind === "mirror") return mirrorPlacements(doc, sources, spec);
+  if (spec.kind === "rectangular" && spec.direction) {
+    const line = doc.get(spec.direction);
+    if (line?.type !== "line") return [];
+    return patternPlacements(sources, { ...spec, angle: Math.atan2(line.b.y - line.a.y, line.b.x - line.a.x) });
+  }
   return patternPlacements(sources, spec);
 }
 
@@ -85,10 +90,11 @@ export function mirrorAxisLine(doc: SketchDocument, a: Point, b: Point, exclude:
 
 // A path array or linked mirror has no constraint form here: its copies follow through the record only.
 const constraintsFor = (sources: Entity[], copies: Entity[], spec: ArraySpec): Command[] =>
-  spec.kind === "path" || spec.kind === "mirror" ? [] : patternConstraints(sources, copies, spec).map((constraint) => ({ type: "add-constraint", constraint }));
+  // Nor has a grid that follows a line: its ties would hold the old direction.
+  spec.kind === "path" || spec.kind === "mirror" || (spec.kind === "rectangular" && spec.direction) ? [] : patternConstraints(sources, copies, spec).map((constraint) => ({ type: "add-constraint", constraint }));
 
 /** The entity a spec follows besides its originals. */
-const guideOf = (spec: ArraySpec): EntityId | undefined => (spec.kind === "path" ? spec.path : spec.kind === "mirror" ? spec.line : undefined);
+const guideOf = (spec: ArraySpec): EntityId | undefined => (spec.kind === "path" ? spec.path : spec.kind === "mirror" ? spec.line : spec.kind === "rectangular" ? spec.direction : undefined);
 
 /** The array as one batch: the copies, the record, and in Sketch mode the constraints that tie them. */
 export function createPatternCommands(doc: SketchDocument, ids: readonly EntityId[], spec: ArraySpec, constrained = false): Command[] {

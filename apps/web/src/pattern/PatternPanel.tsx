@@ -22,6 +22,7 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
   const [rotateItems, setRotateItems] = useState(true);
   const [extent, setExtent] = useState(false);
   const [centred, setCentred] = useState(false);
+  const [followLine, setFollowLine] = useState(false);
 
   // Default the circular centre to the selection's centroid, recomputed as the
   // selection changes so it stays sensible without extra fiddling.
@@ -47,6 +48,7 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
       setRowSpacing(s.rowSpacing);
       setExtent(!!s.extent);
       setCentred(!!s.centred);
+      setFollowLine(!!s.direction);
     } else {
       setCount(s.count);
       setTotalAngle(Math.round(((s.totalAngle * 180) / Math.PI) * 1e6) / 1e6);
@@ -56,12 +58,18 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
     // Only when another pattern (or new values of this one) comes into view, not on every render.
   }, [currentKey]);
 
+  // The grid's direction: a recorded array keeps its own line, a new one takes the line selected last.
+  const recordedLine = current?.spec.kind === "rectangular" ? current.spec.direction : undefined;
+  const line = recordedLine ?? (selectionEntities.length > 1 ? [...selectionEntities].reverse().find((e) => e.type === "line")?.id : undefined);
+  const direction = followLine ? line : undefined;
+
   const spec: PatternSpec =
     kind === "rectangular"
-      ? { kind, columns, rows, columnSpacing, rowSpacing, ...(extent ? { extent } : {}), ...(centred ? { centred } : {}) }
+      ? { kind, columns, rows, columnSpacing, rowSpacing, ...(extent ? { extent } : {}), ...(centred ? { centred } : {}), ...(direction ? { direction } : {}) }
       : { kind, count, center, totalAngle: (totalAngle * Math.PI) / 180, rotateItems };
 
-  const willAdd = selection.length ? patternCopyCount(spec, selection.length) : 0;
+  const sourceCount = selection.filter((id) => id !== (spec.kind === "rectangular" ? spec.direction : undefined)).length;
+  const willAdd = sourceCount ? patternCopyCount(spec, sourceCount) : 0;
 
   if (current && current.spec.kind === "mirror") {
     return <LinkedMirror name={current.name} followsLine={!!current.spec.line} onClose={onClose} />;
@@ -148,6 +156,12 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
               <input type="checkbox" checked={centred} onChange={(e) => setCentred(e.target.checked)} data-testid="pattern-centred" />
               Copies on both sides
             </label>
+            {line && (
+              <label className="checkbox" title="Columns run along the line selected last, and keep following it">
+                <input type="checkbox" checked={followLine} onChange={(e) => setFollowLine(e.target.checked)} data-testid="pattern-direction" />
+                Columns follow the selected line
+              </label>
+            )}
           </>
         ) : (
           <>
@@ -235,7 +249,7 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
         <div className="diagpanel-empty" data-revision={revision}>
           {selection.length === 0
             ? "Select the geometry to repeat, then choose a layout."
-            : `${selection.length} selected — ${willAdd} ${willAdd === 1 ? "copy" : "copies"} will be added as one undoable step.`}
+            : `${sourceCount} to repeat — ${willAdd} ${willAdd === 1 ? "copy" : "copies"} will be added as one undoable step.`}
         </div>
       </div>
     </aside>

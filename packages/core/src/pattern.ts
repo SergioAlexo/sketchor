@@ -30,6 +30,10 @@ export interface RectangularPattern {
   extent?: boolean;
   /** Instances go alternately to both sides of the originals (+1, −1, +2, …) instead of one way. */
   centred?: boolean;
+  /** Direction of the columns, radians from the X axis (rows are at right angles to it). */
+  angle?: number;
+  /** A line the grid takes its direction from, and keeps following once recorded. */
+  direction?: EntityId;
 }
 
 export interface CircularPattern {
@@ -61,7 +65,9 @@ export function gridCells(spec: RectangularPattern): { key: string; dx: number; 
   const out: { key: string; dx: number; dy: number }[] = [];
   for (const c of steps(cols)) {
     for (const r of steps(rows)) {
-      if (c !== 0 || r !== 0) out.push({ key: `${c},${r}`, dx: c * dx, dy: r * dy });
+      if (c === 0 && r === 0) continue;
+      const at = rotatePoint({ x: c * dx, y: r * dy }, { x: 0, y: 0 }, spec.angle ?? 0);
+      out.push({ key: `${c},${r}`, dx: at.x, dy: at.y });
     }
   }
   return out;
