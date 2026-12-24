@@ -133,12 +133,30 @@ struct DrawingEntry {
 /// events are pumped.
 #[tauri::command]
 async fn list_drawings_in_dir(dir: String) -> Result<Vec<DrawingEntry>, String> {
-    tauri::async_runtime::spawn_blocking(move || scan_drawings(&dir))
+    tauri::async_runtime::spawn_blocking(move || scan_files(&dir, is_browsable_drawing))
         .await
         .map_err(|e| e.to_string())?
 }
 
-fn scan_drawings(dir: &str) -> Result<Vec<DrawingEntry>, String> {
+/// Lists the `.dxf` and `.sketchor` files directly inside `dir`: the block
+/// library's folder source (B-06), which can only insert those two.
+#[tauri::command]
+async fn list_block_files_in_dir(dir: String) -> Result<Vec<DrawingEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || scan_files(&dir, is_block_file))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn is_browsable_drawing(lower: &str) -> bool {
+    lower.ends_with(".dxf") || lower.ends_with(".svg") || lower.ends_with(".eps") || lower.ends_with(".ai") || is_model_path(lower)
+}
+
+fn is_block_file(lower: &str) -> bool {
+    lower.ends_with(".dxf") || lower.ends_with(".sketchor")
+}
+
+/// The files directly inside `dir` whose lower-cased path `keep` accepts.
+fn scan_files(dir: &str, keep: fn(&str) -> bool) -> Result<Vec<DrawingEntry>, String> {
     let entries = std::fs::read_dir(dir).map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     for entry in entries.flatten() {
@@ -147,7 +165,7 @@ fn scan_drawings(dir: &str) -> Result<Vec<DrawingEntry>, String> {
             continue;
         }
         let lower = path.to_string_lossy().to_lowercase();
-        if !(lower.ends_with(".dxf") || lower.ends_with(".svg") || lower.ends_with(".eps") || lower.ends_with(".ai") || is_model_path(&lower)) {
+        if !keep(&lower) {
             continue;
         }
         let name = match path.file_name() {
@@ -435,6 +453,7 @@ pub fn run() {
     builder
         .invoke_handler(tauri::generate_handler![
             list_drawings_in_dir,
+            list_block_files_in_dir,
             read_drawing_file,
             read_file_bytes,
             read_file_range,
@@ -493,6 +512,27 @@ mod tests {
         assert!(write_thumbnail_cache(other.clone(), "%%%not base64".into()).is_err());
         assert!(!tmp.join("Sketchor").join("thumbs").join(format!("{other}.png")).exists());
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// B-06: the block library's folder lists what it can insert, and a folder
+    /// that has gone is an error the panel can show, not an empty list.
+    #[test]
+    fn block_folder_lists_dxf_and_sketchor_only() {
+        let tmp = std::env::temp_dir().join(format!("sketchor-block-folder-{}", std::process::id()));
+        std::fs::create_dir_all(tmp.join("sub.dxf")).unwrap();
+        for f in ["a.DXF", "b.sketchor", "c.svg", "d.step"] {
+            std::fs::write(tmp.join(f), "x").unwrap();
+        }
+        let dir = tmp.to_string_lossy().to_string();
+        let names = |keep| {
+            let mut n: Vec<String> = scan_files(&dir, keep).unwrap().into_iter().map(|e| e.name).collect();
+            n.sort();
+            n
+        };
+        assert_eq!(names(is_block_file), ["a.DXF", "b.sketchor"]);
+        assert_eq!(names(is_browsable_drawing), ["a.DXF", "c.svg", "d.step"]);
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert!(scan_files(&dir, is_block_file).is_err());
     }
 
     /// S-03: the old desktop-file-browser path read a model file with

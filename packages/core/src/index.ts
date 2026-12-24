@@ -115,6 +115,7 @@ export * from "./blocks/table";
 export * from "./blocks/itemNumber";
 export * from "./blocks/attributes";
 export * from "./blocks/library";
+export * from "./blocks/fileBlocks";
 export * from "./blocks/shippedLibrary";
 export * from "./blocks/manage";
 export * from "./layouts/types";
