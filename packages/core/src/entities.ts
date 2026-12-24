@@ -531,6 +531,11 @@ export interface InsertEntity extends AnnotativeFields, DrawOrdered {
   array?: InsertArray;
   /** Parameter values of a dynamic block (Phase 6). */
   params?: Record<string, number | string>;
+  /**
+   * D-08, never stored: set by `annotatedFor` on the copy it draws, so annotative objects *inside* the
+   * definition are evaluated at that view's scale. `fromAnnotated` drops it again.
+   */
+  annoView?: { scale: string; allVisible?: boolean };
 }
 
 /**

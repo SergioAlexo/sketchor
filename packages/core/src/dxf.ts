@@ -22,7 +22,8 @@ import { binaryDxfToText } from "./dxfBinary";
 import { STANDARD_TEXT_STYLE, hAlignFromCode, vAlignFromCode, type TextStyle } from "./textStyle";
 import { overridesFromDstyle, readDstyleXdata } from "./dimensions/dxfOverrides";
 import { readSortents, sortByDrawOrderTable } from "./dxfDrawOrder";
-import { SKETCHOR_DICT_KEY, decodeDocData, parseEntityXdata, type SketchorDocData } from "./sketchorData";
+import { SKETCHOR_DICT_KEY, decodeDocData, parseEntityXdata, type BlockExtras, type SketchorDocData } from "./sketchorData";
+import { canBeAnnotative } from "./annotative/annotative";
 import { newGroupId, type Group } from "./groups";
 import type { Constraint } from "./constraints";
 import type { TableRecord } from "./tables";
@@ -267,6 +268,22 @@ function declaredUnits(pairs: Pair[]): { code: number; source: DxfUnitSource } {
 }
 
 const ORIGIN: Point = { x: 0, y: 0 };
+
+/** D-08: puts the annotative flags, scale lists and offsets of the SKETCHOR record back on `entities`. */
+function restoreAnnotative(entities: readonly Entity[], data: Pick<BlockExtras, "annotative" | "annoOffsets"> | undefined | null): void {
+  if (!data?.annotative) return;
+  for (const e of entities) {
+    const scales = data.annotative[e.id];
+    if (!Array.isArray(scales) || !canBeAnnotative(e)) continue;
+    e.annotative = true;
+    if (scales.length) e.annoScales = [...scales];
+    const offs = data.annoOffsets?.[e.id];
+    if (offs && typeof offs === "object") {
+      const clean = Object.entries(offs).filter(([, v]) => v && Number.isFinite(v.x) && Number.isFinite(v.y));
+      if (clean.length) e.annoOffsets = Object.fromEntries(clean.map(([k, v]) => [k, { x: v.x, y: v.y }]));
+    }
+  }
+}
 
 /**
  * Entities are always stored internally in millimeters (see units.ts), but a
@@ -1472,6 +1489,7 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
       if (x.units !== undefined) d.units = x.units;
       if (x.dynamic !== undefined) d.dynamic = x.dynamic;
       if (x.constraints) d.constraints = x.constraints;
+      restoreAnnotative(d.entities, x);
       if (x.table && typeof x.table === "object") {
         const t = tableOf({ ...d, table: x.table as TableSpec });
         if (t) d.table = t;
@@ -1533,19 +1551,7 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     }
   }
   // D-08: annotative flags by entity id.
-  if (sketchor.data?.annotative) {
-    for (const e of entities) {
-      const scales = sketchor.data.annotative[e.id];
-      if (!scales || !("annotative" in e || e.type === "text" || e.type === "mtext" || e.type === "hatch" || e.type === "insert" || e.type === "dimension")) continue;
-      (e as { annotative?: boolean }).annotative = true;
-      if (scales.length) (e as { annoScales?: string[] }).annoScales = [...scales];
-      const offs = sketchor.data.annoOffsets?.[e.id];
-      if (offs && typeof offs === "object") {
-        const clean = Object.entries(offs).filter(([, v]) => v && Number.isFinite(v.x) && Number.isFinite(v.y));
-        if (clean.length) (e as { annoOffsets?: Record<string, { x: number; y: number }> }).annoOffsets = Object.fromEntries(clean.map(([k, v]) => [k, { x: v.x, y: v.y }]));
-      }
-    }
-  }
+  restoreAnnotative(entities, sketchor.data);
   // L-07: a Sketchor-written file restores each layout record and viewport exactly (plot style, attributes, overrides, mm-precise numbers).
   for (const exact of sketchor.data?.layouts ?? []) {
     const i = paper.layouts.findIndex((l) => l.name === exact.name);
@@ -1892,7 +1898,8 @@ function buildBlockDefinitions(blocks: Map<string, BlockDef>, ctx: ConvertContex
       .filter((a) => a.tag !== "");
     const body = raw.body.filter((r) => r.type !== "ATTDEF");
     const unknown: RawEntity[] = [];
-    const entities = convertRecords(body, { ...ctx, stack: new Set([name]), depth: 0, foreign: unknown }).map((e) => (k === 1 ? e : scaleImported(e, k)));
+    // Ids inside a definition are local to it; its constraints, dynamic actions and annotative flags name them.
+    const entities = convertRecords(body, { ...ctx, stack: new Set([name]), depth: 0, foreign: unknown, usedIds: new Set() }).map((e) => (k === 1 ? e : scaleImported(e, k)));
     const foreign = keepForeign(unknown, pairs, insUnits);
     defs.set(name, {
       name,

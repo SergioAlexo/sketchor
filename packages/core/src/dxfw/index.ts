@@ -318,6 +318,18 @@ function objectsSection(plan: Plan, groupsPart: { dict: string; objects: string 
   );
 }
 
+/** D-08: the annotative flags, scale lists and per-scale offsets of `entities` for the SKETCHOR record (keys absent when there are none). */
+function annotativeData(entities: readonly Entity[]): Pick<BlockExtras, "annotative" | "annoOffsets"> {
+  const annotative: Record<string, string[]> = {};
+  const annoOffsets: Record<string, Record<string, { x: number; y: number }>> = {};
+  for (const e of entities) {
+    if (!("annotative" in e) || !e.annotative) continue;
+    annotative[e.id] = e.annoScales ? [...e.annoScales] : [];
+    if (e.annoOffsets && Object.keys(e.annoOffsets).length) annoOffsets[e.id] = { ...e.annoOffsets };
+  }
+  return { ...(Object.keys(annotative).length ? { annotative } : {}), ...(Object.keys(annoOffsets).length ? { annoOffsets } : {}) };
+}
+
 export interface DxfWriteOptions2018 {
   /** `$INSUNITS` code (0 unitless, 1 in, 2 ft, 4 mm, 5 cm, 6 m). Default 0. */
   insUnits?: number;
@@ -578,6 +590,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
     if (d.dynamic !== undefined) x.dynamic = d.dynamic;
     if (d.constraints?.length) x.constraints = [...d.constraints];
     if (d.table) x.table = d.table;
+    Object.assign(x, annotativeData(d.entities));
     if (Object.keys(x).length) blockExtras[d.name] = x;
   }
   // D-10: exact dimension fields and full style records (what DXF groups cannot hold) ride in the SKETCHOR record, keyed by the ids XDATA restores.
@@ -614,12 +627,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
     if (Object.keys(vps).length) docData.viewports = vps;
   }
   {
-    const anno: Record<string, string[]> = {};
-    for (const e of entitiesIn) if ("annotative" in e && e.annotative) anno[e.id] = e.annoScales ? [...e.annoScales] : [];
-    if (Object.keys(anno).length) docData.annotative = anno;
-    const offs: Record<string, Record<string, { x: number; y: number }>> = {};
-    for (const e of entitiesIn) if ("annotative" in e && e.annotative && e.annoOffsets && Object.keys(e.annoOffsets).length) offs[e.id] = { ...e.annoOffsets };
-    if (Object.keys(offs).length) docData.annoOffsets = offs;
+    Object.assign(docData, annotativeData(entitiesIn));
     if (options.annotation && Object.keys(options.annotation).length) docData.annotation = { ...options.annotation };
   }
   if (options.sheetSet && Object.keys(options.sheetSet).length) docData.sheetSet = { ...options.sheetSet };

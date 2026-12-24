@@ -36,6 +36,9 @@ export interface BlockExtras {
   constraints?: Constraint[];
   /** D-12: a table block's cell data. */
   table?: unknown;
+  /** D-08: annotative flag + scales (and per-scale offsets) of the definition's own objects, by entity id. */
+  annotative?: Record<string, string[]>;
+  annoOffsets?: Record<string, Record<string, { x: number; y: number }>>;
 }
 
 export interface SketchorDocData {
