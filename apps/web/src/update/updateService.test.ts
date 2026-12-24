@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { canInstallUnattended, isNewer, shouldAutoDownload } from "./updateService";
+import { canInstallUnattended, shouldAutoDownload } from "./updateService";
+import { isNewer } from "./version";
 
 /**
  * The updater is the one subsystem that can close the app out from under the

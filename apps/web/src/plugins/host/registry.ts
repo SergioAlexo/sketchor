@@ -1,5 +1,5 @@
 import type { Permission, SignedBundle } from "@sketchor/core";
-import { isNewer } from "../../update/updateService";
+import { isNewer } from "../../update/version";
 import { installBundle, type InstallPrompt, type InstallResult } from "./install";
 import { getInstalled } from "./pluginStore";
 
