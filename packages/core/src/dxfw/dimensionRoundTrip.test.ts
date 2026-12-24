@@ -155,6 +155,21 @@ describe("DIMENSION records", () => {
     expect(st.textHeight).toBeCloseTo(5, 3);
   });
 
+  it("a foreign inch drawing's dimensions still print inches, with or without a DIMLFAC in the style", () => {
+    // Getting DIMLFAC backwards prints 25.4 x 25.4 times the number: a 4 inch part labelled 2580.64.
+    const d = D("linear", [[0, 0], [101.6, 0], [50, 10]], { angle: 0, style: "S" });
+    const style = { name: "S", lengthFactor: 1 / 25.4, alt: true, altFactor: 1 };
+    const text = entitiesToDxf2018([d], { insUnits: 1, scale: 1 / 25.4, dimStyles: [style] }).replace(/SKETCHOR_DATA/g, "OTHERAPP_DATA");
+    expect(text).toContain("\n144\n1.0\n");
+    for (const file of [text, text.replaceAll("\n144\n1.0\n", "\n")]) {
+      const st = dimStyleOf(parseDxf(file).dimStyles.find((r) => r.name === "S")!);
+      expect(st.lengthFactor).toBeCloseTo(1 / 25.4, 6);
+      expect(st.altFactor).toBeCloseTo(1, 6);
+      const back = parseDxf(file).entities.find((e) => e.type === "dimension") as DimensionEntity;
+      expect(layoutOf({ ...back, overrides: st }, null).text?.text).toBe("4 [101.6]");
+    }
+  });
+
   it("a foreign leader in inches: the text height read off the record comes back in mm", () => {
     // No dim host here, so the writer resolves the default style; the LEADER record carries that height (group 40) in inches.
     const l = D("leader", [[0, 0], [25.4, 25.4], [50.8, 25.4]], { textOverride: "NOTE" });

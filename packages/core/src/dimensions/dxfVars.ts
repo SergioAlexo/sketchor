@@ -132,7 +132,8 @@ export function dimStyleToDxf(style: DimStyle, fileUnitsPerMm = 1): DxfPair[] {
 
 /**
  * DIMSTYLE group pairs as a style record. `mmPerFileUnit` converts lengths
- * back; absent variables keep the default. `tolMode` follows AutoCAD's pair
+ * back, and the factors that multiply a measured length (DIMLFAC, DIMALTF) the
+ * other way, so an inch drawing's dimensions still print inches; absent variables keep the default. `tolMode` follows AutoCAD's pair
  * DIMTOL/DIMLIM (a symmetric tolerance is DIMTP = DIMTM).
  */
 export function dimStyleFromDxf(name: string, pairs: readonly { code: number; value: string }[], mmPerFileUnit = 1): TableRecord {
@@ -197,9 +198,10 @@ export function dimStyleFromDxf(name: string, pairs: readonly { code: number; va
     if (cen !== 0) set("centerSize", Math.abs(cen) * k);
   }
   const altf = num(143);
-  if (altf !== undefined && altf !== 0) set("altFactor", altf * k);
+  if (altf !== undefined && altf !== 0) set("altFactor", altf / k);
   const lfac = num(144);
-  if (lfac !== undefined && lfac !== 0) set("lengthFactor", lfac * k);
+  if (lfac !== undefined && lfac !== 0) set("lengthFactor", lfac / k);
+  else if (k !== 1) set("lengthFactor", 1 / k); // DIMLFAC 1 (or absent) prints file units, and our lengths are mm
   set("tolScale", num(146));
   const gap = num(147);
   if (gap !== undefined) {
