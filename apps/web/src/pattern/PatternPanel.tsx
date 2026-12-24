@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { centroidOfEntities, patternCopyCount, patternOf, type Entity, type PatternSpec } from "@sketchor/core";
+import { centroidOfEntities, patternCopyCount, patternOf, type Entity, type PathArraySpec, type PatternSpec } from "@sketchor/core";
 import { applyPattern, doc, explodePattern, updatePattern, useApp } from "../state/store";
 
 /**
@@ -38,6 +38,7 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (!current) return;
     const s = current.spec;
+    if (s.kind === "path") return;
     setKind(s.kind);
     if (s.kind === "rectangular") {
       setColumns(s.columns);
@@ -61,6 +62,10 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
       : { kind, count, center, totalAngle: (totalAngle * Math.PI) / 180, rotateItems };
 
   const willAdd = selection.length ? patternCopyCount(spec, selection.length) : 0;
+
+  if (current && current.spec.kind === "path") {
+    return <PathArrayFields key={currentKey} name={current.name} spec={current.spec} onClose={onClose} />;
+  }
 
   return (
     <aside className="diagpanel" data-testid="pattern-panel">
@@ -228,6 +233,52 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
             ? "Select the geometry to repeat, then choose a layout."
             : `${selection.length} selected — ${willAdd} ${willAdd === 1 ? "copy" : "copies"} will be added as one undoable step.`}
         </div>
+      </div>
+    </aside>
+  );
+}
+
+/** SK-09: the values of a recorded array along a path (made by the `arraypath` tool with `keep`). */
+function PathArrayFields({ name, spec, onClose }: { name: string; spec: PathArraySpec; onClose: () => void }) {
+  const [draft, setDraft] = useState(spec);
+  const byCount = draft.mode === "count";
+  return (
+    <aside className="diagpanel" data-testid="pattern-panel">
+      <div className="diagpanel-header">
+        <span>Array along path</span>
+        <button className="btn ghost" onClick={onClose} title="Hide panel">
+          ✕
+        </button>
+      </div>
+      <div className="diagpanel-options">
+        <label className="checkbox">
+          <input type="checkbox" checked={!byCount} onChange={(e) => setDraft({ ...draft, mode: e.target.checked ? "spacing" : "count", spacing: draft.spacing > 0 ? draft.spacing : 10 })} data-testid="pattern-path-by-spacing" />
+          Set the spacing instead of the count
+        </label>
+        <label>
+          {byCount ? "Count" : "Spacing"}
+          <input
+            type="number"
+            value={byCount ? draft.count : draft.spacing}
+            onChange={(e) => {
+              const v = Number(e.target.value) || 0;
+              setDraft(byCount ? { ...draft, count: Math.max(1, Math.floor(v)) } : { ...draft, spacing: v });
+            }}
+            data-testid="pattern-path-value"
+          />
+        </label>
+        <label className="checkbox">
+          <input type="checkbox" checked={draft.align} onChange={(e) => setDraft({ ...draft, align: e.target.checked })} data-testid="pattern-path-align" />
+          Turn copies with the path
+        </label>
+      </div>
+      <div className="diagpanel-actions">
+        <button className="btn primary" disabled={!byCount && !(draft.spacing > 0)} onClick={() => updatePattern(name, draft)} data-testid="pattern-update">
+          Update {name}
+        </button>
+        <button className="btn" onClick={() => explodePattern(name)} title="Keep the copies, forget the pattern" data-testid="pattern-explode">
+          Explode
+        </button>
       </div>
     </aside>
   );

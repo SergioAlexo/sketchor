@@ -9,13 +9,18 @@ import type { Command } from "./commands";
 import { constraintEntityIds } from "./constraints";
 import type { SketchDocument } from "./document";
 import { newEntityId, type Entity, type EntityId } from "./entities";
-import { patternPlacements, type PatternSpec } from "./pattern";
+import { pathPatternPlacements, patternPlacements, type PathPattern, type PatternSpec } from "./pattern";
 import type { TableRecord } from "./tables";
 
 export const PATTERNS_TABLE = "patterns";
 
+/** An array along a path as recorded: the originals are always kept (there would be nothing to follow otherwise). */
+export type PathArraySpec = { kind: "path" } & Omit<PathPattern, "replaceSource">;
+
+export type ArraySpec = PatternSpec | PathArraySpec;
+
 export interface ArrayRecord extends TableRecord {
-  spec: PatternSpec;
+  spec: ArraySpec;
   sources: EntityId[];
   /** `key` names the instance (grid cell or step) and which source it repeats. */
   copies: { key: string; id: EntityId }[];
@@ -28,8 +33,8 @@ export function patternRecords(doc: SketchDocument): ArrayRecord[] {
 }
 
 function isArrayRecord(r: TableRecord): r is ArrayRecord {
-  const kind = (r.spec as PatternSpec | undefined)?.kind;
-  return (kind === "rectangular" || kind === "circular") && Array.isArray(r.sources) && Array.isArray(r.copies);
+  const kind = (r.spec as ArraySpec | undefined)?.kind;
+  return (kind === "rectangular" || kind === "circular" || kind === "path") && Array.isArray(r.sources) && Array.isArray(r.copies);
 }
 
 /** The pattern an entity belongs to, as an original or a copy. */
@@ -48,14 +53,18 @@ function sourcesOf(doc: SketchDocument, ids: readonly EntityId[]): Entity[] {
   return ids.map((id) => doc.get(id)).filter((e): e is Entity => !!e);
 }
 
-const constraintsFor = (sources: Entity[], copies: Entity[], spec: PatternSpec): Command[] =>
-  patternConstraints(sources, copies, spec).map((constraint) => ({ type: "add-constraint", constraint }));
+const placementsOf = (doc: SketchDocument, sources: Entity[], spec: ArraySpec): { key: string; entity: Entity }[] =>
+  spec.kind === "path" ? pathPatternPlacements(doc, sources, spec) : patternPlacements(sources, spec);
+
+// A path array has no constraint form: its copies follow through the record only.
+const constraintsFor = (sources: Entity[], copies: Entity[], spec: ArraySpec): Command[] =>
+  spec.kind === "path" ? [] : patternConstraints(sources, copies, spec).map((constraint) => ({ type: "add-constraint", constraint }));
 
 /** The array as one batch: the copies, the record, and in Sketch mode the constraints that tie them. */
-export function createPatternCommands(doc: SketchDocument, ids: readonly EntityId[], spec: PatternSpec, constrained = false): Command[] {
-  const sources = sourcesOf(doc, ids);
+export function createPatternCommands(doc: SketchDocument, ids: readonly EntityId[], spec: ArraySpec, constrained = false): Command[] {
+  const sources = sourcesOf(doc, spec.kind === "path" ? ids.filter((id) => id !== spec.path) : ids);
   if (sources.length === 0) return [];
-  const placed = patternPlacements(sources, spec);
+  const placed = placementsOf(doc, sources, spec);
   if (placed.length === 0) return [];
   const copies = placed.map((p) => ({ ...p.entity, id: newEntityId(), name: undefined }) as Entity);
   const record: ArrayRecord = {
@@ -79,12 +88,14 @@ const replaced = (placed: Entity, old: Entity): Entity => ({ ...placed, id: old.
  * New parameters for a pattern. Copies that still exist keep their ids; a copy
  * the user deleted stays deleted; instances the pattern no longer has go.
  */
-export function updatePatternCommands(doc: SketchDocument, name: string, spec: PatternSpec): Command[] {
+export function updatePatternCommands(doc: SketchDocument, name: string, spec: ArraySpec): Command[] {
   const record = patternRecords(doc).find((r) => r.name === name);
   if (!record) return [];
   const sources = sourcesOf(doc, record.sources);
   if (sources.length !== record.sources.length) return [];
-  const placed = patternPlacements(sources, spec);
+  const placed = placementsOf(doc, sources, spec);
+  // A path that is gone or too short places nothing: keep the pattern rather than delete every copy.
+  if (placed.length === 0 && spec.kind === "path") return [];
   const known = new Map(record.copies.map((c) => [c.key, c.id]));
   const commands: Command[] = [];
   const copies: ArrayRecord["copies"] = [];
@@ -134,10 +145,13 @@ export function explodePatternCommands(name: string): Command[] {
   return [{ type: "delete-table-record", table: PATTERNS_TABLE, name }];
 }
 
-/** The members of every pattern's sources as they are now (for the bus to see what a command changed). */
+/** What a pattern's copies are computed from. */
+const inputsOf = (r: ArrayRecord): EntityId[] => (r.spec.kind === "path" ? [...r.sources, r.spec.path] : r.sources);
+
+/** Every pattern's inputs as they are now (for the bus to see what a command changed). */
 export function patternSnapshot(doc: SketchDocument): Map<EntityId, Entity> {
   const out = new Map<EntityId, Entity>();
-  for (const r of patternRecords(doc)) for (const e of sourcesOf(doc, r.sources)) out.set(e.id, e);
+  for (const r of patternRecords(doc)) for (const e of sourcesOf(doc, inputsOf(r))) out.set(e.id, e);
   return out;
 }
 
@@ -146,11 +160,11 @@ export function followPatternSources(doc: SketchDocument, before: ReadonlyMap<En
   if (before.size === 0) return [];
   const out: Entity[] = [];
   for (const record of patternRecords(doc)) {
-    if (!record.sources.some((id) => before.has(id) && doc.get(id) !== before.get(id))) continue;
+    if (!inputsOf(record).some((id) => before.has(id) && doc.get(id) !== before.get(id))) continue;
     const sources = sourcesOf(doc, record.sources);
     if (sources.length !== record.sources.length) continue;
     const ids = new Map(record.copies.map((c) => [c.key, c.id]));
-    for (const p of patternPlacements(sources, record.spec)) {
+    for (const p of placementsOf(doc, sources, record.spec)) {
       const old = doc.get(ids.get(p.key) ?? "");
       if (old && !record.sources.includes(old.id)) out.push(replaced(p.entity, old));
     }

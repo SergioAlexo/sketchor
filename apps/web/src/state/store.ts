@@ -75,7 +75,7 @@ import {
   type HealOptions,
   type ParseIssue,
   type SvgUnits,
-  type PatternSpec,
+  type ArraySpec, type PatternSpec,
   type Point,
   syncDocPatterns,
 } from "@sketchor/core";
@@ -695,7 +695,7 @@ export function applyPattern(spec: PatternSpec): number {
 }
 
 /** SK-09: gives a recorded array new parameters, as one undo step. */
-export function updatePattern(name: string, spec: PatternSpec): void {
+export function updatePattern(name: string, spec: ArraySpec): void {
   const commands = updatePatternCommands(doc, name, spec);
   if (commands.length) bus.execute({ type: "batch", commands });
   useApp.getState().setSelection(useApp.getState().selection.filter((id) => !!doc.get(id)));

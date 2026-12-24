@@ -258,6 +258,20 @@ export function pathPatternCopyCount(doc: SketchDocument, spec: PathPattern, sou
   return p ? pathPatternStations(p, spec).length * sourceCount : 0;
 }
 
+/** Like {@link patternPlacements}, for a path: station by station, each source in turn. */
+export function pathPatternPlacements(doc: SketchDocument, sources: readonly Entity[], spec: PathPattern): { key: string; entity: Entity }[] {
+  const target = doc.get(spec.path);
+  const path = target ? pathOf(target) : null;
+  if (!path || sources.length === 0) return [];
+  const stations = pathPatternStations(path, spec);
+  if (stations.length === 0) return [];
+  const base = spec.basePoint ?? centroidOfEntities([...sources]);
+  return stations.flatMap((st, k) => {
+    const turn = spec.align ? st.angle - stations[0].angle : 0;
+    return sources.map((source, i) => ({ key: `${k}:${i}`, entity: transformed(source, base, st.point.x - base.x, st.point.y - base.y, turn, 1) }));
+  });
+}
+
 /**
  * The commands that array `ids` along `spec.path`. Empty when the path is
  * missing or has no stroke, the spec makes no station, or nothing is selected
@@ -265,21 +279,10 @@ export function pathPatternCopyCount(doc: SketchDocument, spec: PathPattern, sou
  */
 export function pathPatternCommands(doc: SketchDocument, ids: EntityId[], spec: PathPattern): Command[] {
   const target = doc.get(spec.path);
-  const path = target ? pathOf(target) : null;
-  if (!path) return [];
+  if (!target || !pathOf(target)) return [];
   const sources = ids.filter((id) => id !== spec.path).map((id) => doc.get(id)).filter((e): e is Entity => !!e);
-  if (sources.length === 0) return [];
-  const stations = pathPatternStations(path, spec);
-  if (stations.length === 0) return [];
-
-  const base = spec.basePoint ?? centroidOfEntities(sources);
-  const copies: Entity[] = [];
-  for (const st of stations) {
-    const turn = spec.align ? st.angle - stations[0].angle : 0;
-    for (const source of sources) {
-      copies.push({ ...transformed(source, base, st.point.x - base.x, st.point.y - base.y, turn, 1), id: newEntityId(), name: undefined });
-    }
-  }
+  const copies: Entity[] = pathPatternPlacements(doc, sources, spec).map(({ entity }) => ({ ...entity, id: newEntityId(), name: undefined }));
+  if (copies.length === 0) return [];
   const commands: Command[] = copies.map((entity) => ({ type: "add-entity", entity }) as Command);
   if (spec.replaceSource) commands.push({ type: "delete-entities", ids: sources.map((s) => s.id) });
   return commands;

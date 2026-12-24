@@ -89,3 +89,38 @@ describe("grid spacing modes", () => {
     expect(doc.all().map((e) => Math.round((e as CircleEntity).center.x)).sort((a, b) => a - b)).toEqual([-20, 0, 20]);
   });
 });
+
+describe("editable path arrays", () => {
+  const setup = () => {
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    bus.execute({ type: "add-entity", entity: source });
+    const path: Entity = { id: "p", type: "line", a: { x: 0, y: 0 }, b: { x: 100, y: 0 } };
+    bus.execute({ type: "add-entity", entity: path });
+    const spec = { kind: "path", path: "p", mode: "count", count: 3, spacing: 0, align: false } as const;
+    bus.execute({ type: "batch", commands: createPatternCommands(doc, ["c", "p"], spec) });
+    const xs = () => doc.all().filter((e): e is CircleEntity => e.type === "circle" && e.id !== "c").map((e) => `${Math.round(e.center.x)},${Math.round(e.center.y)}`).sort();
+    return { doc, bus, spec, xs, path };
+  };
+
+  it("records the originals without the path, and the copies follow the path and the original", () => {
+    const { doc, bus, xs, path } = setup();
+    expect(patternRecords(doc)[0].sources).toEqual(["c"]);
+    expect(xs()).toEqual(["0,0", "100,0", "50,0"]);
+    bus.execute({ type: "update-entity", entity: { ...path, b: { x: 0, y: 60 } } as Entity });
+    expect(xs()).toEqual(["0,0", "0,30", "0,60"]);
+    bus.undo();
+    expect(xs()).toEqual(["0,0", "100,0", "50,0"]);
+  });
+
+  it("changes the count keeping ids; a deleted path leaves the copies alone", () => {
+    const { doc, bus, spec, xs } = setup();
+    const first = patternRecords(doc)[0].copies.map((c) => c.id);
+    bus.execute({ type: "batch", commands: updatePatternCommands(doc, "P1", { ...spec, count: 5 }) });
+    expect(xs()).toHaveLength(5);
+    expect(patternRecords(doc)[0].copies.slice(0, 3).map((c) => c.id)).toEqual(first);
+    bus.execute({ type: "delete-entities", ids: ["p"] });
+    expect(updatePatternCommands(doc, "P1", { ...spec, count: 2 })).toEqual([]);
+    expect(xs()).toHaveLength(5);
+  });
+});
