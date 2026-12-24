@@ -42,12 +42,12 @@ export const FORMATS: readonly FormatInfo[] = [
   // Rhino 3dm (F-06): rhino3dm wasm (MIT) in the model worker; Brep render meshes, meshes and extrusions only.
   { ext: ["3dm"], kind: "3d", label: "Rhino 3dm model", mime: "model/vnd.3dm", writable: false, association: false, nativeThumbnail: false },
   // SolidWorks and Inventor (core/mcad): display mesh for SolidWorks parts/assemblies, saved preview picture for the rest.
-  { ext: ["sldprt"], kind: "3d", label: "SolidWorks part", mime: "application/sldworks", writable: false, association: false, nativeThumbnail: false },
-  { ext: ["sldasm"], kind: "3d", label: "SolidWorks assembly", mime: "application/sldworks", writable: false, association: false, nativeThumbnail: false },
-  { ext: ["slddrw"], kind: "3d", label: "SolidWorks drawing", mime: "application/sldworks", writable: false, association: false, nativeThumbnail: false },
-  { ext: ["ipt"], kind: "3d", label: "Inventor part", mime: "application/vnd.autodesk.inventor.part", writable: false, association: false, nativeThumbnail: false },
-  { ext: ["iam"], kind: "3d", label: "Inventor assembly", mime: "application/vnd.autodesk.inventor.assembly", writable: false, association: false, nativeThumbnail: false },
-  { ext: ["idw"], kind: "3d", label: "Inventor drawing", mime: "application/vnd.autodesk.inventor.drawing", writable: false, association: false, nativeThumbnail: false },
+  { ext: ["sldprt"], kind: "3d", label: "SolidWorks part", mime: "application/sldworks", writable: false, association: false, nativeThumbnail: true },
+  { ext: ["sldasm"], kind: "3d", label: "SolidWorks assembly", mime: "application/sldworks", writable: false, association: false, nativeThumbnail: true },
+  { ext: ["slddrw"], kind: "3d", label: "SolidWorks drawing", mime: "application/sldworks", writable: false, association: false, nativeThumbnail: true },
+  { ext: ["ipt"], kind: "3d", label: "Inventor part", mime: "application/vnd.autodesk.inventor.part", writable: false, association: false, nativeThumbnail: true },
+  { ext: ["iam"], kind: "3d", label: "Inventor assembly", mime: "application/vnd.autodesk.inventor.assembly", writable: false, association: false, nativeThumbnail: true },
+  { ext: ["idw"], kind: "3d", label: "Inventor drawing", mime: "application/vnd.autodesk.inventor.drawing", writable: false, association: false, nativeThumbnail: true },
   // Mesh formats (F-05): read in the model worker; OS association and Explorer thumbnails are not wired yet.
   { ext: ["stl"], kind: "3d", label: "STL mesh", mime: "model/stl", writable: false, association: false, nativeThumbnail: false },
   { ext: ["obj"], kind: "3d", label: "OBJ mesh", mime: "model/obj", writable: false, association: false, nativeThumbnail: false },
