@@ -1660,7 +1660,7 @@ export function App() {
           </span>
         )}
         {prompt && !modelTab && (
-          <span className="tool-prompt" data-testid="tool-prompt">
+          <span className="tool-prompt" data-testid="tool-prompt" title={prompt}>
             {prompt}
           </span>
         )}

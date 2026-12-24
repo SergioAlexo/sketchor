@@ -83,6 +83,10 @@ body {
 
 .topbar-actions {
   display: flex;
+  /* A narrow window gets a second row rather than buttons past its edge. */
+  flex-wrap: wrap;
+  flex: 1 1 0;
+  min-width: 0;
   gap: 4px;
   align-items: center;
 }
@@ -241,6 +245,19 @@ body {
   border-top: 1px solid var(--border);
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;
+}
+
+/* A long tool hint must not squeeze the readouts into columns of one word each: it is the part that gives way. */
+.statusbar > * {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.statusbar > .tool-prompt {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .unit-select {
