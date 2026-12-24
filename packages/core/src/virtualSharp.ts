@@ -1,7 +1,7 @@
 import type { Command } from "./commands";
 import { newConstraintId, type Constraint, type PointRef } from "./constraints";
 import type { SketchDocument } from "./document";
-import { newEntityId, type DimensionEntity, type LineEntity } from "./entities";
+import { newEntityId, type DimensionEntity, type EntityId, type LineEntity, type PolylineEntity } from "./entities";
 import { dist, type Point } from "./geometry";
 
 /**
@@ -54,6 +54,76 @@ export function virtualSharpCommands(doc: SketchDocument, before: readonly [Line
   commands.push({ type: "add-entity", entity: { id: sharpId, type: "point", p: corner, construction: true, ...(layer ? { layer } : {}) } });
   for (const line of after) commands.push({ type: "add-constraint", constraint: { id: newConstraintId(), type: "point-on-curve", point: sharp, entityId: line.id } });
   for (const constraint of moved) commands.push({ type: "add-constraint", constraint });
+  for (const entity of dims) commands.push({ type: "update-entity", entity });
+  return commands;
+}
+
+/**
+ * The same for corners rounded inside a polyline: each rounded vertex became
+ * two, so references to later vertices move along (without this they would
+ * silently hold the wrong corner), and references to a rounded one go to a
+ * virtual sharp held on both legs' extensions. Give every polyline of one
+ * edit together: `before` is it as it was, `cut` its rounded vertex indices.
+ */
+export function polylineCornerCommands(doc: SketchDocument, corners: readonly { before: PolylineEntity; cut: readonly number[] }[]): Command[] {
+  const maps = new Map(
+    corners
+      .filter((c) => c.cut.length > 0)
+      .map(({ before, cut }) => {
+        const rounded = new Set(cut);
+        const first = (i: number): number => i + cut.filter((c) => c < i).length;
+        const last = (i: number): number => first(i) + (rounded.has(i) ? 1 : 0);
+        return [before.id, { before, rounded, first, last, sharps: new Map<number, EntityId>() }] as const;
+      }),
+  );
+  if (maps.size === 0) return [];
+  const move = (ref: PointRef): PointRef => {
+    const map = maps.get(ref.entityId);
+    if (!map || ref.point !== "vertex") return ref;
+    const i = ref.index ?? 0;
+    if (!map.rounded.has(i)) return map.first(i) === i ? ref : { ...ref, index: map.first(i) };
+    let id = map.sharps.get(i);
+    if (!id) map.sharps.set(i, (id = newEntityId()));
+    return { entityId: id, point: "a" };
+  };
+
+  const constraints: Constraint[] = [];
+  for (const constraint of doc.constraints()) {
+    const fields = constraint as unknown as Record<string, unknown>;
+    const changes: Record<string, unknown> = {};
+    for (const key of ["a", "b", "point"]) {
+      const ref = fields[key];
+      if (typeof ref !== "object" || !ref) continue;
+      const next = move(ref as PointRef);
+      if (next !== ref) changes[key] = next;
+    }
+    const host = constraint.type === "point-on-curve" ? maps.get(constraint.entityId) : undefined;
+    if (constraint.type === "point-on-curve" && host && constraint.segment !== undefined) {
+      // A leg is named by the vertex it starts at, which may now be a rounded corner's second end.
+      if (host.last(constraint.segment) !== constraint.segment) changes.segment = host.last(constraint.segment);
+    }
+    if (Object.keys(changes).length) constraints.push({ ...constraint, ...changes } as Constraint);
+  }
+
+  const dims: DimensionEntity[] = [];
+  for (const e of doc.all()) {
+    if (e.type !== "dimension" || !e.refs) continue;
+    const refs = e.refs.map((r) => (r ? move(r) : r));
+    if (refs.some((r, i) => r !== e.refs![i])) dims.push({ ...e, refs });
+  }
+
+  const commands: Command[] = [];
+  for (const { before, last, sharps } of maps.values()) {
+    for (const [i, id] of sharps) {
+      const prev = (i - 1 + before.points.length) % before.points.length;
+      commands.push({ type: "add-entity", entity: { id, type: "point", p: before.points[i], construction: true, ...(before.layer ? { layer: before.layer } : {}) } });
+      const sharp: PointRef = { entityId: id, point: "a" };
+      for (const segment of [last(prev), last(i)]) {
+        commands.push({ type: "add-constraint", constraint: { id: newConstraintId(), type: "point-on-curve", point: sharp, entityId: before.id, segment } });
+      }
+    }
+  }
+  for (const constraint of constraints) commands.push({ type: "update-constraint", constraint });
   for (const entity of dims) commands.push({ type: "update-entity", entity });
   return commands;
 }

@@ -440,7 +440,7 @@ the worker imports the vendored `.mjs`/`.wasm` directly. So:
   B-rep edge extractor that resolves NAUO/CDSR/ITEM_DEFINED_TRANSFORMATION
   placements and MAPPED_ITEMs (both rep_1/rep_2 orderings seen in the wild
   are handled by matching against the child's representations). The DLL
-  registers `.dxf .step .stp .iges .igs .eps .ai` (`EXTENSIONS` in lib.rs; `.eps`/`.ai` read the DOS-EPS TIFF preview directly — `eps.rs` — and their HKLM markers are created only when missing, so Illustrator's handler is never overwritten). Verify
+  registers `.dxf .step .stp .iges .igs .eps .ai` (`EXTENSIONS` in lib.rs; `.eps`/`.ai` read the DOS-EPS TIFF preview directly — `eps.rs` — and their HKLM markers are created only when missing, so Illustrator's handler is never overwritten). It also serves the saved preview of `.ipt .iam .idw .sldprt .sldasm .slddrw` (`mcad.rs`, mirrors `core/mcad/preview.ts`), registered so the CAD program's own handler wins. Verify
   end-to-end with `cargo run --release --example verify_shell_thumb -- file.step out.png`;
   the shell caches by path+mtime, so test a fresh copy after changing a sidecar.
 - **Two Explorer gotchas that cost a release (0.14.2):** (1) Explorer keeps
@@ -608,6 +608,10 @@ exports only `solveSketch` so the engine stays replaceable.
   entity parameters (`SketchModel.aux`, started at the nearest contact each
   solve, never written back). A new curve kind joins by adding a `curveEval`
   case (point + derivative as `Num`s); `solve.ts` calls `addFootParams` once.
+
+**Rigid groups** (SK-08): a `rigid` constraint gives its members three shared unknowns (`model.ts` `RigidGroup`)
+instead of their own, so no solver code elsewhere knows about them; `rigidCarry.ts` (bus middleware, before the
+solve) carries members a command left behind when another was moved or turned.
 
 **Creating them** (T-41) is selection-driven, as in Onshape: select the
 geometry, then press the constraint. `constraintBuilder.ts` (pure, tested)

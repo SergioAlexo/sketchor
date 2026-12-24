@@ -174,7 +174,13 @@ export function filletPolylineCorner(pl: PolylineEntity, vertex: number, radius:
 
 /** Rounds every corner of a polyline that can take the radius; corners that can't are left sharp. */
 export function filletAllCorners(pl: PolylineEntity, radius: number): PolylineEntity {
+  return filletCorners(pl, radius).polyline;
+}
+
+/** {@link filletAllCorners} that also says which of the original vertices were rounded. */
+export function filletCorners(pl: PolylineEntity, radius: number): { polyline: PolylineEntity; cut: number[] } {
   let out = pl;
+  const cut: number[] = [];
   // Each success inserts a vertex; walk by original corner, adjusting the index.
   let i = 0;
   let remaining = pl.points.length;
@@ -182,11 +188,12 @@ export function filletAllCorners(pl: PolylineEntity, radius: number): PolylineEn
     const r = filletPolylineCorner(out, i, radius);
     if (r) {
       out = r;
+      cut.push(pl.points.length - remaining);
       i += 2;
     } else {
       i += 1;
     }
     remaining -= 1;
   }
-  return out;
+  return { polyline: out, cut };
 }

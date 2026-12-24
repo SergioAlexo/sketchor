@@ -8,6 +8,7 @@ import {
   commandSchema,
   diffToCommands,
   layerList,
+  measureEntities,
   parseCode,
   solveSketch,
   validateCommand,
@@ -161,6 +162,15 @@ export function createMcpServer(allowedRoots: readonly string[]) {
         items: drawing.doc.all().slice(0, 500),
         constraints: drawing.doc.constraints(),
       }),
+    },
+    measure: {
+      description: "Length, area and bounds (mm, mm²) of the entities named by id, or of everything, with totals.",
+      properties: { ids: { type: "array", items: { type: "string" } } },
+      run: (a) => {
+        if (a.ids !== undefined && !(Array.isArray(a.ids) && a.ids.every((i) => typeof i === "string"))) throw new ToolError('"ids" must be an array of strings');
+        const out = measureEntities(drawing.doc, a.ids as string[] | undefined);
+        return { ...out, items: out.items.slice(0, 500) };
+      },
     },
     set_param: {
       description: "Define or change a named parameter that dimensions and constraints can use.",

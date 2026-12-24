@@ -1,3 +1,4 @@
+import { shownText } from "./dimensions/context";
 import { explodeDimensions } from "./dimensions/explode";
 import { inDrawOrder, layerRuns } from "./drawOrder";
 import { activeDimHost, styleOnlyHost } from "./dimensions/context";
@@ -320,7 +321,7 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
         const ttf = e.style ? opts.textStyles?.find((s) => s.name === e.style)?.font : undefined;
         const family = ttf?.startsWith("ttf:") && ttf.length > 4 ? ` font-family="${escapeXml(ttf.slice(4))}"` : "";
         body.push(
-          `<text x="${fmt(p.x)}" y="${fmt(p.y)}" font-size="${fmt(e.height)}"${family} fill="${col}" stroke="none"${anchor}${baseline}${rot}>${escapeXml(e.text)}</text>`,
+          `<text x="${fmt(p.x)}" y="${fmt(p.y)}" font-size="${fmt(e.height)}"${family} fill="${col}" stroke="none"${anchor}${baseline}${rot}>${escapeXml(shownText(e.text))}</text>`,
         );
       } else if (e.type === "image") {
         // The un-rotated top-left corner (insert + (0, height) in world,

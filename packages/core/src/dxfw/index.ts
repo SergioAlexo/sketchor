@@ -624,6 +624,9 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
   const hatches: Record<string, string[]> = {};
   for (const e of entities) if (e.type === "hatch" && e.associative && e.sources?.length) hatches[e.id] = [...e.sources];
   if (Object.keys(hatches).length) docData.hatches = hatches;
+  const equations: NonNullable<SketchorDocData["equations"]> = {};
+  for (const e of entities) if (e.type === "spline" && e.equation) equations[e.id] = e.equation;
+  if (Object.keys(equations).length) docData.equations = equations;
   const objects = objectsSection(plan, groupsPart, Object.keys(docData).length > 1 ? docData : null, mleader, layoutPlans, paperInch, foreignObjects);
 
   // Tables allocate handles for their extra records, so build them before $HANDSEED is read.

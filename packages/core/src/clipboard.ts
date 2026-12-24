@@ -1,5 +1,5 @@
 import type { Command } from "./commands";
-import { remapObjectFields } from "./dimensions/objectFields";
+import { hasObjectFields, remapObjectFields } from "./dimensions/objectFields";
 import { SketchDocument } from "./document";
 import { boundsOf } from "./dxf";
 import { migrateDashedEntity, newEntityId, translated, type Entity, type EntityId } from "./entities";
@@ -128,6 +128,7 @@ export function pasteCommands(payload: ClipboardPayload, offset: Point, into?: S
 
 /** A pasted dimension follows the copies of the geometry it was attached to, or — when that geometry was not copied — keeps its def points and detaches. */
 function rewireDimension(e: Entity, idMap: Map<string, string>): Entity {
+  if ((e.type === "text" || e.type === "mtext") && hasObjectFields(e.text)) return { ...e, text: remapObjectFields(e.text, (id) => idMap.get(id)) };
   if (e.type !== "dimension") return e;
   const { refs, target, targets, ...rest } = e;
   const out = { ...rest } as typeof e;

@@ -13,7 +13,9 @@ import { planDefineBlock, planDeleteBlock, planExplode, planRenameBlock, planUpd
 import type { AttributeDef, BlockDefinition } from "./blocks/types";
 import { planAddLayout, planDeleteLayout, planMoveToSpace, planRenameLayout, planReorderLayouts } from "./layouts/ops";
 import { withSpace, type LayoutRecord } from "./layouts/types";
-import { PARAMS_TABLE, refreshExpressions, validateParam } from "./expr";
+import { carryRigid, rigidSnapshot } from "./rigidCarry";
+import { followEquation } from "./equationCurve";
+import { PARAMS_TABLE, paramEnv, refreshExpressions, validateParam, type ParamEnv } from "./expr";
 import { entityRefRewritersFor, recordRefRewritersFor, type DocSettings, type TableRecord } from "./tables";
 
 /**
@@ -166,19 +168,26 @@ export class CommandBus {
     setActiveDimHost(this.doc);
     setActiveLinetypes(this.doc);
     const assoc = associationState(this.doc);
+    const rigid = rigidSnapshot(this.doc);
     const inverse = this.apply(command);
     // The solver runs as a middleware here (roadmap T-40): whatever the
     // command did, the constraints then have their say, and the moves
     // they cause join the *same* undo entry. Anything else would make
     // Ctrl+Z leave a sketch that satisfies nothing.
-    this.undoStack.push({ command, inverse: [...this.afterApply(assoc), ...inverse] });
+    this.undoStack.push({ command, inverse: [...this.afterApply(assoc, rigid), ...inverse] });
     this.redoStack = [];
     this.emit();
   }
 
   /** T-45: after a parameter changed, pushes the new values into every dimension / constraint that has an expression. */
-  private refreshParams(inverse: Command[]): Command[] {
+  private refreshParams(before: ParamEnv, inverse: Command[]): Command[] {
     const doc = this.doc;
+    // SK-14: curves drawn from formulas follow the variables they use.
+    const after = paramEnv(doc.records(PARAMS_TABLE));
+    for (const e of [...doc.all()]) {
+      const entity = e.type === "spline" ? followEquation(e, before, after) : null;
+      if (entity) inverse.unshift(...this.apply({ type: "update-entity", entity }));
+    }
     const changed = refreshExpressions(doc.all(), doc.constraints(), doc.records(PARAMS_TABLE));
     for (const entity of changed.entities) inverse.unshift(...this.apply({ type: "update-entity", entity }));
     for (const constraint of changed.constraints) {
@@ -190,11 +199,14 @@ export class CommandBus {
   }
 
   /** Middleware after a command: the solver, then H-05 associative hatches following their boundary. Returns the inverse commands. */
-  private afterApply(assoc: ReturnType<typeof associationState>): Command[] {
+  private afterApply(assoc: ReturnType<typeof associationState>, rigid: ReadonlyMap<EntityId, Entity>): Command[] {
+    // SK-08: members a command left behind follow their rigid group before anything is solved.
+    const carried: Command[] = [];
+    for (const entity of carryRigid(this.doc, rigid)) carried.unshift(...this.apply({ type: "update-entity", entity }));
     const solved = this.solveAfterCommand();
     const followed: Command[] = [];
     for (const entity of reassociate(this.doc, assoc)) followed.unshift(...this.apply({ type: "update-entity", entity }));
-    return [...followed, ...solved];
+    return [...followed, ...solved, ...carried];
   }
 
   /**
@@ -272,8 +284,9 @@ export class CommandBus {
     // Redo re-solves for the same reason execute does: the command alone
     // doesn't describe where the constraints then put the geometry.
     const assoc = associationState(this.doc);
+    const rigid = rigidSnapshot(this.doc);
     const inverse = this.apply(entry.command);
-    entry.inverse = [...this.afterApply(assoc), ...inverse];
+    entry.inverse = [...this.afterApply(assoc, rigid), ...inverse];
     this.undoStack.push(entry);
     this.emit();
   }
@@ -396,10 +409,13 @@ export class CommandBus {
         if (validateParam(doc.records(PARAMS_TABLE), command.name, command.expression) !== null) return [];
         const record: TableRecord = { name: command.name, expression: command.expression };
         if (command.comment) record.comment = command.comment;
-        return this.refreshParams(this.apply({ type: "put-table-record", table: PARAMS_TABLE, record }));
+        const before = paramEnv(doc.records(PARAMS_TABLE));
+        return this.refreshParams(before, this.apply({ type: "put-table-record", table: PARAMS_TABLE, record }));
       }
-      case "delete-param":
-        return this.refreshParams(this.apply({ type: "delete-table-record", table: PARAMS_TABLE, name: command.name }));
+      case "delete-param": {
+        const before = paramEnv(doc.records(PARAMS_TABLE));
+        return this.refreshParams(before, this.apply({ type: "delete-table-record", table: PARAMS_TABLE, name: command.name }));
+      }
       case "rename-table-record": {
         const { table, from, to } = command;
         if (from === to || to === "" || !doc.hasRecord(table, from) || doc.hasRecord(table, to)) return [];

@@ -1,3 +1,4 @@
+import { shownText } from "./dimensions/context";
 import type { Point } from "./geometry";
 import type { PointRef } from "./constraints";
 import { arcPointAt, arcSweep, bulgeToArc, dist, rotatePoint } from "./geometry";
@@ -254,6 +255,12 @@ export interface SplineEntity extends DrawOrdered {
    * editing a control point drops them, as AutoCAD does.
    */
   fitPoints?: Point[];
+  /**
+   * SK-14: the formulas a fit spline was sampled from. It is redrawn when a
+   * variable changes, as long as the fit points are still the formula's (moved,
+   * turned, scaled or mirrored); a hand-edited curve is left alone.
+   */
+  equation?: { x: string; y: string; from: string; to: string; samples: number };
   /** The ends meet (or the data is periodic): the curve closes on itself. */
   closed: boolean;
 }
@@ -705,7 +712,7 @@ export function textWidth(text: string, height: number): number {
 
 /** The four corners of a text entity's bounding box, in world space (rotated about `at`). */
 export function textCorners(entity: TextEntity): Point[] {
-  const w = textWidth(entity.text, entity.height) * (entity.widthFactor && entity.widthFactor > 0 ? entity.widthFactor : 1);
+  const w = textWidth(shownText(entity.text), entity.height) * (entity.widthFactor && entity.widthFactor > 0 ? entity.widthFactor : 1);
   const h = entity.height;
   const ox = entity.at.x + (entity.halign === "center" ? -w / 2 : entity.halign === "right" ? -w : 0);
   const oy = entity.at.y + (entity.valign === "middle" ? -h / 2 : entity.valign === "top" ? -h : 0);

@@ -235,10 +235,22 @@ export function rowsFor(model: SketchModel, c: Constraint): Row[] {
       // Parallel, and one of the second line's points on the first line.
       return [row(sinBetween(u, v)), row(pointToLine(other, at, u))];
     }
+    case "rigid":
+      return []; // SK-08: held by the model itself (the members share three unknowns)
     case "point-on-curve": {
       const p = pointOf(model, c.point);
       if (!p) return [];
-      if (model.entities.get(c.entityId)?.type === "spline") {
+      const host = model.entities.get(c.entityId);
+      if (host?.type === "polyline") {
+        // SK-07: the infinite line through one leg.
+        const i = c.segment;
+        if (i === undefined || i < 0 || i >= host.points.length) return [];
+        const from = pointOf(model, { entityId: c.entityId, point: "vertex", index: i });
+        const to = pointOf(model, { entityId: c.entityId, point: "vertex", index: (i + 1) % host.points.length });
+        if (!from || !to) return [];
+        return [row(pointToLine(p, from, vsub(to, from)))];
+      }
+      if (host?.type === "spline") {
         // A spline has no closed form: the foot parameter t makes P(t) = p.
         const t = footOf(model, c);
         const ev = t ? curveEval(model, c.entityId, t) : null;

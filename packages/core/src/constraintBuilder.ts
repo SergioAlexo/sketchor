@@ -47,6 +47,7 @@ export const CONSTRAINT_KINDS: ConstraintKind[] = [
   "angle",
   "rotation",
   "fix",
+  "rigid",
 ];
 
 /** What each constraint needs, for the button's tooltip. */
@@ -68,6 +69,7 @@ export const CONSTRAINT_HINTS: Record<ConstraintKind, string> = {
   angle: "Two lines — locks the current angle between them",
   rotation: "Text or a block insert — locks its current rotation",
   fix: "Any geometry — pins it where it is",
+  rigid: "Two or more entities — they keep their shape and only move or turn together",
 };
 
 const isLine = (e: Entity) => e.type === "line";
@@ -302,6 +304,11 @@ export function buildConstraints(kind: ConstraintKind, selection: readonly Entit
       return {
         constraints: usable.map((e) => ({ id: ctx.newId(), type: "rotation" as const, entityId: e.id, value: (e as { rotation: number }).rotation })),
       };
+    }
+    case "rigid": {
+      const bad = need(sel.length >= 2);
+      if (bad) return bad;
+      return { constraints: [{ id: ctx.newId(), type: "rigid", entityIds: sel.map((e) => e.id) }] };
     }
     case "fix": {
       const usable = sel.filter((e) => attachPoints(e).length > 0 || isCurve(e));

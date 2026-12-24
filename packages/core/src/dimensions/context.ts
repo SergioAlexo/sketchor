@@ -21,6 +21,18 @@ export function styleOnlyHost(host: DimHost | null): DimHost | null {
 
 let active: DimHost | null = null;
 
+let textResolver: (text: string) => string = (text) => text;
+
+/** DR-02: registered by `objectFields.ts`; kept here so low-level text code needs no import of it. */
+export function setTextResolver(fn: (text: string) => string): void {
+  textResolver = fn;
+}
+
+/** A TEXT / MTEXT string as it is shown: object fields filled in from the active document. */
+export function shownText(text: string): string {
+  return textResolver(text);
+}
+
 export function setActiveDimHost(host: DimHost | null): void {
   active = host;
 }

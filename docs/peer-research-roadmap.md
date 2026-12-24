@@ -43,6 +43,11 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-23 | **SK-08** done | Constraint kind `rigid` (button in the Constraints panel): the members share three unknowns, so the group solves as one body and other constraints may still reference its members; moving or turning one member carries the rest, reshaping one changes the group's shape. No separate frame line and no special handling of dimensions inside the group. |
+| 2026-12-23 | **AG-02**, **QA-02** follow-up | MCP `measure` tool (length, area, bounds and totals by id); reference cases can carry constraints (`commands.json`, expected DOF) - added a constrained rectangle and a parameters case. |
+| 2026-12-23 | **SK-07** polyline corners | Rounding a polyline corner now moves constraints and dimensions on it to a virtual sharp (held by `point-on-curve` with a new `segment` field naming the leg) and renumbers the references to later vertices - before this they silently held the wrong corner. No extension lines are drawn to the point. |
+| 2026-12-23 | **SK-14** done | A curve from formulas keeps them (`equation` on the spline, carried by the native format, sketch-code edits and AC1032) and is redrawn in the same undo step when a variable it uses changes - also after it was moved, turned, scaled or mirrored; a hand-edited curve is left alone. The formulas cannot yet be edited after drawing. |
+| 2026-12-23 | **DR-02** done | Fields also work in TEXT and MTEXT (canvas, SVG, PDF, EPS, both DXF writers), take a unit (`{{obj:id.area:m}}`), follow a paste, and survive an AC1032 round trip (`field=` XDATA); `arealabel` uses the drawing's unit. R12 files keep only the number. |
 | 2026-12-22 | **SK-07** partial | `virtualSharp.ts` (2 tests): when a fillet or chamfer between two lines cuts a corner that a dimension or constraint uses, a construction point stays at the old corner on both extensions and the references move to it; the old corner joint is dropped either way. Two-line fillet and chamfer only (not polyline corners); no extension lines are drawn to the point; fillet checked in the app. |
 | 2026-12-22 | **DR-02** partial | `dimensions/objectFields.ts` (2 tests): `{{obj:<id>.area|length|radius|name}}` in leader text, filled at layout time (canvas and exports), and the `arealabel` command for the selection. Leaders only (not TEXT / MTEXT), mm and mm² only; a label pasted with its shape follows the copy. A reopened DXF keeps the number, not the field. |
 | 2026-12-22 | **QA-04** done | `profile.ts` (2 tests): off-by-default spans around solve, DXF parse/write, hatch fill, boundary detection and frame render; `window.sketchor.profile(true/false)` and CLI `--profile trace.json` give a Chrome trace. Kept in memory only. |
@@ -129,17 +134,17 @@ Sizes as in the other plans: **S** ≤ 2 days · **M** ≤ 1 week · **L** 1–3
 | **SK-05** | Inactive and hidden constraints — ✅ 2026-12-22 | P2 | S | FreeCAD |
 | **SK-06** | Constraint suggestions while dragging a grip — ✅ 2026-12-22 | P2 | S | FreeCAD |
 | **SK-07** | Virtual sharps: fillets keep the corner dimensions measured to — 🟡 2026-12-22 | P2 | M | SolidCraft |
-| **SK-08** | Rigid groups (constrain an imported logo or text as one body) | P2 | M | FreeCAD |
+| **SK-08** | Rigid groups (constrain an imported logo or text as one body) — ✅ 2026-12-23 | P2 | M | FreeCAD |
 | **SK-09** | Associative patterns and mirrors with editable parameters (🟡 copies constrained 2026-12-01) | P2 | L | SolidCraft |
 | **SK-10** | Constructive seed before LM (fewer flips, faster) | P2 | L | SolidCraft |
 | **SK-11** | Continuation, cancel and size limits for hard solves | P2 | M | SolidCraft |
 | **SK-12** | Configurations (named parameter sets, batch export) — ✅ 2026-12-22 | P2 | M | SolidCraft |
 | **SK-13** | Sparse normal equations for very large components | P3 | M | SolidCraft |
-| **SK-14** | Equation curves (splines from formulas) — 🟡 2026-12-22 | P3 | M | SolidCraft |
+| **SK-14** | Equation curves (splines from formulas) — ✅ 2026-12-23 | P3 | M | SolidCraft |
 | **SK-15** | Rounded and framed rectangles — ✅ 2026-12-22 | P3 | S | FreeCAD |
 | **SK-16** | Remove axis alignment (make a constrained sketch rotatable) — ✅ 2026-12-22 | P3 | S | FreeCAD |
 | **DR-01** | TrueType/OpenType text to exact outlines (closes D-01) — ✅ 2026-12-01 as D-01 | P1 | M | SolidCraft, FreeCAD |
-| **DR-02** | Object fields and area labels (live length/area in text) — 🟡 2026-12-22 | P2 | M | FreeCAD |
+| **DR-02** | Object fields and area labels (live length/area in text) — ✅ 2026-12-23 | P2 | M | FreeCAD |
 | **DR-03** | Weld symbols (ISO 2553 / AWS A2.4) — ✅ 2026-12-22 | P2 | M | SolidCraft, FreeCAD |
 | **DR-04** | Hidden-line projection of 3D models to 2D views (closes F-07) | P2 | L | FreeCAD, SolidCraft |
 | **IO-01** | FreeCAD `.FCStd` sketch import, constraints included — ✅ 2026-12-22 | P2 | M | FreeCAD, FerroCAD |

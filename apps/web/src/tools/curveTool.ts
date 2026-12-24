@@ -1,5 +1,5 @@
 import type { Entity, Point, SplineEntity } from "@sketchor/core";
-import { equationCurve, newEntityId, nextEntityName, paramEnv, parseCurveText, PARAMS_TABLE, type CurveSpec } from "@sketchor/core";
+import { CURVE_SAMPLES, equationCurve, newEntityId, nextEntityName, paramEnv, parseCurveText, PARAMS_TABLE, type CurveSpec } from "@sketchor/core";
 import type { ToolId } from "../state/store";
 import { layerProp, type Pick, type Tool, type ToolContext } from "./tool";
 
@@ -48,7 +48,8 @@ export class CurveTool implements Tool {
 
   private make(ctx: ToolContext, at: Point): Omit<SplineEntity, "id"> | null {
     const r = equationCurve(this.spec, paramEnv(ctx.doc.records(PARAMS_TABLE)), at);
-    return "spline" in r ? { type: "spline", ...layerProp(ctx.activeLayer()), ...r.spline, closed: false } : null;
+    const { x, y, from, to, samples = CURVE_SAMPLES } = this.spec;
+    return "spline" in r ? { type: "spline", ...layerProp(ctx.activeLayer()), ...r.spline, equation: { x, y, from, to, samples }, closed: false } : null;
   }
 
   pick(ctx: ToolContext, p: Pick): void {

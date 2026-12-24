@@ -10,7 +10,8 @@ import {
   dist,
   extendTo,
   lengthen,
-  filletAllCorners,
+  filletCorners,
+  polylineCornerCommands,
   filletConstraints,
   filletCurveConstraints,
   offsetConstraints,
@@ -282,7 +283,11 @@ export class FilletTool implements Tool {
       this.message = targets.length === 0 ? "Select a polyline first, then Enter rounds all its corners" : "Type a radius first";
       return true;
     }
-    ctx.commit(targets.map((pl): Command => ({ type: "update-entity", entity: filletAllCorners(pl, this.radius) })));
+    const rounded = targets.map((before) => ({ before, ...filletCorners(before, this.radius) }));
+    ctx.execute({
+      type: "batch",
+      commands: [...rounded.map((r): Command => ({ type: "update-entity", entity: r.polyline })), ...polylineCornerCommands(ctx.doc, rounded)],
+    });
     this.message = null;
     return true;
   }
@@ -303,7 +308,7 @@ export class FilletTool implements Tool {
         this.message = "That corner can't take this radius (leg too short, already an arc, or an open end)";
         return;
       }
-      ctx.execute({ type: "update-entity", entity: rounded });
+      ctx.execute({ type: "batch", commands: [{ type: "update-entity", entity: rounded }, ...polylineCornerCommands(ctx.doc, [{ before: target, cut: [vertex] }])] });
       this.first = null;
       return;
     }

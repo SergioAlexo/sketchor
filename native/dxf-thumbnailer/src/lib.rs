@@ -1,6 +1,7 @@
 //! Windows Explorer thumbnail provider for `.dxf` drawings, `.svg` (resvg —
 //! see native/svg-raster), `.eps`/`.ai` (the embedded TIFF preview — see
-//! eps.rs) and `.step`/`.iges` 3D models.
+//! eps.rs), `.step`/`.iges` 3D models and Inventor/SolidWorks files (their
+//! saved preview — see mcad.rs).
 //!
 //! Implements an in-process COM server exposing `IThumbnailProvider`
 //! (initialised via `IInitializeWithFile`). Explorer calls `GetThumbnail`;
@@ -14,6 +15,7 @@
 //! Unregister:       regsvr32 /u dxf_thumbnailer.dll
 
 pub mod eps;
+pub mod mcad;
 pub mod model;
 pub mod render;
 
@@ -127,6 +129,12 @@ fn thumbnail_for(path: &str, size: u32) -> Option<windows::Win32::Graphics::Gdi:
     if eps::is_eps(path) {
         let p = eps::preview(path);
         trace(&format!("  eps preview {}", if p.is_some() { "found" } else { "none" }));
+        let p = p?;
+        return render::bitmap_from_rgba(&p.rgba, p.size, size).ok();
+    }
+    if mcad::is_mcad(path) {
+        let p = mcad::preview(path);
+        trace(&format!("  saved preview {}", if p.is_some() { "found" } else { "none" }));
         let p = p?;
         return render::bitmap_from_rgba(&p.rgba, p.size, size).ok();
     }
@@ -360,12 +368,15 @@ fn set_dword(path: &str, name: &str, value: u32) -> Result<(), ()> {
 /// Extensions this provider handles. STEP/IGES previews come from the
 /// sidecar cache or the wireframe fallback — see model.rs; EPS/AI from the
 /// file's own TIFF preview — see eps.rs.
-const EXTENSIONS: [&str; 8] = [".dxf", ".step", ".stp", ".iges", ".igs", ".eps", ".ai", ".svg"];
+const EXTENSIONS: [&str; 14] = [
+    ".dxf", ".step", ".stp", ".iges", ".igs", ".eps", ".ai", ".svg", ".ipt", ".iam", ".idw", ".sldprt", ".sldasm", ".slddrw",
+];
 /// SV-07: extensions other programs commonly preview (PowerToys, Inkscape for
 /// SVG). These are registered only under `SystemFileAssociations`, which the
 /// shell consults after `<ext>\ShellEx` — so an installed SVG handler keeps
 /// winning and uninstalling Sketchor never deletes its keys.
-const SYSASSOC_ONLY: [&str; 1] = [".svg"];
+/// Inventor and SolidWorks files the same: their own handlers keep winning.
+const SYSASSOC_ONLY: [&str; 7] = [".svg", ".ipt", ".iam", ".idw", ".sldprt", ".sldasm", ".slddrw"];
 
 fn register(clsid: &str, dll: &str) -> Result<(), ()> {
     let base = format!("CLSID\\{clsid}");

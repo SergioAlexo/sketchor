@@ -1,3 +1,4 @@
+import { shownText } from "./dimensions/context";
 import type { Entity, PolylineEntity, TextEntity } from "./entities";
 import { newEntityId } from "./entities";
 import { textToStrokes } from "./font";
@@ -16,9 +17,9 @@ import { shxFontFor, shxTextStrokes, type ShxFont } from "./shx";
  * any character has no stroke glyph: an engraving with letters silently missing is worse than none.
  */
 export function textAsStrokes(e: TextEntity): Entity[] | null {
-  const characters = [...e.text].filter((c) => c.trim() !== "");
+  const characters = [...shownText(e.text)].filter((c) => c.trim() !== "");
   if (characters.length === 0 || characters.some((c) => textToStrokes(c, { x: 0, y: 0 }, 1, 0).length === 0)) return null;
-  const local = textToStrokes(e.text, { x: 0, y: 0 }, e.height, 0);
+  const local = textToStrokes(shownText(e.text), { x: 0, y: 0 }, e.height, 0);
   const widthFactor = e.widthFactor && e.widthFactor > 0 ? e.widthFactor : 1;
   const lean = Math.tan(((e.oblique ?? 0) * Math.PI) / 180);
   const width = local.reduce((m, s) => s.reduce((w, p) => Math.max(w, p.x), m), 0) * widthFactor;
@@ -50,7 +51,7 @@ export function textAsStrokes(e: TextEntity): Entity[] | null {
  * letters such as "o" included). Null when the font lacks a glyph for any character.
  */
 export function textAsOutlines(e: TextEntity, font: TtfFont): Entity[] | null {
-  const { rings, width: w, missing } = ttfTextOutlines(font, e.text, e.height);
+  const { rings, width: w, missing } = ttfTextOutlines(font, shownText(e.text), e.height);
   if (missing.length > 0 || rings.length === 0) return null;
   const widthFactor = e.widthFactor && e.widthFactor > 0 ? e.widthFactor : 1;
   const lean = Math.tan(((e.oblique ?? 0) * Math.PI) / 180);
@@ -79,7 +80,7 @@ export function textAsOutlines(e: TextEntity, font: TtfFont): Entity[] | null {
 
 /** D-01: a text in a loaded SHX shape font as its single-stroke lettering, placed like {@link textAsStrokes}. Null when a character has no shape. */
 export function textAsShxStrokes(e: TextEntity, font: ShxFont): Entity[] | null {
-  const { strokes, width: w, missing } = shxTextStrokes(font, e.text, e.height);
+  const { strokes, width: w, missing } = shxTextStrokes(font, shownText(e.text), e.height);
   if (missing.length > 0 || strokes.length === 0) return null;
   const widthFactor = e.widthFactor && e.widthFactor > 0 ? e.widthFactor : 1;
   const lean = Math.tan(((e.oblique ?? 0) * Math.PI) / 180);

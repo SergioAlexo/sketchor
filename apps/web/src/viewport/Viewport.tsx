@@ -48,6 +48,7 @@ import {
   explodeCommands,
   joinCommands,
   measureLabels,
+  fieldUnitFor,
   withRepointedDimensions,
   simplifyPolylineCommands,
   bulgeToArc,
@@ -1753,7 +1754,7 @@ export function Viewport() {
         return added === 0 ? "nothing missing" : `fixed ${added}`;
       }
       case "areaLabel": {
-        const labels = measureLabels(entitiesOf(app.selection), app.activeLayer);
+        const labels = measureLabels(entitiesOf(app.selection), app.activeLayer, fieldUnitFor(doc.settings.insUnits));
         if (labels.length === 0) return "select shapes or lines to label first";
         bus.execute({ type: "batch", commands: labels.map((entity) => ({ type: "add-entity" as const, entity })) });
         return `${labels.length} label${labels.length === 1 ? "" : "s"} added`;
