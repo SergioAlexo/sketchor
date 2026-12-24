@@ -7,9 +7,9 @@ import { installTemplatePack, loadContributedTemplates } from "./templateStore";
 /**
  * L-08: "Layout from model". Pick the paper, whether to add a border + title block, a scale (or fit) and what to
  * frame (the whole drawing or the selection); one click creates the layout with its viewport (one undo step) and
- * switches to it. The plan is recomputed live so the dialog can say which scale "fit" gave and whether it fits.
+ * switches to it. `fromTemplate` starts on the first installed sheet template. The plan is recomputed live so the dialog can say which scale "fit" gave and whether it fits.
  */
-export function LayoutWizard({ onClose }: { onClose: () => void }) {
+export function LayoutWizard({ onClose, fromTemplate = false }: { onClose: () => void; fromTemplate?: boolean }) {
   const selection = useApp((s) => s.selection);
   const [size, setSize] = useState("A4");
   const [orientation, setOrientation] = useState<"landscape" | "portrait">("landscape");
@@ -20,14 +20,15 @@ export function LayoutWizard({ onClose }: { onClose: () => void }) {
   // L-09: sheet templates contributed by plugins; "" = a plain sheet built from the options below.
   const [packVersion, setPackVersion] = useState(0);
   const templates = useMemo(() => loadContributedTemplates(), [packVersion]);
-  const [templateIdx, setTemplateIdx] = useState("");
-  const [note, setNote] = useState("");
+  const [templateIdx, setTemplateIdx] = useState(fromTemplate && templates.length > 0 ? "0" : "");
+  const [note, setNote] = useState(fromTemplate && templates.length === 0 ? "No sheet templates installed yet: use Install pack..." : "");
   const fileRef = useRef<HTMLInputElement>(null);
   const template = templateIdx === "" ? undefined : templates[Number(templateIdx)];
   const installPack = async (f: File) => {
     const r = installTemplatePack(await f.text());
     if (r.ok) {
       setPackVersion((v) => v + 1);
+      if (fromTemplate && templateIdx === "") setTemplateIdx("0");
       setNote(`Installed ${r.count} template${r.count === 1 ? "" : "s"} from ${r.id}${r.warnings.length ? `, ${r.warnings.length} warning(s)` : ""}`);
     } else setNote(r.reason);
   };
@@ -59,7 +60,7 @@ export function LayoutWizard({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="fill-panel" data-testid="layout-wizard" style={{ minWidth: 340, top: "20%", position: "fixed" }}>
-      <strong>Layout from model</strong>
+      <strong>{fromTemplate ? "Layout from template" : "Layout from model"}</strong>
       <div className="fill-row">
         <label>
           Name{" "}
