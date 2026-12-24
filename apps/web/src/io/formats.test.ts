@@ -48,6 +48,13 @@ describe("format registry", () => {
     // Formats other programs preview must never have their handler replaced.
     expect(setup.filter((m) => !m[1]).map((m) => m[2]).sort()).toEqual(["dxf", "iges", "igs", "step", "stp"]);
   });
+  it("the installer gives the default program back under the file class Tauri registered", () => {
+    // A wrong class name reads an empty backup, and Sketchor silently stays the default over the user's slicer.
+    const classes = new Map<string, string>((JSON.parse(tauriConfRaw) as { bundle: { fileAssociations: { ext: string[]; name: string }[] } }).bundle.fileAssociations.flatMap((a) => a.ext.map((e) => [`.${e}`, a.name] as const)));
+    const yielded = [...installerHooksRaw.matchAll(/!insertmacro YIELD_DEFAULT "([^"]+)" "([^"]+)"/g)];
+    expect(yielded.map((m) => m[1]).sort()).toEqual([".3dm", ".3mf", ".ai", ".eps", ".stl", ".svg"]);
+    for (const [, ext, fileClass] of yielded) expect(fileClass).toBe(classes.get(ext));
+  });
   it("the desktop app opens and browses exactly the 3D formats (MODEL_EXTS in lib.rs)", () => {
     const list = /const MODEL_EXTS: \[&str; (\d+)\] = \[([^\]]*)\]/.exec(desktopMainRaw)!;
     const exts = [...list[2].matchAll(/"\.([a-z0-9]+)"/g)].map((m) => m[1]);
