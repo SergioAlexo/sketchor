@@ -1,6 +1,6 @@
 import type { ArcEntity, Entity, LineEntity } from "./entities";
 import { dist, type Point } from "./geometry";
-import { curveLength, entityFromPath, exactPathOf, intersectCurves, pointAt, subCurve, tangentAt, type XCurve } from "./intersect";
+import { closestParam, entityFromPath, exactPathOf, intersectCurves, paramAtDistance, pointAt, subCurve, tangentAt, type XCurve } from "./intersect";
 
 /**
  * Fillet between any two single-curve entities (C-08): line, arc, circle,
@@ -213,8 +213,13 @@ function props(e: Entity): { layer?: string; color?: string; linetype?: string; 
 /** The operand cut at parameter `tf`, keeping the side the click was on. A closed curve is returned unchanged. */
 function trimTo(o: Operand, tf: number): Entity | null {
   if (o.closed) return o.entity;
-  const keepStart = o.tc < tf; // click is before the foot → keep the start side
-  const piece = keepStart ? subCurve(o.curve, 0, tf) : subCurve(o.curve, tf, 1);
+  return keepSide(o, tf, o.tc >= tf); // click is before the foot → keep the start side
+}
+
+/** The operand cut at `tf`, the end side kept when `keepEnd`, else the start side. */
+function keepSide(o: Operand, tf: number, keepEnd: boolean): Entity | null {
+  if (o.closed) return o.entity;
+  const piece = keepEnd ? subCurve(o.curve, tf, 1) : subCurve(o.curve, 0, tf);
   const made = entityFromPath({ curves: [piece], closed: false }, o.entity, o.entity.id);
   if (!made) return null;
   const merged = { ...o.entity, ...made, id: o.entity.id } as Entity;
@@ -245,13 +250,14 @@ export interface CurveChamfer {
 }
 
 /**
- * Chamfer between two lines/arcs/circles (T-17 leftover). Distances are
+ * Chamfer between two lines, arcs, circles, ellipses or splines (T-17). Distances are
  * measured *along each curve* from where the two meet (the intersection
  * nearest the picks, a line extended to reach it as for a corner join),
  * toward the side that was clicked; the curves are cut there and a straight
- * line joins the cut points. A circle is never trimmed (only the chamfer
- * line is added), as for fillet. Null when the curves never meet, are not
- * lines/arcs/circles, or a distance runs past the end of the piece to keep.
+ * line joins the cut points. A circle or other closed curve is never trimmed
+ * (only the chamfer line is added), as for fillet. Null when the curves never
+ * meet, are not single curves, or a distance runs past the end of the piece
+ * to keep.
  * Both distances 0 is the corner join.
  */
 export function chamferCurves(e1: Entity, e2: Entity, d1: number, d2: number, near1: Point, near2: Point): CurveChamfer | null {
@@ -259,7 +265,6 @@ export function chamferCurves(e1: Entity, e2: Entity, d1: number, d2: number, ne
   const a = operand(e1, near1);
   const b = operand(e2, near2);
   if (!a || !b || e1.id === e2.id) return null;
-  if (!(a.curve.kind === "segment" || a.curve.kind === "arc") || !(b.curve.kind === "segment" || b.curve.kind === "arc")) return null;
   if (d1 === 0 && d2 === 0) {
     const j = cornerJoin(a, b);
     return j ? { first: j.first, second: j.second, line: null } : null;
@@ -271,29 +276,29 @@ export function chamferCurves(e1: Entity, e2: Entity, d1: number, d2: number, ne
   hits.sort((x, y) => dist(x.point, pa) + dist(x.point, pb) - (dist(y.point, pa) + dist(y.point, pb)));
   const h = hits[0];
 
-  const foot = (o: Operand, tHit: number, d: number): { tf: number; keepEnd: boolean } | null => {
-    const len = curveLength(o.curve);
-    if (!(len > 1e-12)) return null;
-    let delta = o.tc - tHit;
+  const foot = (o: Operand, tHit: number, d: number, near: Point): { tf: number; keepEnd: boolean } | null => {
+    const free = o.curve.kind === "ellipse" || o.curve.kind === "nurbs";
+    // The sampled click parameter can fall on the wrong side of a corner it is close to; these two have an exact one.
+    let delta = (free ? closestParam(o.curve, near).t : o.tc) - tHit;
     if (o.closed) delta = delta - Math.round(delta); // shortest way round
     const s = delta >= 0 ? 1 : -1;
-    const tf = tHit + (s * d) / len;
-    if (o.closed) return { tf: ((tf % 1) + 1) % 1, keepEnd: s > 0 };
+    // The corner of two lines may lie beyond the line's ends, so a line is measured on its infinite carrier.
+    if (o.curve.kind === "segment") {
+      const len = dist(o.curve.a, o.curve.b);
+      if (!(len > 1e-12)) return null;
+      const tf = tHit + (s * d) / len;
+      return (s > 0 ? tf > 1 + 1e-9 : tf < -1e-9) ? null : { tf, keepEnd: s > 0 };
+    }
+    const tf = paramAtDistance(o.curve, tHit, d, s, o.closed);
     // The piece kept must still be there: past the far end means the distance is too large.
-    if (s > 0 ? tf > 1 + 1e-9 : tf < -1e-9) return null;
+    if (tf === null || (free && !o.closed && (s > 0 ? tf >= 1 - 1e-9 : tf <= 1e-9))) return null;
     return { tf, keepEnd: s > 0 };
   };
-  const f1 = foot(a, h.t1, d1);
-  const f2 = foot(b, h.t2, d2);
+  const f1 = foot(a, h.t1, d1, near1);
+  const f2 = foot(b, h.t2, d2, near2);
   if (!f1 || !f2) return null;
-  const cut = (o: Operand, f: { tf: number; keepEnd: boolean }): Entity | null => {
-    if (o.closed) return o.entity;
-    const piece = f.keepEnd ? subCurve(o.curve, f.tf, 1) : subCurve(o.curve, 0, f.tf);
-    const made = entityFromPath({ curves: [piece], closed: false }, o.entity, o.entity.id);
-    return made ? ({ ...o.entity, ...made, id: o.entity.id } as Entity) : null;
-  };
-  const first = cut(a, f1);
-  const second = cut(b, f2);
+  const first = keepSide(a, f1.tf, f1.keepEnd);
+  const second = keepSide(b, f2.tf, f2.keepEnd);
   if (!first || !second) return null;
   const p1 = pointAt(a.curve, f1.tf);
   const p2 = pointAt(b.curve, f2.tf);

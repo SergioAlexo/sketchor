@@ -423,7 +423,7 @@ export class ChamferTool implements Tool {
   pick(ctx: ToolContext, p: Pick): void {
     this.message = null;
     const target = entityAt(ctx, p.world);
-    if (!target || (target.type !== "line" && target.type !== "arc" && target.type !== "circle")) {
+    if (!target || !["line", "arc", "circle", "ellipse", "spline"].includes(target.type)) {
       if (target) this.message = t("chamfer.unsupported");
       return;
     }
@@ -448,7 +448,7 @@ export class ChamferTool implements Tool {
       return;
     }
     if (this.first.entity.type !== "line" || target.type !== "line") {
-      // T-17: distances are measured along each curve from where they meet; a circle is not trimmed.
+      // T-17: distances are measured along each curve from where they meet; a closed curve is not trimmed.
       const c = chamferCurves(this.first.entity, target, this.distance, d2, this.first.at, p.world);
       if (!c) {
         this.message = t("chamfer.noMeet");

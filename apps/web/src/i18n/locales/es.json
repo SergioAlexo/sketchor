@@ -193,7 +193,7 @@
   "chamfer.distances": "distancias {first}, {second}",
   "chamfer.second": "Chaflán ({size}): haga clic en la segunda línea por el lado que se conserva",
   "chamfer.first": "Chaflán ({size}): escriba una distancia (dos como 5;8, o distancia y ángulo como 5<45) y haga clic en la primera línea por el lado que se conserva",
-  "chamfer.unsupported": "El chaflán funciona entre líneas, arcos y círculos",
+  "chamfer.unsupported": "El chaflán funciona entre líneas, arcos, círculos, elipses y splines",
   "chamfer.angleMisses": "Un chaflán con ese ángulo nunca llega a la segunda línea",
   "chamfer.angleLines": "Distancia y ángulo funciona entre dos líneas",
   "chamfer.typeDistance": "Escriba antes la distancia del chaflán",
