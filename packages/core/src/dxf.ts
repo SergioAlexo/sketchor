@@ -767,12 +767,15 @@ function applyForeignDimStyle(e: DimensionEntity, base: TableRecord | undefined,
 /** D-10: the DIMSTYLE table as `dimStyles` records, lengths in mm (`k` mm per file unit). A bare default Standard carries no information. */
 function collectDimStyles(pairs: Pair[], k: number): TableRecord[] {
   const out: TableRecord[] = [];
-  for (const r of collectSectionRecords(pairs, "TABLES")) {
+  const records = collectSectionRecords(pairs, "TABLES");
+  const ours = records.some((r) => r.type === "APPID" && str(r, 2, "") === "SKETCHOR");
+  for (const r of records) {
     if (r.type !== "DIMSTYLE") continue;
     const name = str(r, 2, "");
     if (!name) continue;
-    const rec = dimStyleFromDxf(name, r.pairs, k);
-    out.push(rec);
+    // Our writer leaves a style the drawing has no record of without variables; that is no statement about units, as it is in another program's file.
+    const bare = ours && r.pairs.every((p) => [2, 70, 100, 105, 330].includes(p.code));
+    out.push(bare ? { name } : dimStyleFromDxf(name, r.pairs, k));
   }
   return out;
 }

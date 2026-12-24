@@ -285,3 +285,11 @@ describe("DIMSTYLE table", () => {
     expect(Math.max(...handles.map((h) => parseInt(h, 16)))).toBeLessThan(seed);
   });
 });
+
+it("an inch drawing without a Standard style record does not gain one that prints inches when it is re-opened", () => {
+  const line: Entity = { id: "l", type: "line", a: { x: 0, y: 0 }, b: { x: 10, y: 0 } };
+  const text = entitiesToDxf2018([line], { insUnits: 1, scale: 1 / 25.4 });
+  expect(parseDxf(text).dimStyles).toEqual([]);
+  // The same empty record from another program means its default: file units.
+  expect(parseDxf(text.replaceAll("SKETCHOR", "OTHER")).dimStyles[0].lengthFactor).toBeCloseTo(1 / 25.4, 9);
+});
