@@ -26,6 +26,7 @@ export function pluginIdForSource(source: unknown, frames: Iterable<readonly [st
 
 /** The `{ pluginMessage }` envelope's content, or null for anything else a frame posts. */
 export function pluginMessageOf(data: unknown): { message: unknown } | null {
-  if (data && "pluginMessage" in (data as object)) return { message: (data as { pluginMessage: unknown }).pluginMessage };
+  // `in` throws on a primitive, and a panel may post any value it likes.
+  if (typeof data === "object" && data !== null && "pluginMessage" in data) return { message: data.pluginMessage };
   return null;
 }

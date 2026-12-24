@@ -38,4 +38,8 @@ describe("pluginMessageOf", () => {
   it("ignores anything without one", () => {
     for (const data of [null, undefined, "", {}, { type: "ready" }]) expect(pluginMessageOf(data)).toBeNull();
   });
+
+  it("ignores a bare string or number instead of throwing in the window listener", () => {
+    for (const data of ["ready", 1, true]) expect(pluginMessageOf(data)).toBeNull();
+  });
 });
