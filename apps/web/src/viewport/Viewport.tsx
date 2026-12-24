@@ -1845,6 +1845,8 @@ export function Viewport() {
       case "leaderRemove":
       case "leaderAlign":
       case "leaderCollect":
+      case "leaderWrap":
+      case "balloonLink":
       case "dimReassoc": {
         const r = runDimEdit(doc, app.selection, id, argument);
         if (r.command) bus.execute(r.command);

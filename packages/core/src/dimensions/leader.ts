@@ -42,6 +42,27 @@ export function leaderTextLines(raw: string | undefined): string[] {
   return lines;
 }
 
+/** Average character width of the layout's text estimate, in text heights. */
+const CHAR_WIDTH = 0.55;
+
+/** `line` broken at blanks so each piece is at most `width` wide; a longer single word keeps its own line. */
+function wrapLine(line: string, height: number, width: number): string[] {
+  const max = Math.floor(width / (height * CHAR_WIDTH) + 1e-9);
+  const out: string[] = [];
+  for (const word of line.split(" ")) {
+    const last = out[out.length - 1];
+    if (last !== undefined && last.length + 1 + word.length <= max) out[out.length - 1] = `${last} ${word}`;
+    else out.push(word);
+  }
+  return out;
+}
+
+/** The wrap width as drawn (mm), or null when the text is not wrapped. */
+export function leaderWrapWidth(e: Pick<DimensionEntity, "textWidth" | "scale">): number | null {
+  if (!(e.textWidth !== undefined && e.textWidth > 0 && Number.isFinite(e.textWidth))) return null;
+  return e.textWidth * (e.scale && e.scale > 0 ? e.scale : 1);
+}
+
 /** Baseline-to-baseline distance of a multi-line note, in text heights (MTEXT's default 5/3). */
 export const LEADER_LINE_PITCH = 5 / 3;
 
@@ -124,7 +145,10 @@ export function layoutLeader(e: DimensionEntity, st: DimStyle, k: number, pts: P
     lines.push(...a.lines);
     fills.push(...a.fills);
   }
-  const textLines = leaderTextLines(e.textOverride);
+  const h = st.textHeight * k;
+  const wrap = leaderWrapWidth(e);
+  const typedLines = leaderTextLines(e.textOverride);
+  const textLines = wrap === null || !(h > 0) ? typedLines : typedLines.flatMap((l) => wrapLine(l, h, wrap));
   const content = textLines.join(" ");
   const side = leaderSide(pts);
   const landing = e.landing !== undefined ? Math.max(0, e.landing) : 2 * size;
@@ -134,10 +158,9 @@ export function layoutLeader(e: DimensionEntity, st: DimStyle, k: number, pts: P
     lines.push([attach, end]);
   }
   if (!content) return { lines, fills, text: null, measure: 0, anchor: attach };
-  const h = st.textHeight * k;
   const gap = st.gap * k;
   // A multi-line note is a block of lines centred on the landing (each line centred on the block's axis).
-  const widthOf = (s: string) => s.length * h * 0.55;
+  const widthOf = (s: string) => s.length * h * CHAR_WIDTH;
   const w = Math.max(...textLines.map(widthOf));
   const pitch = LEADER_LINE_PITCH * h;
   const blockH = h + (textLines.length - 1) * pitch;

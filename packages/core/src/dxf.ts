@@ -1309,7 +1309,7 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
         let content = "";
         const t = leaderText.get(ri);
         if (t) content = unescapeDxfText(t.type === "MTEXT" ? t.pairs.filter((p) => p.code === 3).map((p) => p.value).join("") + str(t, 1, "") : str(t, 1, ""));
-        const d = raw.type === "LEADER" ? leaderFromRecord(raw, content) : mleaderFromRecord(raw);
+        const d = raw.type === "LEADER" ? leaderFromRecord(raw, content, t?.type === "MTEXT" ? num(t, 41, 0) : 0) : mleaderFromRecord(raw);
         if (d) entities.push({ id: newEntityId(), ...d, ...(layer && layer !== "0" ? { layer } : {}) } as Entity);
         else {
           warnings.push(`unsupported entity: ${raw.type}`);
@@ -1488,6 +1488,7 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
       if (e.type === "dimension" && e.kind === "leader") {
         delete e.overrides;
         delete e.landing;
+        delete e.textWidth;
         delete e.leaderSpline;
         delete e.branches;
         delete e.textOverride;

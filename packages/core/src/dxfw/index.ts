@@ -526,7 +526,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
           annotation = next();
           const place = leaderTextPlacement(e, info);
           textRecord = mtextEntity2018(
-            { id: `${e.id}:t`, type: "mtext", ...(e.layer !== undefined ? { layer: e.layer } : {}), ...(e.color !== undefined ? { color: e.color } : {}), at: place.at, width: 0, attachment: place.attachment, text: info.text.replace(/\r?\n/g, "\\P"), height: info.textHeight, rotation: 0 },
+            { id: `${e.id}:t`, type: "mtext", ...(e.layer !== undefined ? { layer: e.layer } : {}), ...(e.color !== undefined ? { color: e.color } : {}), at: place.at, width: info.wrap, attachment: place.attachment, text: info.text.replace(/\r?\n/g, "\\P"), height: info.textHeight, rotation: 0 },
             annotation,
             owner,
           );

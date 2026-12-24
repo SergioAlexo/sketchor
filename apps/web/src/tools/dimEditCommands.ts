@@ -13,6 +13,8 @@ import {
   restyleDim,
   spaceDimensions,
   updateCommands,
+  withLeaderWrap,
+  linkBalloon,
 } from "@sketchor/core";
 import type { AppCommandId } from "./commandLine";
 
@@ -23,7 +25,7 @@ import type { AppCommandId } from "./commandLine";
  * (`dimensions/edit.ts`); this only reads the selection and the typed argument.
  */
 
-export type DimEditId = Extract<AppCommandId, "dimTextReset" | "dimTextLeader" | "dimFlip" | "dimSpace" | "dimOblique" | "dimRestyle" | "dimReassoc" | "leaderRemove" | "leaderAlign" | "leaderCollect">;
+export type DimEditId = Extract<AppCommandId, "dimTextReset" | "dimTextLeader" | "dimFlip" | "dimSpace" | "dimOblique" | "dimRestyle" | "dimReassoc" | "leaderRemove" | "leaderAlign" | "leaderCollect" | "leaderWrap" | "balloonLink">;
 
 export interface DimEditResult {
   command: Command | null;
@@ -32,7 +34,7 @@ export interface DimEditResult {
 }
 
 export function isDimEdit(id: AppCommandId): id is DimEditId {
-  return id === "dimTextReset" || id === "dimTextLeader" || id === "dimFlip" || id === "dimSpace" || id === "dimOblique" || id === "dimRestyle" || id === "dimReassoc" || id === "leaderRemove" || id === "leaderAlign" || id === "leaderCollect";
+  return id === "dimTextReset" || id === "dimTextLeader" || id === "dimFlip" || id === "dimSpace" || id === "dimOblique" || id === "dimRestyle" || id === "dimReassoc" || id === "leaderRemove" || id === "leaderAlign" || id === "leaderCollect" || id === "leaderWrap" || id === "balloonLink";
 }
 
 const none = (message: string): DimEditResult => ({ command: null, message });
@@ -96,6 +98,14 @@ export function runDimEdit(doc: SketchDocument, selection: readonly EntityId[], 
       if (!Number.isFinite(pitch) || pitch <= 0) return none("leadercollect: give the spacing in mm");
       return finish(collectLeaders(dims, pitch), "leaders stacked", "select two or more leaders (the first is the reference)");
     }
+    case "leaderWrap": {
+      const raw = argument?.trim().toLowerCase();
+      const width = !raw || raw === "off" || raw === "0" ? null : Number(raw);
+      if (width !== null && !(Number.isFinite(width) && width > 0)) return none("leaderwrap: give the text width in mm, or 'off'");
+      return finish(dims.map((d) => withLeaderWrap(d, width)), width === null ? "leader text no longer wraps" : `leader text wraps at ${width} mm`, "no leader to change in the selection");
+    }
+    case "balloonLink":
+      return finish(dims.map((d) => linkBalloon(doc, d) ?? d), "balloons take their number from the parts list", "found no block on the parts list under these balloons' arrows");
     case "dimReassoc": {
       const all = doc.all();
       return finish(dims.map((d) => reassociateDim(d, all) ?? d), "re-attached to the geometry", "found no geometry under these dimensions");
