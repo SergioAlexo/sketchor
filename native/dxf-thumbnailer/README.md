@@ -1,7 +1,7 @@
 # dxf-thumbnailer
 
 A Windows Explorer **thumbnail provider** for `.dxf`, `.svg` and `.eps`/`.ai` drawings and
-`.step`/`.stp`/`.iges`/`.igs` 3D models — so they render as little previews
+`.step`/`.stp`/`.iges`/`.igs`/`.stl`/`.3mf`/`.3dm` 3D models — so they render as little previews
 directly on their file icons in Explorer, the same way images do.
 
 DXF is parsed and stroked here (`native/dxf-parse`). Models work in two
@@ -21,7 +21,22 @@ Build with `--features svg-text` to draw it, which costs about 1.3 MB of DLL
 and a system-font scan per thumbnail. `.svg` is registered only under
 `SystemFileAssociations\.svg`, and its machine-wide marker is only created
 when missing, so an SVG previewer you already have (PowerToys, Inkscape) keeps
-handling SVG. `.eps`/`.ai` show the file's own TIFF preview (`src/eps.rs`).
+handling SVG.
+
+Everything else comes from `native/file-preview`, plain Rust with no Windows
+API: `.eps`/`.ai` show the file's own TIFF preview, Inventor and SolidWorks
+files their saved one. `.3mf` shows the thumbnail its slicer saved (PNG only),
+else its mesh; `.stl` its mesh; `.3dm` the picture Rhino saved in it. For those
+three the mirrored preview comes before drawing the mesh. The mesh renderer
+copies the app's camera, lights and colours, and gives up (icon) past 256 MB,
+5 million triangles or a fixed amount of drawing. `.stl`, `.3mf` and `.3dm` are
+registered like `.svg`: another program's handler (Windows' own for 3MF, F3D,
+PowerToys, a slicer) keeps winning. To see the picture for a file without
+registering anything:
+
+```powershell
+cd ..\file-preview; cargo run --release --example preview -- part.stl out.png
+```
 
 It's an in-process COM server (`IThumbnailProvider` + `IInitializeWithFile`)
 written in Rust with `windows-rs`. It parses the DXF and rasterises it with

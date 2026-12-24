@@ -8,16 +8,13 @@
 
 use std::io::Read;
 
-use crate::eps::Preview;
+use crate::image::{find_dib, find_png, square, Preview, WHITE};
 
 const EXTENSIONS: [&str; 6] = [".ipt", ".iam", ".idw", ".sldprt", ".sldasm", ".slddrw"];
 /// Largest SolidWorks block file read whole, and largest single stream.
 const MAX_FILE: u64 = 256 * 1024 * 1024;
 const MAX_STREAM: u64 = 32 * 1024 * 1024;
-const MAX_SIDE: u32 = 8192;
-const MAX_PIXELS: u64 = 40_000_000;
 const CFB_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
-const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
 pub fn is_mcad(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
@@ -104,7 +101,7 @@ fn best_picture(streams: &[Vec<u8>]) -> Option<Preview> {
     let mut png: Option<(u32, u32, Vec<u8>)> = None;
     let mut dib: Option<(u32, u32, Vec<u8>)> = None;
     for s in streams {
-        match find_png(s) {
+        match find_png(s, WHITE) {
             Some(p) => {
                 if png.as_ref().map_or(true, |b| p.0 as u64 * p.1 as u64 > b.0 as u64 * b.1 as u64) {
                     png = Some(p);
@@ -114,103 +111,7 @@ fn best_picture(streams: &[Vec<u8>]) -> Option<Preview> {
             None => {}
         }
     }
-    png.or(dib).map(square)
-}
-
-fn square((w, h, rgba): (u32, u32, Vec<u8>)) -> Preview {
-    let size = w.max(h);
-    let mut out = vec![255u8; size as usize * size as usize * 4];
-    let (ox, oy) = (((size - w) / 2) as usize, ((size - h) / 2) as usize);
-    let row = w as usize * 4;
-    for y in 0..h as usize {
-        let dst = ((y + oy) * size as usize + ox) * 4;
-        out[dst..dst + row].copy_from_slice(&rgba[y * row..(y + 1) * row]);
-    }
-    Preview { rgba: out, size }
-}
-
-fn fits(w: u32, h: u32) -> bool {
-    w > 0 && h > 0 && w <= MAX_SIDE && h <= MAX_SIDE && w as u64 * h as u64 <= MAX_PIXELS
-}
-
-/// Composites one pixel on white, so a transparent background doesn't go black.
-fn on_white(r: u8, g: u8, b: u8, a: u8) -> [u8; 4] {
-    let mix = |c: u8| ((c as u32 * a as u32 + 255 * (255 - a as u32)) / 255) as u8;
-    [mix(r), mix(g), mix(b), 255]
-}
-
-fn find_png(d: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
-    let at = d.windows(8).position(|w| w == PNG_MAGIC)?;
-    let mut decoder = png::Decoder::new(&d[at..]);
-    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-    let mut reader = decoder.read_info().ok()?;
-    let (w, h) = (reader.info().width, reader.info().height);
-    if !fits(w, h) {
-        return None;
-    }
-    let mut buf = vec![0u8; reader.output_buffer_size()];
-    let info = reader.next_frame(&mut buf).ok()?;
-    let channels = info.color_type.samples();
-    let n = w as usize * h as usize;
-    let rgba = buf
-        .get(..n * channels)?
-        .chunks_exact(channels)
-        .flat_map(|p| match channels {
-            1 => on_white(p[0], p[0], p[0], 255),
-            2 => on_white(p[0], p[0], p[0], p[1]),
-            3 => on_white(p[0], p[1], p[2], 255),
-            _ => on_white(p[0], p[1], p[2], p[3]),
-        })
-        .collect();
-    Some((w, h, rgba))
-}
-
-/// An uncompressed BITMAPINFOHEADER near the start of a stream.
-fn find_dib(d: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
-    let le16 = |o: usize| u16::from_le_bytes([d[o], d[o + 1]]);
-    let le32 = |o: usize| u32::from_le_bytes([d[o], d[o + 1], d[o + 2], d[o + 3]]);
-    for at in 0..=d.len().checked_sub(40)?.min(512) {
-        if le32(at) != 40 || le16(at + 12) != 1 || le32(at + 16) != 0 {
-            continue;
-        }
-        let (w, signed_h) = (le32(at + 4) as i32, le32(at + 8) as i32);
-        let (h, bits) = (signed_h.unsigned_abs(), le16(at + 14) as usize);
-        if w <= 0 || !fits(w as u32, h) || ![1, 4, 8, 24, 32].contains(&bits) {
-            continue;
-        }
-        let colours = if bits <= 8 {
-            match le32(at + 32) as usize {
-                0 => 1 << bits,
-                n => n.min(256),
-            }
-        } else {
-            0
-        };
-        let stride = (w as usize * bits + 31) / 32 * 4;
-        let start = at + 40 + colours * 4;
-        if start + stride * h as usize > d.len() {
-            continue;
-        }
-        let palette = &d[at + 40..start];
-        let mut rgba = Vec::with_capacity(w as usize * h as usize * 4);
-        for y in 0..h as usize {
-            // Positive height means bottom-up rows.
-            let row_index = if signed_h > 0 { h as usize - 1 - y } else { y };
-            let row = &d[start + row_index * stride..start + (row_index + 1) * stride];
-            for x in 0..w as usize {
-                let bgr = if bits >= 24 {
-                    &row[x * bits / 8..x * bits / 8 + 3]
-                } else {
-                    let bit = x * bits;
-                    let index = (row[bit / 8] as usize >> (8 - bits - bit % 8)) & ((1 << bits) - 1);
-                    palette.get(index * 4..index * 4 + 3)?
-                };
-                rgba.extend_from_slice(&[bgr[2], bgr[1], bgr[0], 255]);
-            }
-        }
-        return Some((w as u32, h, rgba));
-    }
-    None
+    png.or(dib).map(|p| square(p, WHITE))
 }
 
 #[cfg(test)]
@@ -265,7 +166,7 @@ mod tests {
     #[test]
     fn garbage_and_truncation_never_panic() {
         assert!(best_picture(&block_streams(b"junk")).is_none());
-        assert!(find_dib(&[]).is_none() && find_png(&PNG_MAGIC).is_none());
+        assert!(find_dib(&[]).is_none() && find_png(&crate::image::PNG_MAGIC, WHITE).is_none());
         let d = dib();
         for cut in 0..d.len() {
             let _ = find_dib(&d[..cut]);

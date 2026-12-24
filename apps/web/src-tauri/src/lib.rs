@@ -287,10 +287,11 @@ fn write_thumbnail_cache(hash: String, png_base64: String) -> Result<bool, Strin
 /// Off Windows both report "not applicable".
 ///
 /// `.eps`/`.ai` (F-03) usually already have another program's marker (Illustrator,
-/// Acrobat), and `.svg` (SV-07) may have PowerToys' or Inkscape's: only
-/// *missing* keys are ever written, never overwritten.
-const THUMB_MARKER_EXTS: [&str; 14] = [
+/// Acrobat), `.svg` (SV-07) may have PowerToys' or Inkscape's, and `.stl`/`.3mf`
+/// (F-11) Windows' own or a slicer's: only *missing* keys are ever written, never overwritten.
+const THUMB_MARKER_EXTS: [&str; 17] = [
     ".step", ".stp", ".iges", ".igs", ".dxf", ".eps", ".ai", ".svg", ".ipt", ".iam", ".idw", ".sldprt", ".sldasm", ".slddrw",
+    ".stl", ".3mf", ".3dm",
 ];
 const SHELLEX_THUMB: &str = "{E357FCCD-A995-4576-B01F-234630154E96}";
 const SKETCHOR_THUMB_CLSID: &str = "{6F9E2A31-7C4B-4D8E-9A1F-2B3C4D5E6F70}";

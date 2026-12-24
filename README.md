@@ -340,7 +340,11 @@ same shell extension that previews DXF: for any model Sketchor has rendered
 once (opened, or browsed past) it's the exact shaded isometric picture;
 for a STEP file it has never seen, a wireframe read straight from the file's
 edges — assembly placements resolved — so the icon still shows the shape.
-Opening the file upgrades the icon to the shaded version. Windows needs a
+Opening the file upgrades the icon to the shaded version. **STL and 3MF**
+files get a shaded picture right away (a 3MF shows the thumbnail its slicer
+saved, if it has one), and **Rhino 3DM** files the preview Rhino saved in them.
+If another program already previews one of these (Windows itself does 3MF), its
+picture stays. Windows needs a
 one-time administrator approval before Explorer will consult the handler
 for a file type: the installer asks for it, and if that was skipped (or the
 update arrived silently) Sketchor asks at its next launch — one "Registry

@@ -39,8 +39,8 @@ export const FORMATS: readonly FormatInfo[] = [
   { ext: ["iges", "igs"], kind: "3d", label: "IGES model", mime: "model/iges", writable: false, association: true, nativeThumbnail: true },
   // OpenCascade BREP (F-06): read by the vendored occt-import-js (ReadBrepFile); no OS association or Explorer thumbnail yet.
   { ext: ["brep", "brp"], kind: "3d", label: "BREP model", mime: "model/vnd.occt.brep", writable: false, association: false, nativeThumbnail: false },
-  // Rhino 3dm (F-06): rhino3dm wasm (MIT) in the model worker; Brep render meshes, meshes and extrusions only.
-  { ext: ["3dm"], kind: "3d", label: "Rhino 3dm model", mime: "model/vnd.3dm", writable: false, association: false, nativeThumbnail: false },
+  // Rhino 3dm (F-06): rhino3dm wasm (MIT) in the model worker; Brep render meshes, meshes and extrusions only. Explorer shows the preview saved in the file.
+  { ext: ["3dm"], kind: "3d", label: "Rhino 3dm model", mime: "model/vnd.3dm", writable: false, association: false, nativeThumbnail: true },
   // SolidWorks and Inventor (core/mcad): display mesh for SolidWorks parts/assemblies, saved preview picture for the rest.
   { ext: ["sldprt"], kind: "3d", label: "SolidWorks part", mime: "application/sldworks", writable: false, association: false, nativeThumbnail: true },
   { ext: ["sldasm"], kind: "3d", label: "SolidWorks assembly", mime: "application/sldworks", writable: false, association: false, nativeThumbnail: true },
@@ -48,10 +48,10 @@ export const FORMATS: readonly FormatInfo[] = [
   { ext: ["ipt"], kind: "3d", label: "Inventor part", mime: "application/vnd.autodesk.inventor.part", writable: false, association: false, nativeThumbnail: true },
   { ext: ["iam"], kind: "3d", label: "Inventor assembly", mime: "application/vnd.autodesk.inventor.assembly", writable: false, association: false, nativeThumbnail: true },
   { ext: ["idw"], kind: "3d", label: "Inventor drawing", mime: "application/vnd.autodesk.inventor.drawing", writable: false, association: false, nativeThumbnail: true },
-  // Mesh formats (F-05): read in the model worker; OS association and Explorer thumbnails are not wired yet.
-  { ext: ["stl"], kind: "3d", label: "STL mesh", mime: "model/stl", writable: false, association: false, nativeThumbnail: false },
+  // Mesh formats (F-05): read in the model worker. STL and 3MF also have Explorer thumbnails (native/file-preview).
+  { ext: ["stl"], kind: "3d", label: "STL mesh", mime: "model/stl", writable: false, association: false, nativeThumbnail: true },
   { ext: ["obj"], kind: "3d", label: "OBJ mesh", mime: "model/obj", writable: false, association: false, nativeThumbnail: false },
-  { ext: ["3mf"], kind: "3d", label: "3MF model", mime: "model/3mf", writable: false, association: false, nativeThumbnail: false },
+  { ext: ["3mf"], kind: "3d", label: "3MF model", mime: "model/3mf", writable: false, association: false, nativeThumbnail: true },
   { ext: ["gltf", "glb"], kind: "3d", label: "glTF model", mime: "model/gltf-binary", writable: false, association: false, nativeThumbnail: false },
   { ext: ["ply"], kind: "3d", label: "PLY mesh", mime: "model/ply", writable: false, association: false, nativeThumbnail: false },
 ];
