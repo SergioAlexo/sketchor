@@ -45,7 +45,7 @@ export function LayoutTabs() {
   const [menu, setMenu] = useState<{ x: number; y: number; name: string } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   // One dialog at a time: they sit over each other and have no backdrop.
-  const [dialog, setDialog] = useState<{ kind: "setup"; name: string } | { kind: "sheets" | "wizard" | "publish" } | null>(null);
+  const [dialog, setDialog] = useState<{ kind: "setup"; name: string } | { kind: "sheets" | "wizard" | "template" | "publish" } | null>(null);
   const closeDialog = () => setDialog(null);
   useEffect(() => {
     if (!dialog) return;
@@ -222,19 +222,18 @@ export function LayoutTabs() {
           <button onClick={() => { move(menu.name, 1); setMenu(null); }}>Move right</button>
           <button onClick={() => { setDialog({ kind: "setup", name: menu.name }); setMenu(null); }}>Page setup...</button>
           <button onClick={() => { remove(menu.name); setMenu(null); }}>Delete</button>
-          {/* L-02 / L-09: an installed sheet template in one click; with none installed the wizard offers to install one. */}
+          {/* L-02 / L-09: an installed sheet template in one click, or the wizard to choose, preview and install templates. */}
           {loadContributedTemplates().slice(0, 8).map((t, i) => (
             <button key={`${t.title}:${i}`} data-testid={`layout-menu-template-${i}`} onClick={() => { addFromTemplate(t); setMenu(null); }}>
               New from template: {t.title}
             </button>
           ))}
-          {loadContributedTemplates().length === 0 && (
-            <button data-testid="layout-menu-template" onClick={() => { setDialog({ kind: "wizard" }); setMenu(null); }}>New from template...</button>
-          )}
+          <button data-testid="layout-menu-template" onClick={() => { setDialog({ kind: "template" }); setMenu(null); }}>From template...</button>
         </div>
       )}
       {dialog?.kind === "publish" && <PublishDialog current={space.layout} onClose={closeDialog} />}
       {dialog?.kind === "wizard" && <LayoutWizard onClose={closeDialog} />}
+      {dialog?.kind === "template" && <LayoutWizard fromTemplate onClose={closeDialog} />}
       {dialog?.kind === "sheets" && <SheetsDialog onClose={closeDialog} />}
       {dialog?.kind === "setup" && <PageSetupDialog key={dialog.name} name={dialog.name} onClose={closeDialog} />}
     </div>

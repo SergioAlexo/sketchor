@@ -398,6 +398,46 @@ export function angleBlock(): BlockDefinition {
   });
 }
 
+/** Parallel-flange channels UPE 80-300 (EN 10365): depth, flange width, web, flange. The root radius is not drawn, as in the other sections. */
+export const CHANNEL_ROWS: readonly [string, number, number, number, number][] = [
+  ["UPE 80", 80, 50, 4, 7],
+  ["UPE 100", 100, 55, 4.5, 7.5],
+  ["UPE 120", 120, 60, 5, 8],
+  ["UPE 140", 140, 65, 5, 9],
+  ["UPE 160", 160, 70, 5.5, 9.5],
+  ["UPE 180", 180, 75, 5.5, 10.5],
+  ["UPE 200", 200, 80, 6, 11],
+  ["UPE 220", 220, 85, 6.5, 12],
+  ["UPE 240", 240, 90, 7, 12.5],
+  ["UPE 270", 270, 95, 7.5, 13.5],
+  ["UPE 300", 300, 100, 9.5, 15],
+];
+
+export function channelBlock(): BlockDefinition {
+  return make({
+    name: "SK_CHANNEL",
+    description: "Channel section with parallel flanges (depth H, flange width B, web tw, flange tf), back of the web at the origin, centred on the depth. Sizes: UPE 80 to 300.",
+    entities: [poly("outline", [[0, -100], [80, -100], [80, -89], [6, -89], [6, 89], [80, 89], [80, 100], [0, 100]])],
+    params: [
+      { kind: "lookup", name: "Size", label: "Section", table: "sections", default: "UPE 200" },
+      linear("H", "Depth H", pt(0, 0), pt(0, 200)),
+      linear("B", "Flange width B", pt(0, 0), pt(80, 0)),
+      linear("tw", "Web tw", pt(0, 0), pt(6, 0)),
+      linear("tf", "Flange tf", pt(0, 0), pt(0, 11)),
+    ],
+    actions: [
+      { kind: "lookup", param: "Size" },
+      stretch("tf", -10, 80, 120, 95, -1),
+      stretch("tf", -10, -95, 120, -80, 1),
+      stretch("tw", 3, -120, 20, 120),
+      stretch("B", 40, -400, 400, 400),
+      stretch("H", -400, 50, 400, 600, 0.5),
+      stretch("H", -400, -600, 400, -50, -0.5),
+    ],
+    lookup: [{ name: "sections", inputs: ["H", "B", "tw", "tf"], rows: CHANNEL_ROWS.map(([label, H, B, tw, tf]) => ({ label, values: { H, B, tw, tf } })) }],
+  });
+}
+
 // ---- Title blocks (origin = lower-right corner of the sheet) ----
 
 export const SHEET_SIZES: readonly { label: string; w: number; h: number }[] = [
@@ -463,6 +503,7 @@ export function shippedBlocks(): BlockDefinition[] {
     weldFilletBlock(),
     datumFeatureBlock(),
     beamIBlock(),
+    channelBlock(),
     hssBlock(),
     angleBlock(),
     titleBlock(),
@@ -486,6 +527,7 @@ export const SHIPPED_CATEGORY: Record<string, string> = {
   SK_WELD_FILLET: "Symbols",
   SK_DATUM: "Symbols",
   SK_BEAM_I: "Structural",
+  SK_CHANNEL: "Structural",
   SK_HSS: "Structural",
   SK_ANGLE: "Structural",
   SK_TITLE_BLOCK: "Title blocks",

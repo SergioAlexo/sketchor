@@ -10,6 +10,7 @@
   "arraypath.copies": "{count} copies",
   "arraypath.aligned": "aligned",
   "arraypath.keepOriginals": "keeping the originals",
+  "arraypath.choose": "Click the path the copies follow - Esc cancels",
   "arraypath.click": "Array along path ({options}): click the path - type a count or spacing first",
   "arraypath.nothingSelected": "Select the objects to array first",
   "arraypath.badPath": "Click a line, arc, circle, polyline, ellipse or spline to follow",

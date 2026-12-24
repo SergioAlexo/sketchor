@@ -13,6 +13,7 @@
   },
   "arraypath.aligned": "alineadas",
   "arraypath.keepOriginals": "conservando los originales",
+  "arraypath.choose": "Haga clic en la trayectoria que siguen las copias - Esc cancela",
   "arraypath.click": "Matriz a lo largo de un trayecto ({options}): haga clic en el trayecto; escriba antes una cantidad o una separación",
   "arraypath.nothingSelected": "Primero seleccione los objetos de la matriz",
   "arraypath.badPath": "Haga clic en la línea, arco, círculo, polilínea, elipse o spline que se debe seguir",

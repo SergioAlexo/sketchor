@@ -33,6 +33,18 @@ export function shownText(text: string): string {
   return textResolver(text);
 }
 
+let itemNumberSource: (host: DimHost, id: EntityId) => string | null = () => null;
+
+/** D-05: registered by `blocks/itemNumber.ts`, which needs block code this module must not import. */
+export function setItemNumberSource(fn: (host: DimHost, id: EntityId) => string | null): void {
+  itemNumberSource = fn;
+}
+
+/** A block instance's number on the parts list, or null. */
+export function itemNumberIn(host: DimHost | null, id: EntityId): string | null {
+  return host ? itemNumberSource(host, id) : null;
+}
+
 export function setActiveDimHost(host: DimHost | null): void {
   active = host;
 }

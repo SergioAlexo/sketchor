@@ -2,6 +2,9 @@ import type { Entity } from "../entities";
 import type { Command } from "../commands";
 import type { SketchDocument } from "../document";
 import type { DocSettings } from "../tables";
+import { activeBlocks } from "../blocks/context";
+import type { BlockDefinition, BlocksHost } from "../blocks/types";
+import { MAX_BLOCK_DEPTH } from "../blocks/types";
 import { parseScale } from "../layouts/viewport";
 
 /**
@@ -122,14 +125,59 @@ export interface AnnotatedForOptions {
 
 /**
  * What `e` looks like at annotation scale `scale`: the entity itself when it is not annotative, a resized copy
- * when it is, `null` when it does not support the scale (and `allVisible` is off).
+ * when it is, `null` when it does not support the scale (and `allVisible` is off). A block that is not annotative
+ * itself but holds annotative objects comes back as a copy that evaluates them at this scale; in an annotative
+ * block they stay as defined, because the block already grows as a whole.
  */
 export function annotatedFor(e: Entity, scale: string, opts: AnnotatedForOptions = {}): Entity | null {
-  if (!isAnnotative(e)) return e;
+  if (!isAnnotative(e)) return e.type === "insert" && holdsAnnotative(e.block) ? withContentsView(e, scale, opts.allVisible === true) : e;
   if (supportsScale(e, scale)) return shiftedForScale(scaledForAnnotation(e, annotationFactor(scale)), scaleOffsetOf(e, scale));
   if (!opts.allVisible) return null;
   const own = (e as Annotatable).annoScales?.[0];
   return shiftedForScale(scaledForAnnotation(e, annotationFactor(own)), own === undefined ? undefined : scaleOffsetOf(e, own));
+}
+
+/* --------------------------- blocks with annotative contents --------------------------- */
+
+type InsertOf = Extract<Entity, { type: "insert" }>;
+
+const holdsCache = new WeakMap<BlocksHost, { rev: number; byName: Map<string, boolean> }>();
+
+/** Does the active drawing's block `name` contain annotative objects, itself or through nested blocks that are not annotative? */
+function holdsAnnotative(name: string): boolean {
+  const host = activeBlocks();
+  if (!host) return false;
+  let c = holdsCache.get(host);
+  if (!c || c.rev !== host.tablesRevision) holdsCache.set(host, (c = { rev: host.tablesRevision, byName: new Map() }));
+  const known = c.byName.get(name);
+  if (known !== undefined) return known;
+  const walk = (block: string, depth: number): boolean => {
+    const def = host.getRecord("blocks", block) as BlockDefinition | undefined;
+    return !!def && depth < MAX_BLOCK_DEPTH && def.entities.some((e) => isAnnotative(e) || (e.type === "insert" && walk(e.block, depth + 1)));
+  };
+  const out = walk(name, 0);
+  c.byName.set(name, out);
+  return out;
+}
+
+const viewCache = new WeakMap<InsertOf, Map<string, InsertOf>>();
+
+/** The insert as `scale` shows it: the same object back per view, so evaluation stays cached between frames. */
+function withContentsView(e: InsertOf, scale: string, allVisible: boolean): InsertOf {
+  const key = `${allVisible ? 1 : 0}|${scale}`;
+  let byView = viewCache.get(e);
+  if (!byView) viewCache.set(e, (byView = new Map()));
+  let out = byView.get(key);
+  if (!out) byView.set(key, (out = { ...e, annoView: { scale, ...(allVisible ? { allVisible } : {}) } }));
+  return out;
+}
+
+/** `e` from a block definition as an insert seen in `view` draws it. What is resized is no longer annotative: its size is final. */
+export function contentForView(e: Entity, view: AnnotationView): Entity | null {
+  const shown = annotatedFor(e, view.scale, view);
+  if (!shown || !isAnnotative(shown)) return shown;
+  const { annotative: _flag, annoScales: _scales, annoOffsets: _offsets, ...rest } = shown as Annotatable;
+  return rest as Entity;
 }
 
 /* ------------------------- per-scale position overrides ------------------------- */
@@ -265,6 +313,10 @@ export function shownIn(e: Entity, view: AnnotationView | null): Entity | null {
  */
 export function fromAnnotated(edited: Entity, stored: Entity, shown: Entity): Entity {
   if (shown === stored || edited.type !== stored.type || shown.type !== stored.type) return edited;
+  if (edited.type === "insert" && edited.annoView) {
+    const { annoView: _view, ...rest } = edited;
+    return rest;
+  }
   // A per-scale override moved the shown copy; the edit moves the stored entity, so the override stays as it was.
   const a = anchorOf(shown);
   const b = anchorOf(stored);

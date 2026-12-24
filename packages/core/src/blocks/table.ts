@@ -349,10 +349,11 @@ export function withColumnRemoved(spec: TableSpec, col: number): TableSpec {
 
 /**
  * A parts list from attribute extraction (B-05): one row per distinct block + attribute values, with a quantity,
- * numbered. `inserts` limits it (default every top-level insert that has attributes or is a block at all).
+ * numbered. Tables are not parts. `inserts` limits it (default every top-level insert that has attributes or is a block at all).
  */
 export function partsListSpec(doc: SketchDocument, opts: { inserts?: readonly InsertEntity[]; title?: string; textHeight?: number } = {}): TableSpec | null {
-  const t = attributeTable(doc, opts.inserts ? { inserts: opts.inserts } : {});
+  const parts = (opts.inserts ?? doc.all().filter((e): e is InsertEntity => e.type === "insert")).filter((i) => !tableOf(doc.getRecord("blocks", i.block) as BlockDefinition | undefined));
+  const t = attributeTable(doc, { inserts: parts });
   if (t.rows.length === 0) return null;
   const tagStart = 6; // Block, Handle, Layer, X, Y, Rotation, then the tags
   const tags = t.headers.slice(tagStart);

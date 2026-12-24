@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseLength, parseTypedInput, resolveTypedInput } from "./typedInput";
+import { parseLength, parseSize, parseTypedInput, resolveTypedInput } from "./typedInput";
 
 /**
  * Typed input is how precise geometry gets drawn: "100<45" has to land
@@ -89,5 +89,18 @@ describe("resolveTypedInput", () => {
     expect(resolveTypedInput({ kind: "polar", length: 1, angleDeg: 0 }, null, null)).toBeNull();
     expect(resolveTypedInput({ kind: "length", length: 1 }, last, null)).toBeNull();
     expect(resolveTypedInput({ kind: "length", length: 1 }, last, last)).toBeNull();
+  });
+});
+
+describe("parseSize", () => {
+  it("reads both sides, either side alone, units and the box's own text", () => {
+    expect(parseSize("80x40", "mm")).toEqual({ width: 80, height: 40 });
+    expect(parseSize("80mm x 2in", "mm")).toEqual({ width: 80, height: 50.8 });
+    expect(parseSize("80;40", "mm")).toEqual({ width: 80, height: 40 });
+    expect(parseSize("80", "mm")).toEqual({ width: 80 });
+    expect(parseSize("x 40", "mm")).toEqual({ height: 40 });
+  });
+  it("refuses what is not a size", () => {
+    for (const s of ["", "x", "80xfoo", "1x2x3"]) expect(parseSize(s, "mm")).toBeNull();
   });
 });

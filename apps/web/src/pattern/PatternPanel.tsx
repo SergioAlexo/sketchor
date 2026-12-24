@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
-import { centroidOfEntities, patternCopyCount, patternOf, type Entity, type PathArraySpec, type PatternSpec } from "@sketchor/core";
-import { applyPattern, doc, explodePattern, updatePattern, useApp } from "../state/store";
+import { centroidOfEntities, pathOf, pathPatternCopyCount, patternCopyCount, patternOf, type Entity, type EntityId, type PathArraySpec, type PathPattern, type PatternSpec } from "@sketchor/core";
+import { applyPathArray, applyPattern, doc, explodePattern, updatePattern, useApp } from "../state/store";
+import { getTool } from "../tools";
+import type { ArrayPathTool } from "../tools/arrayPathTool";
 
 /**
- * Pattern (array) panel: repeats the current selection in a grid or around a
- * circle. The copies are ordinary entities added in one undoable step; the
+ * Pattern (array) panel: repeats the current selection in a grid, around a
+ * circle or along a path. The copies are ordinary entities added in one undoable step; the
  * array is also recorded (SK-09), so selecting any of its members brings its
  * parameters back here to be changed.
  */
@@ -12,7 +14,9 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
   const selection = useApp((s) => s.selection);
   const revision = useApp((s) => s.revision);
 
-  const [kind, setKind] = useState<PatternSpec["kind"]>("rectangular");
+  const [kind, setKind] = useState<PatternSpec["kind"] | "path">("rectangular");
+  // T-35: kept here, not in the tab, so switching tabs does not lose the picked path.
+  const [path, setPath] = useState<PathDraft>(NEW_PATH);
   const [columns, setColumns] = useState(3);
   const [rows, setRows] = useState(1);
   const [columnSpacing, setColumnSpacing] = useState(50);
@@ -64,8 +68,8 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
   const direction = followLine ? line : undefined;
 
   const spec: PatternSpec =
-    kind === "rectangular"
-      ? { kind, columns, rows, columnSpacing, rowSpacing, ...(extent ? { extent } : {}), ...(centred ? { centred } : {}), ...(direction ? { direction } : {}) }
+    kind !== "circular"
+      ? { kind: "rectangular", columns, rows, columnSpacing, rowSpacing, ...(extent ? { extent } : {}), ...(centred ? { centred } : {}), ...(direction ? { direction } : {}) }
       : { kind, count, center, totalAngle: (totalAngle * Math.PI) / 180, rotateItems };
 
   const sourceCount = selection.filter((id) => id !== (spec.kind === "rectangular" ? spec.direction : undefined)).length;
@@ -104,9 +108,15 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
           >
             Circular
           </button>
+          <button className={kind === "path" ? "active" : ""} onClick={() => setKind("path")} data-testid="pattern-kind-path">
+            Along path
+          </button>
         </div>
       </div>
 
+      {kind === "path" && <NewPathArray draft={path} setDraft={setPath} selection={selection} revision={revision} />}
+
+      {kind !== "path" && (<>
       <div className="diagpanel-options">
         {kind === "rectangular" ? (
           <>
@@ -252,11 +262,99 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
             : `${sourceCount} to repeat — ${willAdd} ${willAdd === 1 ? "copy" : "copies"} will be added as one undoable step.`}
         </div>
       </div>
+      </>)}
     </aside>
   );
 }
 
-/** SK-09: the values of a recorded array along a path (made by the `arraypath` tool with `keep`). */
+interface PathDraft extends Omit<PathPattern, "path"> {
+  path: EntityId | null;
+  linked: boolean;
+}
+
+const NEW_PATH: PathDraft = { path: null, mode: "count", count: 5, spacing: 10, align: true, replaceSource: false, linked: true };
+
+/** T-35: the form for a new array along a path. The path is clicked on the canvas (it need not be selected). */
+function NewPathArray({ draft, setDraft, selection, revision }: { draft: PathDraft; setDraft: (next: (d: PathDraft) => PathDraft) => void; selection: EntityId[]; revision: number }) {
+  const { path, linked, ...rest } = draft;
+  const target = path ? doc.get(path) : undefined;
+  const usable = !!target && pathOf(target) !== null;
+  const set = (patch: Partial<PathDraft>) => setDraft((d) => ({ ...d, ...patch }));
+  const sources = selection.filter((id) => id !== path && !!doc.get(id)).length;
+  const willAdd = usable && path && sources ? pathPatternCopyCount(doc, { ...rest, path }, sources) : 0;
+  const pick = () => {
+    // The tool switch first: it cancels whatever was running, which would also drop the request.
+    useApp.getState().setTool("arraypath");
+    (getTool("arraypath") as ArrayPathTool).choosePath((id) => set({ path: id }));
+  };
+  return (
+    <>
+      <div className="diagpanel-options">
+        <button className="btn" onClick={pick} title="Click the line, arc, circle, polyline, ellipse or spline the copies follow" data-testid="pattern-pick-path">
+          {usable ? `Path: ${target.name ?? target.type} (change)` : "Pick path"}
+        </button>
+        <PathLayoutFields draft={draft} set={set} />
+        <label className="checkbox" title="The copies follow later edits to the path and the originals, and this panel can change the array">
+          <input type="checkbox" checked={linked} onChange={(e) => set({ linked: e.target.checked })} data-testid="pattern-path-linked" />
+          Keep linked
+        </label>
+        {!linked && (
+          <label className="checkbox">
+            <input type="checkbox" checked={!!draft.replaceSource} onChange={(e) => set({ replaceSource: e.target.checked })} data-testid="pattern-path-replace" />
+            Delete the originals
+          </label>
+        )}
+      </div>
+      <div className="diagpanel-actions">
+        <button className="btn primary" disabled={willAdd === 0} onClick={() => path && applyPathArray({ ...rest, path }, linked)} data-testid="pattern-apply">
+          Apply ({willAdd})
+        </button>
+      </div>
+      <div className="diagpanel-list">
+        <div className="diagpanel-empty" data-revision={revision}>
+          {sources === 0
+            ? "Select the geometry to repeat, then pick the path."
+            : !usable
+              ? "Pick the path the copies follow."
+              : `${sources} to repeat — ${willAdd} ${willAdd === 1 ? "copy" : "copies"} will be added as one undoable step.`}
+        </div>
+      </div>
+    </>
+  );
+}
+
+type PathLayout = Pick<PathPattern, "mode" | "count" | "spacing" | "align">;
+
+/** Count or spacing, and whether the copies turn: shared by a new and a recorded path array. */
+function PathLayoutFields({ draft, set }: { draft: PathLayout; set: (patch: Partial<PathLayout>) => void }) {
+  const byCount = draft.mode === "count";
+  return (
+    <>
+      <label className="checkbox">
+        <input type="checkbox" checked={!byCount} onChange={(e) => set({ mode: e.target.checked ? "spacing" : "count", spacing: draft.spacing > 0 ? draft.spacing : 10 })} data-testid="pattern-path-by-spacing" />
+        Set the spacing instead of the count
+      </label>
+      <label>
+        {byCount ? "Count" : "Spacing"}
+        <input
+          type="number"
+          value={byCount ? draft.count : draft.spacing}
+          onChange={(e) => {
+            const v = Number(e.target.value) || 0;
+            set(byCount ? { count: Math.max(1, Math.floor(v)) } : { spacing: v });
+          }}
+          data-testid="pattern-path-value"
+        />
+      </label>
+      <label className="checkbox">
+        <input type="checkbox" checked={draft.align} onChange={(e) => set({ align: e.target.checked })} data-testid="pattern-path-align" />
+        Turn copies with the path
+      </label>
+    </>
+  );
+}
+
+/** SK-09: the values of a recorded array along a path (made here or by the `arraypath` tool with `keep`). */
 function PathArrayFields({ name, spec, onClose }: { name: string; spec: PathArraySpec; onClose: () => void }) {
   const [draft, setDraft] = useState(spec);
   const byCount = draft.mode === "count";
@@ -269,26 +367,7 @@ function PathArrayFields({ name, spec, onClose }: { name: string; spec: PathArra
         </button>
       </div>
       <div className="diagpanel-options">
-        <label className="checkbox">
-          <input type="checkbox" checked={!byCount} onChange={(e) => setDraft({ ...draft, mode: e.target.checked ? "spacing" : "count", spacing: draft.spacing > 0 ? draft.spacing : 10 })} data-testid="pattern-path-by-spacing" />
-          Set the spacing instead of the count
-        </label>
-        <label>
-          {byCount ? "Count" : "Spacing"}
-          <input
-            type="number"
-            value={byCount ? draft.count : draft.spacing}
-            onChange={(e) => {
-              const v = Number(e.target.value) || 0;
-              setDraft(byCount ? { ...draft, count: Math.max(1, Math.floor(v)) } : { ...draft, spacing: v });
-            }}
-            data-testid="pattern-path-value"
-          />
-        </label>
-        <label className="checkbox">
-          <input type="checkbox" checked={draft.align} onChange={(e) => setDraft({ ...draft, align: e.target.checked })} data-testid="pattern-path-align" />
-          Turn copies with the path
-        </label>
+        <PathLayoutFields draft={draft} set={(patch) => setDraft({ ...draft, ...patch })} />
       </div>
       <div className="diagpanel-actions">
         <button className="btn primary" disabled={!byCount && !(draft.spacing > 0)} onClick={() => updatePattern(name, draft)} data-testid="pattern-update">

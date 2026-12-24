@@ -1,7 +1,7 @@
 import { pickerAccept } from "../android/androidBridge";
 import { useMemo, useRef, useState } from "react";
 import {
-  blockFromEntities,
+  blocksFromFile,
   blockCountCsv,
   blockCountTable,
   blockPreviewEntities,
@@ -15,10 +15,7 @@ import {
   SHIPPED_CATEGORY,
   shippedLibrary,
   libraryEntry,
-  parseDxf,
   planLibraryImport,
-  sanitizeBlockName,
-  SketchDocument,
   type BlockDefinition,
   type Command,
   type LibraryEntry,
@@ -29,11 +26,13 @@ import { addToLibrary, loadLibrary, removeFromLibrary, setLibraryTags } from "./
 import { filterLibrary, libraryTags, parseTags } from "@sketchor/core";
 import { installBlockPack, loadContributedBlocks } from "./packStore";
 import { endBlockDrag, startBlockDrag, type DraggedBlock } from "./blockDrag";
+import { BlockFolderView } from "./BlockFolderView";
 
 /**
  * The block library (B-06, Ctrl+3). "This drawing" lists the definitions with
  * thumbnails and instance counts; "Library" holds favourites that follow the
- * user across drawings (and files added from disk). Clicking Insert activates
+ * user across drawings (and files added from disk); "Folder" lists the
+ * drawing files of a folder and favourite files. Clicking Insert activates
  * the Insert tool with that block, importing it first when it is not yet in
  * the drawing.
  */
@@ -41,7 +40,7 @@ export function BlockLibraryPanel({ onClose }: { onClose: () => void }) {
   const revision = useApp((s) => s.revision);
   const setTool = useApp((s) => s.setTool);
   const setInsert = useApp((s) => s.setInsertSettings);
-  const [source, setSource] = useState<"drawing" | "library" | "sketchor">("drawing");
+  const [source, setSource] = useState<"drawing" | "library" | "folder" | "sketchor">("drawing");
   const [query, setQuery] = useState("");
   const [library, setLibrary] = useState<LibraryEntry[]>(() => loadLibrary());
   const [note, setNote] = useState("");
@@ -124,21 +123,13 @@ export function BlockLibraryPanel({ onClose }: { onClose: () => void }) {
   const addFile = async (file: File) => {
     try {
       const text = await file.text();
-      const name = sanitizeBlockName(file.name);
-      let entry: LibraryEntry;
-      if (/\.sketchor$/i.test(file.name)) {
-        const src = SketchDocument.fromJSON(JSON.parse(text));
-        const deps = (src.records("blocks") as BlockDefinition[]).map((d) => structuredClone(d));
-        entry = { def: blockFromEntities(name, src.all()), deps };
-      } else {
-        entry = { def: blockFromEntities(name, parseDxf(text, { blocks: "explode" }).entities), deps: [] };
-      }
-      if (entry.def.entities.length === 0) {
+      const { whole: entry } = blocksFromFile(file.name, text);
+      if (!entry) {
         setNote(`${file.name}: nothing to insert`);
         return;
       }
       if (!addToLibrary(entry)) setNote("The browser refused to store the library (full?)");
-      else setNote(`${name} added to the library`);
+      else setNote(`${entry.def.name} added to the library`);
       setLibrary(loadLibrary());
       setSource("library");
     } catch {
@@ -160,6 +151,9 @@ export function BlockLibraryPanel({ onClose }: { onClose: () => void }) {
         </button>
         <button className={`btn ghost sm ${source === "library" ? "active" : ""}`} data-testid="blocklib-library" onClick={() => setSource("library")}>
           Library
+        </button>
+        <button className={`btn ghost sm ${source === "folder" ? "active" : ""}`} data-testid="blocklib-folder" onClick={() => setSource("folder")}>
+          Folder
         </button>
         <button className={`btn ghost sm ${source === "sketchor" ? "active" : ""}`} data-testid="blocklib-sketchor" onClick={() => setSource("sketchor")}>
           Sketchor library
@@ -283,6 +277,7 @@ export function BlockLibraryPanel({ onClose }: { onClose: () => void }) {
               </div>
             );
           })}
+        {source === "folder" && <BlockFolderView query={query} onInsert={insertFromLibrary} />}
         {source === "sketchor" &&
           shippedShown.map(({ entry: e, category }, i) => (
             <div key={e.def.name}>

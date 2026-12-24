@@ -18,8 +18,9 @@ import { withBlocks } from "./context";
 import { dynamicSpecOf, evaluateDynamic } from "./dynamic";
 import { planDynamicExport } from "./dynamicExport";
 import { fixtureDoor, fixtureWindow } from "./dynamicFixtures";
-import { flattenInserts } from "./evaluate";
+import { evaluateInsert, flattenInserts } from "./evaluate";
 import { makeInsert } from "./ops";
+import type { BlockDefinition } from "./types";
 
 const inserts = (): InsertEntity[] => [
   makeInsert("w0", "FX_WINDOW", { x: 0, y: 0 }),
@@ -103,5 +104,22 @@ describe("AC1032 round trip re-opens a live dynamic block", () => {
     expect(ins.params!.Vue).toBe(state);
     expect(ins.params!.Width).toBe(1100);
     expect(evaluateDynamic(out.blocks[0], ins.params).length).toBeGreaterThan(0);
+  });
+});
+
+// The stored actions name the definition's entities by id. Those ids came back
+// new, so a reopened dynamic block ignored its own parameters.
+describe("dynamic block reopened from DXF", () => {
+  it("still stretches: its actions find the definition's entities", () => {
+    const def = fixtureWindow();
+    const back = parseDxf(entitiesToDxf2018([makeInsert("w", def.name, { x: 0, y: 0 })], { blocks: [def] })).blocks!.find((b) => b.name === def.name)!;
+    expect(back.entities.map((e) => e.id)).toEqual(def.entities.map((e) => e.id));
+    const width = (d: BlockDefinition) => {
+      const host = { getRecord: (_t: string, n: string) => (n === d.name ? d : undefined), tablesRevision: 0 };
+      const b = boundsOf(evaluateInsert(host, makeInsert("x", d.name, { x: 0, y: 0 }, { params: { Width: 1800 } })))!;
+      return b.maxX - b.minX;
+    };
+    expect(width(back)).toBeCloseTo(width(def), 6);
+    expect(width(back)).toBeCloseTo(1800, 6);
   });
 });

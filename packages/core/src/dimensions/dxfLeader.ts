@@ -3,7 +3,7 @@ import type { DimensionEntity } from "../entities";
 import type { Point } from "../geometry";
 import { pair } from "../dxfw/write";
 import { dimStyleFor, layoutOf } from "./resolve";
-import { leaderPlainText, leaderSide } from "./leader";
+import { leaderPlainText, leaderSide, leaderWrapWidth } from "./leader";
 import type { DimHost } from "./context";
 
 /**
@@ -26,6 +26,8 @@ export interface LeaderDxfInfo {
   landing: number;
   /** Text box (file units): where its attach edge is and how wide it is. */
   textWidth: number;
+  /** Wrap width of the text (file units); 0 = not wrapped. */
+  wrap: number;
   textAt: Point | null;
   /** The text as MTEXT codes. */
   text: string;
@@ -48,14 +50,15 @@ export function leaderDxfInfo(e: DimensionEntity, host: DimHost | null, scale: n
   const k = (e.scale && e.scale > 0 ? e.scale : 1) * (st.scale > 0 ? st.scale : 1);
   const lay = layoutOf(e, host);
   const arrow = st.arrowSize * k;
-  const filled = host ? withObjectFields(e, (id) => host.get(id)).textOverride : e.textOverride;
+  const filled = host ? withObjectFields(e, host).textOverride : e.textOverride;
   const text = leaderPlainText(filled);
   return {
     style: e.style || "Standard",
     arrow: arrow * scale,
     textHeight: st.textHeight * k * scale,
     landing: (e.landing !== undefined ? Math.max(0, e.landing) : 2 * arrow) * scale,
-    textWidth: (lay.text?.width ?? 0) * scale,
+    textWidth: Math.max(0, ...[lay.text, ...(lay.more ?? [])].map((t) => t?.width ?? 0)) * scale,
+    wrap: (leaderWrapWidth(e) ?? 0) * scale,
     textAt: lay.text ? { x: lay.text.at.x * scale, y: lay.text.at.y * scale } : null,
     text: text ? (filled ?? "") : "",
     side: leaderSide(e.defPoints),
@@ -126,7 +129,7 @@ export function mleaderRecordText(e: DimensionEntity, info: LeaderDxfInfo, style
     `174\n2\n175\n2\n176\n${side > 0 ? 0 : 2}\n177\n0\n` +
     `290\n${hasText ? 1 : 0}\n` +
     (hasText ? pair(304, info.text.replace(/[\r\n]+/g, "\\P")) + P3(11, { x: 0, y: 0 }, 1) + (font ? `340\n${font}\n` : "") : "") +
-    (hasText ? P3(12, textLoc) + P3(13, { x: 1, y: 0 }) + pair(42, 0) + pair(43, info.textWidth) + pair(44, info.textHeight) + pair(45, 1) : "") +
+    (hasText ? P3(12, textLoc) + P3(13, { x: 1, y: 0 }) + pair(42, 0) + pair(43, info.wrap || info.textWidth) + pair(44, info.textHeight) + pair(45, 1) : "") +
     `170\n1\n90\n${ARGB_BYBLOCK}\n171\n1\n172\n1\n91\n${ARGB_BG}\n141\n1.5\n92\n0\n291\n0\n292\n0\n173\n0\n293\n0\n` +
     pair(142, 0) + pair(143, 0) + `294\n0\n295\n1\n296\n0\n` +
     P3(110, { x: 0, y: 0 }) + P3(111, { x: 1, y: 0 }) + P3(112, { x: 0, y: 1 }) +
@@ -179,9 +182,9 @@ function vertices(pairs: readonly { code: number; value: string }[]): Point[] {
 /**
  * A LEADER as a `leader` dimension (file units; the caller rescales like any
  * dimension). `text` is the associated MTEXT/TEXT content when the record names
- * one. Null when it has fewer than two vertices.
+ * one, `wrap` that MTEXT's own width (0 = none). Null when it has fewer than two vertices.
  */
-export function leaderFromRecord(rec: LeaderRecordReader, text: string): Omit<DimensionEntity, "id"> | null {
+export function leaderFromRecord(rec: LeaderRecordReader, text: string, wrap = 0): Omit<DimensionEntity, "id"> | null {
   const pts = vertices(rec.pairs);
   if (pts.length < 2) return null;
   const get = (code: number): string | undefined => rec.pairs.find((p) => p.code === code)?.value;
@@ -195,7 +198,10 @@ export function leaderFromRecord(rec: LeaderRecordReader, text: string): Omit<Di
   if (h > 0) overrides.textHeight = h;
   if (Object.keys(overrides).length) out.overrides = overrides;
   if (nz(get(75)) === 0) out.landing = 0;
-  if (nz(get(73)) !== 3 && text) out.textOverride = text;
+  if (nz(get(73)) !== 3 && text) {
+    out.textOverride = text;
+    if (wrap > 0) out.textWidth = wrap;
+  }
   return out;
 }
 
@@ -248,7 +254,11 @@ export function mleaderFromRecord(rec: LeaderRecordReader): Omit<DimensionEntity
   else if (Number.isFinite(dog) && dog > 0) out.landing = dog;
   const contentType = val(after, 172);
   const raw = head.find((p) => p.code === 304 && !p.value.startsWith("LEADER_LINE"))?.value;
-  if (raw && contentType !== "0") out.textOverride = raw;
+  if (raw && contentType !== "0") {
+    out.textOverride = raw;
+    const width = nz(val(head, 43));
+    if (width > 0) out.textWidth = width;
+  }
   const overrides: NonNullable<DimensionEntity["overrides"]> = {};
   const th = nz(val(head, 41));
   if (th > 0) overrides.textHeight = th;

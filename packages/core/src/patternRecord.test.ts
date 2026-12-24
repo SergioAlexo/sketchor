@@ -9,7 +9,7 @@ import { parseDxf } from "./dxf";
 import { entitiesToDxf2018 } from "./dxfw";
 import type { CircleEntity, Entity } from "./entities";
 import { gridCells, type PatternSpec } from "./pattern";
-import { createPatternCommands, mirrorAxisLine, patternOf, patternRecords, updatePatternCommands } from "./patternRecord";
+import { createPatternCommands, mirrorAxisLine, pathArrayCommands, patternOf, patternRecords, updatePatternCommands } from "./patternRecord";
 
 const source: Entity = { id: "c", type: "circle", center: { x: 0, y: 0 }, radius: 5 };
 const grid = (columns: number, columnSpacing = 20, rows = 1): PatternSpec => ({ kind: "rectangular", columns, rows, columnSpacing, rowSpacing: 30 });
@@ -179,5 +179,31 @@ describe("a grid that follows a line", () => {
     expect(ends()).toEqual(["-20,0", "-40,0"]);
     bus.undo();
     expect(ends()).toEqual(["0,20", "0,40"]);
+  });
+});
+
+describe("pathArrayCommands", () => {
+  const setup = () => {
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    bus.execute({ type: "add-entity", entity: source });
+    bus.execute({ type: "add-entity", entity: { id: "p", type: "line", a: { x: 0, y: 0 }, b: { x: 100, y: 0 } } });
+    return { doc, bus };
+  };
+  const spec = { path: "p", mode: "count", count: 3, spacing: 0, align: true, replaceSource: true } as const;
+
+  it("linked: records the array and never deletes the originals", () => {
+    const { doc, bus } = setup();
+    bus.execute({ type: "batch", commands: pathArrayCommands(doc, ["c"], spec, true) });
+    expect(doc.get("c")).toBeDefined();
+    expect(patternRecords(doc)).toHaveLength(1);
+    expect(patternRecords(doc)[0].spec).not.toHaveProperty("replaceSource");
+  });
+  it("not linked: plain copies, originals replaced when asked", () => {
+    const { doc, bus } = setup();
+    bus.execute({ type: "batch", commands: pathArrayCommands(doc, ["c"], spec, false) });
+    expect(doc.get("c")).toBeUndefined();
+    expect(patternRecords(doc)).toHaveLength(0);
+    expect(doc.all().filter((e) => e.type === "circle")).toHaveLength(3);
   });
 });

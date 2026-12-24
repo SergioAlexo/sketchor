@@ -41,6 +41,15 @@ export function addLeaderLine(d: DimensionEntity, tip: Point): DimensionEntity {
   return { ...d, branches: [...(d.branches ?? []), [{ x: tip.x, y: tip.y }]] };
 }
 
+/** Wraps a leader's text to `width` (mm); null = back to one line per typed line. */
+export function withLeaderWrap(d: DimensionEntity, width: number | null): DimensionEntity {
+  if (d.kind !== "leader") return d;
+  if (width !== null && !(Number.isFinite(width) && width > 0)) return d;
+  const { textWidth, ...rest } = d;
+  if ((textWidth ?? null) === width) return d;
+  return width === null ? rest : { ...rest, textWidth: width };
+}
+
 /** Number of leader lines (the main one plus branches). */
 export function leaderLineCount(d: DimensionEntity): number {
   return d.kind === "leader" ? 1 + (d.branches?.length ?? 0) : 0;
