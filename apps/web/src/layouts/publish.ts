@@ -3,6 +3,7 @@ import { saveBytesAs } from "../io/saveBytes";
 import { doc } from "../state/store";
 import { activeSaveTarget } from "../io/drawingFile";
 import { escapeHtml, printHtml } from "../print/printHtml";
+import { t } from "../i18n";
 
 /**
  * L-06: plots the named layouts (each at its own paper size, 1:1) into one PDF and hands it to the print
@@ -17,7 +18,7 @@ export function publishLayouts(names: string[], opts: PlotOptions = {}): boolean
   const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "application/pdf" }));
   printHtml(
     `<object data="${url}" type="application/pdf" style="width:100%;height:78vh"></object>` +
-      `<p><a href="${url}" download="${escapeHtml(label)}.pdf">Download ${escapeHtml(label)}.pdf</a> (${names.length} sheet${names.length === 1 ? "" : "s"})</p>`,
+      `<p><a href="${url}" download="${escapeHtml(label)}.pdf">${t("layouts.downloadPdf", { file: `${escapeHtml(label)}.pdf` })}</a> (${t("layouts.sheetCount", { count: names.length })})</p>`,
     { fileName: label, pdf: bytes },
   );
   return true;
@@ -28,5 +29,5 @@ export async function saveLayoutSvg(name: string): Promise<boolean> {
   const svg = layoutToSvg(doc, name);
   if (!svg) return false;
   const base = (activeSaveTarget()?.name ?? "Sketchor drawing").replace(/\.[^./\\]+$/, "");
-  return saveBytesAs(`${base} - ${name}.svg`, new TextEncoder().encode(svg), { description: "SVG sheet", mime: "image/svg+xml", ext: "svg" });
+  return saveBytesAs(`${base} - ${name}.svg`, new TextEncoder().encode(svg), { description: t("filetype.svgSheet"), mime: "image/svg+xml", ext: "svg" });
 }

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { PAPER_SIZE_NAMES, getLayout, paperSpec, type LayoutRecord, type PlotStyle } from "@sketchor/core";
 import { bus, doc } from "../state/store";
+import { t } from "../i18n";
 
 /** L-02 page setup: paper size (list + custom), orientation, margins and plot style, applied as one undoable record change. */
 export function PageSetupDialog({ name, onClose }: { name: string; onClose: () => void }) {
@@ -10,7 +11,7 @@ export function PageSetupDialog({ name, onClose }: { name: string; onClose: () =
   const p = draft.paper;
 
   const setSize = (size: string) =>
-    setDraft({ ...draft, paper: size === "Custom" ? { ...p, size: "Custom" } : paperSpec(size, p.orientation) });
+    setDraft({ ...draft, paper: size === "Custom" ? { ...p, size: t("pagesetup.custom") } : paperSpec(size, p.orientation) });
   const setOrientation = (o: "landscape" | "portrait") => {
     const [w, h] = o === "landscape" ? [Math.max(p.w, p.h), Math.min(p.w, p.h)] : [Math.min(p.w, p.h), Math.max(p.w, p.h)];
     setDraft({ ...draft, paper: { ...p, w, h, orientation: o } });
@@ -30,20 +31,20 @@ export function PageSetupDialog({ name, onClose }: { name: string; onClose: () =
 
   return (
     <div className="fill-panel" data-testid="page-setup" style={{ minWidth: 340, top: "20%", position: "fixed" }}>
-      <strong>Page setup - {name}</strong>
+      <strong>{t("pagesetup.heading", { name })}</strong>
       <div className="fill-row">
         <label>
-          Paper{" "}
+          {t("layouts.paper")}{" "}
           <select value={p.size} data-testid="page-size" onChange={(e) => setSize(e.target.value)}>
             {PAPER_SIZE_NAMES.map((n) => (
-              <option key={n}>{n}</option>
+              <option key={n} value={n}>{n === "Custom" ? t("pagesetup.custom") : n}</option>
             ))}
           </select>
         </label>
         <label>
           <select value={p.orientation} data-testid="page-orientation" onChange={(e) => setOrientation(e.target.value as "landscape" | "portrait")}>
-            <option value="landscape">Landscape</option>
-            <option value="portrait">Portrait</option>
+            <option value="landscape">{t("layouts.landscape")}</option>
+            <option value="portrait">{t("layouts.portrait")}</option>
           </select>
         </label>
       </div>
@@ -62,27 +63,27 @@ export function PageSetupDialog({ name, onClose }: { name: string; onClose: () =
         </div>
       )}
       <div className="fill-row" style={{ flexWrap: "wrap" }}>
-        {margin("left", "Left")}
-        {margin("right", "Right")}
-        {margin("top", "Top")}
-        {margin("bottom", "Bottom")}
+        {margin("left", t("pagesetup.left"))}
+        {margin("right", t("pagesetup.right"))}
+        {margin("top", t("pagesetup.top"))}
+        {margin("bottom", t("pagesetup.bottom"))}
       </div>
       <div className="fill-row">
         <label>
-          Plot style{" "}
+          {t("pagesetup.plotStyle")}{" "}
           <select value={draft.plotSettings.plotStyle} data-testid="page-plot-style" onChange={(e) => setDraft({ ...draft, plotSettings: { ...draft.plotSettings, plotStyle: e.target.value as PlotStyle } })}>
-            <option>as displayed</option>
-            <option>monochrome</option>
-            <option>grayscale</option>
+            <option value="as displayed">{t("pagesetup.asDisplayed")}</option>
+            <option value="monochrome">{t("pagesetup.monochrome")}</option>
+            <option value="grayscale">{t("pagesetup.grayscale")}</option>
           </select>
         </label>
         <label>
-          <input type="checkbox" checked={draft.plotSettings.scaleLineweights} onChange={(e) => setDraft({ ...draft, plotSettings: { ...draft.plotSettings, scaleLineweights: e.target.checked } })} /> Scale lineweights
+          <input type="checkbox" checked={draft.plotSettings.scaleLineweights} onChange={(e) => setDraft({ ...draft, plotSettings: { ...draft.plotSettings, scaleLineweights: e.target.checked } })} />{" "}{t("pagesetup.scaleLineweights")}
         </label>
       </div>
       <div className="fill-row">
-        <button className="btn" data-testid="page-setup-ok" onClick={apply}>OK</button>
-        <button className="btn ghost" onClick={onClose}>Cancel</button>
+        <button className="btn" data-testid="page-setup-ok" onClick={apply}>{t("common.ok")}</button>
+        <button className="btn ghost" onClick={onClose}>{t("common.cancel")}</button>
       </div>
     </div>
   );
