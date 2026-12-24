@@ -30,7 +30,8 @@ import { dimensionFromRecord } from "./dimensions/dxfDim";
 import { leaderFromRecord, mleaderFromRecord } from "./dimensions/dxfLeader";
 import { toleranceFromRecord } from "./dimensions/gdt";
 import { dimStyleFromDxf } from "./dimensions/dxfVars";
-import { tableOf, type TableSpec } from "./blocks/table";
+import { tableBlock, tableBody, tableOf, type TableSpec } from "./blocks/table";
+import { scaleTable, tableFromDxf } from "./blocks/dxfTable";
 import { layoutDimension } from "./dimensions/layout";
 import { DEFAULT_DIM_STYLE, dimStyleOf, type DimStyle } from "./dimensions/style";
 import { collectForeignObjects, type ForeignRecord } from "./foreign";
@@ -1022,6 +1023,9 @@ interface ConvertContext {
   dynImport?: DynamicImportPlan;
   /** D-10: the records of dimensions carrying `ACAD` XDATA (style overrides), by entity id; applied once the styles are known. */
   dstyle?: Map<string, RawEntity["pairs"]>;
+  /** D-12: the drawing's TABLESTYLEs by handle, and the tables read so far (file units) by the block name each was given. */
+  tableStyles?: Map<string, RawEntity>;
+  tables?: Map<string, TableSpec>;
 }
 
 /**
@@ -1348,6 +1352,34 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
         }
         break;
       }
+      case "ACAD_TABLE": {
+        // D-12: a table comes in as a table block (cells stay editable). When its cells cannot be used, or the caller
+        // wants plain geometry, it is what its anonymous block draws.
+        const name = str(raw, 2, "");
+        const art = ctx.blocks.get(name);
+        const table = !ctx.keep && art ? null : tableFromDxf(raw, art?.body ?? [], (h) => ctx.tableStyles?.get(h));
+        if (table) {
+          const place = { at: table.at, rotation: table.rotation };
+          if (ctx.keep && ctx.tables) {
+            let block = "TABLE1";
+            for (let i = 2; ctx.blocks.has(block) || ctx.tables.has(block); i++) block = `TABLE${i}`;
+            ctx.tables.set(block, table.spec);
+            entities.push({ id: newEntityId(), type: "insert", block, insert: place.at, scale: { x: 1, y: 1 }, rotation: place.rotation, attributes: {}, ...(rawLayer !== "0" ? { layer: rawLayer } : {}) } as InsertEntity);
+          } else for (const e of tableBody(table.spec)) entities.push(placeEntity({ ...e, layer }, ORIGIN, place.at, 1, 1, place.rotation, (m) => warnings.push(m)));
+          break;
+        }
+        const drawn = art
+          ? convertRecords([{ type: "INSERT", pairs: raw.pairs.filter((p, i) => i < 200 && (p.code === 8 || p.code === 2 || p.code === 10 || p.code === 20)) }], { ...ctx, usedIds: undefined, handleToId: undefined, keep: false })
+          : [];
+        if (drawn.length > 0) {
+          if (ctx.keep) warnings.push("a table's cells could not be read - it was opened as lines and text");
+          entities.push(...drawn);
+          break;
+        }
+        warnings.push(`unsupported entity: ${raw.type}`);
+        if (ctx.depth === 0) ctx.foreign?.push(raw);
+        break;
+      }
       case "TOLERANCE": {
         // D-06: a feature control frame comes in as a `tolerance` dimension.
         const d = toleranceFromRecord(raw.pairs);
@@ -1471,7 +1503,9 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
   const dynPlan = keep ? planDynamicImport(collectSectionRecords(allPairs, "TABLES"), collectSectionRecords(allPairs, "OBJECTS"), MM_PER_INSUNIT[insUnits] || 1) : undefined;
   const bodyHandles = new Map<string, string>();
   const dstyle = new Map<string, RawEntity["pairs"]>();
-  const converted = convertRecords(raws, { blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, foreign: foreignRaws, dynImport: dynPlan, dstyle });
+  const tables = new Map<string, TableSpec>();
+  const tableStyles = new Map(collectSectionRecords(allPairs, "OBJECTS").filter((r) => r.type === "TABLESTYLE").map((r) => [str(r, 5, "").toUpperCase(), r] as const));
+  const converted = convertRecords(raws, { tables, tableStyles, blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, foreign: foreignRaws, dynImport: dynPlan, dstyle });
   // H-09: an associative HATCH follows its boundary objects only when every one of them came through as an entity.
   for (const e of converted) {
     const handles = e.type === "hatch" ? hatchSources.get(e.id) : undefined;
@@ -1483,7 +1517,7 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     }
   }
   const entities = scaleToMm(converted, insUnits);
-  const paper = importPaperSpace(allPairs, paperRaws, blocks, { blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, dynImport: dynPlan, dstyle }, insUnits, sheetInDrawingUnits(allPairs));
+  const paper = importPaperSpace(allPairs, paperRaws, blocks, { tables, tableStyles, blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, dynImport: dynPlan, dstyle }, insUnits, sheetInDrawingUnits(allPairs));
   /** X-09: what the anonymous block an unmodelled record names draws, in mm. */
   const foreignBody = (raw: RawEntity, units: number): ForeignRecord["body"] => {
     const name = str(raw, 2, "");
@@ -1494,7 +1528,8 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     const good = drawn.filter((e) => saneNumbers(e));
     return good.length > 0 ? { basePoint: { x: def.base.x * u, y: def.base.y * u }, entities: good } : undefined;
   };
-  const blockDefs = keep ? buildBlockDefinitions(blocks, { blocks, warnings, depth: 0, stack: new Set(), keep, handleToId: bodyHandles, dynImport: dynPlan }, insUnits, allPairs, foreignBody) : [];
+  const blockDefs = keep ? buildBlockDefinitions(blocks, { tables, tableStyles, blocks, warnings, depth: 0, stack: new Set(), keep, handleToId: bodyHandles, dynImport: dynPlan }, insUnits, allPairs, foreignBody) : [];
+  for (const [name, spec] of tables) blockDefs.push(tableBlock(name, scaleTable(spec, MM_PER_INSUNIT[insUnits] || 1)));
   if (dynPlan) {
     for (const [name, spec] of dynPlan.specs(bodyHandles)) {
       const d = blockDefs.find((x) => x.name === name);
@@ -1990,7 +2025,7 @@ const SUPPORTED_TYPES = new Set([
 ]);
 
 /** Types that come in only when their record makes sense; one that did not lists the type as skipped. */
-const SOMETIMES_READ = new Set(["DIMENSION", "TOLERANCE"]);
+const SOMETIMES_READ = new Set(["DIMENSION", "TOLERANCE", "ACAD_TABLE"]);
 
 /** Tallies raw DXF entity types into parsed/skipped buckets for the import report. */
 function buildImportReport(raws: RawEntity[], unread: ReadonlySet<string>): DxfImportReport {

@@ -41,6 +41,21 @@ export function importCommands(
   if (!replace) {
     // Ids restored from SKETCHOR XDATA may already exist here: an add-import gets fresh ids, and the id-keyed extras are dropped.
     entities = entities.map((e) => (doc.get(e.id) ? { ...e, id: newEntityId() } : e));
+    // D-12: a table's block name is made up on import (TABLE1...), so a clash is another table, not the same block again.
+    const names = new Map<string, string>();
+    const taken = new Set(blocks.map((b) => b.name));
+    for (const b of blocks) {
+      if (!b.table || !doc.hasRecord("blocks", b.name)) continue;
+      let i = 1;
+      while (doc.hasRecord("blocks", `TABLE${i}`) || taken.has(`TABLE${i}`)) i++;
+      names.set(b.name, `TABLE${i}`);
+      taken.add(`TABLE${i}`);
+    }
+    if (names.size > 0) {
+      const renamed = (e: Entity): Entity => (e.type === "insert" && names.has(e.block) ? { ...e, block: names.get(e.block)! } : e);
+      entities = entities.map(renamed);
+      blocks = blocks.map((b) => ({ ...b, name: names.get(b.name) ?? b.name, entities: b.entities.map(renamed) }));
+    }
     extras = { dimStyles: extras.dimStyles, linetypes: extras.linetypes };
   }
   if (replace) {

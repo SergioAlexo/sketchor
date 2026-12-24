@@ -3,7 +3,7 @@ import type { Point } from "./geometry";
 import { registerRecordRefRewriter, type TableRecord } from "./tables";
 
 /**
- * X-09: an entity the importer doesn't model (PROXY, 3DSOLID, ACAD_TABLE,
+ * X-09: an entity the importer doesn't model (PROXY, 3DSOLID, an unreadable ACAD_TABLE,
  * anything unknown), kept as its raw group-code pairs in the `foreign`
  * table so opening and re-saving a colleague's DXF doesn't silently delete
  * it. It is invisible and untouchable in Sketchor; the AC1032 writer puts it
