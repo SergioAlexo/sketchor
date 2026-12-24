@@ -1,6 +1,6 @@
 import { emitFileSaved } from "./savedFiles";
 import { androidSave, isAndroidApp, pickerAccept } from "../android/androidBridge";
-import { type BlockDefinition, type LayerRecord, importPdf, importFcstd, importKicad, type ForeignRecord, type TextStyle, decodeDxfBytes, sizeWarning, entitiesToDxf, entitiesToDxf2018, entitiesToEps, entitiesToEpsFile, entitiesToSvgDocument, flattenInserts, modelEntities, layoutList, layoutEntities, sheetSetAttributes, annotationViewOf, shownIn, withByLayerStyle } from "@sketchor/core";
+import { foreignLossMessage, MM_PER_INSUNIT, type BlockDefinition, type LayerRecord, importPdf, importFcstd, importKicad, type ForeignRecord, type TextStyle, decodeDxfBytes, sizeWarning, entitiesToDxf, entitiesToDxf2018, entitiesToEps, entitiesToEpsFile, entitiesToSvgDocument, flattenInserts, modelEntities, layoutList, layoutEntities, sheetSetAttributes, annotationViewOf, shownIn, withByLayerStyle } from "@sketchor/core";
 import { DWG_UNREADABLE, dwgToDxfText } from "../browser/dwgImport";
 import { isModelFile, isPreviewOnlyFile, loadModel } from "../model3d/stepImport";
 import { openPreviewTab } from "./mcadPreview";
@@ -142,6 +142,18 @@ function serialize(format: SaveFormat): string | Uint8Array {
   return entitiesToSvgDocument(entities, { unit: displayUnit === "in" || displayUnit === "ft" ? "in" : "mm", mode: format === "svg-laser" ? "laser" : "document", textStyles: doc.records("textStyles") as TextStyle[], ...(keepBlocks ? { blocks: blocks.map((b) => ({ ...b, entities: withByLayerStyle(doc, b.entities, true) })) } : {}) });
 }
 
+/** The last {@link dxfLoss} message shown in each tab. */
+const lossShown = new Map<string, string>();
+
+/** X-09: what a DXF save leaves out of the opened file (objects Sketchor only carries along), as a sentence for the user. */
+function dxfLoss(format: SaveFormat): string | null {
+  if (format !== "dxf" && format !== "dxf-r12" && format !== "dxf-r12-blocks") return null;
+  const r12 = format !== "dxf" || dxfSourceVersions.get(activeSessionId()) === "r12";
+  const insUnits = displayUnitToDxfCode(useApp.getState().displayUnit);
+  const kept = [...(doc.records("foreign") as ForeignRecord[]), ...(doc.records("blocks") as BlockDefinition[]).flatMap((b) => b.foreign ?? [])];
+  return foreignLossMessage(kept, r12 ? "r12" : insUnits, MM_PER_INSUNIT, insUnits === 1 || insUnits === 2 ? 1 : 4);
+}
+
 /* ----------------------------- save targets ----------------------------- */
 
 /**
@@ -219,7 +231,12 @@ async function writeTarget(target: SaveTarget, text: string | Uint8Array): Promi
   emitFileSaved({ name: target.name, path: target.path });
 }
 
-function noticeSaved(name: string): void {
+function noticeSaved(name: string, lost: string | null): void {
+  // Said once per tab, not on every Ctrl+S.
+  if (lost && lossShown.get(activeSessionId()) !== lost) {
+    lossShown.set(activeSessionId(), lost);
+    useApp.getState().setFileWarnings([lost]);
+  }
   useApp.getState().setSaveNotice({ kind: "saved", message: `Saved ${name}`, at: Date.now() });
 }
 
@@ -267,6 +284,7 @@ export async function saveDrawing(format: SaveFormat, suggestedName?: string, mo
     return;
   }
   const text = serialize(format);
+  const lost = dxfLoss(format);
   const { mime, description } = SAVE_FORMAT[format];
   const w = window as WindowWithFS;
   const sessionId = activeSessionId();
@@ -278,7 +296,7 @@ export async function saveDrawing(format: SaveFormat, suggestedName?: string, mo
       try {
         await writeTarget(target, text);
         finishSessionSave(target.name);
-        noticeSaved(target.name);
+        noticeSaved(target.name, lost);
         track("file_saved", { format, mode });
         return;
       } catch (err) {
@@ -306,7 +324,7 @@ export async function saveDrawing(format: SaveFormat, suggestedName?: string, mo
         saveTargets.set(sessionId, { kind: "handle", handle, format, name: handle.name });
       }
       finishSessionSave(handle.name);
-      noticeSaved(handle.name);
+      noticeSaved(handle.name, lost);
       track("file_saved", { format, mode });
     } catch (err) {
       // The user dismissing the picker throws AbortError — treat as a no-op.
@@ -320,7 +338,7 @@ export async function saveDrawing(format: SaveFormat, suggestedName?: string, mo
     const saved = await androidSave(name, new Blob([text as BlobPart], { type: mime }));
     if (saved === null) return;
     finishSessionSave(saved);
-    noticeSaved(saved);
+    noticeSaved(saved, lost);
     track("file_saved", { format, mode });
     return;
   }
@@ -335,7 +353,7 @@ export async function saveDrawing(format: SaveFormat, suggestedName?: string, mo
   a.click();
   URL.revokeObjectURL(url);
   finishSessionSave(name);
-  noticeSaved(name);
+  noticeSaved(name, lost);
   track("file_saved", { format, mode });
 }
 

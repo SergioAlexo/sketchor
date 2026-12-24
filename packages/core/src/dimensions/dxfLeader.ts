@@ -94,8 +94,8 @@ export function leaderTextPlacement(e: DimensionEntity, info: LeaderDxfInfo): { 
 const ARGB_BYBLOCK = -1056964608;
 const ARGB_BG = -939524096;
 
-/** The MULTILEADER body (after the entity head). `styleHandle` is the MLEADERSTYLE object. */
-export function mleaderRecordText(e: DimensionEntity, info: LeaderDxfInfo, styleHandle: string): string {
+/** The MULTILEADER body (after the entity head). `styleHandle` is the MLEADERSTYLE object, `arrow` the arrow's block record and `font` the STYLE, where the file has them. */
+export function mleaderRecordText(e: DimensionEntity, info: LeaderDxfInfo, styleHandle: string, arrow?: string, font?: string): string {
   const pts = e.defPoints;
   const attach = pts[pts.length - 1];
   const side = info.side;
@@ -125,7 +125,7 @@ export function mleaderRecordText(e: DimensionEntity, info: LeaderDxfInfo, style
     pair(145, 0) +
     `174\n2\n175\n2\n176\n${side > 0 ? 0 : 2}\n177\n0\n` +
     `290\n${hasText ? 1 : 0}\n` +
-    (hasText ? pair(304, info.text.replace(/[\r\n]+/g, "\\P")) + P3(11, { x: 0, y: 0 }, 1) : "") +
+    (hasText ? pair(304, info.text.replace(/[\r\n]+/g, "\\P")) + P3(11, { x: 0, y: 0 }, 1) + (font ? `340\n${font}\n` : "") : "") +
     (hasText ? P3(12, textLoc) + P3(13, { x: 1, y: 0 }) + pair(42, 0) + pair(43, info.textWidth) + pair(44, info.textHeight) + pair(45, 1) : "") +
     `170\n1\n90\n${ARGB_BYBLOCK}\n171\n1\n172\n1\n91\n${ARGB_BG}\n141\n1.5\n92\n0\n291\n0\n292\n0\n173\n0\n293\n0\n` +
     pair(142, 0) + pair(143, 0) + `294\n0\n295\n1\n296\n0\n` +
@@ -140,46 +140,16 @@ export function mleaderRecordText(e: DimensionEntity, info: LeaderDxfInfo, style
     `90\n2147483647\n170\n${e.leaderSpline ? 2 : 1}\n91\n${ARGB_BYBLOCK}\n171\n-2\n` +
     `290\n${dog > 0 ? 1 : 0}\n291\n${dog > 0 ? 1 : 0}\n` +
     pair(41, dog) +
+    (arrow ? `342\n${arrow}\n` : "") +
     pair(42, info.arrow) +
     `172\n${hasText ? 2 : 0}\n` +
+    (font ? `343\n${font}\n` : "") +
     `173\n2\n95\n2\n174\n1\n175\n0\n92\n${ARGB_BYBLOCK}\n292\n${e.balloon ? 1 : 0}\n93\n${ARGB_BYBLOCK}\n` +
     P3(10, { x: 1, y: 1 }, 1) +
     pair(43, 0) +
     `176\n0\n293\n0\n294\n0\n178\n0\n179\n1\n` +
     pair(45, 1) +
     `271\n0\n272\n9\n273\n9\n295\n0\n`
-  );
-}
-
-/** The MLEADERSTYLE object (one: "Standard") and its dictionary, as OBJECTS text. */
-export function mleaderStyleObjects(handles: { dict: string; style: string; rootDict: string }, textHeight: number, arrow: number): string {
-  return (
-    `0\nDICTIONARY\n5\n${handles.dict}\n330\n${handles.rootDict}\n100\nAcDbDictionary\n281\n1\n3\nStandard\n350\n${handles.style}\n` +
-    `0\nMLEADERSTYLE\n5\n${handles.style}\n102\n{ACAD_REACTORS\n330\n${handles.dict}\n102\n}\n330\n${handles.dict}\n100\nAcDbMLeaderStyle\n` +
-    `179\n2\n170\n1\n171\n1\n172\n0\n90\n2\n` +
-    pair(40, 0) +
-    pair(41, 0) +
-    `173\n1\n91\n${ARGB_BYBLOCK}\n92\n-2\n290\n1\n` +
-    pair(42, arrow) +
-    `291\n1\n` +
-    pair(43, arrow) +
-    pair(3, "Standard") +
-    pair(44, textHeight) +
-    `300\n\n174\n1\n175\n1\n176\n0\n178\n1\n93\n${ARGB_BYBLOCK}\n` +
-    pair(45, textHeight) +
-    `292\n0\n297\n0\n` +
-    pair(46, arrow) +
-    `94\n${ARGB_BYBLOCK}\n` +
-    pair(47, 1) +
-    pair(49, 1) +
-    pair(140, arrow) +
-    `294\n1\n` +
-    pair(141, 0) +
-    `177\n0\n` +
-    pair(142, 1) +
-    `295\n0\n296\n0\n` +
-    pair(143, arrow * 1.5) +
-    `271\n0\n272\n9\n273\n9\n`
   );
 }
 

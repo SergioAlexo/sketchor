@@ -58,6 +58,7 @@ export * from "./sketchtext";
 export * from "./sketchParams";
 export * from "./dxf";
 export * from "./foreign";
+export * from "./blocks/dxfTable";
 export * from "./sketchorData";
 export * from "./dxfExport";
 export * from "./dxfText";

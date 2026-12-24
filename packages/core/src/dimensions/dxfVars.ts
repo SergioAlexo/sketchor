@@ -40,6 +40,11 @@ const ARROW_NAMES: Partial<Record<ArrowKind, string>> = {
 };
 const ARROW_BY_NAME = new Map<string, ArrowKind>([...Object.entries(ARROW_NAMES).map(([k, v]) => [v!, k as ArrowKind] as const), ["_CLOSED", "closed"], ["", "closed"]]);
 
+/** The standard arrow block of a kind ("" when it has none, or is the default). */
+export const arrowBlockName = (kind: ArrowKind): string => ARROW_NAMES[kind] ?? "";
+/** The kind a standard arrow block stands for; undefined for any other block. */
+export const arrowKindOf = (block: string | undefined): ArrowKind | undefined => (block === undefined ? undefined : ARROW_BY_NAME.get(block.trim().toUpperCase()));
+
 const ZIN: Record<DimStyle["zeroSuppress"], number> = { none: 0, leading: 4, trailing: 8, both: 12 };
 const LUNIT: Record<UnitFormat, number> = { scientific: 1, decimal: 2, engineering: 3, architectural: 4, fractional: 5 };
 const AUNIT: Record<AngleFormat, number> = { degrees: 0, dms: 1, gradians: 2, radians: 3 };
@@ -132,7 +137,8 @@ export function dimStyleToDxf(style: DimStyle, fileUnitsPerMm = 1): DxfPair[] {
 
 /**
  * DIMSTYLE group pairs as a style record. `mmPerFileUnit` converts lengths
- * back; absent variables keep the default. `tolMode` follows AutoCAD's pair
+ * back, and the factors that multiply a measured length (DIMLFAC, DIMALTF) the
+ * other way, so an inch drawing's dimensions still print inches; absent variables keep the default. `tolMode` follows AutoCAD's pair
  * DIMTOL/DIMLIM (a symmetric tolerance is DIMTP = DIMTM).
  */
 export function dimStyleFromDxf(name: string, pairs: readonly { code: number; value: string }[], mmPerFileUnit = 1): TableRecord {
@@ -197,9 +203,10 @@ export function dimStyleFromDxf(name: string, pairs: readonly { code: number; va
     if (cen !== 0) set("centerSize", Math.abs(cen) * k);
   }
   const altf = num(143);
-  if (altf !== undefined && altf !== 0) set("altFactor", altf * k);
+  if (altf !== undefined && altf !== 0) set("altFactor", altf / k);
   const lfac = num(144);
-  if (lfac !== undefined && lfac !== 0) set("lengthFactor", lfac * k);
+  if (lfac !== undefined && lfac !== 0) set("lengthFactor", lfac / k);
+  else if (k !== 1) set("lengthFactor", 1 / k); // DIMLFAC 1 (or absent) prints file units, and our lengths are mm
   set("tolScale", num(146));
   const gap = num(147);
   if (gap !== undefined) {
