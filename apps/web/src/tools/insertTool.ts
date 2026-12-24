@@ -1,6 +1,7 @@
 import { makeInsert, newEntityId, type Entity, type Point } from "@sketchor/core";
 import { useApp } from "../state/store";
 import { layerProp, type Pick, type Tool, type ToolContext } from "./tool";
+import { t } from "../i18n";
 
 /**
  * The Insert tool (B-05/B-06): the panel names the block, scale, rotation and
@@ -27,8 +28,8 @@ export class InsertTool implements Tool {
   prompt(ctx: ToolContext): string {
     if (this.error) return this.error;
     const s = useApp.getState().insertSettings;
-    if (!s.block || !ctx.doc.hasRecord("blocks", s.block)) return "Insert: choose a block in the panel (or create one with B)";
-    return `Insert ${s.block}: click the insertion point - Esc finishes`;
+    if (!s.block || !ctx.doc.hasRecord("blocks", s.block)) return t("insert.choose");
+    return t("insert.click", { block: s.block });
   }
 
   busy(): boolean {
@@ -46,7 +47,7 @@ export class InsertTool implements Tool {
   pick(ctx: ToolContext, pick: Pick): void {
     const s = useApp.getState().insertSettings;
     if (!s.block || !ctx.doc.hasRecord("blocks", s.block)) {
-      this.error = "Insert: choose a block in the panel first";
+      this.error = t("insert.chooseFirst");
       ctx.redraw();
       return;
     }

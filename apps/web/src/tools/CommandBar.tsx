@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { t } from "../i18n";
 import { commandSuggestions, pushHistory, recallHistory } from "./commandLine";
 
 export interface CommandEcho {
@@ -51,7 +52,7 @@ export function CommandBar({
         </div>
       )}
       <div className="command-line-row">
-        <span className="command-line-prompt" title="What the active tool is waiting for">
+        <span className="command-line-prompt" title={t("cmd.waiting")}>
           {prompt}
         </span>
         <input
@@ -59,7 +60,7 @@ export function CommandBar({
           className="command-line-input"
           data-testid="command-line-input"
           value={text}
-          placeholder="Command (l, c, o 5, 100,50, u)"
+          placeholder={t("cmd.placeholder")}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
@@ -92,11 +93,11 @@ export function CommandBar({
           }}
         />
         {suggestions.length > 0 && (
-          <span className="command-line-suggest" title="Tab completes the first one">
+          <span className="command-line-suggest" title={t("cmd.tabCompletes")}>
             {suggestions.join("  ")}
           </span>
         )}
-        <button className="btn ghost sm" title="Hide the command line" onClick={onClose}>
+        <button className="btn ghost sm" title={t("cmd.hide")} onClick={onClose}>
           ✕
         </button>
       </div>

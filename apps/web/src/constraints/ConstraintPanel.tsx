@@ -7,13 +7,14 @@ import {
   removeAxisAlignment,
   newConstraintId,
   resolveConflictCommand,
-  CONSTRAINT_LABELS,
   type ConstraintKind,
 } from "@sketchor/core";
 import { constraintValueCommand, constraintValueKind, constraintValueText, paramEnv } from "@sketchor/core";
 import { bus, doc, useApp } from "../state/store";
 import { factorFromMm, formatLength } from "../units";
 import { ValidateSketch } from "./ValidateSketch";
+import { constraintHint, constraintLabel } from "./constraintText";
+import { t } from "../i18n";
 
 /**
  * T-45: a distance / radius / angle constraint's value, editable in place. Takes numbers (display unit / degrees),
@@ -41,7 +42,7 @@ function ConstraintValueField({ c, unitToMm }: { c: Constraint; unitToMm: number
       value={draft}
       spellCheck={false}
       data-testid={`constraint-value-${c.id}`}
-      title={error ?? (constraintValueKind(c) === "angle" ? "Degrees, or an expression such as  a/2" : "A length, or an expression such as  width/2 + 5")}
+      title={error ?? (constraintValueKind(c) === "angle" ? t("constraints.angleValue") : t("constraints.lengthValue"))}
       style={{ width: 72, ...(error ? { borderColor: "var(--danger, #e5484d)" } : {}) }}
       onClick={(e) => e.stopPropagation()}
       onChange={(e) => setDraft(e.target.value)}
@@ -138,7 +139,7 @@ export function ConstraintPanel({ onClose }: { onClose: () => void }) {
   };
 
   const describe = (c: Constraint): string => {
-    const label = CONSTRAINT_LABELS[c.type];
+    const label = constraintLabel(c.type);
     if (c.type === "distance") return `${label} ${formatLength(c.value, unit)}`;
     if (c.type === "radius") return `${label} ${formatLength(c.value, unit)}`;
     if (c.type === "angle") return `${label} ${Math.round((c.value * 180) / Math.PI)}°`;
@@ -148,8 +149,8 @@ export function ConstraintPanel({ onClose }: { onClose: () => void }) {
   return (
     <aside className="propspanel" data-testid="constraint-panel">
       <div className="layerpanel-header">
-        <span>Constraints</span>
-        <button className="btn ghost sm" onClick={onClose} title="Close">
+        <span>{t("constraints.heading")}</span>
+        <button className="btn ghost sm" onClick={onClose} title={t("common.close")}>
           ✕
         </button>
       </div>
@@ -160,12 +161,12 @@ export function ConstraintPanel({ onClose }: { onClose: () => void }) {
             key={option.kind}
             className="constraint-btn"
             disabled={!option.enabled}
-            title={`${CONSTRAINT_LABELS[option.kind]} — ${option.hint}`}
+            title={t("constraints.button", { name: constraintLabel(option.kind), hint: constraintHint(option) })}
             data-testid={`constraint-${option.kind}`}
             onClick={() => apply(option.kind)}
           >
             <span className="constraint-glyph">{CONSTRAINT_GLYPHS[option.kind]}</span>
-            <span className="constraint-name">{CONSTRAINT_LABELS[option.kind]}</span>
+            <span className="constraint-name">{constraintLabel(option.kind)}</span>
           </button>
         ))}
       </div>
@@ -176,34 +177,34 @@ export function ConstraintPanel({ onClose }: { onClose: () => void }) {
         <div className="constraint-listhead">
           <button
             className="btn ghost sm"
-            title="Replace horizontal / vertical with parallel and perpendicular, so the sketch can be rotated (the selection, or the whole sketch)"
+            title={t("constraints.removeAxisTitle")}
             data-testid="remove-axis-alignment"
             onClick={() => {
               const commands = removeAxisAlignment(doc.constraints(), selection);
               if (commands.length) bus.execute({ type: "batch", commands });
             }}
           >
-            Remove axis alignment
+            {t("constraints.removeAxis")}
           </button>
         </div>
       )}
 
       <div className="constraint-listhead">
-        <span>{constraints.length} in this sketch</span>
-        <label title="Draw a glyph next to each constrained entity">
+        <span>{t("constraints.count", { count: constraints.length })}</span>
+        <label title={t("constraints.glyphsTitle")}>
           <input type="checkbox" checked={showGlyphs} onChange={(e) => setShowGlyphs(e.target.checked)} data-testid="toggle-glyphs" />
-          Glyphs
+          {t("constraints.glyphs")}
         </label>
-        <label title="Tint constrained geometry: blue = still free to move, red = in conflict">
+        <label title={t("constraints.dofTitle")}>
           <input type="checkbox" checked={showDof} onChange={(e) => setShowDof(e.target.checked)} data-testid="toggle-dof-colours" />
-          DOF colours
+          {t("constraints.dof")}
         </label>
       </div>
 
       {conflicting.length > 0 && (
         <div className="constraint-conflicts" data-testid="constraint-conflicts">
           <div className="constraint-listhead">
-            <span>{conflicting.length} conflicting</span>
+            <span>{t("solve.conflicting", { count: conflicting.length })}</span>
           </div>
           {conflicting.map((c) => {
             const isDim = c.id.startsWith("dim:");
@@ -215,11 +216,11 @@ export function ConstraintPanel({ onClose }: { onClose: () => void }) {
                 <button
                   className="btn ghost sm"
                   disabled={!fix}
-                  title={isDim ? "Keep the dimension but stop it driving the geometry" : "Remove this constraint"}
+                  title={isDim ? t("constraints.makeReferenceTitle") : t("constraints.removeTitle")}
                   data-testid={`conflict-fix-${c.id}`}
                   onClick={() => fix && bus.execute(fix)}
                 >
-                  {isDim ? "Make reference" : "Delete"}
+                  {isDim ? t("constraints.makeReference") : t("constraints.delete")}
                 </button>
               </div>
             );
@@ -228,7 +229,7 @@ export function ConstraintPanel({ onClose }: { onClose: () => void }) {
       )}
 
       <div className="constraint-list" onPointerLeave={() => setHighlight(null)}>
-        {constraints.length === 0 && <div className="constraint-empty">Select geometry above and apply a constraint.</div>}
+        {constraints.length === 0 && <div className="constraint-empty">{t("constraints.empty")}</div>}
         {constraints.map((c) => (
           <div
             key={c.id}
@@ -238,16 +239,16 @@ export function ConstraintPanel({ onClose }: { onClose: () => void }) {
             onClick={() => setSelection(constraintEntityIds(c).filter((id) => !!doc.get(id)))}
             title={
               conflicts.has(c.id)
-                ? "Part of a set of constraints that can't all hold at once"
+                ? t("constraints.rowConflict")
                 : redundant.has(c.id)
-                  ? "Already implied by the other constraints"
-                  : "Click to select the geometry this holds"
+                  ? t("constraints.rowRedundant")
+                  : t("constraints.rowSelect")
             }
           >
             <span className="constraint-glyph">{CONSTRAINT_GLYPHS[c.type]}</span>
             {constraintValueKind(c) ? (
               <>
-                <span className="constraint-name">{CONSTRAINT_LABELS[c.type]}</span>
+                <span className="constraint-name">{constraintLabel(c.type)}</span>
                 <ConstraintValueField c={c} unitToMm={1 / factorFromMm(unit)} />
               </>
             ) : (
@@ -255,7 +256,7 @@ export function ConstraintPanel({ onClose }: { onClose: () => void }) {
             )}
             <button
               className="layer-del"
-              title={c.active === false ? "Off: switch this constraint back on" : "Switch off without removing"}
+              title={c.active === false ? t("constraints.switchOn") : t("constraints.switchOff")}
               data-testid={`constraint-active-${c.id}`}
               onClick={(e) => {
                 e.stopPropagation();
@@ -267,7 +268,7 @@ export function ConstraintPanel({ onClose }: { onClose: () => void }) {
             </button>
             <button
               className="layer-del"
-              title={c.hidden ? "Show this constraint's glyph" : "Hide this constraint's glyph"}
+              title={c.hidden ? t("constraints.showGlyph") : t("constraints.hideGlyph")}
               data-testid={`constraint-hide-${c.id}`}
               onClick={(e) => {
                 e.stopPropagation();
@@ -279,7 +280,7 @@ export function ConstraintPanel({ onClose }: { onClose: () => void }) {
             </button>
             <button
               className="layer-del"
-              title="Remove this constraint"
+              title={t("constraints.removeTitle")}
               data-testid={`constraint-remove-${c.id}`}
               onClick={(e) => {
                 e.stopPropagation();

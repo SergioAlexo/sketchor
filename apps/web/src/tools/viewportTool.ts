@@ -10,6 +10,7 @@ import {
 } from "@sketchor/core";
 import { layerProp, type Pick, type Tool, type ToolContext } from "./tool";
 import { getSpaceState } from "../layouts/layoutState";
+import { t } from "../i18n";
 
 const PREVIEW = "preview-viewport";
 export type ViewportMode = "rectangle" | "polygon" | "object";
@@ -26,11 +27,11 @@ export class ViewportTool implements Tool {
   private picks: Point[] = [];
 
   prompt(ctx: ToolContext): string {
-    if (!getSpaceState().layout) return "Viewport: switch to a layout tab first (viewports live on sheets)";
-    const modes = "(Tab: rectangle / polygon / from object)";
-    if (this.mode === "object") return `Viewport from object: click a closed shape on the sheet ${modes}`;
-    if (this.mode === "polygon") return this.picks.length === 0 ? `Polygonal viewport: first point ${modes}` : "Next point (Enter or double-click closes)";
-    return this.picks.length === 0 ? `Viewport: first corner ${modes}` : "Opposite corner";
+    if (!getSpaceState().layout) return t("viewport.needLayout");
+    const modes = t("viewport.modes");
+    if (this.mode === "object") return t("viewport.object", { modes });
+    if (this.mode === "polygon") return this.picks.length === 0 ? t("viewport.polygonFirst", { modes }) : t("viewport.polygonNext");
+    return this.picks.length === 0 ? t("viewport.first", { modes }) : t("viewport.second");
   }
   busy(): boolean {
     return this.picks.length > 0;

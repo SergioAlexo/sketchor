@@ -2,6 +2,7 @@ import { isNarrowScreen } from "../touchMode";
 import type { HighlightMark, TextStyle } from "@sketchor/core";
 import { COMMAND_DESCRIPTIONS, commandSchema, inspectDrawing, startProfiling, stopProfiling, validateCommand } from "@sketchor/core";
 import { create } from "zustand";
+import { t } from "../i18n";
 import { modeDefaults } from "../tools/drawingMode";
 import { importCommands, type ImportExtras, newEntityId, type Group, type Constraint, type TableRecord, scaleBlockDefinition, scaleEntityKeepingInserts, setActiveBlocks, setActiveDimHost, blockEditChanges, blockEditDocument, getBlock, inPlaceBackdrop, instancesOf, type AttributeDef, type BlockDefinition, type DynamicSpec, dynamicSpecOf, specForSave } from "@sketchor/core";
 import type { Model3D } from "../model3d/types";
@@ -754,23 +755,23 @@ export function measurementText(m: MeasureResult, unit: DisplayUnit, referenceAn
       const dx = Math.abs(m.b.x - m.a.x);
       const dy = Math.abs(m.b.y - m.a.y);
       const angle = (Math.atan2(m.b.y - m.a.y, m.b.x - m.a.x) * 180) / Math.PI;
-      const angleText = referenceAngleDeg === null ? "" : `  ∠ edge ${wrapDeg(angle - referenceAngleDeg).toFixed(2)}°`;
-      return `distance ${formatLength(d, unit)}  (Δx ${formatLength(dx, unit)}, Δy ${formatLength(dy, unit)})${angleText}`;
+      const angleText = referenceAngleDeg === null ? "" : `  ${t("measure.edgeAngle", { angle: wrapDeg(angle - referenceAngleDeg).toFixed(2) })}`;
+      return t("measure.distance", { distance: formatLength(d, unit), dx: formatLength(dx, unit), dy: formatLength(dy, unit) }) + angleText;
     }
     case "length":
       return m.ids.length > 1
-        ? `total length ${formatLength(m.total, unit)} (${m.ids.length} entities)`
-        : `length ${formatLength(m.total, unit)}`;
+        ? t("measure.totalLength", { length: formatLength(m.total, unit), count: m.ids.length })
+        : t("measure.length", { length: formatLength(m.total, unit) });
     case "radius":
       return (
-        `radius ${formatLength(m.radius, unit)}  diameter ${formatLength(m.radius * 2, unit)}` +
-        (m.arcLength !== undefined ? `  arc length ${formatLength(m.arcLength, unit)}` : "")
+        t("measure.radius", { radius: formatLength(m.radius, unit), diameter: formatLength(m.radius * 2, unit) }) +
+        (m.arcLength !== undefined ? `  ${t("measure.arcLength", { length: formatLength(m.arcLength, unit) })}` : "")
       );
     case "area": {
       let perimeter = 0;
       const pts = m.region.points;
       for (let i = 0; i < pts.length; i++) perimeter += dist(pts[i], pts[(i + 1) % pts.length]);
-      return `area ${formatArea(m.region.area, unit)}  perimeter ${formatLength(perimeter, unit)}`;
+      return t("measure.area", { area: formatArea(m.region.area, unit), perimeter: formatLength(perimeter, unit) });
     }
   }
 }

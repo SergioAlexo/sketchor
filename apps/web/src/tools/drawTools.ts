@@ -30,6 +30,7 @@ import {
 } from "@sketchor/core";
 import { parseLength } from "./typedInput";
 import { layerProp, type Pick, type Tool, type ToolContext } from "./tool";
+import { t } from "../i18n";
 
 /**
  * The drawing tools, one state machine each. Behaviour is unchanged from
@@ -53,8 +54,8 @@ export class LineTool implements Tool {
   private start: Point | null = null;
 
   prompt(): string {
-    if (this.infinite) return this.start ? "Construction line: specify a second point on it (Tab for normal lines)" : "Construction line: specify a point on it (Tab for normal lines)";
-    return this.start ? "Specify next point (Esc to finish)" : "Specify first point (Tab for an infinite construction line)";
+    if (this.infinite) return this.start ? t("line.xlineSecond") : t("line.xlineFirst");
+    return this.start ? t("line.next") : t("line.first");
   }
   key(ctx: ToolContext, e: KeyboardEvent): boolean {
     if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey) return false;
@@ -117,11 +118,11 @@ export class PolylineTool implements Tool {
   private via: Point | null = null;
 
   prompt(): string {
-    if (this.points.length === 0) return "Specify first vertex";
-    const finish = "Enter finishes, C closes, Backspace undoes a vertex";
-    if (this.mode === "arc") return this.via ? `Arc leg: specify the end point (${finish})` : `Arc leg: specify a point the arc passes through — L for straight legs (${finish})`;
-    if (this.mode === "tangent") return `Tangent arc leg: specify the end point — L for straight legs (${finish})`;
-    return `Specify next vertex — A for an arc leg, T for a tangent arc (${finish})`;
+    if (this.points.length === 0) return t("polyline.first");
+    const finish = t("polyline.finish");
+    if (this.mode === "arc") return this.via ? t("polyline.arcEnd", { finish }) : t("polyline.arcVia", { finish });
+    if (this.mode === "tangent") return t("polyline.tangentEnd", { finish });
+    return t("polyline.next", { finish });
   }
   busy(): boolean {
     return this.points.length > 0;
@@ -320,15 +321,15 @@ export class RectangleTool implements Tool {
   thickness = 5;
 
   prompt(): string {
-    const modes = "(Tab: corners / center / 3-point / rounded / frame)";
+    const modes = t("rect.modes");
     const n = this.picks.length;
-    if (this.mode === "rounded") return n === 0 ? `Rounded rectangle (radius ${this.radius}; type to change): specify first corner ${modes}` : "Specify the opposite corner";
-    if (this.mode === "frame") return n === 0 ? `Framed rectangle (thickness ${this.thickness}; type to change): specify first corner ${modes}` : "Specify the opposite corner";
-    if (this.mode === "center") return n === 0 ? `Rectangle by center: specify the center ${modes}` : "Specify a corner";
+    if (this.mode === "rounded") return n === 0 ? t("rect.rounded", { radius: this.radius, modes }) : t("common.oppositeCorner");
+    if (this.mode === "frame") return n === 0 ? t("rect.frame", { thickness: this.thickness, modes }) : t("common.oppositeCorner");
+    if (this.mode === "center") return n === 0 ? t("rect.center", { modes }) : t("rect.centerCorner");
     if (this.mode === "3-point") {
-      return n === 0 ? `Rotated rectangle: specify the first corner ${modes}` : n === 1 ? "Specify the end of the first edge" : "Specify the width (a point on the far side)";
+      return n === 0 ? t("rect.rotated", { modes }) : n === 1 ? t("rect.rotatedEdge") : t("rect.rotatedWidth");
     }
-    return n === 0 ? `Rectangle: specify first corner ${modes}` : "Specify the opposite corner";
+    return n === 0 ? t("rect.first", { modes }) : t("common.oppositeCorner");
   }
   busy(): boolean {
     return this.picks.length > 0;
@@ -425,21 +426,21 @@ export class CircleTool implements Tool {
 
   prompt(ctx: ToolContext): string {
     if (this.message) return this.message;
-    const modes = "(Tab: center-radius / center-diameter / 2-point / 3-point / tangent-tangent-radius)";
+    const modes = t("circle.modes");
     const n = this.picks.length;
     switch (this.mode) {
       case "center-diameter":
-        return n === 0 ? `Circle by diameter: specify center ${modes}` : "Specify a point at the diameter's distance, or type the diameter";
+        return n === 0 ? t("circle.diameterCenter", { modes }) : t("circle.diameterValue");
       case "2-point":
-        return n === 0 ? `Circle by two points: specify one end of the diameter ${modes}` : "Specify the other end of the diameter";
+        return n === 0 ? t("circle.twoFirst", { modes }) : t("circle.twoSecond");
       case "3-point":
-        return n === 0 ? `Circle by three points: specify the first ${modes}` : n === 1 ? "Specify the second point" : "Specify the third point";
+        return n === 0 ? t("circle.threeFirst", { modes }) : n === 1 ? t("circle.threeSecond") : t("circle.threeThird");
       case "tan-tan-radius": {
-        const r = this.ttrRadius > 0 ? `radius ${this.ttrRadius}` : "type the radius first";
-        return this.tangents.length === 0 ? `Tangent circle (${r}): click the first line, arc or circle ${modes}` : "Click the second line, arc or circle";
+        const radius = this.ttrRadius > 0 ? t("common.radius", { value: this.ttrRadius }) : t("circle.typeRadius");
+        return this.tangents.length === 0 ? t("circle.tangentFirst", { radius, modes }) : t("circle.tangentSecond");
       }
       default:
-        return n === 0 ? `Circle: specify center ${modes}` : "Specify a point on the circle, or type the radius";
+        return n === 0 ? t("circle.center", { modes }) : t("circle.radius");
     }
   }
   busy(): boolean {
@@ -478,7 +479,7 @@ export class CircleTool implements Tool {
     this.message = null;
     if (this.mode === "tan-tan-radius") {
       if (this.ttrRadius <= 0) {
-        this.message = "Type the radius first, then click the two entities";
+        this.message = t("circle.radiusFirst");
         return;
       }
       const ids = ctx.hitTest(p.world);
@@ -489,7 +490,7 @@ export class CircleTool implements Tool {
       if (this.tangents.length < 2) return;
       const c = circleTangentToTwo(this.tangents[0], this.tangents[1], this.ttrRadius, this.picks[0], this.picks[1]);
       if (c) this.commit(ctx, c.center, c.radius);
-      else this.message = "No circle of that radius touches both — try a bigger radius or other sides";
+      else this.message = t("circle.noTangent");
       this.picks = [];
       this.tangents = [];
       return;
@@ -543,7 +544,7 @@ export class CircleTool implements Tool {
 export class PointTool implements Tool {
   readonly id = "point" as const;
   prompt(): string {
-    return "Specify a point";
+    return t("point.click");
   }
   busy(): boolean {
     return false;
@@ -592,14 +593,14 @@ export class EllipseTool implements Tool {
   private picks: Point[] = [];
 
   prompt(): string {
-    const modes = "(Tab: axis end / center / elliptical arc / isocircle top, left, right)";
+    const modes = t("ellipse.modes");
     const n = this.picks.length;
     const plane = isoPlaneOf(this.mode);
-    if (plane) return n === 0 ? `Isocircle (${plane} plane): specify the center ${modes}` : "Specify the isometric radius (pick a point on the circle, or type it)";
-    if (n === 0) return this.mode === "axis-end" ? `Ellipse: specify one end of an axis ${modes}` : `${this.mode === "arc" ? "Elliptical arc" : "Ellipse"}: specify the center ${modes}`;
-    if (n === 1) return this.mode === "axis-end" ? "Specify the other end of the axis" : "Specify one end of an axis";
-    if (n === 2) return "Specify the distance to the other axis (or type it)";
-    return n === 3 ? "Specify the start of the arc" : "Specify the end of the arc (counterclockwise)";
+    if (plane) return n === 0 ? t(plane === "top" ? "ellipse.isoTop" : plane === "left" ? "ellipse.isoLeft" : "ellipse.isoRight", { modes }) : t("ellipse.isoRadius");
+    if (n === 0) return this.mode === "axis-end" ? t("ellipse.axisEnd", { modes }) : t(this.mode === "arc" ? "ellipse.arcCenter" : "ellipse.center", { modes });
+    if (n === 1) return this.mode === "axis-end" ? t("ellipse.axisOther") : t("ellipse.axisOne");
+    if (n === 2) return t("ellipse.minor");
+    return n === 3 ? t("ellipse.arcStart") : t("ellipse.arcEnd");
   }
   busy(): boolean {
     return this.picks.length > 0;
@@ -729,10 +730,10 @@ export class PolygonTool implements Tool {
   private picks: Point[] = [];
 
   prompt(): string {
-    const modes = "(Tab: inscribed / circumscribed / by edge)";
-    if (this.picks.length === 0) return `Polygon, ${this.sides} sides — type a number to change: specify ${this.mode === "edge" ? "one end of an edge" : "the center"} ${modes}`;
-    if (this.mode === "edge") return "Specify the other end of the edge";
-    return this.mode === "inscribed" ? "Specify a vertex (or type the radius)" : "Specify the middle of an edge (or type the distance)";
+    const modes = t("polygon.modes");
+    if (this.picks.length === 0) return t(this.mode === "edge" ? "polygon.firstEdge" : "polygon.firstCenter", { count: this.sides, modes });
+    if (this.mode === "edge") return t("polygon.edgeEnd");
+    return this.mode === "inscribed" ? t("polygon.vertex") : t("polygon.edgeMiddle");
   }
   busy(): boolean {
     return this.picks.length > 0;
@@ -803,17 +804,17 @@ export class SlotTool implements Tool {
   private picks: Point[] = [];
 
   prompt(): string {
-    const modes = "(Tab: straight / arc)";
+    const modes = t("slot.modes");
     const n = this.picks.length;
     if (this.mode === "arc") {
-      if (n === 0) return `Arc slot: specify the arc's center ${modes}`;
-      if (n === 1) return "Specify the start of the centreline arc";
-      if (n === 2) return "Specify the end of the centreline arc (counterclockwise)";
-      return "Type the slot width, or pick a point at half the width from the centreline";
+      if (n === 0) return t("slot.arcCenter", { modes });
+      if (n === 1) return t("slot.arcStart");
+      if (n === 2) return t("slot.arcEnd");
+      return t("slot.width");
     }
-    if (n === 0) return `Slot: specify the first centre ${modes}`;
-    if (n === 1) return "Specify the second centre";
-    return "Type the slot width, or pick a point at half the width from the centreline";
+    if (n === 0) return t("slot.first", { modes });
+    if (n === 1) return t("slot.second");
+    return t("slot.width");
   }
   busy(): boolean {
     return this.picks.length > 0;
@@ -935,14 +936,14 @@ export class ArcTool implements Tool {
 
   prompt(): string {
     const n = this.picks.length;
-    const modes = "(Tab: three-point / center / tangent)";
+    const modes = t("arc.modes");
     if (this.mode === "center") {
-      return n === 0 ? `Center arc: specify center ${modes}` : n === 1 ? "Specify start point" : "Specify end point (Shift for clockwise)";
+      return n === 0 ? t("arc.center", { modes }) : n === 1 ? t("arc.start") : t("arc.endClockwise");
     }
     if (this.mode === "tangent") {
-      return n === 0 ? `Tangent arc: click near the end of a line or arc ${modes}` : "Specify end point";
+      return n === 0 ? t("arc.tangent", { modes }) : t("arc.end");
     }
-    return n === 0 ? `Three-point arc: specify start point ${modes}` : n === 1 ? "Specify end point" : "Specify a point on the arc";
+    return n === 0 ? t("arc.threeStart", { modes }) : n === 1 ? t("arc.end") : t("arc.threeOn");
   }
   busy(): boolean {
     return this.picks.length > 0;
@@ -1096,10 +1097,9 @@ export class SplineTool implements Tool {
   private mode: SplineMode = "fit";
 
   prompt(): string {
-    const what = this.mode === "fit" ? "fit point" : "control vertex";
-    const modes = "Tab: fit points / control vertices";
-    if (this.points.length === 0) return `Specify first ${what} (${modes})`;
-    return `Specify next ${what} (Enter finishes, C closes, Backspace undoes, ${modes})`;
+    const modes = t("spline.modes");
+    if (this.points.length === 0) return t(this.mode === "fit" ? "spline.firstFit" : "spline.firstCv", { modes });
+    return t(this.mode === "fit" ? "spline.nextFit" : "spline.nextCv", { modes });
   }
   busy(): boolean {
     return this.points.length > 0;

@@ -2,6 +2,7 @@ import type { DimensionEntity, Entity, Point } from "@sketchor/core";
 import { addLeaderLine, buildLeader, nextBalloonNumber,nextEntityName, refAtPoint, type BalloonShape } from "@sketchor/core";
 import type { ToolId } from "../state/store";
 import { type Pick, type Tool, type ToolContext } from "./tool";
+import { t } from "../i18n";
 
 /**
  * Leader and balloon tools (D-05). Click the arrow tip, then the landing
@@ -29,8 +30,8 @@ export class LeaderTool implements Tool {
   }
 
   prompt(): string {
-    if (this.pts.length === 0) return this.balloon ? "Balloon: click the part to point at" : "Leader: click the arrow tip";
-    return "Click the landing point (Alt-click adds a bend) - Enter finishes, Esc cancels";
+    if (this.pts.length === 0) return this.balloon ? t("leader.balloonTip") : t("leader.tip");
+    return t("leader.landing");
   }
 
   busy(): boolean {
@@ -129,7 +130,7 @@ export class LeaderAddTool implements Tool {
   private target: DimensionEntity | null = null;
 
   prompt(): string {
-    return this.target ? "Click the arrow tip of the new leader line - Esc finishes" : "Click the leader to add a line to";
+    return this.target ? t("leader.addTip") : t("leader.addTo");
   }
 
   busy(): boolean {

@@ -3,6 +3,8 @@ import { BUILTIN_THEMES, DEFAULT_DARK, DEFAULT_LIGHT, resolveTheme, type ThemeTo
 import { listInstalledThemes, onThemesChange } from "./installedThemes";
 import { ThemeEditor } from "./ThemeEditor";
 import { useTheme, type ThemeSetting } from "./themeStore";
+import { t } from "../i18n";
+import { LanguagePicker } from "../i18n/LanguagePicker";
 
 /**
  * TH-03: the theme picker. A grid of cards, each a miniature of the app drawn
@@ -109,7 +111,7 @@ export function ThemePicker({ onClose }: { onClose: () => void }) {
           >
             <Mini tokens={e.tokens} />
             <span className="theme-card-title">{e.title}</span>
-            {e.custom && <span className="theme-card-tag">Unsigned theme</span>}
+            {e.custom && <span className="theme-card-tag">{t("theme.unsigned")}</span>}
           </button>
         ))}
         <button
@@ -128,16 +130,16 @@ export function ThemePicker({ onClose }: { onClose: () => void }) {
               <Mini tokens={tokensOf(entries, pair.light)} />
             </span>
           </span>
-          <span className="theme-card-title">Follow system</span>
+          <span className="theme-card-title">{t("theme.system")}</span>
         </button>
       </div>
       <button className="btn ghost theme-customize" data-testid="theme-customize" onClick={() => setEditing(true)}>
-        Customize current theme…
+        {t("theme.customize")}
       </button>
       <div className="theme-pair" data-testid="theme-pair">
         {(["dark", "light"] as const).map((mode) => (
           <label key={mode}>
-            System {mode}
+            {t(mode === "dark" ? "theme.systemDark" : "theme.systemLight")}
             <select
               data-testid={`theme-pair-${mode}`}
               value={pair[mode]}
@@ -154,6 +156,7 @@ export function ThemePicker({ onClose }: { onClose: () => void }) {
           </label>
         ))}
       </div>
+      <LanguagePicker />
     </div>
   );
 }

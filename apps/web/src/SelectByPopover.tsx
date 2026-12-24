@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { colorOf, layerOf, selectMatching, type Entity, type SelectFilter } from "@sketchor/core";
 import { doc, selectableEntities, useApp } from "./state/store";
 import { matchesBinding } from "./keybindings";
+import { t, tOr } from "./i18n";
 
 /**
  * The status bar's SELECT button: AutoCAD's Quick Select, as a popover
@@ -116,32 +117,32 @@ export function SelectByPopover() {
     <div className="snap-popover-wrap" ref={ref}>
       <button
         className="tracking-toggle"
-        title="Select by type, layer or colour (Quick Select)"
+        title={t("selectby.buttonTitle")}
         data-testid="toggle-select-by"
         onClick={() => setOpen((v) => !v)}
       >
-        SELECT
+        {t("selectby.button")}
       </button>
       {open && (
         <div className="snap-popover select-by" data-testid="select-by-popover">
           <div className="snap-popover-head">
-            <span>Select by</span>
+            <span>{t("selectby.heading")}</span>
             <button className="btn ghost sm" onClick={clear}>
-              Clear
+              {t("selectby.clear")}
             </button>
           </div>
 
-          <div className="select-by-group">Type</div>
-          {present.types.map((t) => (
-            <label key={t} className="snap-popover-row">
-              <input type="checkbox" checked={types.has(t)} onChange={() => toggleIn(types, t, setTypes)} data-testid={`select-by-type-${t}`} />
-              <span>{TYPE_LABELS[t]}</span>
+          <div className="select-by-group">{t("selectby.type")}</div>
+          {present.types.map((type) => (
+            <label key={type} className="snap-popover-row">
+              <input type="checkbox" checked={types.has(type)} onChange={() => toggleIn(types, type, setTypes)} data-testid={`select-by-type-${type}`} />
+              <span>{tOr(`selectby.type.${type}`, TYPE_LABELS[type])}</span>
             </label>
           ))}
 
           {present.layers.length > 1 && (
             <>
-              <div className="select-by-group">Layer</div>
+              <div className="select-by-group">{t("selectby.layer")}</div>
               {present.layers.map((l) => (
                 <label key={l} className="snap-popover-row">
                   <input type="checkbox" checked={layers.has(l)} onChange={() => toggleIn(layers, l, setLayers)} />
@@ -153,18 +154,18 @@ export function SelectByPopover() {
 
           {present.colors.length > 0 && (
             <>
-              <div className="select-by-group">Colour</div>
+              <div className="select-by-group">{t("selectby.color")}</div>
               {["default", ...present.colors].map((c) => (
                 <label key={c} className="snap-popover-row">
                   <input type="checkbox" checked={colors.has(c)} onChange={() => toggleIn(colors, c, setColors)} />
                   {c !== "default" && <span className="select-by-swatch" style={{ background: c }} />}
-                  <span>{c === "default" ? "Default" : c}</span>
+                  <span>{c === "default" ? t("selectby.defaultColor") : c}</span>
                 </label>
               ))}
             </>
           )}
 
-          <div className="select-by-group">Construction</div>
+          <div className="select-by-group">{t("selectby.construction")}</div>
           <div className="select-by-tri">
             {(["any", "yes", "no"] as Tri[]).map((v) => (
               <button
@@ -172,7 +173,7 @@ export function SelectByPopover() {
                 className={`btn ghost sm ${construction === v ? "active" : ""}`}
                 onClick={() => setConstruction(v)}
               >
-                {v === "any" ? "Any" : v === "yes" ? "Only" : "Never"}
+                {t(v === "any" ? "selectby.any" : v === "yes" ? "selectby.only" : "selectby.never")}
               </button>
             ))}
           </div>
@@ -186,7 +187,7 @@ export function SelectByPopover() {
               setOpen(false);
             }}
           >
-            Select {matches.length}
+            {t("selectby.apply", { count: matches.length })}
           </button>
         </div>
       )}

@@ -3,6 +3,7 @@ import { createPatternCommands, pathOf, pathPatternCommands, pathPatternCopyCoun
 import type { ToolId } from "../state/store";
 import type { Pick, Tool, ToolContext } from "./tool";
 import { parseLength } from "./typedInput";
+import { t } from "../i18n";
 
 /**
  * Array along a path (T-35, AutoCAD ARRAYPATH). Select the objects first,
@@ -25,9 +26,11 @@ export class ArrayPathTool implements Tool {
 
   prompt(ctx: ToolContext): string {
     if (this.message) return this.message;
-    if (ctx.selection().length === 0) return "Array along path: select the objects first (Esc, select, then run it again)";
-    const how = this.mode === "spacing" ? `every ${this.spacing}` : `${this.count} copies`;
-    return `Array along path (${how}${this.align ? ", aligned" : ""}${this.replace ? "" : ", keeping the originals"}): click the path - type a count or spacing first`;
+    if (ctx.selection().length === 0) return t("arraypath.selectFirst");
+    const options = [this.mode === "spacing" ? t("common.every", { spacing: this.spacing }) : t("arraypath.copies", { count: this.count })];
+    if (this.align) options.push(t("arraypath.aligned"));
+    if (!this.replace) options.push(t("arraypath.keepOriginals"));
+    return t("arraypath.click", { options: options.join(", ") });
   }
 
   busy(): boolean {
@@ -74,7 +77,7 @@ export class ArrayPathTool implements Tool {
     this.message = null;
     const selection = ctx.selection();
     if (selection.length === 0) {
-      this.message = "Select the objects to array first";
+      this.message = t("arraypath.nothingSelected");
       return;
     }
     const target = ctx
@@ -83,7 +86,7 @@ export class ArrayPathTool implements Tool {
       .map((id) => ctx.doc.get(id))
       .find((e): e is Entity => !!e && pathOf(e) !== null);
     if (!target) {
-      this.message = "Click a line, arc, circle, polyline, ellipse or spline to follow";
+      this.message = t("arraypath.badPath");
       return;
     }
     const spec = this.spec(target.id);
@@ -91,7 +94,7 @@ export class ArrayPathTool implements Tool {
     const { replaceSource, ...path } = spec;
     const commands: Command[] = replaceSource ? pathPatternCommands(ctx.doc, selection, spec) : createPatternCommands(ctx.doc, selection, { kind: "path", ...path });
     if (commands.length === 0) {
-      this.message = pathPatternCopyCount(ctx.doc, spec, selection.length) === 0 ? "That layout puts nothing on this path" : "Nothing to array";
+      this.message = pathPatternCopyCount(ctx.doc, spec, selection.length) === 0 ? t("arraypath.noCopies") : t("arraypath.nothing");
       return;
     }
     ctx.commit(commands);

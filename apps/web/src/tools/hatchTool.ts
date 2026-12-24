@@ -2,6 +2,7 @@ import type { Entity, HatchEntity, HatchLoop, HatchPaint, Point } from "@sketcho
 import { boundaryFromObjects, detectBoundary, ensurePatternRecord, newEntityId, nextEntityName } from "@sketchor/core";
 import { selectableEntities, useApp, type HatchSettings } from "../state/store";
 import { layerProp, type Pick, type Tool, type ToolContext } from "./tool";
+import { t } from "../i18n";
 
 /**
  * The Hatch tool (H-04). Three modes, chosen in the Hatch panel:
@@ -47,10 +48,10 @@ export class HatchTool implements Tool {
   prompt(): string {
     const s = this.settings();
     const editing = useApp.getState().hatchEdit;
-    if (editing) return editing.pickOrigin ? "Hatch origin: click the new pattern origin" : "Editing hatch: change the panel, Apply, then Done";
-    if (s.mode === "match") return "Match hatch: click an existing hatch to copy its pattern, scale and angle";
-    if (s.mode === "objects") return this.objects.length ? `Hatch: ${this.objects.length} object(s) picked — click more, Enter to hatch, Esc to cancel` : "Hatch: click boundary objects (or select some first), then Enter";
-    return this.pending ? "Hatch: Shift+click adds regions, click or Enter to create the hatch" : "Hatch: click inside a closed region (Shift+click collects several)";
+    if (editing) return editing.pickOrigin ? t("hatch.origin") : t("hatch.editing");
+    if (s.mode === "match") return t("hatch.match");
+    if (s.mode === "objects") return this.objects.length ? t("hatch.objectsPicked", { count: this.objects.length }) : t("hatch.objects");
+    return this.pending ? t("hatch.pending") : t("hatch.inside");
   }
   busy(): boolean {
     return this.pending !== null || this.objects.length > 0;
