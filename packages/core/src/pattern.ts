@@ -257,15 +257,18 @@ export function pathPatternStations(path: Path, spec: Pick<PathPattern, "mode" |
   return distances.map((s) => frames.at(s));
 }
 
-/** Entities an array along the path would add for `sourceCount` selected entities (0 when the path is unusable). */
-export function pathPatternCopyCount(doc: SketchDocument, spec: PathPattern, sourceCount: number): number {
-  const target = doc.get(spec.path);
-  const p = target ? pathOf(target) : null;
-  return p ? pathPatternStations(p, spec).length * sourceCount : 0;
+/** Entities an array along the path would add for these originals (0 when the path is unusable). */
+export function pathPatternCopyCount(doc: SketchDocument, spec: PathPattern, sources: readonly Entity[]): number {
+  return pathPatternPlacements(doc, sources, spec).filter((p) => spec.replaceSource || !p.onSource).length;
 }
 
-/** Like {@link patternPlacements}, for a path: station by station, each source in turn. */
-export function pathPatternPlacements(doc: SketchDocument, sources: readonly Entity[], spec: PathPattern): { key: string; entity: Entity }[] {
+/**
+ * Like {@link patternPlacements}, for a path: station by station, each source
+ * in turn. `onSource` marks a copy that lands exactly on its original (the
+ * original stands at the start of the path): where originals are kept it must
+ * not be made, or a cutter runs the same outline twice.
+ */
+export function pathPatternPlacements(doc: SketchDocument, sources: readonly Entity[], spec: PathPattern): { key: string; entity: Entity; onSource?: boolean }[] {
   const target = doc.get(spec.path);
   const path = target ? pathOf(target) : null;
   if (!path || sources.length === 0) return [];
@@ -274,7 +277,8 @@ export function pathPatternPlacements(doc: SketchDocument, sources: readonly Ent
   const base = spec.basePoint ?? centroidOfEntities([...sources]);
   return stations.flatMap((st, k) => {
     const turn = spec.align ? st.angle - stations[0].angle : 0;
-    return sources.map((source, i) => ({ key: `${k}:${i}`, entity: transformed(source, base, st.point.x - base.x, st.point.y - base.y, turn, 1) }));
+    const onSource = Math.hypot(st.point.x - base.x, st.point.y - base.y) < 1e-6 && 1 - Math.cos(turn) < 1e-12;
+    return sources.map((source, i) => ({ key: `${k}:${i}`, entity: transformed(source, base, st.point.x - base.x, st.point.y - base.y, turn, 1), ...(onSource ? { onSource } : {}) }));
   });
 }
 
@@ -287,7 +291,7 @@ export function pathPatternCommands(doc: SketchDocument, ids: EntityId[], spec: 
   const target = doc.get(spec.path);
   if (!target || !pathOf(target)) return [];
   const sources = ids.filter((id) => id !== spec.path).map((id) => doc.get(id)).filter((e): e is Entity => !!e);
-  const copies: Entity[] = pathPatternPlacements(doc, sources, spec).map(({ entity }) => ({ ...entity, id: newEntityId(), name: undefined }));
+  const copies: Entity[] = pathPatternPlacements(doc, sources, spec).filter((p) => spec.replaceSource || !p.onSource).map(({ entity }) => ({ ...entity, id: newEntityId(), name: undefined }));
   if (copies.length === 0) return [];
   const commands: Command[] = copies.map((entity) => ({ type: "add-entity", entity }) as Command);
   if (spec.replaceSource) commands.push({ type: "delete-entities", ids: sources.map((s) => s.id) });

@@ -109,7 +109,7 @@ export class ArrayPathTool implements Tool {
     // Kept originals make the array editable afterwards (SK-09); replacing them leaves plain copies.
     const commands = pathArrayCommands(ctx.doc, selection, spec, !this.replace);
     if (commands.length === 0) {
-      this.message = pathPatternCopyCount(ctx.doc, spec, selection.length) === 0 ? t("arraypath.noCopies") : t("arraypath.nothing");
+      this.message = pathPatternCopyCount(ctx.doc, spec, selection.map((id) => ctx.doc.get(id)).filter((e): e is Entity => !!e)) === 0 ? t("arraypath.noCopies") : t("arraypath.nothing");
       return;
     }
     ctx.commit(commands);

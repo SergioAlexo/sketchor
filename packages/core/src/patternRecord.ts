@@ -71,7 +71,7 @@ function mirrorPlacements(doc: SketchDocument, sources: Entity[], spec: MirrorSp
   return sources.map((source, i) => ({ key: `m:${i}`, entity: mirrored(source, a, b) }));
 }
 
-function placementsOf(doc: SketchDocument, sources: Entity[], spec: ArraySpec): { key: string; entity: Entity }[] {
+function placementsOf(doc: SketchDocument, sources: Entity[], spec: ArraySpec): { key: string; entity: Entity; onSource?: boolean }[] {
   if (spec.kind === "path") return pathPatternPlacements(doc, sources, spec);
   if (spec.kind === "mirror") return mirrorPlacements(doc, sources, spec);
   if (spec.kind === "rectangular" && spec.direction) {
@@ -101,7 +101,7 @@ export function createPatternCommands(doc: SketchDocument, ids: readonly EntityI
   const guide = guideOf(spec);
   const sources = sourcesOf(doc, ids.filter((id) => id !== guide));
   if (sources.length === 0) return [];
-  const placed = placementsOf(doc, sources, spec);
+  const placed = placementsOf(doc, sources, spec).filter((p) => !p.onSource);
   if (placed.length === 0) return [];
   const copies = placed.map((p) => ({ ...p.entity, id: newEntityId(), name: undefined }) as Entity);
   const record: ArrayRecord = {
@@ -151,6 +151,7 @@ export function updatePatternCommands(doc: SketchDocument, name: string, spec: A
   const fresh: Command[] = [];
   for (const p of placed) {
     const id = known.get(p.key);
+    if (!id && p.onSource) continue;
     const old = id ? doc.get(id) : undefined;
     if (id && !old) {
       copies.push({ key: p.key, id });

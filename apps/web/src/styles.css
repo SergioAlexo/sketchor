@@ -1141,6 +1141,8 @@ body {
   background: var(--panel);
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
 }
 
 .tab {

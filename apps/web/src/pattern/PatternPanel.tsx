@@ -280,8 +280,8 @@ function NewPathArray({ draft, setDraft, selection, revision }: { draft: PathDra
   const target = path ? doc.get(path) : undefined;
   const usable = !!target && pathOf(target) !== null;
   const set = (patch: Partial<PathDraft>) => setDraft((d) => ({ ...d, ...patch }));
-  const sources = selection.filter((id) => id !== path && !!doc.get(id)).length;
-  const willAdd = usable && path && sources ? pathPatternCopyCount(doc, { ...rest, path }, sources) : 0;
+  const sources = selection.filter((id) => id !== path).map((id) => doc.get(id)).filter((e): e is Entity => !!e);
+  const willAdd = usable && path ? pathPatternCopyCount(doc, { ...rest, path, replaceSource: !linked && !!rest.replaceSource }, sources) : 0;
   const pick = () => {
     // The tool switch first: it cancels whatever was running, which would also drop the request.
     useApp.getState().setTool("arraypath");
@@ -312,11 +312,11 @@ function NewPathArray({ draft, setDraft, selection, revision }: { draft: PathDra
       </div>
       <div className="diagpanel-list">
         <div className="diagpanel-empty" data-revision={revision}>
-          {sources === 0
+          {sources.length === 0
             ? "Select the geometry to repeat, then pick the path."
             : !usable
               ? "Pick the path the copies follow."
-              : `${sources} to repeat — ${willAdd} ${willAdd === 1 ? "copy" : "copies"} will be added as one undoable step.`}
+              : `${sources.length} to repeat — ${willAdd} ${willAdd === 1 ? "copy" : "copies"} will be added as one undoable step.`}
         </div>
       </div>
     </>
