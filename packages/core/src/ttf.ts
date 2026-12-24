@@ -1,11 +1,12 @@
+import { parseCff } from "./cff";
 import type { Point } from "./geometry";
 
 /**
  * D-01: a dependency-free TrueType reader - just enough to turn a text into exact letter outlines for output that
  * cannot carry fonts (laser / CAM SVG, exploded text). Reads the sfnt table directory (a `.ttc` collection's first
  * font), `head`, `maxp`, `hhea`/`hmtx` advances, `cmap` formats 4 and 12, `loca`/`glyf` simple and composite
- * glyphs, `OS/2` cap height and the `name` table's family. CFF-flavoured OpenType (`OTTO`) is refused with a
- * message. Like every importer here it never throws and terminates on hostile input: offsets are bounds-checked,
+ * glyphs, `OS/2` cap height and the `name` table's family. OpenType fonts with PostScript outlines (`.otf`) come out
+ * of the same interface, their glyphs read by `cff.ts`. Like every importer here it never throws and terminates on hostile input: offsets are bounds-checked,
  * composite nesting is depth-capped and point counts are capped.
  */
 
@@ -19,14 +20,17 @@ export interface TtfFont {
   glyphIndex(codePoint: number): number;
   /** Horizontal advance of a glyph, font units. */
   advance(glyph: number): number;
-  /** The glyph's closed contours as TrueType points (font units, y up). */
+  /** The glyph's closed contours (font units, y up); see {@link TtfPoint} for the curves between them. */
   contours(glyph: number): TtfContour[];
 }
 
 export interface TtfPoint {
   x: number;
   y: number;
+  /** On the curve; an off-curve point is a quadratic Bézier control unless `cubic`. */
   on: boolean;
+  /** One of the two consecutive controls of a cubic Bézier (CFF outlines). */
+  cubic?: true;
 }
 export type TtfContour = TtfPoint[];
 
@@ -34,6 +38,8 @@ export type TtfResult = { font: TtfFont; error?: undefined } | { font?: undefine
 
 const MAX_POINTS = 65_535;
 const MAX_DEPTH = 8;
+/** Components one composite glyph may pull in, all levels together (depth alone still allows 256^8). */
+const MAX_COMPONENTS = 4096;
 
 class Reader {
   constructor(readonly b: Uint8Array) {}
@@ -82,8 +88,8 @@ function parse(r: Reader): TtfResult {
     if (!r.ok(base, 12)) return { error: "Damaged font collection." };
   }
   const flavour = r.u32(base);
-  if (r.tag(base) === "OTTO") return { error: "OpenType fonts with PostScript (CFF) outlines are not supported; use a TrueType (.ttf) font." };
-  if (flavour !== 0x00010000 && r.tag(base) !== "true") return { error: "Not a TrueType font file." };
+  const otto = r.tag(base) === "OTTO";
+  if (!otto && flavour !== 0x00010000 && r.tag(base) !== "true") return { error: "Not a TrueType or OpenType font file." };
   const numTables = r.u16(base + 4);
   const tables = new Map<string, { off: number; len: number }>();
   for (let i = 0; i < numTables; i++) {
@@ -101,7 +107,9 @@ function parse(r: Reader): TtfResult {
   const loca = need("loca");
   const glyf = need("glyf");
   const cmap = need("cmap");
-  if (!head || !maxp || !hhea || !hmtx || !loca || !glyf || !cmap) return { error: "The font has no TrueType outlines (missing glyf / loca / cmap tables)." };
+  const cffTable = need("CFF ");
+  if (otto && !cffTable) return { error: need("CFF2") ? "Variable OpenType fonts (CFF2 outlines) are not supported; use a static .otf or .ttf font." : "The font has no outlines (missing CFF table)." };
+  if (!head || !maxp || !hhea || !hmtx || !cmap || (!otto && (!loca || !glyf))) return { error: "The font has no TrueType outlines (missing glyf / loca / cmap tables)." };
   if (head.len < 54 || maxp.len < 6 || hhea.len < 36) return { error: "Damaged font header." };
 
   const unitsPerEm = r.u16(head.off + 18) || 1000;
@@ -109,8 +117,11 @@ function parse(r: Reader): TtfResult {
   const numGlyphs = r.u16(maxp.off + 4);
   const numH = Math.min(r.u16(hhea.off + 34), numGlyphs);
 
+  const cff = otto && cffTable ? parseCff(r.b.subarray(cffTable.off, cffTable.off + cffTable.len), unitsPerEm) : null;
+  if (otto && !cff) return { error: "The font's CFF outlines could not be read." };
+
   const glyphOffset = (g: number): { off: number; len: number } | null => {
-    if (g < 0 || g >= numGlyphs) return null;
+    if (!loca || !glyf || g < 0 || g >= numGlyphs) return null;
     const at = (i: number) => (longLoca ? r.u32(loca.off + i * 4) : r.u16(loca.off + i * 2) * 2);
     if (!r.ok(loca.off + (g + 1) * (longLoca ? 4 : 2), longLoca ? 4 : 2)) return null;
     const a = at(g);
@@ -129,10 +140,12 @@ function parse(r: Reader): TtfResult {
   const glyphIndex = makeCmap(r, cmap.off, cmap.len, numGlyphs);
 
   const memo = new Map<number, TtfContour[]>();
+  let components = 0;
   const contours = (g: number, depth = 0): TtfContour[] => {
     const hit = depth === 0 ? memo.get(g) : undefined;
     if (hit) return hit;
-    const out = depth > MAX_DEPTH ? [] : readGlyph(r, glyphOffset(g), (child) => contours(child, depth + 1));
+    if (depth === 0) components = 0;
+    const out = cff ? (g >= 0 && g < numGlyphs ? cff.contours(g) : []) : depth > MAX_DEPTH || ++components > MAX_COMPONENTS ? [] : readGlyph(r, glyphOffset(g), (child) => contours(child, depth + 1));
     if (depth === 0) memo.set(g, out);
     return out;
   };
@@ -352,7 +365,7 @@ function readFamily(r: Reader, name: { off: number; len: number } | undefined): 
 
 /* ------------------------------ outlines of a text ------------------------------ */
 
-/** A TrueType contour as a closed polyline: off-curve points are quadratic Bézier controls (two in a row imply an on-curve midpoint). */
+/** A contour as a closed polyline: off-curve points are quadratic Bézier controls (two in a row imply an on-curve midpoint), `cubic` ones come in pairs. */
 export function flattenContour(c: TtfContour, tol: number): Point[] {
   const n = c.length;
   if (n < 2) return [];
@@ -370,6 +383,21 @@ export function flattenContour(c: TtfContour, tol: number): Point[] {
       continue;
     }
     const next = pts[(i + 1) % pts.length]!;
+    if (p.cubic) {
+      const to = pts[(i + 2) % pts.length]!;
+      // Chord error of a cubic over a step h is at most h²/8 · max|B''|, and |B''| <= 6 · the larger control second difference.
+      const dev = Math.max(Math.hypot(cur.x - 2 * p.x + next.x, cur.y - 2 * p.y + next.y), Math.hypot(p.x - 2 * next.x + to.x, p.y - 2 * next.y + to.y));
+      const steps = Math.min(64, Math.max(1, Math.ceil(Math.sqrt((0.75 * dev) / tol))));
+      for (let k = 1; k <= steps; k++) {
+        const t = k / steps;
+        const u = 1 - t;
+        const [a, b, c2, d] = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t];
+        out.push({ x: a * cur.x + b * p.x + c2 * next.x + d * to.x, y: a * cur.y + b * p.y + c2 * next.y + d * to.y });
+      }
+      cur = to;
+      i += 2;
+      continue;
+    }
     const to = next.on ? next : mid(p, next);
     // Subdivide so the chord error (at most |control deviation from the chord midpoint| / (2 steps²)) stays under tol.
     const dev = Math.hypot(p.x - (cur.x + to.x) / 2, p.y - (cur.y + to.y) / 2);

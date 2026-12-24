@@ -156,7 +156,7 @@ export function TextStyleManager() {
                 />
               )}
               {(ttf || style.font.startsWith("shx:")) && (
-                // D-01: a loaded .ttf gives the canvas the real face and laser SVG / TXTEXP the real letter outlines; a loaded .shx its strokes.
+                // D-01: a loaded .ttf / .otf gives the canvas the real face and laser SVG / TXTEXP the real letter outlines; a loaded .shx its strokes.
                 <button
                   className="btn ghost sm"
                   data-testid="textstyle-load-font"
@@ -164,7 +164,7 @@ export function TextStyleManager() {
                   onClick={() => {
                     const input = document.createElement("input");
                     input.type = "file";
-                    input.accept = ttf ? ".ttf,.ttc,font/ttf" : ".shx";
+                    input.accept = ttf ? ".ttf,.ttc,.otf,.otc,font/ttf,font/otf" : ".shx";
                     input.onchange = async () => {
                       const file = input.files?.[0];
                       if (!file) return;
@@ -175,7 +175,7 @@ export function TextStyleManager() {
                     input.click();
                   }}
                 >
-                  {fontLoaded ? "Font loaded" : ttf ? "Load .ttf..." : "Load .shx..."}
+                  {fontLoaded ? "Font loaded" : ttf ? "Load .ttf / .otf..." : "Load .shx..."}
                 </button>
               )}
             </label>
