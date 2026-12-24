@@ -319,6 +319,7 @@ function Geometry({ entity, unit }: { entity: Entity; unit: DisplayUnit }) {
       return (
         <Section title="Hatch">
           <ReadRow label="Loops" value={String(entity.loops.length)} />
+          {entityArea(entity) !== null && <ReadRow label="Area" value={formatArea(entityArea(entity)!, unit)} />}
           {entity.sources && entity.sources.length > 0 && (
             <ReadRow label="Boundary" value={entity.boundaryLost ? "lost (open)" : entity.associative ? "associative" : "not associative"} />
           )}
