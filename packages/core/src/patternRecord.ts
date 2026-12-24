@@ -11,7 +11,7 @@ import type { SketchDocument } from "./document";
 import type { Point } from "./geometry";
 import { mirrored } from "./mirror";
 import { newEntityId, type Entity, type EntityId } from "./entities";
-import { pathPatternPlacements, patternPlacements, type PathPattern, type PatternSpec } from "./pattern";
+import { pathPatternCommands, pathPatternPlacements, patternPlacements, type PathPattern, type PatternSpec } from "./pattern";
 import type { TableRecord } from "./tables";
 
 export const PATTERNS_TABLE = "patterns";
@@ -116,6 +116,17 @@ export function createPatternCommands(doc: SketchDocument, ids: readonly EntityI
     { type: "put-table-record", table: PATTERNS_TABLE, record },
     ...(constrained ? constraintsFor(sources, copies, spec) : []),
   ];
+}
+
+/**
+ * T-35: an array along a path, as its tool and the Pattern panel both make it.
+ * `linked` records it (SK-09) and so always keeps the originals; otherwise the
+ * copies are plain entities and `replaceSource` may delete the originals.
+ */
+export function pathArrayCommands(doc: SketchDocument, ids: readonly EntityId[], spec: PathPattern, linked: boolean): Command[] {
+  if (!linked) return pathPatternCommands(doc, [...ids], spec);
+  const { replaceSource: _dropped, ...path } = spec;
+  return createPatternCommands(doc, ids, { kind: "path", ...path });
 }
 
 /** A copy as its placement says, keeping what makes it itself (id, name, layer). */

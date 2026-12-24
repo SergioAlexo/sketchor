@@ -47,6 +47,7 @@ import {
   parseDxf,
   parseSvgText,
   createPatternCommands,
+  pathArrayCommands,
   explodePatternCommands,
   updatePatternCommands,
   polylineLength,
@@ -75,7 +76,7 @@ import {
   type HealOptions,
   type ParseIssue,
   type SvgUnits,
-  type ArraySpec, type PatternSpec,
+  type ArraySpec, type PathPattern, type PatternSpec,
   type Point,
   syncDocPatterns,
 } from "@sketchor/core";
@@ -691,6 +692,17 @@ export function applyPattern(spec: PatternSpec): number {
     .map((c) => (c.type === "add-entity" ? c.entity.id : null))
     .filter((id): id is EntityId => id !== null);
   useApp.getState().setSelection([...selection, ...added]);
+  return added.length;
+}
+
+/** T-35: arrays the selection along a path, from the Pattern panel. Returns how many entities were added. */
+export function applyPathArray(spec: PathPattern, linked: boolean): number {
+  const { selection } = useApp.getState();
+  const commands = pathArrayCommands(doc, selection, spec, linked);
+  if (commands.length === 0) return 0;
+  bus.execute({ type: "batch", commands });
+  const added = commands.flatMap((c) => (c.type === "add-entity" ? [c.entity.id] : []));
+  useApp.getState().setSelection([...selection.filter((id) => !!doc.get(id)), ...added]);
   return added.length;
 }
 

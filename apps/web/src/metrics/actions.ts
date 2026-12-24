@@ -97,6 +97,8 @@ export const TRACKED_BUTTONS: Record<string, string> = {
   "dup-fix-all": "duplicates.fixAll",
   "pattern-kind-rect": "pattern.kindRect",
   "pattern-kind-circular": "pattern.kindCircular",
+  "pattern-kind-path": "pattern.kindPath",
+  "pattern-pick-path": "pattern.pickPath",
   "pattern-rotate": "pattern.rotate",
   "pattern-apply": "pattern.apply",
   "pattern-extent": "pattern.extent",

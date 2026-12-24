@@ -1,5 +1,5 @@
-import type { Command, Entity, Point } from "@sketchor/core";
-import { createPatternCommands, pathOf, pathPatternCommands, pathPatternCopyCount, type PathPattern } from "@sketchor/core";
+import type { Entity, EntityId, Point } from "@sketchor/core";
+import { pathArrayCommands, pathOf, pathPatternCopyCount, type PathPattern } from "@sketchor/core";
 import type { ToolId } from "../state/store";
 import type { Pick, Tool, ToolContext } from "./tool";
 import { parseLength } from "./typedInput";
@@ -12,7 +12,8 @@ import { parseLength } from "./typedInput";
  * (`arraypath 25mm`). Words: `align` / `noalign` (turn the copies with the
  * path; on by default) and `keep` / `replace` (keep the originals, or delete
  * them once copied; replace by default, as AutoCAD's array consumes its
- * source). The layout math is `pathPatternCommands` in core.
+ * source). The layout math is `pathPatternCommands` in core. The Pattern panel
+ * borrows the click through {@link ArrayPathTool.choosePath}.
  */
 export class ArrayPathTool implements Tool {
   readonly id: ToolId = "arraypath";
@@ -22,9 +23,16 @@ export class ArrayPathTool implements Tool {
   private align = true;
   private replace = true;
   private message: string | null = null;
+  private onChoose: ((path: EntityId) => void) | null = null;
+
+  /** The next click only reports which path it hit (then the select tool returns) instead of making the array. */
+  choosePath(done: (path: EntityId) => void): void {
+    this.onChoose = done;
+  }
 
   prompt(ctx: ToolContext): string {
     if (this.message) return this.message;
+    if (this.onChoose) return "Click the path the copies follow - Esc cancels";
     if (ctx.selection().length === 0) return "Array along path: select the objects first (Esc, select, then run it again)";
     const how = this.mode === "spacing" ? `every ${this.spacing}` : `${this.count} copies`;
     return `Array along path (${how}${this.align ? ", aligned" : ""}${this.replace ? "" : ", keeping the originals"}): click the path - type a count or spacing first`;
@@ -40,6 +48,7 @@ export class ArrayPathTool implements Tool {
 
   cancel(): void {
     this.message = null;
+    this.onChoose = null;
   }
 
   typed(ctx: ToolContext, text: string): boolean {
@@ -73,23 +82,29 @@ export class ArrayPathTool implements Tool {
   pick(ctx: ToolContext, p: Pick): void {
     this.message = null;
     const selection = ctx.selection();
-    if (selection.length === 0) {
+    if (selection.length === 0 && !this.onChoose) {
       this.message = "Select the objects to array first";
       return;
     }
     const target = ctx
       .hitTest(p.world)
-      .filter((id) => !selection.includes(id))
+      .filter((id) => !!this.onChoose || !selection.includes(id))
       .map((id) => ctx.doc.get(id))
       .find((e): e is Entity => !!e && pathOf(e) !== null);
     if (!target) {
       this.message = "Click a line, arc, circle, polyline, ellipse or spline to follow";
       return;
     }
+    if (this.onChoose) {
+      const done = this.onChoose;
+      this.onChoose = null;
+      done(target.id);
+      ctx.setTool("select");
+      return;
+    }
     const spec = this.spec(target.id);
     // Kept originals make the array editable afterwards (SK-09); replacing them leaves plain copies.
-    const { replaceSource, ...path } = spec;
-    const commands: Command[] = replaceSource ? pathPatternCommands(ctx.doc, selection, spec) : createPatternCommands(ctx.doc, selection, { kind: "path", ...path });
+    const commands = pathArrayCommands(ctx.doc, selection, spec, !this.replace);
     if (commands.length === 0) {
       this.message = pathPatternCopyCount(ctx.doc, spec, selection.length) === 0 ? "That layout puts nothing on this path" : "Nothing to array";
       return;
