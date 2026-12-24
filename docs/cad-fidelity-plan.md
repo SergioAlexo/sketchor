@@ -285,7 +285,7 @@ Tick `[x]` and add a progress-log row as items land. Order = recommended executi
 - [x] D-09 Dimension editing
 - [x] D-10 DXF DIMSTYLE / DIMENSION / MTEXT / LEADER / MULTILEADER (TOLERANCE done with D-06; ACAD_DSTYLE XDATA overrides done 2026-11-30; colour/lineweight variables done 2026-12-01, style colours drawn on canvas and in exploded exports, style lineweights + text fill in exports)
 - [x] D-11 Dims in SVG/PDF/print
-- [~] D-12 Tables (optional) — done 2026-12-01: table = block with cell data (`blocks/table.ts`), parts list from attributes (`table`/`bom`), Properties cell editing, SKETCHOR round trip; table tool with a picked point done 2026-12-01; open: ACAD_TABLE record, merged cells
+- [~] D-12 Tables (optional) — done 2026-12-01: table = block with cell data (`blocks/table.ts`), parts list from attributes (`table`/`bom`), Properties cell editing, SKETCHOR round trip; table tool with a picked point done 2026-12-01; merged cells done 2026-12-23 (`merges` on the table spec; panel Merge right / Merge down / Unmerge); open: ACAD_TABLE record
 
 **8 · Constraints (finish the roadmap)**
 - [x] T-43 Inference / auto-constraints

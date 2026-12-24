@@ -16,7 +16,7 @@ import { insertContents } from "../kinds/insert";
 import { makeInsert } from "./ops";
 import {
   normalizeTable, partsListSpec, placeTableCommands, tableBody, tableColumnWidths, tableOf, updateTableCommand,
-  withCell, withColumnAdded, withColumnRemoved, withRowAdded, withRowRemoved, type TableSpec,
+  mergeAt, withCell, withColumnAdded, withColumnRemoved, withMerge, withRowAdded, withRowRemoved, withUnmerge, type TableSpec,
 } from "./table";
 import type { BlockDefinition } from "./types";
 
@@ -72,6 +72,56 @@ describe("table body", () => {
   });
 });
 
+describe("merged cells", () => {
+  const segments = (spec: TableSpec) => tableBody(spec).filter((e): e is LineEntity => e.type === "line").map((l) => [l.a.x, l.a.y, l.b.x, l.b.y]);
+  const texts = (spec: TableSpec) => tableBody(spec).filter((e): e is TextEntity => e.type === "text");
+
+  it("draws no grid line through a merged block and centres its text in it", () => {
+    const merged = withMerge(SPEC, 0, 0, 2, 2);
+    expect(merged.rows).toEqual([["1 Bolt M6 2 Washer", "", "4"], ["", "", "12"]]);
+    const widths = tableColumnWidths(merged);
+    const mid = widths[0]!;
+    const right = widths[0]! + widths[1]!;
+    // Rows are 5 high: title 0..-5, header -5..-10, body -10..-20.
+    for (const [ax, ay, bx, by] of segments(merged)) {
+      if (ay === by) expect(ay === -15 && Math.min(ax!, bx!) < right - 1e-9).toBe(false);
+      else if (Math.abs(ax! - mid) < 1e-9) expect(Math.min(ay!, by!)).toBeGreaterThanOrEqual(-10);
+    }
+    const t = texts(merged).find((x) => x.text.startsWith("1 Bolt"))!;
+    expect(t.at.x).toBeCloseTo(right / 2, 9);
+    expect(t.at.y).toBeCloseTo(-15, 9);
+    expect(t.halign).toBe("center");
+    expect(right).toBeGreaterThan(0.6 * 2.5 * t.text.length);
+    expect(tableBody(withUnmerge(merged, 1, 1)).filter((e) => e.type === "line")).toHaveLength(9);
+  });
+
+  it("a merge that touches another takes it in; one cell is not a merge", () => {
+    const a = withMerge(SPEC, -1, 0, 1, 2);
+    const b = withMerge(a, -1, 1, 2, 2);
+    expect(b.merges).toEqual([{ row: -1, col: 0, rows: 2, cols: 3 }]);
+    expect(withMerge(SPEC, 0, 0, 1, 1)).toBe(SPEC);
+    expect(withMerge(SPEC, 1, 2, 5, 5)).toBe(SPEC);
+    expect(withUnmerge(a, -1, 1).merges).toBeUndefined();
+  });
+
+  it("rows and columns added or removed keep the block and its text", () => {
+    const m = withMerge(SPEC, 0, 1, 2, 2);
+    expect(mergeAt(withRowAdded(m, 1), 2, 2)).toEqual({ row: 0, col: 1, rows: 3, cols: 2 });
+    expect(mergeAt(withRowAdded(m, 0), 2, 1)).toEqual({ row: 1, col: 1, rows: 2, cols: 2 });
+    const less = withRowRemoved(m, 0);
+    expect(less.merges).toEqual([{ row: 0, col: 1, rows: 1, cols: 2 }]);
+    expect(less.rows[0]![1]).toBe(m.rows[0]![1]);
+    const narrow = withColumnRemoved(m, 1);
+    expect(narrow.merges).toEqual([{ row: 0, col: 1, rows: 2, cols: 1 }]);
+    expect(narrow.rows[0]![1]).toBe(m.rows[0]![1]);
+  });
+
+  it("is stored cleaned: outside, overlapping and nonsense blocks are dropped", () => {
+    const n = normalizeTable({ ...SPEC, merges: [{ row: 0, col: 0, rows: 9, cols: 2 }, { row: 1, col: 1, rows: 1, cols: 2 }, { row: 7, col: 0, rows: 2, cols: 2 }, { row: 0.5, col: 0, rows: 2, cols: 2 }] });
+    expect(n.merges).toEqual([{ row: 0, col: 0, rows: 2, cols: 2 }]);
+  });
+});
+
 describe("placing and editing", () => {
   const setup = () => {
     const doc = new SketchDocument();
@@ -113,13 +163,14 @@ describe("placing and editing", () => {
 
   it("the cell data survives an AC1032 round trip; the body is the plain-block fallback any reader sees", () => {
     const { doc, bus } = setup();
-    const placed = placeTableCommands(doc, SPEC, { x: 0, y: 0 });
+    const spec = withMerge(SPEC, -1, 0, 1, 2);
+    const placed = placeTableCommands(doc, spec, { x: 0, y: 0 });
     for (const c of placed.commands) bus.execute(c);
     const text = entitiesToDxf2018(doc.all(), { blocks: doc.records("blocks") as BlockDefinition[] });
     const back = parseDxf(text);
     const def = back.blocks.find((d) => d.name === placed.name)!;
-    expect(tableOf(def)).toEqual(normalizeTable(SPEC));
-    expect(def.entities.filter((e) => e.type === "text")).toHaveLength(10);
+    expect(tableOf(def)).toEqual(normalizeTable(spec));
+    expect(def.entities.filter((e) => e.type === "text")).toHaveLength(9);
   });
 });
 

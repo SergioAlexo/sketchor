@@ -17,6 +17,14 @@ import type { BlockDefinition } from "./types";
 
 export type TableAlign = "left" | "center" | "right";
 
+/** A block of cells drawn as one: top-left cell and size. Row -1 is the header row; the title is not part of the grid. */
+export interface TableMerge {
+  row: number;
+  col: number;
+  rows: number;
+  cols: number;
+}
+
 export interface TableSpec {
   /** Optional title row spanning every column. */
   title?: string;
@@ -30,6 +38,8 @@ export interface TableSpec {
   rowHeight?: number;
   /** Per-column alignment; absent = left (numbers are right-aligned when every body cell of the column is a number). */
   align?: TableAlign[];
+  /** Merged cells; the text of the block is the top-left cell's. */
+  merges?: TableMerge[];
 }
 
 const NUMBER = /^[-+]?\d+(?:[.,]\d+)?$/;
@@ -38,17 +48,57 @@ export function tableColumnCount(spec: TableSpec): number {
   return Math.max(1, spec.headers.length, ...spec.rows.map((r) => r.length));
 }
 
+const covers = (m: TableMerge, row: number, col: number): boolean => row >= m.row && row < m.row + m.rows && col >= m.col && col < m.col + m.cols;
+
+const overlaps = (a: TableMerge, b: TableMerge): boolean => a.row < b.row + b.rows && b.row < a.row + a.rows && a.col < b.col + b.cols && b.col < a.col + a.cols;
+
+/** The merged block holding a cell, if any. */
+export function mergeAt(spec: TableSpec, row: number, col: number): TableMerge | undefined {
+  return spec.merges?.find((m) => covers(m, row, col));
+}
+
+/** Merges clipped to the grid; single cells and blocks overlapping an earlier one are dropped. */
+function validMerges(spec: TableSpec): TableMerge[] {
+  const n = tableColumnCount(spec);
+  const out: TableMerge[] = [];
+  for (const m of spec.merges ?? []) {
+    if (![m?.row, m?.col, m?.rows, m?.cols].every(Number.isInteger)) continue;
+    const row = Math.max(-1, m.row);
+    const col = Math.max(0, m.col);
+    const rows = Math.min(spec.rows.length, m.row + m.rows) - row;
+    const cols = Math.min(n, m.col + m.cols) - col;
+    const clipped = { row, col, rows, cols };
+    if (rows < 1 || cols < 1 || rows * cols < 2 || out.some((o) => overlaps(o, clipped))) continue;
+    out.push(clipped);
+  }
+  return out;
+}
+
 /** Each column's width: the given one, else the longest text (header or cell) plus a margin each side. */
 export function tableColumnWidths(spec: TableSpec): number[] {
   const n = tableColumnCount(spec);
   const h = spec.textHeight;
   const margin = 0.75 * h;
-  return Array.from({ length: n }, (_, c) => {
+  const merges = validMerges(spec);
+  const textAt = (row: number, c: number) => (row < 0 ? spec.headers[c] : spec.rows[row]?.[c]) ?? "";
+  const spread = (row: number, c: number) => merges.some((m) => m.cols > 1 && covers(m, row, c));
+  const widths = Array.from({ length: n }, (_, c) => {
     const given = spec.colWidths?.[c];
     if (given !== undefined && given > 0) return given;
-    const texts = [spec.headers[c] ?? "", ...spec.rows.map((r) => r[c] ?? "")];
-    return Math.max(4 * h, ...texts.map((t) => textWidth(t, h) + 2 * margin));
+    const rows = [-1, ...spec.rows.map((_r, i) => i)].filter((row) => !spread(row, c));
+    return Math.max(4 * h, ...rows.map((row) => textWidth(textAt(row, c), h) + 2 * margin));
   });
+  // Text spanning several columns widens the last automatic one when the block is too narrow for it.
+  for (const m of merges) {
+    if (m.cols < 2) continue;
+    let last = m.col + m.cols - 1;
+    while (last >= m.col && (spec.colWidths?.[last] ?? 0) > 0) last--;
+    if (last < m.col) continue;
+    const have = widths.slice(m.col, m.col + m.cols).reduce((a, b) => a + b, 0);
+    const need = textWidth(textAt(m.row, m.col), h) + 2 * margin;
+    if (need > have) widths[last] = widths[last]! + need - have;
+  }
+  return widths;
 }
 
 function alignOf(spec: TableSpec, c: number): TableAlign {
@@ -82,23 +132,49 @@ export function tableBody(spec: TableSpec): Entity[] {
   line(W, 0, W, -H);
   line(W, -H, 0, -H);
   line(0, -H, 0, 0);
-  for (let r = 1; r < rowCount; r++) line(0, -r * rh, W, -r * rh);
-  const gridTop = hasTitle ? -rh : 0;
-  for (let c = 1; c < widths.length; c++) line(xs[c]!, gridTop, xs[c]!, -H);
+  const merges = validMerges(spec);
+  const titleRows = hasTitle ? 1 : 0;
+  // Grid rows are counted from the header (-1); `yTop` is the top edge of one.
+  const yTop = (row: number) => -(titleRows + row + 1) * rh;
+  /** Draws the stretches of 0..count that no merged block covers, one line each. */
+  const runs = (count: number, hidden: (i: number) => boolean, draw: (from: number, to: number) => void) => {
+    let from = 0;
+    for (let i = 0; i <= count; i++) {
+      if (i < count && !hidden(i)) continue;
+      if (i > from) draw(from, i);
+      from = i + 1;
+    }
+  };
+  if (hasTitle) line(0, -rh, W, -rh);
+  for (let below = 0; below < spec.rows.length; below++) {
+    runs(
+      widths.length,
+      (c) => merges.some((m) => covers(m, below - 1, c) && covers(m, below, c)),
+      (a, b) => line(xs[a]!, yTop(below), xs[b]!, yTop(below)),
+    );
+  }
+  for (let c = 1; c < widths.length; c++) {
+    runs(
+      spec.rows.length + 1,
+      (i) => merges.some((m) => covers(m, i - 1, c - 1) && covers(m, i - 1, c)),
+      (a, b) => line(xs[c]!, yTop(a - 1), xs[c]!, b === spec.rows.length + 1 ? -H : yTop(b - 1)),
+    );
+  }
   let row = 0;
   if (hasTitle) {
     text(spec.title!.trim(), W / 2, -rh / 2, "center");
     row++;
   }
   const cellX = (c: number, a: TableAlign) => (a === "center" ? (xs[c]! + xs[c + 1]!) / 2 : a === "right" ? xs[c + 1]! - margin : xs[c]! + margin);
-  widths.forEach((_, c) => text(spec.headers[c] ?? "", (xs[c]! + xs[c + 1]!) / 2, -(row + 0.5) * rh, "center"));
-  row++;
-  for (const cells of spec.rows) {
+  for (let r = -1; r < spec.rows.length; r++) {
     widths.forEach((_, c) => {
-      const a = alignOf(spec, c);
-      text(cells[c] ?? "", cellX(c, a), -(row + 0.5) * rh, a);
+      const m = merges.find((o) => covers(o, r, c));
+      if (m && (m.row !== r || m.col !== c)) return;
+      const value = (r < 0 ? spec.headers[c] : spec.rows[r]![c]) ?? "";
+      const a = r < 0 || (m && m.cols > 1) ? "center" : alignOf(spec, c);
+      const x = m && m.cols > 1 ? (xs[c]! + xs[c + m.cols]!) / 2 : r < 0 ? (xs[c]! + xs[c + 1]!) / 2 : cellX(c, a);
+      text(value, x, yTop(r) - ((m?.rows ?? 1) * rh) / 2, a);
     });
-    row++;
   }
   return out;
 }
@@ -117,6 +193,10 @@ export function normalizeTable(spec: TableSpec): TableSpec {
   if (spec.colWidths?.some((w) => w > 0)) out.colWidths = Array.from({ length: n }, (_, i) => (spec.colWidths![i]! > 0 ? spec.colWidths![i]! : 0));
   if (spec.rowHeight && spec.rowHeight > 0 && Number.isFinite(spec.rowHeight)) out.rowHeight = spec.rowHeight;
   if (spec.align?.length) out.align = spec.align.slice(0, n);
+  if (Array.isArray(spec.merges)) {
+    const merges = validMerges({ ...out, merges: spec.merges });
+    if (merges.length) out.merges = merges;
+  }
   return out;
 }
 
@@ -138,12 +218,67 @@ export function withCell(spec: TableSpec, row: number, col: number, value: strin
 
 export function withRowAdded(spec: TableSpec, at = spec.rows.length): TableSpec {
   const rows = spec.rows.slice();
-  rows.splice(Math.max(0, Math.min(at, rows.length)), 0, Array.from({ length: tableColumnCount(spec) }, () => ""));
-  return { ...spec, rows };
+  const index = Math.max(0, Math.min(at, rows.length));
+  rows.splice(index, 0, Array.from({ length: tableColumnCount(spec) }, () => ""));
+  // A row inserted inside a merged block joins it; one inserted above pushes it down.
+  const merges = spec.merges?.map((m) => (index <= m.row ? { ...m, row: m.row + 1 } : index < m.row + m.rows ? { ...m, rows: m.rows + 1 } : m));
+  return { ...spec, rows, ...(merges ? { merges } : {}) };
 }
 
 export function withRowRemoved(spec: TableSpec, row: number): TableSpec {
-  return { ...spec, rows: spec.rows.filter((_, i) => i !== row) };
+  if (row < 0 || row >= spec.rows.length) return spec;
+  const rows = spec.rows.map((r) => r.slice());
+  // The text of a block that starts on the removed row moves down with the block.
+  for (const m of spec.merges ?? []) if (m.row === row && m.rows > 1) rows[row + 1]![m.col] = rows[row]![m.col]!;
+  rows.splice(row, 1);
+  const merges = spec.merges?.map((m) => (row < m.row ? { ...m, row: m.row - 1 } : row < m.row + m.rows ? { ...m, rows: m.rows - 1 } : m));
+  return normalizeMerged({ ...spec, rows }, merges);
+}
+
+/** `spec` with `merges` cleaned up (none left = no field). */
+function normalizeMerged(spec: TableSpec, merges: TableMerge[] | undefined): TableSpec {
+  const { merges: _old, ...rest } = spec;
+  const valid = merges ? validMerges({ ...rest, merges }) : [];
+  return valid.length ? { ...rest, merges: valid } : rest;
+}
+
+/**
+ * Merges the cells from (`row`, `col`) over `rows` x `cols`, growing the block to take in any merged block it
+ * touches. The texts of the covered cells move into the top-left one, so nothing typed is lost.
+ */
+export function withMerge(spec: TableSpec, row: number, col: number, rows: number, cols: number): TableSpec {
+  const n = tableColumnCount(spec);
+  let box: TableMerge = { row: Math.max(-1, row), col: Math.max(0, col), rows: Math.max(1, rows), cols: Math.max(1, cols) };
+  const rest = (spec.merges ?? []).slice();
+  for (let i = 0; i < rest.length; i++) {
+    const m = rest[i]!;
+    if (!overlaps(box, m)) continue;
+    const r = Math.min(box.row, m.row);
+    const c = Math.min(box.col, m.col);
+    box = { row: r, col: c, rows: Math.max(box.row + box.rows, m.row + m.rows) - r, cols: Math.max(box.col + box.cols, m.col + m.cols) - c };
+    rest.splice(i, 1);
+    i = -1;
+  }
+  box = { ...box, rows: Math.min(spec.rows.length, box.row + box.rows) - box.row, cols: Math.min(n, box.col + box.cols) - box.col };
+  if (box.rows < 1 || box.cols < 1 || box.rows * box.cols < 2) return spec;
+  const headers = spec.headers.slice();
+  const body = spec.rows.map((r) => r.slice());
+  const line = (r: number) => (r < 0 ? headers : body[r]!);
+  const texts: string[] = [];
+  for (let r = box.row; r < box.row + box.rows; r++)
+    for (let c = box.col; c < box.col + box.cols; c++) {
+      const t = (line(r)[c] ?? "").trim();
+      if (t) texts.push(t);
+      line(r)[c] = "";
+    }
+  line(box.row)[box.col] = texts.join(" ");
+  return { ...spec, headers, rows: body, merges: [...rest, box] };
+}
+
+/** Splits the merged block holding a cell back into single cells; the text stays in the top-left one. */
+export function withUnmerge(spec: TableSpec, row: number, col: number): TableSpec {
+  const m = mergeAt(spec, row, col);
+  return m ? normalizeMerged(spec, spec.merges!.filter((o) => o !== m)) : spec;
 }
 
 export function withColumnAdded(spec: TableSpec, header = ""): TableSpec {
@@ -154,7 +289,16 @@ export function withColumnAdded(spec: TableSpec, header = ""): TableSpec {
 
 export function withColumnRemoved(spec: TableSpec, col: number): TableSpec {
   const drop = <T>(a: T[] | undefined) => a?.filter((_, i) => i !== col);
-  return { ...spec, headers: drop(spec.headers)!, rows: spec.rows.map((r) => drop(r)!), ...(spec.colWidths ? { colWidths: drop(spec.colWidths) } : {}), ...(spec.align ? { align: drop(spec.align) } : {}) };
+  const headers = spec.headers.slice();
+  const rows = spec.rows.map((r) => r.slice());
+  // The text of a block that starts in the removed column moves right with the block.
+  for (const m of spec.merges ?? []) {
+    if (m.col !== col || m.cols < 2) continue;
+    const line = m.row < 0 ? headers : rows[m.row]!;
+    line[col + 1] = line[col]!;
+  }
+  const merges = spec.merges?.map((m) => (col < m.col ? { ...m, col: m.col - 1 } : col < m.col + m.cols ? { ...m, cols: m.cols - 1 } : m));
+  return normalizeMerged({ ...spec, headers: drop(headers)!, rows: rows.map((r) => drop(r)!), ...(spec.colWidths ? { colWidths: drop(spec.colWidths) } : {}), ...(spec.align ? { align: drop(spec.align) } : {}) }, merges);
 }
 
 /* ------------------------------- parts list (BOM) ------------------------------- */
