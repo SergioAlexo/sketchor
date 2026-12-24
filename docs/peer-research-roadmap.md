@@ -43,6 +43,8 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-24 | **SK-07** done | Every virtual sharp now shows faint dashed extension lines from the cut legs (screen only, not exported). |
+| 2026-12-24 | **SK-09** done | A mirror can be kept linked (press K while mirroring; off by default) and follows its originals and the line it was picked on; a grid can take its column direction from a line and keeps following it (no sketch constraints are added for such a grid). |
 | 2026-12-23 | **SK-09** path arrays | An array along a path made with `keep` is now recorded too: its copies follow the originals and the path, and the pattern panel changes the count, spacing and alignment. With the default `replace` the copies stay plain (there is no original left to follow). |
 | 2026-12-23 | **MF-01** follow-up | Dogbones now relieve corners beside arc legs too (measured between tangents; the arc is trimmed on its own circle). T-bones stay on straight edges. |
 | 2026-12-23 | **QA-02** follow-up | A hatch now has an area (islands out per its style, edges exact): Properties, `measure`, `inspect` and area fields show it - found by writing the hatch reference case, which got none. |
@@ -143,9 +145,9 @@ Sizes as in the other plans: **S** ≤ 2 days · **M** ≤ 1 week · **L** 1–3
 | **SK-04** | Dimensions re-associate after trim/split/fillet — ✅ 2026-12-22 | P1 | M | FreeCAD |
 | **SK-05** | Inactive and hidden constraints — ✅ 2026-12-22 | P2 | S | FreeCAD |
 | **SK-06** | Constraint suggestions while dragging a grip — ✅ 2026-12-22 | P2 | S | FreeCAD |
-| **SK-07** | Virtual sharps: fillets keep the corner dimensions measured to — 🟡 2026-12-22 | P2 | M | SolidCraft |
+| **SK-07** | Virtual sharps: fillets keep the corner dimensions measured to — ✅ 2026-12-24 | P2 | M | SolidCraft |
 | **SK-08** | Rigid groups (constrain an imported logo or text as one body) — ✅ 2026-12-23 | P2 | M | FreeCAD |
-| **SK-09** | Associative patterns and mirrors with editable parameters (🟡 editable grid and circular patterns 2026-12-23) | P2 | L | SolidCraft |
+| **SK-09** | Associative patterns and mirrors with editable parameters — ✅ 2026-12-24 | P2 | L | SolidCraft |
 | **SK-10** | Constructive seed before LM (fewer flips, faster) | P2 | L | SolidCraft |
 | **SK-11** | Continuation, cancel and size limits for hard solves | P2 | M | SolidCraft |
 | **SK-12** | Configurations (named parameter sets, batch export) — ✅ 2026-12-22 | P2 | M | SolidCraft |
@@ -389,7 +391,7 @@ and document) and the members none; after the solve the members get one
 `transformed` by the frame's motion. Members are excluded from other constraints
 while grouped (refuse with a reason, as `constraintBuilder` does).
 
-### SK-09 · Associative patterns and mirrors — **P2, L** — 🟡 copies tied by constraints 2026-12-01 (`66935e5`); the editable pattern record below is still open
+### SK-09 · Associative patterns and mirrors — **P2, L** — ✅ 2026-12-24 (see the progress log)
 
 **From:** SolidCraft `docs/sketch-patterns.md` + `crates/sketch/src/pattern.rs`
 (stored parameters and stable entity ids for editing an existing pattern): per
