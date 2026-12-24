@@ -10,7 +10,7 @@ import { boundsOf, parseDxf } from "../dxf";
 import { entitiesToDxf2018 } from "../dxfw";
 import "../kinds/builtin";
 import { dynamicSpecOf, evaluateDynamic, type ParamValues } from "./dynamic";
-import { FASTENER_SIZES, SHEET_SIZES, SHIPPED_CATEGORY, shippedBlocks, shippedLibrary } from "./shippedLibrary";
+import { CHANNEL_ROWS, FASTENER_SIZES, SHEET_SIZES, SHIPPED_CATEGORY, shippedBlocks, shippedLibrary } from "./shippedLibrary";
 
 const byName = (n: string) => shippedBlocks().find((b) => b.name === n)!;
 const size = (n: string, values: ParamValues) => {
@@ -63,6 +63,24 @@ describe("shipped dynamic block library", () => {
     // wall thickness: the I-200 web is 5.6 wide (distinct points at x = +-2.8)
     const poly = evaluateDynamic(byName("SK_BEAM_I"), { Size: "I-200" })[0];
     expect(poly.type === "polyline" && poly.points.some((p) => Math.abs(p.x - 2.8) < 1e-6)).toBe(true);
+  });
+
+  it("channel rows: nominal size, back on the origin, and the area the standard tables list", () => {
+    // [root radius mm, area cm2] from the UPE tables: a wrong web or flange in a row would show up here.
+    const listed: Record<string, [number, number]> = {
+      "UPE 80": [10, 10.1], "UPE 100": [10, 12.5], "UPE 120": [12, 15.4], "UPE 140": [12, 18.4], "UPE 160": [12, 21.7], "UPE 180": [12, 25.1],
+      "UPE 200": [13, 29], "UPE 220": [13, 33.9], "UPE 240": [15, 38.5], "UPE 270": [15, 44.8], "UPE 300": [15, 56.6],
+    };
+    expect(CHANNEL_ROWS.map((r) => r[0])).toEqual(Object.keys(listed));
+    for (const [label, H, B, tw, tf] of CHANNEL_ROWS) {
+      const body = evaluateDynamic(byName("SK_CHANNEL"), { Size: label })[0];
+      const pts = body.type === "polyline" ? body.points : [];
+      const want = [[0, -H / 2], [B, -H / 2], [B, tf - H / 2], [tw, tf - H / 2], [tw, H / 2 - tf], [B, H / 2 - tf], [B, H / 2], [0, H / 2]];
+      expect(pts, label).toEqual(want.map(([x, y]) => ({ x: expect.closeTo(x, 6), y: expect.closeTo(y, 6) })));
+      const area = Math.abs(pts.reduce((s, p, i) => s + p.x * pts[(i + 1) % pts.length].y - p.y * pts[(i + 1) % pts.length].x, 0)) / 2;
+      const [r, cm2] = listed[label];
+      expect((area + 2 * (1 - Math.PI / 4) * r * r) / 100, label).toBeCloseTo(cm2, 0.9);
+    }
   });
 
   it("sheet size rows match the nominal sheet; the title box stays at the origin", () => {
