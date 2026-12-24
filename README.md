@@ -493,16 +493,18 @@ never which one. Dev builds send nothing unless `VITE_METRICS_DEV=1`.
 
 ## Roadmap
 
-1. **More geometry** — ellipses and splines; hatch patterns; blocks.
-2. **Parametric constraints** — *the solver is in* (see below). What is
-   left is the layer above it: tools to create constraints by picking
-   geometry, glyphs that show which constraints exist, and driving
-   dimensions you can double-click and retype.
-3. **AI assistant** — a chat panel backed by the Claude API with tool
-   definitions that emit `Command[]` proposals ("draw a 40x20 slot centered
-   on the origin"). Proposals render as dashed previews; the user accepts or
-   rejects. The command log doubles as conversation context.
-4. **Rendering scale-up** — swap the Canvas2D renderer for WebGPU behind the
+Ellipses, splines, hatches, blocks, constraints with driving dimensions, and
+the command line / MCP server for AI agents (`packages/cli`) are in. The
+detailed plans, with what is done and what is still open, are
+[`docs/cad-fidelity-plan.md`](docs/cad-fidelity-plan.md),
+[`docs/sketching-tools-roadmap.md`](docs/sketching-tools-roadmap.md) and
+[`docs/peer-research-roadmap.md`](docs/peer-research-roadmap.md). Two larger
+things are not started:
+
+1. **AI assistant in the app** — a chat panel backed by the Claude API whose
+   tools emit `Command[]` proposals ("draw a 40x20 slot centered on the
+   origin"). Proposals render as dashed previews; the user accepts or rejects.
+2. **Rendering scale-up** — swap the Canvas2D renderer for WebGPU behind the
    same `render()` interface once drawings get large.
 
 ## Contributing
