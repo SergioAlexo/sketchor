@@ -40,6 +40,19 @@ describe("importKicad", () => {
     expect(via.center).toEqual({ x: 3, y: -4 });
   });
 
+  it("draws a slotted hole as a closed slot along the pad's own angle", () => {
+    const r = read(`(footprint "X" (at 100 50 90)
+      (pad "1" thru_hole oval (at 10 0 90) (size 3 5) (drill oval 1 3))
+      (pad "2" thru_hole circle (at 0 0) (size 3 3) (drill oval 2 2)))`);
+    expect(r.warnings).toEqual(["The board has no outline on Edge.Cuts"]);
+    const [slot, round] = r.entities;
+    expect(slot).toMatchObject({ type: "polyline", closed: true, layer: DRILL_LAYER });
+    // Long side along the pad's Y, turned 90 degrees: it lies along X, centred on KiCad (100, 40).
+    const b = kindBounds(slot)!;
+    expect([b.minX, b.maxX, b.minY, b.maxY].map((v) => Math.round(v * 1000) / 1000)).toEqual([98.5, 101.5, -40.5, -39.5]);
+    expect(round).toMatchObject({ type: "circle", radius: 1 });
+  });
+
   it("reads the KiCad 5 arc form (centre, first point, sweep)", () => {
     const r = read(`(gr_arc (start 0 0) (end 10 0) (angle 90) ${L})`);
     const b = kindBounds(r.entities[0])!;

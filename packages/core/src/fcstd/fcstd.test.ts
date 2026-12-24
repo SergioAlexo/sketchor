@@ -74,6 +74,18 @@ describe("importFcstd", () => {
     expect(r.warnings).toHaveLength(2);
   });
 
+  it("reads a B-spline exactly, its ends usable by constraints", async () => {
+    const pole = (x: number, y: number, w = 1) => `<Pole X="${x}" Y="${y}" Z="0" Weight="${w}"/>`;
+    const curve = (periodic: number, poles: string) =>
+      `<Geometry type="Part::GeomBSplineCurve"><BSplineCurve PolesCount="4" KnotsCount="2" Degree="3" IsPeriodic="${periodic}">${poles}<Knot Value="0" Mult="4"/><Knot Value="1" Mult="4"/></BSplineCurve><Construction value="0"/></Geometry>`;
+    const poles = pole(0, 0) + pole(1, 2, 2) + pole(3, 2) + pole(4, 0);
+    const r = await open(documentXml([curve(0, poles), line(4, 0, 9, 0), curve(1, poles)], [c(1, 0, 2, 1, 1)]));
+    expect(r.entities[0]).toMatchObject({ type: "spline", degree: 3, knots: [0, 0, 0, 0, 1, 1, 1, 1], weights: [1, 2, 1, 1] });
+    expect(r.entities).toHaveLength(2);
+    expect(r.constraints).toEqual([expect.objectContaining({ type: "coincident" })]);
+    expect(r.warnings).toEqual([expect.stringContaining("periodic")]);
+  });
+
   it("returns an error rather than throwing on anything that is not a sketch file", async () => {
     const good = await writeZip({ "Document.xml": rectangle });
     const bad = [new Uint8Array(0), good.subarray(0, 60), new TextEncoder().encode("hello"), await writeZip({ "other.xml": "x" }), await writeZip({ "Document.xml": "<Document><ObjectData><Object name=" })];

@@ -43,6 +43,7 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-23 | **IO-01**, **IO-02** follow-up | FreeCAD B-splines (non-periodic) import as exact splines; KiCad slotted holes import as closed slot outlines. Both tested on hand-written files only. |
 | 2026-12-23 | **SK-09** spacing modes | Grid patterns can spread over a total size and put copies on both sides of the originals (two checkboxes in the panel). Still not done: picked direction lines, mirrors and path arrays as records. |
 | 2026-12-23 | **SK-10** not started | Probed first: a triangle on a fixed base with both side lengths changed by up to 10x at once, 423 random trials - no mirror flips and no failed solves. Like SK-11 it needs a real failing sketch before a seeding pass earns its complexity. |
 | 2026-12-23 | **AG-03** follow-up | The plugin sandbox boundary now runs `validateCommand` too. Found on the way: a NaN coordinate passed validation (bounds skip it), so entity numbers are now checked one by one. |
