@@ -29,8 +29,8 @@ describe("format registry", () => {
     const conf = JSON.parse(tauriConfRaw);
     const exts = (conf.bundle.fileAssociations as { ext: string[] }[]).flatMap((a) => a.ext);
     const mine = allExtensions((f) => f.association);
-    // .sketchor is Sketchor's own format, not in the import registry.
-    expect(exts.filter((e) => e !== "sketchor").sort()).toEqual([...mine].sort());
+    // Sketchor's own files, not in the import registry.
+    expect(exts.filter((e) => e !== "sketchor" && e !== "sketchor-theme").sort()).toEqual([...mine].sort());
   });
   it("the Explorer thumbnailer registers exactly the nativeThumbnail formats", () => {
     const lib = thumbnailerLibRaw;

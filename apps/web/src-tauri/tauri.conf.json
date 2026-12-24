@@ -88,6 +88,30 @@
         "name": "IGES Model",
         "description": "IGES 3D model (view only)",
         "role": "Viewer"
+      },
+      {
+        "ext": ["stl"],
+        "name": "STL Mesh",
+        "description": "STL 3D mesh (view only)",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["3mf"],
+        "name": "3MF Model",
+        "description": "3MF 3D printing model (view only)",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["3dm"],
+        "name": "Rhino Model",
+        "description": "Rhino 3D model (view only)",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["sketchor-theme"],
+        "name": "Sketchor Theme",
+        "description": "Sketchor colour theme",
+        "role": "Viewer"
       }
     ]
   }

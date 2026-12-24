@@ -363,6 +363,11 @@ Windows Explorer icons unless the CAD program's own thumbnail handler is
 installed, which keeps precedence. Finder icons are not covered. Parasolid (`.x_t`, `.x_b`) and SAT are not
 supported yet: export STEP from the source CAD instead.
 
+**Double-click** opens DXF, DWG, SVG, EPS/AI, STEP, IGES, STL, 3MF and 3DM files
+in the desktop app. A theme file named `*.sketchor-theme` opens too, and asks
+before it is installed. Windows looks only at the last extension, so a
+`*.sketchor-theme.json` needs "Open with", a drop on the window, or renaming.
+
 ### The file browser
 
 The left panel browses a folder of drawings as geometry thumbnails, and
