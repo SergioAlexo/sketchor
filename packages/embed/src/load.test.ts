@@ -77,3 +77,26 @@ describe("E-02 attributes", () => {
     expect(hiddenByLayersAttr(null, all)).toEqual([]);
   });
 });
+
+describe("pickLayout", () => {
+  const sheets = [{ name: "Plan", hasContent: false }, { name: "Detail A", hasContent: true }, { name: "1", hasContent: true }];
+  it("finds a sheet by name or number; a sheet named like a number wins", async () => {
+    const { pickLayout } = await import("./load");
+    expect(pickLayout("Plan", sheets, false)).toEqual({ layout: "Plan", found: true });
+    expect(pickLayout(" detail a ", sheets, false)).toEqual({ layout: "Detail A", found: true });
+    expect(pickLayout("2", sheets, false)).toEqual({ layout: "Detail A", found: true });
+    expect(pickLayout("1", sheets, false)).toEqual({ layout: "1", found: true });
+  });
+  it("is model space by default, and for a sheet that isn't there", async () => {
+    const { pickLayout } = await import("./load");
+    expect(pickLayout(null, sheets, false)).toEqual({ layout: null, found: true });
+    expect(pickLayout("model", sheets, true)).toEqual({ layout: null, found: true });
+    for (const bad of ["9", "0", "Elevation"]) expect(pickLayout(bad, sheets, false)).toEqual({ layout: null, found: false });
+    expect(pickLayout("1", [], false)).toEqual({ layout: null, found: false });
+  });
+  it("a drawing with nothing in model space shows its first used sheet", async () => {
+    const { pickLayout } = await import("./load");
+    expect(pickLayout(null, sheets, true)).toEqual({ layout: "Detail A", found: true });
+    expect(pickLayout("nope", sheets, true)).toEqual({ layout: "Detail A", found: false });
+  });
+});

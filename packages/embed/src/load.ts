@@ -162,3 +162,29 @@ export function hiddenByLayersAttr(attr: string | null, all: readonly string[]):
     return only.size > 0 && !only.has(n);
   });
 }
+
+/** A paper-space sheet as the `layout` attribute sees it. */
+export interface SheetInfo {
+  name: string;
+  /** Something is drawn on the sheet itself (a window onto an empty model shows nothing). */
+  hasContent: boolean;
+}
+
+/**
+ * E-02: `layout` — which sheet of a drawing to show: its name (ignoring case)
+ * or its number, 1 being the first tab; a sheet really named "2" beats sheet
+ * number two. `model` (or no attribute) is model space, except that a drawing
+ * with nothing in model space shows its first used sheet rather than an empty
+ * page. `found` is false when the attribute names no sheet of this drawing.
+ */
+export function pickLayout(attr: string | null, sheets: readonly SheetInfo[], modelEmpty: boolean): { layout: string | null; found: boolean } {
+  const fallback = modelEmpty ? (sheets.find((s) => s.hasContent)?.name ?? null) : null;
+  const want = attr?.trim() ?? "";
+  if (!want) return { layout: fallback, found: true };
+  const low = want.toLowerCase();
+  const named = sheets.find((s) => s.name === want) ?? sheets.find((s) => s.name.toLowerCase() === low);
+  if (named) return { layout: named.name, found: true };
+  if (low === "model") return { layout: null, found: true };
+  const sheet = /^\d{1,4}$/.test(want) ? sheets[Number(want) - 1] : undefined;
+  return sheet ? { layout: sheet.name, found: true } : { layout: fallback, found: false };
+}

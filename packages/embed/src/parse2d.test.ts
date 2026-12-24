@@ -7,8 +7,11 @@
 import { describe, expect, it } from "vitest";
 import type { BlockDefinition } from "../../core/src/blocks/types";
 import { entitiesToDxf } from "../../core/src/dxfExport";
+import { entitiesToDxf2018 } from "../../core/src/dxfw/index";
 import type { Entity } from "../../core/src/entities";
 import { entitiesToEps } from "../../core/src/eps/export";
+import { newLayout, paperSpec, withSpace } from "../../core/src/layouts/types";
+import { newViewport } from "../../core/src/layouts/viewport";
 import { PdfBuilder } from "../../core/src/pdf";
 import { entitiesBounds } from "../../core/src/render2d/index";
 import { MAX_DRAWING_ENTITIES, parseDrawing } from "./parse2d";
@@ -46,6 +49,21 @@ describe("parseDrawing", () => {
     const d = await parseDrawing(bytes(entitiesToDxf(inserts, 4, 1, [bolt])), "bolts.dxf", "dxf");
     expect(d.entities.filter((e) => e.type === "insert")).toHaveLength(2);
     expect(d.blocks.map((b) => b.name)).toContain("BOLT");
+  });
+
+  it("carries a DXF's sheets beside the model, and opens one that is drawn only on a sheet (E-02)", async () => {
+    const layout = newLayout("Plan", paperSpec("A4", "landscape"));
+    const onSheet = [newViewport({ x: 20, y: 20, w: 200, h: 150 }, { center: { x: 60, y: 40 }, scale: 0.5 }, { id: "vp", space: "Plan" }), withSpace({ id: "n", type: "line", a: { x: 5, y: 5 }, b: { x: 290, y: 5 } } as Entity, "Plan")];
+    const write = (model: Entity[]) => bytes(entitiesToDxf2018(model, { insUnits: 4, layouts: [{ layout, entities: onSheet }] }));
+    const d = await parseDrawing(write(plate), "p.dxf", "dxf");
+    expect(d.entities).toHaveLength(3);
+    expect(d.sheets!.layouts.map((l) => l.name)).toEqual(["Plan"]);
+    expect(d.sheets!.entities.map((e) => e.type).sort()).toEqual(["line", "viewport"]);
+    // It crosses the worker boundary.
+    expect(structuredClone(d.sheets)).toEqual(d.sheets);
+    const paperOnly = await parseDrawing(write([]), "p.dxf", "dxf");
+    expect(paperOnly.entities).toEqual([]);
+    expect(paperOnly.sheets!.entities).toHaveLength(2);
   });
 
   it("reads an EPS", async () => {

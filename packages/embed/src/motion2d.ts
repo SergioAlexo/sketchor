@@ -8,8 +8,8 @@
  *    drift never visibly loops.
  *  - pointer tilt: the canvas leans toward the cursor by up to ±6° (CSS
  *    perspective rotate), through the same springs as the 3D bias.
- *  - "draw": the drawing appears in its own draw order over ~2.5 s, eased,
- *    before handing over to the float.
+ *  - "draw": every line runs along its own length, one starting after another
+ *    in draw order, ~2.5 s in all, before handing over to the float.
  */
 
 export interface FloatPose {
@@ -50,16 +50,37 @@ export function easeInOut(x: number): number {
   return c * c * (3 - 2 * c);
 }
 
+/** The share of "draw" one stroke takes: long enough to see the line run, with the others overlapping it. */
+const TRACE_SHARE = 0.4;
+
 /**
- * "draw" after `elapsed` seconds: how many of `count` entities are fully on
- * screen, and how far the next one has faded in (0…1). Done once `shown`
- * reaches `count`.
+ * "draw" after `elapsed` seconds: how far along its length item `index` of
+ * `count` has been drawn (0 = not started, 1 = finished). Items start one
+ * after another in draw order and overlap, so a drawing of thousands of
+ * short lines still shows them running rather than popping in. A later item
+ * is never further along than an earlier one.
  */
-export function drawReveal(elapsed: number, count: number, seconds = DRAW_SECONDS): { shown: number; partial: number; done: boolean } {
-  if (count <= 0) return { shown: 0, partial: 0, done: true };
-  const p = easeInOut(elapsed / seconds) * count;
-  const shown = Math.min(count, Math.floor(p));
-  return { shown, partial: shown < count ? p - shown : 0, done: shown >= count };
+export function traceProgress(elapsed: number, index: number, count: number, seconds = DRAW_SECONDS): number {
+  if (count <= 0) return 1;
+  const share = Math.max(TRACE_SHARE, 1 / count);
+  const start = count > 1 ? (1 - share) * (index / (count - 1)) : 0;
+  return easeInOut((elapsed / seconds - start) / share + 1e-12);
+}
+
+/** Which items are finished (`< done`) and which the pen has reached (`< started`) after `elapsed` seconds. */
+export function traceWindow(elapsed: number, count: number, seconds = DRAW_SECONDS): { done: number; started: number } {
+  // Progress falls with the index, so both are the end of a prefix.
+  const prefix = (ok: (f: number) => boolean): number => {
+    let lo = 0;
+    let hi = count;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (ok(traceProgress(elapsed, mid, count, seconds))) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  return { done: prefix((f) => f >= 1), started: prefix((f) => f > 1e-9) };
 }
 
 /** The CSS transform that leans the canvas toward a pointer bias (-1…1 each way). */

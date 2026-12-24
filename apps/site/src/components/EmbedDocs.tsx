@@ -6,7 +6,7 @@ import { SCRIPT_URL } from "@/lib/embedSnippet";
 const ATTRS: [string, string, string][] = [
   ["src", "URL of the file. Other hosts must send CORS headers.", "—"],
   ["autoplay", "Start moving once loaded (not under reduced motion).", "off"],
-  ["motion", "3D: turntable · none. Drawings: float · draw (draws itself in, then floats) · none", "turntable / float"],
+  ["motion", "3D: turntable · none. Drawings: float · draw (every line runs along its length, then floats) · none", "turntable / float"],
   ["theme", "auto (the page's color-scheme, else the visitor's) · dark · light · a built-in theme · a .sketchor-theme.json URL", "auto"],
   ["background", "Any CSS colour, or transparent.", "theme"],
   ["controls", "minimal (play + full view) · none", "minimal"],
@@ -19,6 +19,7 @@ const ATTRS: [string, string, string][] = [
   ["format", "Force a format (glb, stl, …) instead of sniffing.", "sniffed"],
   ["fit-padding", "Margin around the fitted drawing or model: 0.15 or 15% (0–0.4).", "0.08"],
   ["layers", "Drawings: Outline,Holes shows only those layers · -Notes,-Dims hides those. Names ignore case.", "all"],
+  ["layout", "Drawings: a DXF's paper-space sheet by name or number (1 = the first) · model", "model"],
 ];
 
 const ELEMENT_SNIPPET = `<script type="module" src="${SCRIPT_URL}"></script>

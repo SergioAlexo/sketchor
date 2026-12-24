@@ -1,4 +1,4 @@
-import { paperSizeMm, type LayoutRecord, type ViewportEntity } from "@sketchor/core";
+import { paperSizeMm, viewportScreenView, type LayoutRecord, type ViewportEntity } from "@sketchor/core";
 import { worldToScreen, type View } from "./view";
 
 /**
@@ -22,20 +22,8 @@ export function printableRect(layout: LayoutRecord): { x: number; y: number; w: 
   return { x: left, y: bottom, w: Math.max(0, w - left - m.right * k), h: Math.max(0, h - bottom - m.top * k) };
 }
 
-/**
- * The screen mapping of model space seen through `vp` when the sheet is shown
- * with `paper`: worldToScreen(result, m) === worldToScreen(paper, modelToPaper(vp, m)).
- * Because a viewport has no rotation this is again a plain scale + offset, so
- * the whole model renderer (and, in MSPACE, every tool) works unchanged.
- */
-export function viewportScreenView(paper: View, vp: ViewportEntity): View {
-  const s = vp.scale;
-  return {
-    scale: s * paper.scale,
-    ox: (vp.center.x - vp.viewCenter.x * s) * paper.scale + paper.ox,
-    oy: paper.oy + (vp.viewCenter.y * s - vp.center.y) * paper.scale,
-  };
-}
+// E-02: lives in core render2d, where the embed draws sheets with it too.
+export { viewportScreenView };
 
 /** The inverse: the sheet's own view that goes with model view `model` inside `vp` (keeps the paper where it is when the model view pans/zooms). */
 export function paperViewFromModelView(model: View, vp: ViewportEntity): View {

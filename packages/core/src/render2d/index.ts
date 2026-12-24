@@ -11,3 +11,5 @@ export * from "./cull";
 export * from "./hatch";
 export * from "./entity";
 export * from "./scene";
+export * from "./sheet";
+export * from "./trace";
