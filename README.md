@@ -352,8 +352,9 @@ Editor" prompt, then never again. Declining is respected for a week.
 | `.sldasm` | the same meshes, placed as a component tree; suppressed and hidden components are left out |
 | `.slddrw`, `.ipt`, `.iam`, `.idw` | the preview picture saved in the file, only |
 
-Their thumbnails in the file browser are that saved preview. Explorer and
-Finder icons are not covered. Parasolid (`.x_t`, `.x_b`) and SAT are not
+Their thumbnails in the file browser are that saved preview, and so are their
+Windows Explorer icons unless the CAD program's own thumbnail handler is
+installed, which keeps precedence. Finder icons are not covered. Parasolid (`.x_t`, `.x_b`) and SAT are not
 supported yet: export STEP from the source CAD instead.
 
 ### The file browser

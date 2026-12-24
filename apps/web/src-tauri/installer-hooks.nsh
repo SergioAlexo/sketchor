@@ -47,7 +47,8 @@
 !macroend
 
 ; Same, but only when that extension has no marker yet: .eps/.ai normally belong
-; to Illustrator/Acrobat and .svg may belong to PowerToys/Inkscape, whose
+; to Illustrator/Acrobat, .svg may belong to PowerToys/Inkscape, and the
+; Inventor/SolidWorks ones to those programs, whose
 ; handler we must not overwrite. $3 is scratch.
 !macro WRITE_THUMB_MARKER_IF_MISSING EXT
   ClearErrors
@@ -99,6 +100,12 @@
         !insertmacro WRITE_THUMB_MARKER_IF_MISSING ".eps"
         !insertmacro WRITE_THUMB_MARKER_IF_MISSING ".ai"
         !insertmacro WRITE_THUMB_MARKER_IF_MISSING ".svg"
+        !insertmacro WRITE_THUMB_MARKER_IF_MISSING ".ipt"
+        !insertmacro WRITE_THUMB_MARKER_IF_MISSING ".iam"
+        !insertmacro WRITE_THUMB_MARKER_IF_MISSING ".idw"
+        !insertmacro WRITE_THUMB_MARKER_IF_MISSING ".sldprt"
+        !insertmacro WRITE_THUMB_MARKER_IF_MISSING ".sldasm"
+        !insertmacro WRITE_THUMB_MARKER_IF_MISSING ".slddrw"
         FileClose $2
         ExecShellWait "runas" "regedit.exe" '/s "$TEMP\sketchor-explorer-previews.reg"' SW_HIDE
         Delete "$TEMP\sketchor-explorer-previews.reg"

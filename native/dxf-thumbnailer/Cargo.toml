@@ -19,6 +19,9 @@ step-wire = { path = "../step-wire" }
 # for every model it renders; the DLL hashes the file and decodes that PNG.
 sha2 = "0.10"
 png = "0.17"
+# Inventor / SolidWorks saved previews (mcad.rs): OLE2 container and DEFLATE.
+cfb = "0.10"
+miniz_oxide = "0.8"
 # SV-07: SVG thumbnails (resvg; Windows has none of its own). See native/svg-raster.
 svg-raster = { path = "../svg-raster", default-features = false }
 
