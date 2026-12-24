@@ -1483,8 +1483,18 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     }
   }
   const entities = scaleToMm(converted, insUnits);
-  const paper = importPaperSpace(allPairs, paperRaws, blocks, { blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, foreign: [], dynImport: dynPlan, dstyle }, MM_PER_INSUNIT[insUnits] || 1, sheetInDrawingUnits(allPairs));
-  const blockDefs = keep ? buildBlockDefinitions(blocks, { blocks, warnings, depth: 0, stack: new Set(), keep, handleToId: bodyHandles, dynImport: dynPlan }, insUnits, allPairs) : [];
+  const paper = importPaperSpace(allPairs, paperRaws, blocks, { blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, dynImport: dynPlan, dstyle }, insUnits, sheetInDrawingUnits(allPairs));
+  /** X-09: what the anonymous block an unmodelled record names draws, in mm. */
+  const foreignBody = (raw: RawEntity, units: number): ForeignRecord["body"] => {
+    const name = str(raw, 2, "");
+    const def = /DIMENSION$/.test(raw.type) && name.startsWith("*") ? blocks.get(name) : undefined;
+    if (!def) return undefined;
+    const u = MM_PER_INSUNIT[units] || 1;
+    const drawn = convertRecords(def.body, { blocks, warnings: [], depth: 1, stack: new Set([name]), keep: false }).map((e) => (u === 1 ? e : scaleImported(e, u)));
+    const good = drawn.filter((e) => saneNumbers(e));
+    return good.length > 0 ? { basePoint: { x: def.base.x * u, y: def.base.y * u }, entities: good } : undefined;
+  };
+  const blockDefs = keep ? buildBlockDefinitions(blocks, { blocks, warnings, depth: 0, stack: new Set(), keep, handleToId: bodyHandles, dynImport: dynPlan }, insUnits, allPairs, foreignBody) : [];
   if (dynPlan) {
     for (const [name, spec] of dynPlan.specs(bodyHandles)) {
       const d = blockDefs.find((x) => x.name === name);
@@ -1608,13 +1618,17 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     blocks: saneBlocks,
     dimStyles: dimStyles.filter((r) => !(r.name === "Standard" && Object.keys(r).length === 1)),
     warnings: dedupe(warnings),
-    report: buildImportReport(allRaws),
+    report: buildImportReport(allRaws, new Set([...foreignRaws, ...paper.foreign.flatMap((f) => f.raws)].map((r) => r.type))),
     insUnits,
     unitSource: resolved.source,
     textStyles: collectTextStyles(allPairs, MM_PER_INSUNIT[insUnits] || 1),
     linetypes: collectLinetypes(allPairs, MM_PER_INSUNIT[insUnits] || 1),
     layers: collectLayers(allPairs),
-    foreign: [...keepForeign(foreignRaws, allPairs, insUnits), ...keepForeignObjects(allPairs)],
+    foreign: [
+      ...keepForeign(foreignRaws, allPairs, insUnits, foreignBody),
+      ...paper.foreign.flatMap((f, i) => keepForeign(f.raws, allPairs, f.units, foreignBody, `foreign-p${i + 1}`).map((r) => ({ ...r, space: f.space }))),
+      ...keepForeignObjects(allPairs),
+    ],
     groups: sketchor.groups,
     constraints: sketchor.data?.constraints ?? [],
     params: sketchor.data?.params ?? [],
@@ -1647,7 +1661,7 @@ function keepForeignObjects(pairs: Pair[]): ForeignRecord[] {
 }
 
 /** X-09: raw unsupported records (+ their CLASSES entries) as `foreign` table records. */
-function keepForeign(raws: RawEntity[], pairs: Pair[], insUnits: number): ForeignRecord[] {
+function keepForeign(raws: RawEntity[], pairs: Pair[], insUnits: number, bodyOf: (raw: RawEntity, units: number) => ForeignRecord["body"] = () => undefined, prefix = "foreign"): ForeignRecord[] {
   if (raws.length === 0) return [];
   const classes = new Map<string, [number, string][]>();
   for (const c of collectSectionRecords(pairs, "CLASSES")) {
@@ -1658,12 +1672,14 @@ function keepForeign(raws: RawEntity[], pairs: Pair[], insUnits: number): Foreig
   const valid = raws.filter((r) => /^(?=.*[A-Za-z])[A-Za-z0-9][A-Za-z0-9_$]*$/.test(r.type));
   return valid.slice(0, 50000).map((raw, i) => {
     const rec: ForeignRecord = {
-      name: `foreign-${i + 1}`,
+      name: `${prefix}-${i + 1}`,
       type: raw.type,
       layer: str(raw, 8, "0") || "0",
       pairs: raw.pairs.map((p) => [p.code, p.value] as [number, string]),
       units: insUnits,
     };
+    const body = bodyOf(raw, insUnits);
+    if (body) rec.body = body;
     const cls = classes.get(raw.type.toUpperCase());
     if (cls && !withClass.has(raw.type)) {
       withClass.add(raw.type);
@@ -1697,9 +1713,10 @@ function importPaperSpace(
   paperRaws: RawEntity[],
   blocks: Map<string, BlockDef>,
   ctx: ConvertContext,
-  modelK: number,
+  insUnits: number,
   drawingUnitPaper: boolean,
-): { layouts: LayoutRecord[]; entities: Entity[]; dimUnits: Map<string, number> } {
+): { layouts: LayoutRecord[]; entities: Entity[]; dimUnits: Map<string, number>; foreign: { space: string; units: number; raws: RawEntity[] }[] } {
+  const modelK = MM_PER_INSUNIT[insUnits] || 1;
   const tables = collectSectionRecords(pairs, "TABLES");
   const recordName = new Map<string, string>();
   const layerName = new Map<string, string>();
@@ -1717,11 +1734,13 @@ function importPaperSpace(
     infos.push({ name, tab, source: recordName.get(lastStr(r, 330, "").toUpperCase()) ?? null, raw: r });
   }
   infos.sort((a, b) => a.tab - b.tab);
-  if (infos.length === 0 && paperRaws.length === 0) return { layouts: [], entities: [], dimUnits: new Map() };
+  if (infos.length === 0 && paperRaws.length === 0) return { layouts: [], entities: [], dimUnits: new Map(), foreign: [] };
   if (infos.length === 0) infos.push({ name: "Layout1", tab: 1, source: "*Paper_Space", raw: { type: "LAYOUT", pairs: [] } });
 
   const layouts: LayoutRecord[] = [];
   const entities: Entity[] = [];
+  /** X-09: what is on each sheet that Sketchor has no entity for, with the sheet's unit. */
+  const foreign: { space: string; units: number; raws: RawEntity[] }[] = [];
   /** mm per unit of the sheet a dimension sits on, by entity id. */
   const dimUnits = new Map<string, number>();
   const taken = new Set<string>();
@@ -1783,7 +1802,9 @@ function importPaperSpace(
       if (handle && clipHandles.has(handle)) clipRaw.set(handle, r);
       else content.push(r);
     }
-    const converted = convertRecords(content, ctx);
+    const unread: RawEntity[] = [];
+    const converted = convertRecords(content, { ...ctx, foreign: unread });
+    if (unread.length > 0) foreign.push({ space: name, units: drawingUnitPaper ? insUnits : inch ? 1 : 4, raws: unread });
     for (const raw of converted) {
       let e = ke === 1 ? raw : scaleImported(raw, ke);
       // The definition was scaled by the model's factor and the placement by the sheet's: the insert's scale carries the difference.
@@ -1800,7 +1821,7 @@ function importPaperSpace(
       if (vp) entities.push(vp);
     }
   });
-  return { layouts, entities, dimUnits };
+  return { layouts, entities, dimUnits, foreign };
 }
 
 /** One VIEWPORT record -> a viewport entity in mm (paper numbers x `kp`, model numbers x `modelK`); null when it has no usable size. */
@@ -1900,7 +1921,7 @@ function readObjects(
 }
 
 /** Named (non-`*`) BLOCKs → definitions in mm: ATTDEFs become attribute defs, nested INSERTs stay inserts, self-nesting is cut with a warning. */
-function buildBlockDefinitions(blocks: Map<string, BlockDef>, ctx: ConvertContext, insUnits: number, pairs: Pair[] = []): BlockDefinition[] {
+function buildBlockDefinitions(blocks: Map<string, BlockDef>, ctx: ConvertContext, insUnits: number, pairs: Pair[] = [], bodyOf?: (raw: RawEntity, units: number) => ForeignRecord["body"]): BlockDefinition[] {
   const k = MM_PER_INSUNIT[insUnits] || 1;
   const defs = new Map<string, BlockDefinition>();
   for (const [name, raw] of blocks) {
@@ -1926,7 +1947,7 @@ function buildBlockDefinitions(blocks: Map<string, BlockDef>, ctx: ConvertContex
     const body = raw.body.filter((r) => r.type !== "ATTDEF");
     const unknown: RawEntity[] = [];
     const entities = convertRecords(body, { ...ctx, stack: new Set([name]), depth: 0, foreign: unknown }).map((e) => (k === 1 ? e : scaleImported(e, k)));
-    const foreign = keepForeign(unknown, pairs, insUnits);
+    const foreign = keepForeign(unknown, pairs, insUnits, bodyOf);
     defs.set(name, {
       name,
       basePoint: { x: raw.base.x * k, y: raw.base.y * k },
@@ -1968,8 +1989,11 @@ const SUPPORTED_TYPES = new Set([
   "HATCH",
 ]);
 
+/** Types that come in only when their record makes sense; one that did not lists the type as skipped. */
+const SOMETIMES_READ = new Set(["DIMENSION", "TOLERANCE"]);
+
 /** Tallies raw DXF entity types into parsed/skipped buckets for the import report. */
-function buildImportReport(raws: RawEntity[]): DxfImportReport {
+function buildImportReport(raws: RawEntity[], unread: ReadonlySet<string>): DxfImportReport {
   const counts = new Map<string, number>();
   for (const raw of raws) {
     // Records that aren't drawable geometry in the first place (POLYLINE's own
@@ -1981,7 +2005,7 @@ function buildImportReport(raws: RawEntity[]): DxfImportReport {
   const parsed: { type: string; count: number }[] = [];
   const skipped: { type: string; count: number }[] = [];
   for (const [type, count] of counts) {
-    (SUPPORTED_TYPES.has(type) ? parsed : skipped).push({ type, count });
+    (SUPPORTED_TYPES.has(type) || (SOMETIMES_READ.has(type) && !unread.has(type)) ? parsed : skipped).push({ type, count });
   }
   parsed.sort((a, b) => a.type.localeCompare(b.type));
   skipped.sort((a, b) => b.count - a.count);

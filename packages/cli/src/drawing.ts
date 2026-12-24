@@ -1,5 +1,7 @@
 import {
   CommandBus,
+  foreignLossMessage,
+  MM_PER_INSUNIT,
   SketchDocument,
   drawEntitiesToPdf,
   entitiesToDxf,
@@ -168,6 +170,12 @@ export function writeDrawing(drawing: Drawing, format: Format): Uint8Array {
   const model = modelEntities(doc);
   const scale = 1 / UNIT_MM[insUnits];
 
+  if (format === "dxf" || format === "dxf-r12") {
+    // X-09: say what of the opened file does not make it into this one.
+    const kept = [...(doc.records("foreign") as ForeignRecord[]), ...blocks.flatMap((b) => b.foreign ?? [])];
+    const lost = foreignLossMessage(kept, format === "dxf" ? insUnits : "r12", MM_PER_INSUNIT, insUnits === 1 || insUnits === 2 ? 1 : 4);
+    if (lost && !drawing.warnings.includes(lost)) drawing.warnings.push(lost);
+  }
   if (format === "dxf") {
     return utf8(
       entitiesToDxf2018(blocks.length ? model : flattenInserts(doc, model), {

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { entitiesToDxf2018 } from "./index";
-import { parseDxf } from "../dxf";
+import "../kinds/builtin";
+import { MM_PER_INSUNIT, parseDxf } from "../dxf";
+import { foreignLossMessage } from "../foreign";
+import { newLayout } from "../layouts/types";
+import { planDeleteLayout, planRenameLayout } from "../layouts/ops";
+import { CommandBus } from "../commands";
+import { SketchDocument } from "../document";
 
 /**
  * X-09: opening and re-saving a colleague's DXF must not silently delete the
@@ -202,5 +208,105 @@ describe("unknown records inside block bodies survive a re-save", () => {
     const out = entitiesToDxf2018(first.entities, { insUnits: 1, scale: 1 / 25.4, blocks: first.blocks });
     expect(out).not.toContain("ACIS BOLT BODY");
     expect(bodyOf(out, "BOLT")).toContain("0\nLINE\n");
+  });
+});
+
+// X-09 units: an inch drawing from a supplier, saved in millimetres, must keep its construction lines, multilines and
+// wipeouts at their real size - and say so when something had to be left out.
+describe("unknown records in a file saved in another unit", () => {
+  const inch = (entities: string, blocks = "") =>
+    pairs("0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70", 1, "0", "ENDSEC") + (blocks ? pairs("0", "SECTION", "2", "BLOCKS") + blocks + pairs("0", "ENDSEC") : "") + pairs("0", "SECTION", "2", "ENTITIES") + entities + pairs("0", "ENDSEC", "0", "EOF");
+  const RAY = pairs("0", "RAY", "5", "A1", "100", "AcDbEntity", "8", "Axes", "48", 2, "100", "AcDbRay", "10", 1, "20", 2, "30", 0, "11", 0.6, "21", 0.8, "31", 0);
+  const MLINE = pairs("0", "MLINE", "5", "A2", "100", "AcDbEntity", "8", "0", "100", "AcDbMline", "2", "WALL", "40", 2, "70", 0, "71", 1, "72", 1, "73", 1, "10", 0, "20", 0, "30", 0, "210", 0, "220", 0, "230", 1, "11", 3, "21", 0, "31", 0, "12", 1, "22", 0, "32", 0, "13", 0, "23", 1, "33", 0, "74", 2, "41", 0.5, "41", 0, "75", 0);
+  const toMm = (r: ReturnType<typeof parseDxf>) => entitiesToDxf2018(r.entities, { insUnits: 4, foreign: r.foreign, blocks: r.blocks });
+  const nums = (rec: { pairs: [number, string][] }, code: number) => rec.pairs.filter(([c]) => c === code).map(([, v]) => Number(v));
+
+  it("scales positions and lengths of the types it knows, not directions, ratios or counts", () => {
+    const [ray, mline] = parseDxf(toMm(parseDxf(inch(RAY + MLINE)))).foreign;
+    expect([nums(ray, 10), nums(ray, 20)]).toEqual([[25.4], [50.8]]);
+    expect([nums(ray, 11), nums(ray, 21), nums(ray, 48)]).toEqual([[0.6], [0.8], [2]]);
+    expect(nums(mline, 11)).toEqual([76.2]);
+    expect([nums(mline, 40), nums(mline, 41)]).toEqual([[50.8], [12.7, 0]]);
+    expect([nums(mline, 12), nums(mline, 13), nums(mline, 230), nums(mline, 72)]).toEqual([[1], [0], [1], [1]]);
+    expect(ray.units).toBe(4);
+  });
+
+  it("inch -> mm -> inch gives the first numbers back", () => {
+    const mm = parseDxf(toMm(parseDxf(inch(RAY + MLINE))));
+    const back = parseDxf(entitiesToDxf2018([], { insUnits: 1, scale: 1 / 25.4, foreign: mm.foreign })).foreign;
+    const strip = (fs: typeof back) => fs.map((f) => f.pairs.filter(([c]) => c !== 5 && c !== 330).map(([c, v]) => [c, Number.isFinite(Number(v)) ? Number(Number(v).toFixed(9)) : v]));
+    expect(strip(back)).toEqual(strip(parseDxf(inch(RAY + MLINE)).foreign));
+  });
+
+  it("leaves out opaque types and records with a subclass it does not know, and says which", () => {
+    const odd = pairs("0", "RAY", "5", "A3", "100", "AcDbEntity", "8", "0", "100", "AcDbRay", "10", 1, "20", 1, "100", "VendorRay", "40", 7);
+    const bare = pairs("0", "XLINE", "8", "0", "10", 1, "20", 1);
+    const r = parseDxf(inch(RAY + odd + bare + pairs("0", "3DSOLID", "8", "0", "100", "AcDb3dSolid", "1", "ACIS") + pairs("0", "3DSOLID", "8", "0", "1", "ACIS")));
+    const again = parseDxf(toMm(r));
+    expect(again.foreign.map((f) => f.type)).toEqual(["RAY"]);
+    expect(foreignLossMessage(r.foreign, 4, MM_PER_INSUNIT)).toBe("4 objects from the opened file were left out (2 3DSOLID, 1 RAY, 1 XLINE): they cannot be converted to another unit; save in the unit the file was opened in to keep them");
+    expect(foreignLossMessage(r.foreign, 1, MM_PER_INSUNIT)).toBeNull();
+    expect(foreignLossMessage(r.foreign.slice(0, 1), "r12", MM_PER_INSUNIT)).toBe("1 object from the opened file was left out (1 RAY): DXF R12 cannot hold them");
+  });
+
+  it("scales XDATA distances and a dimension's length overrides, and drops its cached measurement and preview", () => {
+    const arc = pairs("0", "ARC_DIMENSION", "100", "AcDbEntity", "8", "0", "160", 4, "310", "AABB", "100", "AcDbDimension", "2", "*D9", "10", 0, "20", 5, "42", 4.7, "3", "Standard", "100", "AcDbArcDimension", "13", 3, "23", 0, "14", 0, "24", 3, "15", 0, "25", 0, "40", 0, "41", 1.5,
+      "1001", "ACAD", "1000", "DSTYLE", "1002", "{", "1070", 140, "1040", 0.25, "1070", 144, "1040", 1, "1070", 271, "1070", 3, "1002", "}", "1001", "CAM", "1040", 7, "1041", 2, "1010", 1, "1011", 1);
+    const [f] = parseDxf(toMm(parseDxf(inch(arc)))).foreign;
+    expect([nums(f, 13), nums(f, 24), nums(f, 41), nums(f, 42), nums(f, 310)]).toEqual([[76.2], [76.2], [1.5], [], []]);
+    expect(nums(f, 1040)).toEqual([6.35, 0.0393700787401575, 7]);
+    expect([nums(f, 1041), nums(f, 1010), nums(f, 1011), nums(f, 1070)]).toEqual([[50.8], [1], [25.4], [140, 144, 271, 3]]);
+  });
+
+  it("an unmodelled dimension keeps its own picture, not whichever block now has its old number", () => {
+    const arc = pairs("0", "ARC_DIMENSION", "100", "AcDbEntity", "8", "0", "100", "AcDbDimension", "2", "*D1", "10", 0, "20", 5, "100", "AcDbArcDimension", "13", 3, "23", 0, "14", 0, "24", 3, "15", 0, "25", 0);
+    const block = pairs("0", "BLOCK", "8", "0", "2", "*D1", "70", 1, "10", 0, "20", 0, "0", "LINE", "8", "0", "10", 3, "20", 0, "11", 7, "21", 0, "0", "ENDBLK", "8", "0");
+    const r = parseDxf(inch(arc, block));
+    const own = { id: "d", type: "dimension", kind: "linear", defPoints: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 5, y: 5 }], angle: 0, driving: false } as (typeof r.entities)[number];
+    for (const [insUnits, scale, x] of [[4, 1, 177.8], [1, 1 / 25.4, 7]] as const) {
+      const out = entitiesToDxf2018([own], { insUnits, scale, foreign: r.foreign });
+      const name = /\nARC_DIMENSION\n[\s\S]*?\n2\n(\*D\d+)\n/.exec(out)![1];
+      const own1 = /\nDIMENSION\n[\s\S]*?\n2\n(\*D\d+)\n/.exec(out)![1];
+      expect(name).not.toBe(own1);
+      const body = out.slice(out.indexOf(`\n2\n${name}\n70\n`));
+      expect(Number(/\n11\n([^\n]+)/.exec(body)![1])).toBeCloseTo(x, 6);
+    }
+    // Without the block in the file the stale name goes, rather than naming somebody else's.
+    expect(entitiesToDxf2018([own], { insUnits: 1, foreign: parseDxf(inch(arc)).foreign })).not.toMatch(/ARC_DIMENSION[\s\S]*?\n2\n\*D1\n[\s\S]*AcDbArcDimension/);
+  });
+
+  it("scales the ones inside block definitions too", () => {
+    const block = pairs("0", "BLOCK", "8", "0", "2", "AXIS", "70", 0, "10", 0, "20", 0) + RAY + pairs("0", "ENDBLK", "8", "0");
+    const back = parseDxf(toMm(parseDxf(inch(pairs("0", "INSERT", "8", "0", "2", "AXIS", "10", 0, "20", 0), block))));
+    expect(nums(back.blocks.find((b) => b.name === "AXIS")!.foreign![0], 10)).toEqual([25.4]);
+  });
+
+  it("keeps what is drawn on a sheet there, in the sheet's own unit, through a rename; deleting the sheet deletes it", () => {
+    const first = parseDxf(entitiesToDxf2018([], { insUnits: 4, foreign: [{ ...parseDxf(inch(RAY)).foreign[0], units: 4, space: "Plan" }], layouts: [{ layout: newLayout("Plan"), entities: [] }] }));
+    expect(first.foreign.map((f) => [f.type, f.space, f.units])).toEqual([["RAY", "Plan", 4]]);
+    // A metre drawing's sheet is still in millimetres: nothing to rescale, nothing lost.
+    const metre = parseDxf(entitiesToDxf2018([], { insUnits: 6, scale: 0.001, foreign: first.foreign, layouts: [{ layout: newLayout("Plan"), entities: [] }] }));
+    expect(nums(metre.foreign[0], 10)).toEqual([1]);
+    expect(metre.foreign[0].space).toBe("Plan");
+    // An inch drawing's sheet is in inches.
+    const inches = parseDxf(entitiesToDxf2018([], { insUnits: 1, scale: 1 / 25.4, foreign: first.foreign, layouts: [{ layout: newLayout("Plan"), entities: [] }] }));
+    expect(nums(inches.foreign[0], 10)[0]).toBeCloseTo(1 / 25.4, 9);
+
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    bus.execute({ type: "put-table-record", table: "layouts", record: newLayout("Plan") });
+    bus.execute({ type: "put-table-record", table: "foreign", record: first.foreign[0] });
+    bus.execute({ type: "batch", commands: planRenameLayout(doc, "Plan", "P1")! });
+    expect(doc.records("foreign")[0].space).toBe("P1");
+    bus.execute({ type: "batch", commands: planDeleteLayout(doc, "P1")! });
+    expect(doc.records("foreign")).toEqual([]);
+    bus.undo();
+    expect(doc.records("foreign")).toHaveLength(1);
+  });
+
+  it("damaged numbers are passed through, never NaN", () => {
+    const out = toMm(parseDxf(inch(pairs("0", "RAY", "100", "AcDbRay", "10", "abc", "20", "", "11"))));
+    expect(out).toContain("10\nabc\n");
+    expect(out).not.toContain("NaN");
   });
 });

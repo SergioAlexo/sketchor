@@ -1,5 +1,5 @@
 import { customPropertiesHeader, documentCustomProperties } from "../dxfCustomProps";
-import { foreignClassText, foreignEntityText, foreignObjectsText, type ForeignObjects, type ForeignRecord } from "../foreign";
+import { foreignClassText, foreignEntityText, foreignFactor, foreignObjectsText, type ForeignObjects, type ForeignRecord } from "../foreign";
 import { inDrawOrder } from "../drawOrder";
 import { explodeDimension, explodeDimensions } from "../dimensions/explode";
 import { layoutOf } from "../dimensions/resolve";
@@ -15,7 +15,7 @@ import type { LayoutRecord } from "../layouts/types";
 import { layoutObjectText, overallViewportText, paperBlockName, viewportEntityText, type LayoutWritePlan, type ViewportWriteInfo } from "./layouts";
 import { layerOf } from "../entities";
 import type { BlockDefinition } from "../blocks/types";
-import { scaleBlockDefinition, scaleEntityKeepingInserts } from "../dxf";
+import { MM_PER_INSUNIT, scaleBlockDefinition, scaleEntityKeepingInserts } from "../dxf";
 import { planDynamicExport } from "../blocks/dynamicExport";
 import { blockDefinitions2018, insertEntity2018, planBlockHandles, type BlockHandles } from "./blocks";
 import { boundsOf } from "../dxf";
@@ -330,7 +330,7 @@ export interface DxfWriteOptions2018 {
   /** D-10: the drawing's `dimStyles` records (DIMSTYLE table entries; the full record also rides in the SKETCHOR data) and the current one (`$DIMSTYLE`). */
   dimStyles?: readonly TableRecord[];
   currentDimStyle?: string;
-  /** X-09: unmodelled entities from an imported DXF, written back unchanged (new handles). Only those read in the output unit are written. */
+  /** X-09: unmodelled entities from an imported DXF, written back under new handles; in another unit only the types whose lengths are known ({@link foreignFactor}) are, rescaled. */
   foreign?: readonly ForeignRecord[];
   /** X-04: the drawing's layer records (colour, on/off, locked, default linetype / lineweight) for the LAYER table. */
   layerRecords?: readonly LayerRecord[];
@@ -411,8 +411,28 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
   const paperInch = insUnits === 1 || insUnits === 2;
   const paperScale = paperInch ? 1 / 25.4 : 1;
   const paperLists = (options.layouts ?? []).map((l) => ({ layout: l.layout, entities: withDimensionRecords(l.entities, paperScale) }));
+  // X-09: unmodelled records. Paper ones are in the sheet's plot unit; an anonymous block one draws from is written again as a new `*D`.
+  const paperUnits = paperInch ? 1 : 4;
+  const foreignBlock = new Map<ForeignRecord, string>();
+  const writable = (list: readonly ForeignRecord[], units: number, unit: number): { rec: ForeignRecord; factor: number }[] =>
+    list.flatMap((rec) => {
+      const factor = foreignFactor(rec, units, MM_PER_INSUNIT);
+      if (factor === null) return [];
+      if (rec.body) {
+        const name = `*D${dimBlocks.length + 1}`;
+        foreignBlock.set(rec, name);
+        dimBlocks.push({ unit, def: { name, basePoint: rec.body.basePoint, entities: rec.body.entities, attributeDefs: [], explodable: true, scaleUniformly: false } });
+      }
+      return [{ rec, factor }];
+    });
+  const foreignEntities = (options.foreign ?? []).filter((f) => !f.objects);
+  const foreign = writable(foreignEntities.filter((f) => f.space === undefined), insUnits, scale);
+  const paperForeign = (options.layouts ?? []).map((l) => writable(foreignEntities.filter((f) => f.space === l.layout.name), paperUnits, paperScale));
   // B-25: non-default instances of dynamic blocks point at anonymous *U<n> blocks holding what they show.
   const dynExport = planDynamicExport(options.blocks ?? [], [...entities, ...(options.layouts ?? []).flatMap((l) => l.entities)]);
+  // Those inside block bodies ride their definition (and each `*U` state of a dynamic one).
+  const blockForeign = new Map([...(options.blocks ?? []), ...dynExport.blocks].map((d) => [d.name, writable(d.foreign ?? [], insUnits, scale)] as const));
+  const allForeign = [...foreign, ...paperForeign.flat(), ...[...blockForeign.values()].flat()].map((f) => f.rec);
   const blockHost = styleOnlyHost(dimHost);
   const inUnits = (d: BlockDefinition, unit: number) => (unit !== 1 ? scaleBlockDefinition(d, unit) : d);
   const blockDefs = [
@@ -430,13 +450,9 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
   const paperSheets = paperLists.map((l) => ({ layout: l.layout, entities: l.entities.map(onPaper) }));
   const paperAll = paperSheets.flatMap((s) => s.entities);
   const everyEntity = [...scaled, ...paperAll, ...blockDefs.flatMap((d) => d.entities)];
-  const unitOk = (f: ForeignRecord) => f.units === insUnits || f.units === 0 || insUnits === 0;
-  const foreign = (options.foreign ?? []).filter((f) => !f.objects && unitOk(f));
   // X-09: other applications' document data; no coordinates, so written whatever the unit.
   const foreignObjects = (options.foreign ?? []).flatMap((f) => (f.objects ? [f.objects] : []));
-  // X-09: unknown records inside block bodies ride their definition (same unit rule as top-level ones).
-  const blockForeign = blockDefs.flatMap((d) => (d.foreign ?? []).filter(unitOk));
-  const layers = [...new Set([...everyEntity.map((e) => layerOf(e)), ...foreign.map((f) => f.layer), ...blockForeign.map((f) => f.layer)])];
+  const layers = [...new Set([...everyEntity.map((e) => layerOf(e)), ...allForeign.map((f) => f.layer)])];
   if (layers.length === 0) layers.push("0");
   const linetypes = [...new Set([...everyEntity.map((e) => e.linetype), ...(options.layerRecords ?? []).filter((r) => layers.includes(r.name)).map((r) => r.linetype)].filter((l): l is string => !!l))];
   const bounds = boundsOf(scaled.filter((e) => !(e.type === "line" && e.infinite))) ?? { minX: 0, minY: 0, maxX: 0, maxY: 0 };
@@ -565,16 +581,17 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
     styleRecords.push(preset ? dimStyleRecord(preset) : { ...dimStyleRecord(DEFAULT_DIM_STYLE), name: info.style });
   }
   const dimStyleVars = styleRecords.map((r) => ({ name: r.name, vars: dimStyleToDxf(dimStyleOf(r), scale) }));
-  const userBlocks = blockDefinitions2018(blockDefs, plan.blocks, next, write, (d) => (d.foreign ?? []).filter(unitOk));
+  const writeForeign = (list: readonly { rec: ForeignRecord; factor: number }[], owner: string): string => list.map((f) => foreignEntityText(f.rec, next(), owner, f.factor, foreignBlock.get(f.rec))).join("");
+  const userBlocks = blockDefinitions2018(blockDefs, plan.blocks, next, write, (d, owner) => writeForeign(blockForeign.get(d.name) ?? [], owner));
 
   // Infinite construction lines are drawing aids, not geometry: they stay out of the file (same rule as R12).
   const exported = scaled.filter((e) => !(e.type === "line" && e.infinite));
-  const entitiesText = exported.map((e) => write(e, plan.h.modelSpaceBlockRecord)).join("") + foreign.map((f) => foreignEntityText(f, next(), plan.h.modelSpaceBlockRecord)).join("");
+  const entitiesText = exported.map((e) => write(e, plan.h.modelSpaceBlockRecord)).join("") + writeForeign(foreign, plan.h.modelSpaceBlockRecord);
 
   // L-07: each sheet = its overall viewport, then its entities. The first sheet lives in ENTITIES (`67 1`), the others in their blocks.
   const layoutBodies = paperSheets.map((s, index) => {
     const lp = layoutPlans[index];
-    let body = overallViewportText(lp.overall, lp.record, s.layout, paperScale) + s.entities.filter((e) => !(e.type === "line" && e.infinite)).map((e) => write(e, lp.record)).join("");
+    let body = overallViewportText(lp.overall, lp.record, s.layout, paperScale) + s.entities.filter((e) => !(e.type === "line" && e.infinite)).map((e) => write(e, lp.record)).join("") + writeForeign(paperForeign[index], lp.record);
     if (index === 0) body = body.split("100\nAcDbEntity\n").join("100\nAcDbEntity\n67\n1\n");
     return body;
   });
@@ -648,7 +665,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
   const tablesText = tablesSection(plan, layers, blockDefs, options.textStyles, dimStyleVars, layoutPlans, scale, options.layerRecords);
   return (
     header(insUnits, bounds, plan.alloc.seed(), options.currentDimStyle || "Standard", customPropertiesHeader(documentCustomProperties(options.params, options.sheetSet))) +
-    `0\nSECTION\n2\nCLASSES\n${[...new Map([...foreign, ...blockForeign].filter((f) => f.cls).map((f) => [f.type.toUpperCase(), f] as const)).values()].map(foreignClassText).join("")}0\nENDSEC\n` +
+    `0\nSECTION\n2\nCLASSES\n${[...new Map(allForeign.filter((f) => f.cls).map((f) => [f.type.toUpperCase(), f] as const)).values()].map(foreignClassText).join("")}0\nENDSEC\n` +
     tablesText +
     blocksSection(plan, userBlocks, layoutPlans, layoutBodies) +
     `0\nSECTION\n2\nENTITIES\n${entitiesTextAll}0\nENDSEC\n` +
