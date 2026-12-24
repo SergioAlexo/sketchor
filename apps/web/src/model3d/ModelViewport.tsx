@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { DocSession } from "../state/store";
+import { STANDARD_VIEWS, viewCommand } from "@sketchor/core";
 import { bus, openNamedTab, useApp } from "../state/store";
 import { matchesBinding } from "../keybindings";
 import { formatArea, formatLength, formatMass, formatVolume } from "../units";
@@ -26,7 +27,8 @@ import { formatBytes } from "./importError";
 import { measureSelection, partOf, refLabel, type MeasureSegment, type SelRef } from "./measure";
 import { ViewCube, type ViewCubeHandle } from "./ViewCube";
 import { anglesOf, directionOf, type Vec } from "./viewCubeMath";
-import { faceOutlineBlocker, outlineOfFace, outlineOfView } from "./faceTo2d";
+import { faceOutlineBlocker, outlineOfFace, type ViewRequest } from "./faceTo2d";
+import { drawModelAsync, loadViewPrefs, saveViewPrefs, type ViewPrefs } from "./viewTo2d";
 import { decimateParts, exportBytes, exportFileName, exportProblems, modelToMeshParts, repairParts, type MeshExportFormat, type MeshExportUnit } from "./exportMesh";
 import { saveBytesAs } from "../io/saveBytes";
 import { pickEdge, pickVertex, type Projector } from "./picking";
@@ -1030,35 +1032,42 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
       useApp.getState().setSaveNotice({ kind: "error", message: `Export failed: ${(err as Error).message}`, at: Date.now() });
     }
   };
-  /** F-07: project the visible parts along a view preset (or the current camera) into a new 2D tab. */
+  /** F-07 / DR-04: project the visible parts along a view preset, the current camera, or all three standard views into a new 2D tab. */
   const [viewMenu, setViewMenu] = useState(false);
-  const viewTo2d = (preset: ViewPreset | "current") => {
+  const [viewPrefs, setViewPrefs] = useState(loadViewPrefs);
+  const [projecting, setProjecting] = useState(false);
+  const changeViewPrefs = (patch: Partial<ViewPrefs>) => {
+    const next = { ...viewPrefs, ...patch };
+    setViewPrefs(next);
+    saveViewPrefs(next);
+  };
+  const viewTo2d = async (preset: keyof typeof STANDARD_VIEWS | "current" | "three") => {
     setViewMenu(false);
-    const s = sceneRef.current;
-    let dir: [number, number, number];
-    let up: [number, number, number];
-    if (preset === "current") {
+    if (projecting) return;
+    let req: ViewRequest;
+    if (preset === "three") req = { kind: "three", angle: viewPrefs.angle };
+    else if (preset === "current") {
+      const s = sceneRef.current;
       if (!s) return;
       const d = s.camera.position.clone().sub(s.controls.target).normalize();
-      dir = [d.x, d.y, d.z];
-      up = [s.camera.up.x, s.camera.up.y, s.camera.up.z];
       // A top or bottom view sits a hair off the pole; project it exactly, so circles stay circles.
-      if (Math.abs(d.z) > 0.999999) {
-        dir = [0, 0, Math.sign(d.z)];
-        up = [0, Math.sign(d.z), 0];
-      }
+      const pole = Math.abs(d.z) > 0.999999 ? Math.sign(d.z) : 0;
+      req = pole
+        ? { kind: "view", dir: [0, 0, pole], up: [0, pole, 0], label: "current" }
+        : { kind: "view", dir: [d.x, d.y, d.z], up: [s.camera.up.x, s.camera.up.y, s.camera.up.z], label: "current" };
     } else {
-      const d = viewDirection(preset);
-      dir = [d.x, d.y, d.z];
-      up = preset === "top" ? [0, 1, 0] : preset === "bottom" ? [0, -1, 0] : [0, 0, 1];
+      const { dir, up } = STANDARD_VIEWS[preset];
+      req = { kind: "view", dir: [...dir], up: [...up], label: preset };
     }
-    const r = outlineOfView(model, hidden, dir, up, preset === "current" ? "current" : preset);
+    setProjecting(true);
+    const r = await drawModelAsync(model, hidden, req);
+    setProjecting(false);
     if ("error" in r) {
       window.alert(r.error);
       return;
     }
     openNamedTab(r.name);
-    bus.execute({ type: "batch", commands: r.entities.map((entity) => ({ type: "add-entity" as const, entity })) });
+    bus.execute(viewCommand(r, { hidden: viewPrefs.hiddenLines }));
     useApp.getState().syncLayersFromDoc();
     useApp.getState().requestFit();
   };
@@ -1151,20 +1160,32 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
         />
         <span style={{ position: "relative", display: "inline-flex" }}>
           <ToolButton
-            title="Project the visible parts into a new 2D tab (hidden lines removed): top, front, right, iso or the current view"
-            label="View to 2D"
+            title="Draw the visible parts in a new 2D tab: the current view, front, top, right or iso, or three views on one sheet"
+            label={projecting ? "Projecting…" : "View to 2D"}
+            disabled={projecting}
             icon={ICONS.to2d}
             active={viewMenu}
             onClick={() => setViewMenu((v) => !v)}
             testId="model-view-to-2d"
           />
           {viewMenu && (
-            <div className="model-view-menu" style={{ position: "absolute", top: "100%", left: 0, zIndex: 20, display: "flex", flexDirection: "column", background: "var(--panel, #25262b)", border: "1px solid var(--border, #444)", borderRadius: 6, padding: 4 }}>
-              {(["top", "front", "right", "iso", "current"] as const).map((p) => (
-                <button key={p} className="btn ghost sm" onClick={() => viewTo2d(p)} data-testid={`model-view-to-2d-${p}`}>
-                  {p === "current" ? "Current view" : p[0].toUpperCase() + p.slice(1)}
+            <div className="model-view-menu" data-testid="model-view-to-2d-menu" style={{ position: "absolute", top: "100%", left: 0, zIndex: 20, display: "flex", flexDirection: "column", minWidth: 190, background: "var(--panel, #25262b)", border: "1px solid var(--border, #444)", borderRadius: 6, padding: 4 }}>
+              {(["current", "front", "top", "right", "iso", "three"] as const).map((p) => (
+                <button key={p} className="btn ghost sm" onClick={() => void viewTo2d(p)} data-testid={`model-view-to-2d-${p}`}>
+                  {p === "current" ? "Current view" : p === "three" ? "3 views (front, top, right)" : p[0].toUpperCase() + p.slice(1)}
                 </button>
               ))}
+              <label style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 8px", fontSize: 12 }} title="Draw edges behind the part dashed, on their own layer HIDDEN">
+                <input type="checkbox" checked={viewPrefs.hiddenLines} onChange={(e) => changeViewPrefs({ hiddenLines: e.target.checked })} data-testid="model-view-hidden-lines" />
+                Hidden lines
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 8px", fontSize: 12 }} title="Where the 3 views go. First angle (ISO, Europe): top below the front, right to its left. Third angle (US): top above, right to its right.">
+                3 views in
+                <select value={viewPrefs.angle} onChange={(e) => changeViewPrefs({ angle: e.target.value === "third" ? "third" : "first" })} data-testid="model-view-angle">
+                  <option value="first">first angle</option>
+                  <option value="third">third angle</option>
+                </select>
+              </label>
             </div>
           )}
         </span>
