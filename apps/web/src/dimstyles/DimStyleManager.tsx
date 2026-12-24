@@ -25,6 +25,8 @@ import {
 import { bus, doc, useApp } from "../state/store";
 import { useDimStyleUi } from "./dimStyleUi";
 import { useEscape } from "../useEscape";
+import { t } from "../i18n";
+import { coreText } from "../i18n/coreText";
 
 /**
  * The dimension style manager (D-03): the styles in the drawing, a live
@@ -34,12 +36,12 @@ import { useEscape } from "../useEscape";
  * dimension using the style.
  */
 
-const FAMILIES: { id: StyleScope; label: string }[] = [
-  { id: "parent", label: "Parent (all)" },
-  { id: "angular", label: "Angular" },
-  { id: "radial", label: "Radius / jogged" },
-  { id: "diametric", label: "Diameter" },
-  { id: "ordinate", label: "Ordinate" },
+const families = (): { id: StyleScope; label: string }[] => [
+  { id: "parent", label: t("dimstyles.parent") },
+  { id: "angular", label: t("dimstyles.angular") },
+  { id: "radial", label: t("dimstyles.radial") },
+  { id: "diametric", label: t("dimstyles.diametric") },
+  { id: "ordinate", label: t("dimstyles.ordinate") },
 ];
 
 const dim = (kind: DimensionEntity["kind"], pts: [number, number][], extra: Partial<DimensionEntity> = {}): DimensionEntity => ({
@@ -109,7 +111,7 @@ function FieldInput({ f, value, onChange }: { f: DimStyleField; value: unknown; 
       <select id={id} data-testid={id} value={String(value ?? "")} onChange={(e) => onChange(e.target.value)}>
         {f.options.map((o) => (
           <option key={o} value={o}>
-            {o === "" ? "(same)" : o}
+            {o === "" ? t("dimstyles.same") : coreText(o)}
           </option>
         ))}
       </select>
@@ -180,14 +182,14 @@ export function DimStyleManager() {
       const styles = parseDxf(decodeDxfBytes(new Uint8Array(await file.arrayBuffer()))).dimStyles;
       const r = importStylesCommand(records, styles);
       if (r.command) bus.execute(r.command);
-      setNote(r.added.length ? `Imported ${r.added.join(", ")}${r.skipped.length ? ` (kept this drawing's ${r.skipped.join(", ")})` : ""}.` : r.skipped.length ? `Nothing new: ${r.skipped.join(", ")} already here.` : "That file has no dimension styles.");
+      setNote(r.added.length ? t("dimstyles.imported", { names: r.added.join(", "), kept: r.skipped.length ? t("dimstyles.kept", { names: r.skipped.join(", ") }) : "" }) : r.skipped.length ? t("dimstyles.nothingNew", { names: r.skipped.join(", ") }) : t("dimstyles.noneInFile"));
     } catch (err) {
-      setNote(`Could not read ${file.name}: ${(err as Error).message}`);
+      setNote(t("common.couldNotRead", { file: file.name, error: (err as Error).message }));
     }
   };
   const run = (cmd: ReturnType<typeof newStyleCommand>, ok: string): boolean => {
     if (!cmd) {
-      setNote("That name is empty or already used.");
+      setNote(t("dimstyles.nameTaken"));
       return false;
     }
     bus.execute(cmd);
@@ -204,36 +206,36 @@ export function DimStyleManager() {
     <div className="cmdpalette-backdrop" onMouseDown={() => setOpen(false)} data-testid="dimstyle-manager">
       <div className="shortcuts-panel dimstyle-panel" onMouseDown={(e) => e.stopPropagation()}>
         <div className="shortcuts-panel-head">
-          <h2>Dimension styles</h2>
-          <button className="shortcuts-panel-close" onClick={() => setOpen(false)} aria-label="Close">
+          <h2>{t("dimstyles.heading")}</h2>
+          <button className="shortcuts-panel-close" onClick={() => setOpen(false)} aria-label={t("common.close")}>
             &#10005;
           </button>
         </div>
         <div className="dimstyle-body">
           <div className="dimstyle-list">
-            {records.length === 0 && <div className="shortcuts-desc">No styles yet. Add one from the presets below.</div>}
+            {records.length === 0 && <div className="shortcuts-desc">{t("dimstyles.none")}</div>}
             {records.map((r) => (
               <button key={r.name} className={`dimstyle-item ${r.name === name ? "on" : ""}`} onClick={() => setSelected(r.name)} data-testid={`dimstyle-item-${r.name}`}>
                 {r.name}
-                {r.name === current && <span className="dimstyle-current"> (current)</span>}
+                {r.name === current && <span className="dimstyle-current">{" "}{t("styles.current")}</span>}
               </button>
             ))}
             <div className="dimstyle-actions">
-              <select value="" onChange={(e) => e.target.value && run(presetCommand(records, e.target.value), `Added ${e.target.value}.`)} data-testid="dimstyle-add-preset">
-                <option value="">Add preset…</option>
+              <select value="" onChange={(e) => e.target.value && run(presetCommand(records, e.target.value), t("dimstyles.added", { name: e.target.value }))} data-testid="dimstyle-add-preset">
+                <option value="">{t("dimstyles.addPreset")}</option>
                 {DIM_STYLE_PRESETS.filter((p) => !records.some((r) => r.name === p.name)).map((p) => (
                   <option key={p.name}>{p.name}</option>
                 ))}
               </select>
-              <input placeholder="New style name" value={newName} onChange={(e) => setNewName(e.target.value)} data-testid="dimstyle-new-name" />
+              <input placeholder={t("styles.newName")} value={newName} onChange={(e) => setNewName(e.target.value)} data-testid="dimstyle-new-name" />
               <button
-                onClick={() => run(newStyleCommand(records, record, newName), `Created ${newName.trim()} from ${name || "defaults"}.`) && (setSelected(newName.trim()), setNewName(""))}
+                onClick={() => run(newStyleCommand(records, record, newName), t("dimstyles.created", { name: newName.trim(), base: name || t("dimstyles.defaults") })) && (setSelected(newName.trim()), setNewName(""))}
                 data-testid="dimstyle-new"
               >
-                New from selected
+                {t("styles.newFrom")}
               </button>
-              <button onClick={() => importRef.current?.click()} title="Bring in the dimension styles of another DXF (existing names are kept)" data-testid="dimstyle-import">
-                Import from DXF…
+              <button onClick={() => importRef.current?.click()} title={t("dimstyles.importTitle")} data-testid="dimstyle-import">
+                {t("dimstyles.import")}
               </button>
               <input
                 ref={importRef}
@@ -247,15 +249,15 @@ export function DimStyleManager() {
                 }}
               />
               <button disabled={!record || name === current} onClick={() => bus.execute({ type: "set-settings", patch: { currentDimStyle: name } })} data-testid="dimstyle-set-current">
-                Set current
+                {t("styles.setCurrent")}
               </button>
               <button
                 disabled={!record || used > 0 || name === current}
-                title={used > 0 ? `${used} dimension(s) use it` : name === current ? "It is the current style" : "Delete this style"}
+                title={used > 0 ? t("dimstyles.used", { count: used }) : name === current ? t("dimstyles.isCurrent") : t("dimstyles.deleteTitle")}
                 onClick={() => bus.execute({ type: "delete-table-record", table: "dimStyles", name })}
                 data-testid="dimstyle-delete"
               >
-                Delete
+                {t("common.delete")}
               </button>
             </div>
             {note && <div className="shortcuts-desc">{note}</div>}
@@ -263,17 +265,17 @@ export function DimStyleManager() {
           <div className="dimstyle-main">
             <Preview style={effective} />
             <div className="dimstyle-scope">
-              <span className="shortcuts-desc">Edit:</span>
-              {FAMILIES.map((f) => (
+              <span className="shortcuts-desc">{t("dimstyles.edit")}</span>
+              {families().map((f) => (
                 <button key={f.id} className={scope === f.id ? "on" : ""} onClick={() => setScope(f.id)}>
                   {f.label}
                 </button>
               ))}
             </div>
             <div className="dimstyle-tabs">
-              {DIM_STYLE_TABS.map((t) => (
-                <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)} data-testid={`dimstyle-tab-${t}`}>
-                  {t}
+              {DIM_STYLE_TABS.map((id) => (
+                <button key={id} className={tab === id ? "on" : ""} onClick={() => setTab(id)} data-testid={`dimstyle-tab-${id}`}>
+                  {coreText(id)}
                 </button>
               ))}
             </div>
@@ -284,9 +286,9 @@ export function DimStyleManager() {
                   return (
                     <label key={f.key} className="dimstyle-row" title={f.dxf}>
                       <span>
-                        {f.label}
+                        {coreText(f.label)}
                         {family && overridden && (
-                          <button className="dimstyle-reset" title="Use the parent's value" onClick={() => bus.execute({ type: "put-table-record", table: "dimStyles", record: withoutChildField(record, f.key, family) })}>
+                          <button className="dimstyle-reset" title={t("dimstyles.useParent")} onClick={() => bus.execute({ type: "put-table-record", table: "dimStyles", record: withoutChildField(record, f.key, family) })}>
                             &#8635;
                           </button>
                         )}
@@ -297,22 +299,22 @@ export function DimStyleManager() {
                 })}
               </div>
             ) : (
-              <div className="shortcuts-desc">Select or add a style to edit it.</div>
+              <div className="shortcuts-desc">{t("dimstyles.selectToEdit")}</div>
             )}
             <div className="dimstyle-compare">
-              <span className="shortcuts-desc">Compare with:</span>
+              <span className="shortcuts-desc">{t("dimstyles.compare")}</span>
               <select value={compareWith} onChange={(e) => setCompareWith(e.target.value)} data-testid="dimstyle-compare">
-                <option value="">(none)</option>
+                <option value="">{t("dimstyles.compareNone")}</option>
                 {records.filter((r) => r.name !== name).map((r) => (
                   <option key={r.name}>{r.name}</option>
                 ))}
               </select>
-              {other && diffs.length === 0 && <span className="shortcuts-desc">identical</span>}
+              {other && diffs.length === 0 && <span className="shortcuts-desc">{t("dimstyles.identical")}</span>}
               {diffs.length > 0 && (
                 <table className="dimstyle-diff" data-testid="dimstyle-diff">
                   <thead>
                     <tr>
-                      <th>Setting</th>
+                      <th>{t("dimstyles.setting")}</th>
                       <th>{name}</th>
                       <th>{other?.name}</th>
                     </tr>
@@ -320,7 +322,7 @@ export function DimStyleManager() {
                   <tbody>
                     {diffs.map((d) => (
                       <tr key={d.key}>
-                        <td>{DIM_STYLE_FIELDS.find((f) => f.key === d.key)?.label ?? d.key}</td>
+                        <td>{coreText(DIM_STYLE_FIELDS.find((f) => f.key === d.key)?.label ?? d.key)}</td>
                         <td>{String(d.a)}</td>
                         <td>{String(d.b)}</td>
                       </tr>
@@ -330,7 +332,7 @@ export function DimStyleManager() {
               )}
             </div>
             <div className="shortcuts-desc">
-              {used} dimension(s) use this style. Defaults: {DEFAULT_DIM_STYLE.textHeight} mm text. {style.name}
+              {t("dimstyles.footer", { count: used, height: DEFAULT_DIM_STYLE.textHeight })} {style.name}
             </div>
           </div>
         </div>

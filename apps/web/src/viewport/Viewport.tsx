@@ -2,6 +2,7 @@ import { getSimplifyTolerance, parseSimplifyTolerance, setSimplifyTolerance } fr
 import { settingsFromHatch } from "../tools/hatchTool";
 import { runDimEdit } from "../tools/dimEditCommands";
 import { t, useLocale } from "../i18n";
+import { coreText } from "../i18n/coreText";
 import { setPendingTable } from "../tools/tableTool";
 import { dropBlockCommand, endBlockDrag, isBlockDrag } from "../blocks/blockDrag";
 import { layerProp } from "../tools/tool";
@@ -607,13 +608,13 @@ export function Viewport() {
     if (!d || !dim || dim.type !== "dimension") return t("dimvalue.gone");
     const lookup = (id: EntityId) => doc.get(id);
     const why = cannotDrive(dim, lookup);
-    if (why) return why;
+    if (why) return coreText(why);
     const unit = useApp.getState().displayUnit;
     const parsed = parseDimValue(text, dimValueKind(dim), paramEnv(doc.records(PARAMS_TABLE)), 1 / factorFromMm(unit));
-    if (!parsed.ok) return parsed.error;
+    if (!parsed.ok) return coreText(parsed.error);
     const check = drivingCheck(dim, parsed.value, doc.all(), doc.solverConstraints());
     if (!check.ok) {
-      if (check.reason === "cannot") return check.message;
+      if (check.reason === "cannot") return coreText(check.message);
       setDimEdit({ ...d, over: { message: check.message, value: parsed.value, expression: parsed.expression } });
       return null;
     }
@@ -2263,7 +2264,7 @@ export function Viewport() {
         const v = dimEditValue(dim, lookup);
         const initial = dim.expression ?? (angle ? String(Math.round(((v * 180) / Math.PI) * 1e6) / 1e6) : formatLength(v, useApp.getState().displayUnit));
         const why = cannotDrive(dim, lookup);
-        const hint = why ?? (dim.driving ? t("dimvalue.driving") : t("dimvalue.reference"));
+        const hint = why ? coreText(why) : (dim.driving ? t("dimvalue.driving") : t("dimvalue.reference"));
         return (
           <DimValueBox
             key={dimEdit.id}
@@ -2271,7 +2272,7 @@ export function Viewport() {
             hint={hint}
             initial={initial}
             screen={dimEdit.screen}
-            over={dimEdit.over?.message ?? null}
+            over={dimEdit.over ? coreText(dimEdit.over.message) : null}
             onCommit={applyDimEditText}
             onMakeReference={() => dimEdit.over && finishDimEdit(dim, dimEdit.over.value, dimEdit.over.expression, false)}
             onDriveAnyway={() => dimEdit.over && finishDimEdit(dim, dimEdit.over.value, dimEdit.over.expression, true)}

@@ -8,6 +8,7 @@ import { CircleTool, LineTool, RectangleTool } from "../tools/drawTools";
 import type { ToolContext } from "../tools/tool";
 import { SNAP_KIND_LABELS } from "../tools/snapSettings";
 import { DXF_UNIT_NAMES } from "../units";
+import { coreId, coreText } from "./coreText";
 import { CATALOGUES, LOCALES, t, useLocale } from "./index";
 import { formatMessage, localeChain, matchLocale, placeholders, translate, type Message } from "./messages";
 
@@ -66,7 +67,20 @@ describe("catalogues", () => {
   it("en.json has no message the code no longer uses", () => {
     const literal = new Set(used.flatMap((u) => u.literal));
     const patterns = used.flatMap((u) => u.patterns);
-    expect(ids.filter((id) => !literal.has(id) && !patterns.some((p) => p.test(id)))).toEqual([]);
+    // `core.*` is looked up by its English text; the next test accounts for those.
+    expect(ids.filter((id) => !id.startsWith("core.") && !literal.has(id) && !patterns.some((p) => p.test(id)))).toEqual([]);
+  });
+
+  it("every core.* message is text the core (or a constant here) really produces, under the id made from it", () => {
+    const CORE = fileURLToPath(new URL("../../../../packages/core/src", import.meta.url));
+    const code = (readdirSync(CORE, { recursive: true }) as string[])
+      .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))
+      .map((f) => readFileSync(join(CORE, f), "utf8"))
+      .concat(sources.map((s) => s.text))
+      .join("\n");
+    const core = ids.filter((id) => id.startsWith("core."));
+    expect(core.length).toBeGreaterThan(100);
+    expect(core.filter((id) => coreId(en[id] as string) !== id || !code.includes(`"${en[id]}"`))).toEqual([]);
   });
 
   it("covers the constants defined elsewhere, with the same English text", () => {
@@ -155,6 +169,14 @@ describe("in the app", () => {
     expect(line.prompt()).toMatch(/^Indique el primer punto/);
     useLocale.setState({ locale: "uk" });
     expect(line.prompt()).toMatch(/^Вкажіть першу точку/);
+  });
+
+  it("translates finished English text from the core, and leaves anything it does not know alone", () => {
+    expect(coreText("Dangling end")).toBe("Dangling end");
+    useLocale.setState({ locale: "es" });
+    expect(coreText("Dangling end")).toBe("Extremo suelto");
+    // Same id as "Dangling end", but it is somebody's layer name.
+    expect(coreText("Dangling-end")).toBe("Dangling-end");
   });
 
   it("translates the core's constraint hints, including the refusals", () => {

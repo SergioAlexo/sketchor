@@ -1,5 +1,7 @@
 import { duplicateIssueLabel } from "@sketchor/core";
 import { fixAllDuplicatesAction, fixOneDuplicate, rescanDuplicates, useApp } from "../state/store";
+import { t } from "../i18n";
+import { coreText } from "../i18n/coreText";
 
 /**
  * Lists redundant-geometry findings (duplicate circles, duplicate points,
@@ -19,18 +21,20 @@ export function DuplicatesPanel({ onClose }: { onClose: () => void }) {
   const setOptions = useApp((s) => s.setDuplicateOptions);
   const setFocus = useApp((s) => s.setDuplicateFocus);
 
+  const [before, after] = t("heal.none").split("{button}");
+
   return (
     <aside className="diagpanel" data-testid="duplicates-panel">
       <div className="diagpanel-header">
-        <span>Duplicates</span>
-        <button className="btn ghost" onClick={onClose} title="Hide panel">
+        <span>{t("heal.duplicates")}</span>
+        <button className="btn ghost" onClick={onClose} title={t("common.hidePanel")}>
           ✕
         </button>
       </div>
 
       <div className="diagpanel-options">
         <label>
-          Tolerance
+          {t("heal.tolerance")}
           <input
             type="number"
             min="0"
@@ -43,7 +47,7 @@ export function DuplicatesPanel({ onClose }: { onClose: () => void }) {
 
       <div className="diagpanel-actions">
         <button className="btn ghost" onClick={rescanDuplicates} data-testid="dup-rescan">
-          Re-scan
+          {t("heal.rescan")}
         </button>
         <button
           className="btn primary"
@@ -51,14 +55,16 @@ export function DuplicatesPanel({ onClose }: { onClose: () => void }) {
           disabled={issues.length === 0}
           data-testid="dup-fix-all"
         >
-          Fix all ({issues.length})
+          {t("validate.fixAll", { count: issues.length })}
         </button>
       </div>
 
       <div className="diagpanel-list">
         {issues.length === 0 ? (
           <div className="diagpanel-empty">
-            No findings. Click <strong>Re-scan</strong> after editing the drawing.
+            {before}
+            <strong>{t("heal.rescan")}</strong>
+            {after}
           </div>
         ) : (
           issues.map((issue) => (
@@ -66,13 +72,13 @@ export function DuplicatesPanel({ onClose }: { onClose: () => void }) {
               <button
                 className="diag-row-main"
                 onClick={() => setFocus({ ...issue.location })}
-                title="Frame this finding"
+                title={t("heal.frame")}
               >
-                <span className="diag-row-label">{duplicateIssueLabel(issue)}</span>
-                <span className="diag-row-entities">{issue.entityIds.length} entities</span>
+                <span className="diag-row-label">{coreText(duplicateIssueLabel(issue))}</span>
+                <span className="diag-row-entities">{t("heal.entities", { count: issue.entityIds.length })}</span>
               </button>
               <button className="btn ghost" onClick={() => fixOneDuplicate(issue.id)} data-testid="dup-fix-one">
-                Fix
+                {t("validate.fix")}
               </button>
             </div>
           ))
@@ -82,7 +88,7 @@ export function DuplicatesPanel({ onClose }: { onClose: () => void }) {
       {crossings.length > 0 && (
         <>
           <div className="diagpanel-header">
-            <span>Crossings ({crossings.length})</span>
+            <span>{t("heal.crossings", { count: crossings.length })}</span>
           </div>
           <div className="diagpanel-list">
             {crossings.map((issue) => (
@@ -90,10 +96,10 @@ export function DuplicatesPanel({ onClose }: { onClose: () => void }) {
                 <button
                   className="diag-row-main"
                   onClick={() => setFocus({ ...issue.location })}
-                  title="Frame this finding — review manually, nothing here auto-fixes"
+                  title={t("heal.frameCrossing")}
                 >
-                  <span className="diag-row-label">Line crossing</span>
-                  <span className="diag-row-entities">{issue.entityIds.length} entities</span>
+                  <span className="diag-row-label">{t("heal.lineCrossing")}</span>
+                  <span className="diag-row-entities">{t("heal.entities", { count: issue.entityIds.length })}</span>
                 </button>
               </div>
             ))}

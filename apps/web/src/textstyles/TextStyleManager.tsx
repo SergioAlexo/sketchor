@@ -18,6 +18,7 @@ import { bus, doc, useApp } from "../state/store";
 import { useTextStyleUi } from "./textStyleUi";
 import { addFontFile } from "./fontStore";
 import { useEscape } from "../useEscape";
+import { t } from "../i18n";
 
 /**
  * D-01: the text style manager - the drawing's styles, the properties of the selected one with a sample, and
@@ -54,7 +55,7 @@ export function TextStyleManager() {
     if (command) bus.execute(command);
   };
   const create = (name: string, base: string) => {
-    if (run(newTextStyleCommand(doc, name, base), `Added ${name.trim()}`, "That name is empty, already used or has a character DXF forbids.")) {
+    if (run(newTextStyleCommand(doc, name, base), t("textstyles.added", { name: name.trim() }), t("textstyles.nameTaken"))) {
       setSelected(name.trim());
       setNewName("");
     }
@@ -85,8 +86,8 @@ export function TextStyleManager() {
     <div className="cmdpalette-backdrop" onMouseDown={() => setOpen(false)} data-testid="textstyle-manager">
       <div className="shortcuts-panel dimstyle-panel textstyle-panel" onMouseDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
         <div className="shortcuts-panel-head">
-          <h2>Text styles</h2>
-          <button className="shortcuts-panel-close" onClick={() => setOpen(false)} aria-label="Close">
+          <h2>{t("textstyles.heading")}</h2>
+          <button className="shortcuts-panel-close" onClick={() => setOpen(false)} aria-label={t("common.close")}>
             &#10005;
           </button>
         </div>
@@ -95,30 +96,30 @@ export function TextStyleManager() {
             {styles.map((s) => (
               <button key={s.name} className={`dimstyle-item ${s.name === style.name ? "on" : ""}`} data-testid={`textstyle-item-${s.name}`} onClick={() => setSelected(s.name)}>
                 {s.name}
-                {s.name === current && <span className="dimstyle-current"> (current)</span>}
+                {s.name === current && <span className="dimstyle-current">{" "}{t("styles.current")}</span>}
               </button>
             ))}
             <div className="dimstyle-actions">
-              <input type="text" placeholder="New style name" value={newName} data-testid="textstyle-new-name" onChange={(e) => setNewName(e.target.value)} />
+              <input type="text" placeholder={t("styles.newName")} value={newName} data-testid="textstyle-new-name" onChange={(e) => setNewName(e.target.value)} />
               <button className="btn ghost sm" data-testid="textstyle-new" onClick={() => create(newName, style.name)}>
-                New from selected
+                {t("styles.newFrom")}
               </button>
               <button
                 className="btn ghost sm"
                 data-testid="textstyle-rename"
                 disabled={builtin}
                 onClick={() => {
-                  if (run(renameTextStyleCommand(doc, style.name, newName), "Renamed", "Type an unused name above first.")) {
+                  if (run(renameTextStyleCommand(doc, style.name, newName), t("textstyles.renamed"), t("textstyles.needName"))) {
                     setSelected(newName.trim());
                     setNewName("");
                   }
                 }}
               >
-                Rename to this
+                {t("textstyles.rename")}
               </button>
               {missingPresets.map((p) => (
                 <button key={p.name} className="btn ghost sm" data-testid={`textstyle-preset-${p.name}`} onClick={() => create(p.name, p.name)}>
-                  Add {p.name}
+                  {t("textstyles.add", { name: p.name })}
                 </button>
               ))}
             </div>
@@ -132,18 +133,18 @@ export function TextStyleManager() {
                 transform: `scale(${style.backwards ? -style.widthFactor : style.widthFactor}, ${style.upsideDown ? -1 : 1}) skewX(${-style.oblique}deg)`,
               }}
             >
-              AaBb 123 Ø±°
+              {"AaBb 123 Ø±°"}
             </div>
             <label className="textstyle-field">
-              <span>Font</span>
+              <span>{t("textstyles.font")}</span>
               <select data-testid="textstyle-font" value={ttf ? "ttf" : style.font} onChange={(e) => edit({ font: e.target.value === "ttf" ? "ttf:Arial" : e.target.value })}>
-                <option value="sketchor-stroke">Sketchor stroke</option>
+                <option value="sketchor-stroke">{t("textstyles.stroke")}</option>
                 {[...new Set([...SHX.map((n) => `shx:${n}`), ...(style.font.startsWith("shx:") ? [style.font] : [])])].map((f) => (
                   <option key={f} value={f}>
                     {f.slice(4)}.shx
                   </option>
                 ))}
-                <option value="ttf">System font...</option>
+                <option value="ttf">{t("textstyles.system")}</option>
               </select>
               {ttf && (
                 <input
@@ -160,7 +161,7 @@ export function TextStyleManager() {
                 <button
                   className="btn ghost sm"
                   data-testid="textstyle-load-font"
-                  title={fontLoaded ? "Loaded: laser SVG and TXTEXP use this font's own lettering" : "Load the font file so laser SVG and TXTEXP can use its lettering"}
+                  title={fontLoaded ? t("textstyles.loadedTitle") : t("textstyles.loadTitle")}
                   onClick={() => {
                     const input = document.createElement("input");
                     input.type = "file";
@@ -175,35 +176,35 @@ export function TextStyleManager() {
                     input.click();
                   }}
                 >
-                  {fontLoaded ? "Font loaded" : ttf ? "Load .ttf / .otf..." : "Load .shx..."}
+                  {fontLoaded ? t("textstyles.loaded") : ttf ? t("textstyles.loadTtf") : t("textstyles.loadShx")}
                 </button>
               )}
             </label>
-            {number("Height", "height", "0 = set on each text")}
-            {number("Width factor", "widthFactor", "")}
-            {number("Oblique", "oblique", "degrees")}
+            {number(t("common.height"), "height", t("textstyles.heightHint"))}
+            {number(t("textstyles.widthFactor"), "widthFactor", "")}
+            {number(t("textstyles.oblique"), "oblique", t("textstyles.degrees"))}
             <label className="textstyle-field">
-              <span>Backwards</span>
+              <span>{t("textstyles.backwards")}</span>
               <input type="checkbox" data-testid="textstyle-backwards" checked={style.backwards} onChange={(e) => edit({ backwards: e.target.checked })} />
             </label>
             <label className="textstyle-field">
-              <span>Upside down</span>
+              <span>{t("textstyles.upsideDown")}</span>
               <input type="checkbox" data-testid="textstyle-upsidedown" checked={style.upsideDown} onChange={(e) => edit({ upsideDown: e.target.checked })} />
             </label>
             <div className="dimstyle-scope">
-              <button className="btn sm" data-testid="textstyle-current" disabled={style.name === current} onClick={() => run({ type: "set-settings", patch: { currentTextStyle: style.name } }, `New text uses ${style.name}`, "")}>
-                Set current
+              <button className="btn sm" data-testid="textstyle-current" disabled={style.name === current} onClick={() => run({ type: "set-settings", patch: { currentTextStyle: style.name } }, t("textstyles.nowUses", { name: style.name }), "")}>
+                {t("styles.setCurrent")}
               </button>
               <button
                 className="btn ghost sm"
                 data-testid="textstyle-delete"
                 disabled={builtin || used > 0}
-                onClick={() => run(deleteTextStyleCommand(doc, style.name), "Deleted", "Not deleted.")}
+                onClick={() => run(deleteTextStyleCommand(doc, style.name), t("textstyles.deleted"), t("textstyles.notDeleted"))}
               >
-                Delete
+                {t("common.delete")}
               </button>
               <span className="dimstyle-current">
-                Used by {used} item{used === 1 ? "" : "s"}
+                {t("textstyles.usedBy", { count: used })}
               </span>
             </div>
             {note && <div className="shortcuts-desc" data-testid="textstyle-note">{note}</div>}
