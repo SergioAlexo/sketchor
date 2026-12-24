@@ -1,4 +1,5 @@
 import { solveDeadline, type SolveOptions, type SolveResult } from "@sketchor/core";
+import { t } from "../i18n";
 
 /**
  * SK-11: solving while a grip is dragged, without freezing the window.
@@ -13,7 +14,7 @@ import { solveDeadline, type SolveOptions, type SolveResult } from "@sketchor/co
 export const DRAG_MAX_PARAMETERS = 3000;
 /** Generous: a frame this late is a stutter, and a slow first frame must not switch solving off for a small sketch. */
 export const DRAG_BUDGET_MS = 250;
-export const DRAG_HELD_BACK = "Large sketch: constraints are applied when you let go";
+export const dragHeldBack = () => t("viewport.dragHeldBack");
 
 export class DragSolver {
   private heavy: object | null = null;

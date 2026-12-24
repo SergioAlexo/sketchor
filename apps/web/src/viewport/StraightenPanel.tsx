@@ -1,14 +1,15 @@
 import { applyStraighten, useApp, type StraightenAxis, type StraightenPivot } from "../state/store";
+import { t } from "../i18n";
 
-const AXES: { id: StraightenAxis; label: string }[] = [
-  { id: "horizontal", label: "Horizontal" },
-  { id: "vertical", label: "Vertical" },
+const axes = (): { id: StraightenAxis; label: string }[] => [
+  { id: "horizontal", label: t("straighten.horizontal") },
+  { id: "vertical", label: t("straighten.vertical") },
 ];
 
-const PIVOTS: { id: StraightenPivot; label: string }[] = [
-  { id: "center", label: "Selection center" },
-  { id: "edge-mid", label: "Edge midpoint" },
-  { id: "edge-start", label: "Edge start" },
+const pivots = (): { id: StraightenPivot; label: string }[] => [
+  { id: "center", label: t("straighten.selectionCenter") },
+  { id: "edge-mid", label: t("straighten.edgeMidpoint") },
+  { id: "edge-start", label: t("straighten.edgeStart") },
 ];
 
 /**
@@ -27,8 +28,8 @@ export function StraightenPanel() {
   return (
     <div className="straighten-panel" data-testid="straighten-panel">
       <div className="straighten-row">
-        <span className="straighten-label">Axis</span>
-        {AXES.map((a) => (
+        <span className="straighten-label">{t("straighten.axis")}</span>
+        {axes().map((a) => (
           <button
             key={a.id}
             className={`btn ghost ${axis === a.id ? "toggled" : ""}`}
@@ -39,9 +40,9 @@ export function StraightenPanel() {
         ))}
       </div>
       <div className="straighten-row">
-        <span className="straighten-label">Pivot</span>
+        <span className="straighten-label">{t("straighten.pivot")}</span>
         <select value={pivot} onChange={(e) => setPivot(e.target.value as StraightenPivot)}>
-          {PIVOTS.map((p) => (
+          {pivots().map((p) => (
             <option key={p.id} value={p.id}>
               {p.label}
             </option>
@@ -51,10 +52,10 @@ export function StraightenPanel() {
       <div className="straighten-row">
         <span className="straighten-hint" data-testid="straighten-status">
           {selection.length === 0
-            ? "Select the part first (V)"
+            ? t("straighten.selectFirst")
             : referenceEdgeId
-              ? "Reference edge picked — Enter to apply"
-              : "Click a selected line, or a straight polyline segment, as the reference edge"}
+              ? t("straighten.edgePicked")
+              : t("straighten.pickEdge")}
         </span>
         <button
           className="btn primary"
@@ -62,7 +63,7 @@ export function StraightenPanel() {
           onClick={() => applyStraighten()}
           data-testid="straighten-apply"
         >
-          Apply
+          {t("common.apply")}
         </button>
       </div>
     </div>

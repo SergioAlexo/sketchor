@@ -102,11 +102,11 @@ export function runDimEdit(doc: SketchDocument, selection: readonly EntityId[], 
     case "leaderWrap": {
       const raw = argument?.trim().toLowerCase();
       const width = !raw || raw === "off" || raw === "0" ? null : Number(raw);
-      if (width !== null && !(Number.isFinite(width) && width > 0)) return none("leaderwrap: give the text width in mm, or 'off'");
-      return finish(dims.map((d) => withLeaderWrap(d, width)), width === null ? "leader text no longer wraps" : `leader text wraps at ${width} mm`, "no leader to change in the selection");
+      if (width !== null && !(Number.isFinite(width) && width > 0)) return none(t("dimedit.wrapArgument"));
+      return finish(dims.map((d) => withLeaderWrap(d, width)), width === null ? t("dimedit.wrapOff") : t("dimedit.wrapOn", { width }), t("dimedit.wrapNone"));
     }
     case "balloonLink":
-      return finish(dims.map((d) => linkBalloon(doc, d) ?? d), "balloons take their number from the parts list", "found no block on the parts list under these balloons' arrows");
+      return finish(dims.map((d) => linkBalloon(doc, d) ?? d), t("dimedit.balloonsLinked"), t("dimedit.balloonsNone"));
     case "dimReassoc": {
       const all = doc.all();
       return finish(dims.map((d) => reassociateDim(d, all) ?? d), t("dimedit.reattached"), t("dimedit.noGeometry"));

@@ -3,6 +3,7 @@ import { useApp } from "../state/store";
 import { isThemeFileName } from "../theme/themeFileInstall";
 import { loadDrawingFile } from "./drawingFile";
 import { formatOf } from "./formats";
+import { t } from "../i18n";
 
 /** Most files opened by one drop (each gets its own tab). */
 const MAX_DROPPED = 8;
@@ -24,7 +25,7 @@ export function useDrawingDrop(): void {
         try {
           await loadDrawingFile(f.name, f);
         } catch (err) {
-          useApp.getState().setSaveNotice({ kind: "error", message: `${f.name}: could not be opened (${(err as Error).message})`, at: Date.now() });
+          useApp.getState().setSaveNotice({ kind: "error", message: t("notice.couldNotOpen", { name: f.name, error: (err as Error).message }), at: Date.now() });
         }
       }
     };

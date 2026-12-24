@@ -1,7 +1,7 @@
 import { getSimplifyTolerance, parseSimplifyTolerance, setSimplifyTolerance } from "../simplifySettings";
 import { settingsFromHatch } from "../tools/hatchTool";
 import { runDimEdit } from "../tools/dimEditCommands";
-import { useLocale } from "../i18n";
+import { t, useLocale } from "../i18n";
 import { setPendingTable } from "../tools/tableTool";
 import { dropBlockCommand, endBlockDrag, isBlockDrag } from "../blocks/blockDrag";
 import { layerProp } from "../tools/tool";
@@ -129,7 +129,7 @@ import { acquireLine, acquirePoint, parallelTrack, trackAlignment, trackingAngle
 import { fitToBounds, gridStep, screenToWorld, wheelZoomFactor, worldToScreen, zoomAt, type View } from "./view";
 import { getTool, type Pick, type PointerGesture, type ToolContext } from "../tools";
 import { copySelectionToClipboard, pasteFromClipboard } from "../io/clipboard";
-import { DRAG_HELD_BACK, DragSolver } from "../tools/dragSolve";
+import { dragHeldBack, DragSolver } from "../tools/dragSolve";
 import { applyTracking, trackingIncrement, useTracking } from "../tools/tracking";
 import { useSnapSettings } from "../tools/snapSettings";
 import { parseTypedInput, resolveTypedInput, startsTypedInput } from "../tools/typedInput";
@@ -604,7 +604,7 @@ export function Viewport() {
   const applyDimEditText = (text: string): string | null => {
     const d = dimEditRef.current;
     const dim = d ? doc.get(d.id) : undefined;
-    if (!d || !dim || dim.type !== "dimension") return "The dimension is gone";
+    if (!d || !dim || dim.type !== "dimension") return t("dimvalue.gone");
     const lookup = (id: EntityId) => doc.get(id);
     const why = cannotDrive(dim, lookup);
     if (why) return why;
@@ -787,7 +787,7 @@ export function Viewport() {
     const ref = gripPointRef(entity, grip);
     if (!ref) return plain;
     const solved = dragSolverRef.current.solve(grip, { ref, to: target }, (options) => bus.solveSilently(options));
-    if (dragSolverRef.current.isHeldBack(grip)) useApp.getState().setPrompt(DRAG_HELD_BACK);
+    if (dragSolverRef.current.isHeldBack(grip)) useApp.getState().setPrompt(dragHeldBack());
     return solved && solved.updates.length > 0 ? solved.updates : plain;
   };
 
@@ -833,6 +833,7 @@ export function Viewport() {
   const locale = useLocale((s) => s.locale);
   useEffect(() => {
     syncPrompt();
+    redraw(); // measurement labels are painted on the canvas
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [locale]);
 
@@ -1717,7 +1718,7 @@ export function Viewport() {
           // The rest of the line is the tool's first typed input: `o 5`,
           // `f 2.5`. The tool has just been activated, so this reaches it.
           const consumed = getTool(parsed.tool)?.typed?.(toolCtx, parsed.argument) ?? false;
-          say(consumed ? `${parsed.tool} ${parsed.argument}` : `${parsed.tool} (ignored "${parsed.argument}")`);
+          say(consumed ? `${parsed.tool} ${parsed.argument}` : t("cmd.ignoredArgument", { tool: parsed.tool, argument: parsed.argument }));
         } else {
           say(parsed.tool);
         }
@@ -1727,7 +1728,7 @@ export function Viewport() {
       }
       case "point": {
         if (commitTypedText(parsed.text)) say(parsed.text);
-        else say(`Can't place ${parsed.text} — no tool is waiting for a point`, "error");
+        else say(t("cmd.noToolWaiting", { point: parsed.text }), "error");
         return;
       }
       case "app": {
@@ -1736,7 +1737,7 @@ export function Viewport() {
         return;
       }
       case "unknown":
-        say(`Unknown command "${parsed.text}"`, "error");
+        say(t("cmd.unknown", { command: parsed.text }), "error");
         return;
       case "empty":
         return;
@@ -1755,101 +1756,101 @@ export function Viewport() {
         bus.redo();
         return "redo";
       case "delete": {
-        if (app.selection.length === 0) return "nothing selected";
+        if (app.selection.length === 0) return t("cmd.nothingSelected");
         const ids = app.selection;
         bus.execute({ type: "delete-entities", ids });
         app.setSelection([]);
-        return `deleted ${ids.length}`;
+        return t("cmd.deleted", { count: ids.length });
       }
       case "selectAll": {
         const ids = selectableEntities().map((en) => en.id);
         app.setSelection(ids);
-        return `${ids.length} selected`;
+        return t("cmd.selected", { count: ids.length });
       }
       case "invertSelection": {
         const cur = new Set(app.selection);
         const ids = selectableEntities().filter((en) => !cur.has(en.id)).map((en) => en.id);
         app.setSelection(ids);
-        return `${ids.length} selected`;
+        return t("cmd.selected", { count: ids.length });
       }
       case "selectSimilar": {
         const samples = entitiesOf(app.selection);
-        if (samples.length === 0) return "select one first";
+        if (samples.length === 0) return t("cmd.selectOneFirst");
         const ids = selectSimilar(selectableEntities(), samples);
         app.setSelection(ids);
-        return `${ids.length} selected`;
+        return t("cmd.selected", { count: ids.length });
       }
       case "autoConstrain": {
         const added = applyFindings(scanSketch());
-        return added === 0 ? "nothing missing" : `fixed ${added}`;
+        return added === 0 ? t("cmd.nothingMissing") : t("cmd.fixed", { count: added });
       }
       case "areaLabel": {
         const labels = measureLabels(entitiesOf(app.selection), app.activeLayer, fieldUnitFor(doc.settings.insUnits));
-        if (labels.length === 0) return "select shapes or lines to label first";
+        if (labels.length === 0) return t("cmd.labelSelectFirst");
         bus.execute({ type: "batch", commands: labels.map((entity) => ({ type: "add-entity" as const, entity })) });
-        return `${labels.length} label${labels.length === 1 ? "" : "s"} added`;
+        return t("cmd.labelsAdded", { count: labels.length });
       }
       case "join": {
         const commands = joinCommands(entitiesOf(app.selection));
-        if (commands.length === 0) return "nothing to join";
+        if (commands.length === 0) return t("cmd.nothingToJoin");
         bus.execute({ type: "batch", commands: withRepointedDimensions(doc, commands) });
         app.setSelection(commands.filter((c) => c.type === "add-entity").map((c) => (c as { entity: Entity }).entity.id));
-        return "joined";
+        return t("cmd.joined");
       }
       case "explode": {
         const commands = explodeCommands(entitiesOf(app.selection));
-        if (commands.length === 0) return "nothing to explode";
+        if (commands.length === 0) return t("cmd.nothingToExplode");
         bus.execute({ type: "batch", commands: withRepointedDimensions(doc, commands) });
-        return "exploded";
+        return t("cmd.exploded");
       }
       case "simplify": {
         // P-03b: `simplify 0.5` sets the tolerance (mm, remembered) and runs.
         if (argument) {
           const tol = parseSimplifyTolerance(argument);
-          if (tol === null) return "tolerance must be a number in mm, e.g. simplify 0.2";
+          if (tol === null) return t("cmd.simplifyTolerance");
           setSimplifyTolerance(tol);
         }
         const tolerance = getSimplifyTolerance();
         const commands = simplifyPolylineCommands(entitiesOf(app.selection), tolerance);
-        if (commands.length === 0) return `nothing to simplify at ${tolerance} mm`;
+        if (commands.length === 0) return t("cmd.simplifyNothing", { tolerance });
         bus.execute({ type: "batch", commands });
         app.setSelection(commands.filter((c) => c.type === "add-entity").map((c) => (c as { entity: Entity }).entity.id));
-        return `simplified at ${tolerance} mm`;
+        return t("cmd.simplified", { tolerance });
       }
       case "group":
         groupSelection();
-        return "grouped";
+        return t("cmd.grouped");
       case "ungroup":
         ungroupSelection();
-        return "ungrouped";
+        return t("cmd.ungrouped");
       case "fit":
         fitView(app.selection.length ? app.selection : undefined);
         return "fit";
       case "zoomPrevious":
         zoomPrevious();
-        return "zoom previous";
+        return t("cmd.zoomPrevious");
       case "zoomSelected":
-        if (app.selection.length === 0) return "zoom selected: nothing is selected";
+        if (app.selection.length === 0) return t("cmd.zoomSelectedNone");
         fitView(app.selection);
-        return "zoom selected";
+        return t("cmd.zoomSelected");
       case "relativeZero": {
         const cursor = lastScreenRef.current ? screenToWorld(viewRef.current, lastScreenRef.current) : null;
         relativeZeroRef.current = cursor ? findSnap(doc, viewRef.current, cursor, { settings: useSnapSettings.getState().settings, shapeOf: shownEntity }).point : null;
         redraw();
-        return relativeZeroRef.current ? "relative zero set" : "move the cursor onto the drawing first";
+        return relativeZeroRef.current ? t("cmd.relativeZeroSet") : t("cmd.relativeZeroMove");
       }
       case "blockEdit": {
         const sel = app.selection.map((i) => doc.get(i)).find((en) => en?.type === "insert");
         const name = argument ?? (sel && sel.type === "insert" ? sel.block : "");
-        if (!name) return "bedit: name a block or select an insert first";
+        if (!name) return t("cmd.beditName");
         const err = beginBlockEdit(name);
-        return err ?? `editing block ${name}`;
+        return err ?? t("cmd.beditEditing", { name });
       }
       case "attEdit": {
         const sel = app.selection.map((i) => doc.get(i)).find((en) => en?.type === "insert");
-        if (!sel) return "attedit: select an insert first";
+        if (!sel) return t("cmd.atteditSelect");
         app.setAttedit(sel.id);
-        return "editing attributes";
+        return t("cmd.atteditEditing");
       }
       case "dimTextReset":
       case "dimTextLeader":
@@ -1869,13 +1870,13 @@ export function Viewport() {
       }
       case "dimConvert": {
         // D-02c: hand-made dimensions (line + text) in the selection become real ones.
-        if (app.selection.length === 0) return "dimconvert: select the lines and texts of the hand-made dimensions first";
+        if (app.selection.length === 0) return t("cmd.dimconvertSelect");
         const r = convertHandMadeDimensions(doc, app.selection);
-        const left = r.skipped ? `, ${r.skipped} text${r.skipped === 1 ? "" : "s"} left as they are (no matching line with extension lines or arrows)` : "";
-        if (!r.command) return `no hand-made dimension found${left}`;
+        const left = r.skipped ? t("cmd.dimconvertLeft", { count: r.skipped }) : "";
+        if (!r.command) return t("cmd.dimconvertNone", { left });
         bus.execute(r.command);
         app.setSelection(r.created);
-        return `${r.created.length} dimension${r.created.length === 1 ? "" : "s"} converted${left}`;
+        return t("cmd.dimconvertDone", { count: r.created.length, left });
       }
       case "drawOrder":
       case "textToFront":
@@ -1888,39 +1889,39 @@ export function Viewport() {
         // D-12: a parts list of the selected block instances (else all of them), placed where the user clicks.
         const picked = app.selection.map((i) => doc.get(i)).filter((e): e is InsertEntity => e?.type === "insert");
         const spec = partsListSpec(doc, picked.length ? { inserts: picked } : {});
-        if (!spec) return "no block instances to list";
+        if (!spec) return t("cmd.partsNone");
         setPendingTable(spec);
         app.setTool("table");
-        return `parts list: ${spec.rows.length} row${spec.rows.length === 1 ? "" : "s"} - click its top-left corner`;
+        return t("cmd.partsPlace", { count: spec.rows.length });
       }
       case "textExplode": {
         const r = explodeTextCommands(doc, app.selection);
         if (r.command) bus.execute(r.command);
-        if (r.exploded === 0) return r.skipped ? "the selected text has characters no loaded font can draw" : "select one or more texts first";
-        return `${r.exploded} text${r.exploded === 1 ? "" : "s"} exploded${r.skipped ? `, ${r.skipped} left (characters no font can draw)` : ""}`;
+        if (r.exploded === 0) return r.skipped ? t("cmd.textExplodeNoFont") : t("cmd.textExplodeSelect");
+        return t("cmd.textExploded", { count: r.exploded, left: r.skipped ? t("cmd.textExplodeLeft", { count: r.skipped }) : "" });
       }
       case "autoscale": {
         const on = argument?.trim().toLowerCase() !== "off";
         bus.execute({ type: "set-settings", patch: { autoscale: on } });
-        return on ? "autoscale on: the first dimension typed in Sketch mode scales the sketch" : "autoscale off";
+        return on ? t("cmd.autoscaleOn") : t("cmd.autoscaleOff");
       }
       case "textStyles":
         useTextStyleUi.getState().setOpen(true);
-        return "text styles";
+        return t("cmd.textStyles");
       case "dimStyles":
         useDimStyleUi.getState().setOpen(true);
-        return "dimension styles";
+        return t("cmd.dimStyles");
       case "attExport": {
         const table = attributeTable(doc, argument ? { blocks: [argument] } : {});
-        if (table.rows.length === 0) return "no inserts to extract";
+        if (table.rows.length === 0) return t("cmd.attExportNone");
         downloadText("attributes.csv", attributeCsv(table), "text/csv");
-        return `extracted ${table.rows.length} insert(s)`;
+        return t("cmd.attExported", { count: table.rows.length });
       }
       case "blockSave":
-        return saveBlockEdit() ?? "block saved";
+        return saveBlockEdit() ?? t("cmd.blockSaved");
       case "blockClose":
         discardBlockEdit();
-        return "block edit closed";
+        return t("cmd.blockClosed");
       case "save":
         void saveCurrent();
         return "save";
@@ -2113,33 +2114,33 @@ export function Viewport() {
         }}
       />
       {selectedPalletProducts.length > 0 && !palletMenu && (
-        <div className="pallet-scene-tools" aria-label="Pallet selection tools" data-testid="pallet-scene-tools">
+        <div className="pallet-scene-tools" aria-label={t("pallet.selectionTools")} data-testid="pallet-scene-tools">
           <button className="btn" onClick={() => palletAction("pallet-planning.group-selection")}>
-            Form pallet
+            {t("pallet.form")}
           </button>
         </div>
       )}
       {palletMenu && (
-        <div className="select-cycle pallet-context-menu" role="group" aria-label="Pallet actions"
+        <div className="select-cycle pallet-context-menu" role="group" aria-label={t("pallet.actions")}
           style={{ left: palletMenu.x, top: palletMenu.y }} data-testid="pallet-context-menu">
           {selectedPalletProducts.length > 0 && (
             <button className="select-cycle-row" autoFocus onClick={() => palletAction("pallet-planning.group-selection")}>
-              Form pallet
+              {t("pallet.form")}
             </button>
           )}
           {selectedPalletProducts.length === 2 && (
             <button className="select-cycle-row" onClick={() => palletAction("pallet-planning.drop-product")}>
-              Stack selected products
+              {t("pallet.stack")}
             </button>
           )}
           {selectedPalletProducts.length === 1 && (
             <button className="select-cycle-row" onClick={() => palletAction("pallet-planning.layer-1")}>
-              Separate top unit
+              {t("pallet.separate")}
             </button>
           )}
           {selectedPalletDeck && (
             <button className="select-cycle-row" onClick={() => palletAction("pallet-planning.release")}>
-              Release pallet contents
+              {t("pallet.release")}
             </button>
           )}
         </div>
@@ -2154,7 +2155,7 @@ export function Viewport() {
       )}
       {cycle && (
         <div className="select-cycle" style={{ left: cycle.screen.x + 14, top: cycle.screen.y + 14 }} data-testid="select-cycle">
-          <div className="select-cycle-head">{cycle.ids.length} here</div>
+          <div className="select-cycle-head">{t("viewport.cycleHere", { count: cycle.ids.length })}</div>
           {cycle.ids.map((id, i) => {
             const entity = doc.get(id);
             if (!entity) return null;
@@ -2222,7 +2223,7 @@ export function Viewport() {
             onPointerLeave={(ev) => ev.pointerType !== "touch" && setGripMenu(null)}
             onPointerDown={(ev) => ev.stopPropagation()}
           >
-            <div className="grip-menu-head">Stretch: drag the grip</div>
+            <div className="grip-menu-head">{t("viewport.stretchGrip")}</div>
             {gripMenuActions(pl, gripMenu.index).map((action) => (
               <button
                 key={action}
@@ -2246,7 +2247,7 @@ export function Viewport() {
         return (
           <QuickEditBox
             key={`${quickEdit.id}:${target.value}:${target.height ?? ""}`}
-            label={target.kind === "length" ? "Length" : target.kind === "size" ? "Width x height" : "Radius"}
+            label={target.kind === "length" ? t("quickedit.length") : target.kind === "size" ? t("quickedit.size") : t("quickedit.radius")}
             initial={[target.value, ...(target.height !== undefined ? [target.height] : [])].map((v) => formatLength(v, useApp.getState().displayUnit)).join(" x ")}
             screen={quickEdit.screen}
             onCommit={applyQuickEditText}
@@ -2262,11 +2263,11 @@ export function Viewport() {
         const v = dimEditValue(dim, lookup);
         const initial = dim.expression ?? (angle ? String(Math.round(((v * 180) / Math.PI) * 1e6) / 1e6) : formatLength(v, useApp.getState().displayUnit));
         const why = cannotDrive(dim, lookup);
-        const hint = why ?? (dim.driving ? "Driving · Enter applies · Esc cancels" : "Reference · Enter makes it driving");
+        const hint = why ?? (dim.driving ? t("dimvalue.driving") : t("dimvalue.reference"));
         return (
           <DimValueBox
             key={dimEdit.id}
-            label={angle ? "Angle" : "Dimension value"}
+            label={angle ? t("dimvalue.angle") : t("dimvalue.label")}
             hint={hint}
             initial={initial}
             screen={dimEdit.screen}
@@ -2368,7 +2369,7 @@ function TypedInputBox({
         }}
         onBlur={onCancel}
       />
-      <div className="typed-input-hint">length · len&lt;angle · x,y · @dx,dy</div>
+      <div className="typed-input-hint">{t("viewport.typedHint")}</div>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getSessions, isModelSession, restoreRecoveredTab } from "../state/store";
 import { ORPHAN_AFTER_MS, createAutosaver, indexedDbRecoveryStore, orphaned, type RecoverableTab, type RecoverySnapshot } from "./recovery";
+import { t } from "../i18n";
 
 /** How often a dirty tab is written (ms); also the heartbeat that tells a later launch this window is alive. */
 const INTERVAL_MS = 10_000;
@@ -68,13 +69,13 @@ export function RecoveryBanner() {
   return (
     <div className="import-banner warn" data-testid="recovery-banner">
       <span className="import-banner-summary">
-        {found.length === 1 ? `Unsaved changes to "${found[0].name}" were found from a session that did not close properly.` : `Unsaved changes to ${found.length} drawings were found from a session that did not close properly.`}
+        {found.length === 1 ? t("recovery.one", { name: found[0].name }) : t("recovery.many", { count: found.length })}
       </span>
       <button className="btn sm" data-testid="recovery-restore" onClick={() => void restore()}>
-        Restore as new tab{found.length === 1 ? "" : "s"}
+        {t("recovery.restore", { count: found.length })}
       </button>
       <button className="btn ghost sm" data-testid="recovery-discard" onClick={() => void forget(found)}>
-        Discard
+        {t("common.discard")}
       </button>
     </div>
   );

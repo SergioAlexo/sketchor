@@ -7,6 +7,7 @@ import { constraintHint } from "../constraints/constraintText";
 import { CircleTool, LineTool, RectangleTool } from "../tools/drawTools";
 import type { ToolContext } from "../tools/tool";
 import { SNAP_KIND_LABELS } from "../tools/snapSettings";
+import { DXF_UNIT_NAMES } from "../units";
 import { CATALOGUES, LOCALES, t, useLocale } from "./index";
 import { formatMessage, localeChain, matchLocale, placeholders, translate, type Message } from "./messages";
 
@@ -72,6 +73,7 @@ describe("catalogues", () => {
     const constants: [string, string][] = [
       ...Object.entries(CONSTRAINT_LABELS).map(([k, v]): [string, string] => [`constraint.${k}`, v]),
       ...Object.entries(CONSTRAINT_HINTS).map(([k, v]): [string, string] => [`constraint.${k}.hint`, v]),
+      ...Object.entries(DXF_UNIT_NAMES).map(([code, name]): [string, string] => [`unitname.${code}`, name]),
       ...SNAP_KIND_LABELS.flatMap((k): [string, string][] => [[`snap.${k.id}`, k.label], [`snap.${k.id}.hint`, k.hint]]),
       // The rail's table is private to App.tsx, so it is read from the source.
       ...[...sources.find((s) => s.file === "App.tsx")!.text.matchAll(/^ {4}id: "(\w+)",\r?\n {4}label: "([^"]+)"/gm)].map((m): [string, string] => [`toolrail.${m[1]}`, m[2]]),

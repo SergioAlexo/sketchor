@@ -3,6 +3,7 @@ import { useApp } from "../state/store";
 import { installThemeBundle } from "./installedThemes";
 import { isThemeFileName, parseThemeFile } from "./themeFileInstall";
 import { useTheme } from "./themeStore";
+import { t } from "../i18n";
 
 /**
  * TH-05: drop a `.sketchor-theme.json` anywhere on the window to install it.
@@ -26,14 +27,14 @@ export function useThemeDrop(): void {
           continue;
         }
         const names = r.titles.join(", ");
-        if (!window.confirm(`Install the unsigned theme ${names} and switch to it?\n\nThemes only change colours and can't run code.`)) continue;
+        if (!window.confirm(t("theme.confirmUnsigned", { names }))) continue;
         const res = installThemeBundle(r.bundle);
         if (!res.ok) {
-          notice({ kind: "error", message: `Not installed: ${res.reason}`, at: Date.now() });
+          notice({ kind: "error", message: t("theme.notInstalled", { reason: res.reason }), at: Date.now() });
           continue;
         }
         useTheme.getState().setSetting(`custom:${res.themes[0].key}`);
-        notice({ kind: "saved", message: `Installed theme ${names}`, at: Date.now() });
+        notice({ kind: "saved", message: t("theme.installed", { names }), at: Date.now() });
       }
     };
     // dragover must be cancelled for the browser to deliver a drop at all.

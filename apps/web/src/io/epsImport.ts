@@ -1,4 +1,5 @@
 import { epsPreviewDataUrl, importEpsParts, parseDosHeader, parseEpsHeader, type EpsImportResult, type EpsParts } from "@sketchor/core";
+import { t } from "../i18n";
 
 /**
  * F-01 / F-03 glue: reads an EPS/AI file in *ranges*, so a 260 MB Photoshop
@@ -44,7 +45,7 @@ export async function readEpsSections(read: RangeReader): Promise<EpsSections> {
 export async function importEpsFromReader(read: RangeReader): Promise<EpsImportResult> {
   const { parts, tooLarge } = await readEpsSections(read);
   const r = importEpsParts(parts);
-  if (tooLarge) r.warnings.unshift(`the PostScript is larger than ${Math.round(EPS_MAX_PS_BYTES / 1048576)} MB and was not interpreted`);
+  if (tooLarge) r.warnings.unshift(t("import.epsTooLarge", { size: Math.round(EPS_MAX_PS_BYTES / 1048576) }));
   return r;
 }
 

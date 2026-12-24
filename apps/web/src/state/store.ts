@@ -70,6 +70,7 @@ import {
   type Point,
   syncDocPatterns,
 } from "@sketchor/core";
+import { t } from "../i18n";
 
 // The pure parts live in their own modules (tested without a store); the store stays the one place to import them from.
 export { isPickable, type Layer } from "./layerSets";
@@ -1190,7 +1191,7 @@ let unbindBus: (() => void) | null = null;
 function rebindBus(): void {
   unbindBus?.();
   bus.onBlocked = () =>
-    useApp.getState().setSaveNotice({ kind: "error", message: "View-only mode is on — unlock editing (🔒 in the toolbar) to change the drawing", at: Date.now() });
+    useApp.getState().setSaveNotice({ kind: "error", message: t("notice.viewOnly"), at: Date.now() });
   useApp.setState({ editLocked: bus.locked });
   syncDocPatterns(doc);
   unbindBus = bus.onChange(() => {
@@ -1321,7 +1322,7 @@ export function closeTab(id: string): void {
   const idx = sessions.findIndex((s) => s.id === id);
   if (idx === -1) return;
   if (sessions[idx].dirty) {
-    const ok = window.confirm(`"${sessions[idx].name}" has unsaved changes. Close anyway?`);
+    const ok = window.confirm(t("tabs.confirmClose", { name: sessions[idx].name }));
     if (!ok) return;
   }
   if (sessions[idx].blockEdit) restoreBlockOriginal(sessions[idx]);
@@ -1562,9 +1563,9 @@ export function beginBlockEdit(name: string, contextInsert?: string): string | n
     return null;
   }
   const def = getBlock(parent.doc, name);
-  if (!def) return `No block named '${name}'`;
+  if (!def) return t("blockedit.noBlock", { name });
   const scratch = blockEditDocument(parent.doc, name);
-  if (!scratch) return `No block named '${name}'`;
+  if (!scratch) return t("blockedit.noBlock", { name });
   const s: DocSession = {
     id: newSessionId(),
     name: `Block: ${name}`,
@@ -1616,7 +1617,7 @@ export function toggleBlockEditContext(): boolean {
 export function saveBlockEdit(): string | null {
   const editor = activeSession();
   const be = editor.blockEdit;
-  if (!be) return "Not editing a block";
+  if (!be) return t("blockedit.notEditing");
   const parent = sessions.find((x) => x.id === be.parentId);
   const finish = () => {
     be.unbind();
@@ -1636,7 +1637,7 @@ export function saveBlockEdit(): string | null {
   const saved = getBlock(parent.doc, be.name);
   if (!saved || saved === be.original) {
     liveSyncBlock(editor); // refused (e.g. a cycle): keep the live state and stay in the editor
-    return "The block could not be saved (it would contain itself)";
+    return t("blockedit.selfContained");
   }
   parent.dirty = true;
   finish();
