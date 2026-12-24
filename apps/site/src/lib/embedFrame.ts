@@ -65,6 +65,11 @@ const CHECKS: Record<string, Check> = {
     const t = v.replace(/[\u0000-\u001f<>"]/g, "").trim();
     return t ? t.slice(0, 300) : null;
   },
+  // A sheet's name (or number), under the same rules.
+  layout: (v) => {
+    const t = v.replace(/[\u0000-\u001f<>"]/g, "").trim();
+    return t ? t.slice(0, 255) : null;
+  },
   "full-url": (v) => {
     const t = v.trim().toLowerCase();
     return t === "auto" || t === "none" ? t : safeUrl(v);

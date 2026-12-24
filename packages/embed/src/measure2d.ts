@@ -62,19 +62,27 @@ export interface SnapIndex {
 /** Past this many snap points the rest are left out; a preview doesn't need to snap to every vertex of a huge file. */
 export const MAX_SNAP_POINTS = 1_000_000;
 
+/** E-02: model entities seen through a sheet's viewport; `place` puts a model point on the sheet, or gives null outside the window. */
+export interface SnapWindow {
+  entities: readonly Entity[];
+  place(p: Point): Point | null;
+}
+
 /**
  * Collects every entity's snap points (ends, midpoints, centres, quadrants,
  * nodes — what the app's object snap offers). Inserts need their blocks, so
- * call it inside `withBlocks`.
+ * call it inside `withBlocks`. On a sheet, `windows` add the model's points
+ * where the viewports show them.
  */
-export function buildSnapIndex(entities: readonly Entity[]): SnapIndex {
+export function buildSnapIndex(entities: readonly Entity[], windows: readonly SnapWindow[] = []): SnapIndex {
   const xs: number[] = [];
   const ys: number[] = [];
   const kinds: number[] = [];
   const layerIdx: number[] = [];
   const layers: string[] = [];
   const layerId = new Map<string, number>();
-  outer: for (const e of entities) {
+  const sources: { entities: readonly Entity[]; place: SnapWindow["place"] | null }[] = [{ entities, place: null }, ...windows];
+  outer: for (const { entities: list, place } of sources) for (const e of list) {
     const name = layerOf(e);
     let li = layerId.get(name);
     if (li === undefined) {
@@ -89,10 +97,11 @@ export function buildSnapIndex(entities: readonly Entity[]): SnapIndex {
       continue; // a malformed entity just doesn't snap
     }
     for (const s of snaps) {
-      if (!Number.isFinite(s.point.x) || !Number.isFinite(s.point.y)) continue;
+      const p = place ? place(s.point) : s.point;
+      if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
       if (xs.length >= MAX_SNAP_POINTS) break outer;
-      xs.push(s.point.x);
-      ys.push(s.point.y);
+      xs.push(p.x);
+      ys.push(p.y);
       kinds.push(Math.max(0, KINDS.indexOf(s.kind)));
       layerIdx.push(li);
     }
@@ -146,10 +155,10 @@ export function nearestSnap(idx: SnapIndex, p: Point, tol: number, hidden?: Read
 
 /* --------------------------------- readout -------------------------------- */
 
-/** Distance, the two deltas and the direction from `a` to `b`. */
-export function measurePoints(a: Point, b: Point): Measurement {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
+/** Distance, the two deltas and the direction from `a` to `b`; `perUnit` is the real length of one drawn unit (a 1:50 window on a sheet: 50). */
+export function measurePoints(a: Point, b: Point, perUnit = 1): Measurement {
+  const dx = (b.x - a.x) * perUnit;
+  const dy = (b.y - a.y) * perUnit;
   let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
   if (deg < 0) deg += 360;
   // Two places, always: angles are compared by eye ("90.00°"), and a hair under 360 reads as 0.

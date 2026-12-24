@@ -10,7 +10,6 @@ import { formatArea, formatLength, formatMass, formatVolume } from "../units";
 import {
   buildLights,
   buildModelObjects,
-  drawnEdges,
   EDGE_COLOR,
   fitClipPlanes,
   framePerspective,
@@ -21,6 +20,7 @@ import {
   type ModelObjects,
   type ViewPreset,
   viewDirection,
+  setHiddenParts,
 } from "./modelScene";
 import { useTheme } from "../theme/themeStore";
 import { formatBytes } from "./importError";
@@ -539,25 +539,10 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
     s.requestRender();
   }, [selection, hover, model]);
 
-  // Visibility: hidden parts get degenerate triangles/segments in place, so
-  // every other part's ranges stay where they are.
   useEffect(() => {
     const s = sceneRef.current;
     if (!s) return;
-    const index = s.objects.geometry.getIndex()!;
-    const idx = index.array as Uint32Array;
-    idx.set(model.indices);
-    const edgeAttr = s.objects.edgeGeometry.getAttribute("position") as THREE.BufferAttribute;
-    const edges = edgeAttr.array as Float32Array;
-    edges.set(drawnEdges(model));
-    for (const pi of hidden) {
-      const p = model.parts[pi];
-      if (!p) continue;
-      idx.fill(p.vertexStart, p.indexStart, p.indexStart + p.indexCount);
-      edges.fill(0, p.edgeStart * 6, (p.edgeStart + p.edgeCount) * 6);
-    }
-    index.needsUpdate = true;
-    edgeAttr.needsUpdate = true;
+    setHiddenParts(s.objects, model, hidden);
     s.requestRender();
     // Picks on something that is now hidden would go on being measured.
     const { selection: picked, setSelection } = useViewer.getState();

@@ -185,7 +185,7 @@
   "chamfer.distances": "distances {first}, {second}",
   "chamfer.second": "Chamfer ({size}): click the second line on the side to keep",
   "chamfer.first": "Chamfer ({size}): type a distance (two as 5;8, or distance and angle as 5<45), then click the first line on the side to keep",
-  "chamfer.unsupported": "Chamfer works between lines, arcs and circles",
+  "chamfer.unsupported": "Chamfer works between lines, arcs, circles, ellipses and splines",
   "chamfer.angleMisses": "A chamfer at that angle never reaches the second line",
   "chamfer.angleLines": "Distance and angle works between two lines",
   "chamfer.typeDistance": "Type a chamfer distance first",

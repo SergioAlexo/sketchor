@@ -16,6 +16,8 @@ export interface DrawEntitiesOptions {
   env: DrawEnv;
   /** Layers not drawn. */
   hiddenLayers?: ReadonlySet<string>;
+  /** An entity's colour with its layer's behind it; default its own. Undefined = the ink. */
+  colorOf?: (e: Entity) => string | undefined;
   /** Z-04: an entity's BYLAYER-resolved linetype name; default its own. */
   linetypeOf?: (e: Entity) => string | undefined;
   /** The document's global linetype scale (`$LTSCALE`). */
@@ -44,7 +46,7 @@ export function drawEntities(ctx: CanvasRenderingContext2D, entities: readonly E
     if (opts.hiddenLayers?.has(layerOf(e))) continue;
     const vis = classifyForView(e, onScreen, view.scale);
     if (vis.vis === "offscreen") continue;
-    const color = opts.monochrome ?? e.color ?? opts.env.ink;
+    const color = opts.monochrome ?? (opts.colorOf ? opts.colorOf(e) : e.color) ?? opts.env.ink;
     if (vis.vis === "speck") {
       const pts = specks.get(color);
       if (pts) pts.push(vis.at);

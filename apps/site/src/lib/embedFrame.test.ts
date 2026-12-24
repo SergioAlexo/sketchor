@@ -51,6 +51,13 @@ describe("frameAttrs", () => {
     expect(at({ "fit-padding": "wide" })["fit-padding"]).toBeUndefined();
     expect(at({ layers: '<b onclick="x">' }).layers).toBe("b onclick=x");
   });
+  it("passes layout through, cleaned (E-02)", () => {
+    const at = (q: Record<string, string>) => (frameAttrs({ src: "https://c/a.dxf", ...q }) as { attrs: Record<string, string> }).attrs;
+    expect(at({ layout: " Sheet 1 " }).layout).toBe("Sheet 1");
+    expect(at({ layout: "2" }).layout).toBe("2");
+    expect(at({ layout: '"><script>' }).layout).toBe("script");
+    expect(at({ layout: "  " }).layout).toBeUndefined();
+  });
 
   it("takes the first of repeated parameters", () => {
     expect(frameAttrs({ src: ["https://c/a.stl", "https://c/b.stl"] })).toEqual({ ok: true, attrs: { src: "https://c/a.stl" } });
