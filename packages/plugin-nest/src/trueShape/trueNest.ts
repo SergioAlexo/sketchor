@@ -1,16 +1,15 @@
-import { area, bounds, insideSheet, isCCW, normalize, pointInOrOnPolygon, pointInPolygon, polygonContainsPolygon, polygonsClash, rotate, translate, type Bounds } from "./geometry";
+import { area, bounds, insideSheet, isCCW, normalize, pointInOrOnPolygon, pointInPolygon, polygonContainsPolygon, polygonsClash, rotate, translate, type Bounds } from "../geometry";
 import { innerFit, NfpCache, nfpKey } from "./nfp";
 import { offsetPolygon } from "./polygonOps";
-import { rotationCandidates, type PartRotationSpec } from "./rotation";
-import { shrinkLastSheet, type StockRow } from "./stock";
-import type { Point } from "./types";
+import { rotationCandidates, type PartRotationSpec } from "../rotation";
+import { shrinkLastSheet, type StockRow } from "../stock";
+import type { Point } from "../types";
 
 /**
- * True-shape (no-fit-polygon) nesting (N-10) — places parts by their real
- * outline instead of `nest.ts`'s bounding box, with per-part rotation
- * (N-11) and a multi-sheet stock inventory (N-13). A separate engine
- * alongside `nestParts()`, which stays exactly as it is; this one consumes
- * `partExtraction.ts`'s richer parts and doesn't touch the old bbox path.
+ * True-shape (no-fit-polygon) nesting (N-10) — places parts by their exact
+ * outline, with per-part rotation (N-11) and a multi-sheet stock inventory
+ * (N-13). The alternative to the raster engine in `../raster/`; `nestEngine.ts`
+ * puts both behind one interface.
  */
 
 export interface TrueNestPart {

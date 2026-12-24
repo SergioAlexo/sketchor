@@ -1,7 +1,7 @@
 import { simplifyClosedRing } from "@sketchor/core";
-import { bounds, rotate } from "./geometry";
+import { bounds, rotate } from "../geometry";
 import type { TrueNestPart, TrueNestPlacement } from "./trueNest";
-import type { Point } from "./types";
+import type { Point } from "../types";
 
 /**
  * NF-05: nest on simplified geometry. Parts are flattened from the real

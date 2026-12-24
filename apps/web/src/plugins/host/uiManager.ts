@@ -1,4 +1,7 @@
 import type { UiShowOptions } from "@sketchor/core";
+import { panelStateOf, pluginIdForSource, pluginMessageOf, type PanelState } from "./panelMessages";
+
+export type { PanelState } from "./panelMessages";
 
 /**
  * Owns plugin **panel** state on the main thread — the bridge between the RPC
@@ -15,14 +18,6 @@ import type { UiShowOptions } from "@sketchor/core";
  * sandboxed frame has `origin === "null"`, so source-matching, not origin, is
  * what safely attributes a message to a plugin.
  */
-
-export interface PanelState {
-  readonly pluginId: string;
-  readonly html: string;
-  readonly title: string;
-  readonly width?: number;
-  readonly height?: number;
-}
 
 type ChangeListener = () => void;
 type PanelMessageListener = (message: unknown) => void;
@@ -52,13 +47,7 @@ export function listPanels(): PanelState[] {
 
 export function showPanel(pluginId: string, html: string, options: UiShowOptions | undefined): void {
   ensureWindowListener();
-  panels.set(pluginId, {
-    pluginId,
-    html,
-    title: options?.title ?? pluginId,
-    width: options?.width,
-    height: options?.height,
-  });
+  panels.set(pluginId, panelStateOf(pluginId, html, options));
   emitChange();
 }
 
@@ -109,16 +98,9 @@ function ensureWindowListener(): void {
   if (windowListenerAttached || typeof window === "undefined") return;
   windowListenerAttached = true;
   window.addEventListener("message", (e: MessageEvent) => {
-    // Attribute the message by matching the frame that sent it — the frame's
-    // opaque origin ("null") can't be trusted, but its contentWindow identity can.
-    for (const [pluginId, iframe] of frames) {
-      if (e.source && e.source === iframe.contentWindow) {
-        const data = e.data as { pluginMessage?: unknown } | undefined;
-        if (data && "pluginMessage" in data) {
-          for (const l of inbound.get(pluginId) ?? []) l(data.pluginMessage);
-        }
-        return;
-      }
-    }
+    const pluginId = pluginIdForSource(e.source, frames);
+    const relayed = pluginId === null ? null : pluginMessageOf(e.data);
+    if (pluginId === null || !relayed) return;
+    for (const l of inbound.get(pluginId) ?? []) l(relayed.message);
   });
 }

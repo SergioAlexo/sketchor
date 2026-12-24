@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { innerFit, nfpKey, outerNfp } from "./nfp";
-import { bounds, pointInPolygon, polygonContainsPolygon } from "./geometry";
+import { bounds, pointInPolygon, polygonContainsPolygon } from "../geometry";
 
 /**
  * NFP correctness is the one thing the whole placement search leans on —

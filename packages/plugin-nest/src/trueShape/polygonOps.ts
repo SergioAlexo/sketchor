@@ -1,6 +1,6 @@
 /// <reference path="./clipper-lib.d.ts" />
 import ClipperLib, { type IntPoint, type Paths } from "clipper-lib";
-import type { Point } from "./types";
+import type { Point } from "../types";
 
 /**
  * Robust polygon offset (N-03), via `clipper-lib` — the pure-JS Clipper1

@@ -1,6 +1,6 @@
 import { bounds } from "./geometry";
 import type { StockRow } from "./stock";
-import { localFrame, type TrueNestPlacement, type TrueNestResult } from "./trueNest";
+import { localFrame, type TrueNestPlacement, type TrueNestResult } from "./trueShape/trueNest";
 import type { Point } from "./types";
 
 /**

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { nestTrueShapeSearch, LEVEL_BUDGET_MS } from "./search";
 import { nestTrueShape, type TrueNestPart } from "./trueNest";
-import type { StockRow } from "./stock";
-import type { Point } from "./types";
+import type { StockRow } from "../stock";
+import type { Point } from "../types";
 
 /**
  * The search wrapper's whole job is to spend a time budget trying alternate

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { offsetPolygon } from "./polygonOps";
-import { area } from "./geometry";
+import { area } from "../geometry";
 
 /**
  * Sanity checks that clipper2-js is actually wired up correctly (N-03) —

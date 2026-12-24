@@ -1,10 +1,10 @@
 import { defaultRotationFor, defaultSheets, type LengthField, type MaterialId } from "./catalog";
-import type { CncInfo, CncWarning } from "./cnc";
+import type { CncWarning } from "./cnc";
 import type { CutTableRow } from "./metrics";
 import type { ExtractNote } from "./partExtraction";
 import { lengthMm, type EngineId, type JobGroup, type NestJob } from "./nestJob";
 import { groupIdenticalSheets, type SheetGroup, type SignaturePlacement } from "./sheetGroups";
-import type { TrueNestSheet } from "./trueNest";
+import type { TrueNestSheet } from "./trueShape/trueNest";
 import type { RasterNestResult } from "./raster/rasterNest";
 import type { SheetRow } from "./bom";
 import { formatLen, parseLen, type LengthFormat } from "./units";
@@ -186,10 +186,6 @@ export function describeCnc(warnings: readonly CncWarning[], unit: LengthFormat)
       ? `${w.count} hole${w.count === 1 ? "" : "s"} smaller than the bit (min ${fmtMm(w.smallestDiameter, unit)} vs ${fmtMm(w.bitDiameter, unit)})`
       : `${w.count} inside corner${w.count === 1 ? "" : "s"} the bit cannot reach (radius ${fmtMm(w.cornerRadius, unit)})`,
   );
-}
-
-export function cncInfoSummary(info: CncInfo): string {
-  return `${info.holes.length} hole${info.holes.length === 1 ? "" : "s"}, ${info.corners} inside corner${info.corners === 1 ? "" : "s"}`;
 }
 
 // ---------- hints ----------
