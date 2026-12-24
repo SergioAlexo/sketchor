@@ -212,6 +212,9 @@ export function tableOf(def: BlockDefinition | undefined): TableSpec | undefined
 /* ------------------------------------ edits ------------------------------------ */
 
 export function withCell(spec: TableSpec, row: number, col: number, value: string): TableSpec {
+  // A covered cell of a merged block is not there to write in: the text is the block's.
+  const block = mergeAt(spec, row, col);
+  if (block) ({ row, col } = block);
   if (row === -1) return { ...spec, headers: spec.headers.map((h, c) => (c === col ? value : h)) };
   return { ...spec, rows: spec.rows.map((r, i) => (i === row ? r.map((v, c) => (c === col ? value : v)) : r)) };
 }

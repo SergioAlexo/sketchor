@@ -116,6 +116,12 @@ describe("merged cells", () => {
     expect(narrow.rows[0]![1]).toBe(m.rows[0]![1]);
   });
 
+  it("text set on a covered cell goes to the block", () => {
+    const s = withCell(withMerge(SPEC, 0, 0, 2, 2), 1, 1, "all");
+    expect(s.rows[0]![0]).toBe("all");
+    expect(s.rows[1]![1]).toBe("");
+  });
+
   it("is stored cleaned: outside, overlapping and nonsense blocks are dropped", () => {
     const n = normalizeTable({ ...SPEC, merges: [{ row: 0, col: 0, rows: 9, cols: 2 }, { row: 1, col: 1, rows: 1, cols: 2 }, { row: 7, col: 0, rows: 2, cols: 2 }, { row: 0.5, col: 0, rows: 2, cols: 2 }] });
     expect(n.merges).toEqual([{ row: 0, col: 0, rows: 2, cols: 2 }]);

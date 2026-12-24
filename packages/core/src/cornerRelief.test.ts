@@ -72,6 +72,15 @@ describe("relieveCorners", () => {
     expect(dist(kept.center, leg.center)).toBeCloseTo(0, 6);
   });
 
+  it.each([1, -1])("finds the inside of an outline that is mostly arc (bulge %s)", (b) => {
+    // A half disc above or below a straight edge with a vertex in its middle: the vertices enclose no area.
+    const d = { ...pocket([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 20, y: 0 }]), bulges: [0, 0, b] };
+    // Walking the edge to the right, the disc is on the left for +1 (above) and on the right for -1 (below).
+    const r = relieveCorners(d, 1);
+    expect(r.relieved).toBe(2);
+    for (const q of r.entity.points) expect(q.y * b).toBeGreaterThanOrEqual(-1e-9);
+  });
+
   it("skips corners whose edges are too short, and ignores open or tangent outlines", () => {
     expect(relieveCorners(pocket(square), 40)).toMatchObject({ relieved: 0, skipped: 4 });
     expect(relieveCorners(pocket(square, false), 3).relieved).toBe(0);

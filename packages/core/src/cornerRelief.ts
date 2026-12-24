@@ -31,9 +31,17 @@ export function relieveCorners(poly: PolylineEntity, radius: number, style: Reli
   if (!poly.closed || n < 3 || !(radius > 0)) return none;
   const bulge = (i: number) => poly.bulges?.[i] ?? 0;
 
-  // Twice the signed area (arc legs do not change which way the outline runs).
+  // Twice the signed area, arc legs included: an outline that is mostly arc has next to none between its vertices.
   let area = 0;
-  for (let i = 0; i < n; i++) area += pts[i].x * pts[(i + 1) % n].y - pts[(i + 1) % n].x * pts[i].y;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    area += a.x * b.y - b.x * a.y;
+    const arc = bulge(i) ? bulgeToArc(a, b, bulge(i)) : null;
+    if (!arc) continue;
+    const sweep = 4 * Math.atan(bulge(i));
+    area += arc.radius * arc.radius * (sweep - Math.sin(sweep));
+  }
   const turn = area >= 0 ? 1 : -1;
 
   /** The leg from vertex i to i+1: its length, travel directions at both ends, and its circle when it is an arc. */
