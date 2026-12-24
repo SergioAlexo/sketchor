@@ -1,6 +1,7 @@
 import { getSimplifyTolerance, parseSimplifyTolerance, setSimplifyTolerance } from "../simplifySettings";
 import { settingsFromHatch } from "../tools/hatchTool";
 import { runDimEdit } from "../tools/dimEditCommands";
+import { useLocale } from "../i18n";
 import { setPendingTable } from "../tools/tableTool";
 import { dropBlockCommand, endBlockDrag, isBlockDrag } from "../blocks/blockDrag";
 import { layerProp } from "../tools/tool";
@@ -820,6 +821,13 @@ export function Viewport() {
       altKey: e.altKey,
     };
   };
+
+  // UX-01: the prompt is pushed text, so a language switch pushes it again.
+  const locale = useLocale((s) => s.locale);
+  useEffect(() => {
+    syncPrompt();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locale]);
 
   // Switching tools drops the previous tool's half-finished sequence and
   // shows the new one's prompt.

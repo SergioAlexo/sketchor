@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { AUTO_KINDS, type Finding, type FindingKind } from "@sketchor/core";
 import { useApp } from "../state/store";
 import { applyFindings, scanSketch, tolerances } from "./validate";
+import { t, tOr } from "../i18n";
 
 const LABELS: Record<FindingKind, string> = {
   degenerate: "Zero-size geometry",
@@ -54,38 +55,38 @@ export function ValidateSketch() {
       <div className="constraint-listhead">
         <button
           className="btn ghost sm"
-          title="Check the selection, or the whole drawing, for missing constraints"
+          title={t("validate.title")}
           data-testid="validate-sketch"
           onClick={() => setFindings(scanSketch())}
         >
-          Validate sketch
+          {t("validate.button")}
         </button>
         {automatic > 0 && (
           <button className="btn ghost sm" data-testid="validate-fix-all" onClick={() => applyFindings(findings!)}>
-            Fix all ({automatic})
+            {t("validate.fixAll", { count: automatic })}
           </button>
         )}
       </div>
       {findings && (
         <div className="constraint-row">
-          <Tolerance label="Gap, mm" field="distance" max={100} onChange={() => setFindings(scanSketch())} />
-          <Tolerance label="Lean, °" field="degrees" max={20} onChange={() => setFindings(scanSketch())} />
+          <Tolerance label={t("validate.gap")} field="distance" max={100} onChange={() => setFindings(scanSketch())} />
+          <Tolerance label={t("validate.lean")} field="degrees" max={20} onChange={() => setFindings(scanSketch())} />
         </div>
       )}
-      {findings && kinds.length === 0 && <div className="constraint-empty">Nothing missing.</div>}
+      {findings && kinds.length === 0 && <div className="constraint-empty">{t("validate.nothing")}</div>}
       {kinds.map((kind) => {
         const list = findings!.filter((f) => f.kind === kind);
         return (
           <div key={kind} className="constraint-row" data-testid={`validate-${kind}`}>
             <span
               className="constraint-name"
-              title="Click to select the geometry involved"
+              title={t("validate.select")}
               onClick={() => setSelection([...new Set(list.flatMap((f) => f.ids))])}
             >
-              {LABELS[kind]}: {list.length}
+              {t("validate.row", { kind: tOr(`validate.kind.${kind}`, LABELS[kind]), count: list.length })}
             </span>
             <button className="btn ghost sm" data-testid={`validate-fix-${kind}`} onClick={() => applyFindings(list, [kind])}>
-              Fix
+              {t("validate.fix")}
             </button>
           </div>
         );

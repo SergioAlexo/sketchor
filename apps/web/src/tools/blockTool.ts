@@ -1,6 +1,7 @@
 import { newEntityId, uniqueBlockName } from "@sketchor/core";
 import { useApp } from "../state/store";
 import type { Pick, Tool, ToolContext } from "./tool";
+import { t } from "../i18n";
 
 /**
  * The Create-block tool (B-03): with objects selected, name the block in the
@@ -14,7 +15,7 @@ export class BlockTool implements Tool {
   prompt(ctx: ToolContext): string {
     if (this.error) return this.error;
     const n = ctx.selection().filter((id) => ctx.doc.has(id)).length;
-    return n === 0 ? "Create block: select the objects first (Esc, then select, then B)" : `Create block from ${n} object(s): click the base point`;
+    return n === 0 ? t("block.selectFirst") : t("block.click", { count: n });
   }
 
   busy(): boolean {
@@ -32,14 +33,14 @@ export class BlockTool implements Tool {
   pick(ctx: ToolContext, pick: Pick): void {
     const ids = ctx.selection().filter((id) => ctx.doc.has(id));
     if (ids.length === 0) {
-      this.error = "Create block: nothing is selected";
+      this.error = t("block.nothingSelected");
       ctx.redraw();
       return;
     }
     const s = useApp.getState().blockSettings;
     const name = s.name.trim() || uniqueBlockName(ctx.doc);
     if (ctx.doc.hasRecord("blocks", name)) {
-      this.error = `A block named '${name}' already exists - pick another name`;
+      this.error = t("block.nameTaken", { name });
       ctx.redraw();
       return;
     }

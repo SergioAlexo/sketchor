@@ -9,6 +9,7 @@ import {
   useUpdate,
 } from "./updateService";
 import { isAndroidApp } from "../android/androidBridge";
+import { t } from "../i18n";
 import { isMetricsConfigured, setMetricsEnabled, useMetrics } from "../metrics/metrics";
 
 /**
@@ -51,10 +52,10 @@ export function UpdateButton({ open, onToggle }: { open: boolean; onToggle: () =
         className={`action action-labeled ${phase === "available" || downloaded ? "update-ready" : ""}`}
         title={
           downloaded
-            ? `Sketchor ${version} is downloaded — click to restart into it`
+            ? t("update.downloaded", { version: version ?? "" })
             : phase === "available"
-              ? `Sketchor ${version} is available — click to update`
-              : `Check for updates (you have ${currentVersion()})`
+              ? t("update.available", { version: version ?? "" })
+              : t("update.check", { version: currentVersion() })
         }
         data-testid="check-updates"
         onClick={() => {
@@ -78,13 +79,13 @@ export function UpdateButton({ open, onToggle }: { open: boolean; onToggle: () =
         <span className="action-label">
           {busy
             ? phase === "checking"
-              ? "Checking..."
-              : "Updating..."
+              ? t("update.checking")
+              : t("update.updating")
             : downloaded
-              ? `Restart for ${version}`
+              ? t("update.restart", { version: version ?? "" })
               : phase === "available"
-                ? `Update to ${version}`
-                : "Check for updates"}
+                ? t("update.updateTo", { version: version ?? "" })
+                : t("update.checkLabel")}
         </span>
         {(phase === "available" || downloaded) && <span className="update-dot" />}
       </button>

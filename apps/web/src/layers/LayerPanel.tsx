@@ -3,6 +3,7 @@ import { layerOf, layerRecordWith, DEFAULT_LAYER, type LayerRecord } from "@sket
 import { bus, doc, useApp } from "../state/store";
 import { useTargetViewport } from "../layouts/targetViewport";
 import { ViewportLayerOverride } from "./ViewportLayerOverride";
+import { t } from "../i18n";
 
 /**
  * Layer panel: lists the drawing's layers with visibility and lock
@@ -48,34 +49,34 @@ export function LayerPanel() {
   return (
     <aside className="layerpanel" data-testid="layer-panel">
       <div className="layerpanel-header">
-        <span>Layers</span>
+        <span>{t("layers.heading")}</span>
         <button
           className="btn ghost"
           onClick={addLayer}
-          title="Add a new layer"
+          title={t("layers.addTitle")}
           data-testid="layer-add"
         >
-          + Add
+          {t("layers.add")}
         </button>
       </div>
       <div className="layerpanel-toolbar">
         <button
           className="btn ghost sm"
           onClick={deleteEmptyLayers}
-          title="Remove every layer with nothing on it"
+          title={t("layers.cleanTitle")}
           data-testid="layer-clean-empty"
           disabled={emptyLayerCount === 0}
         >
-          Clean up{emptyLayerCount > 0 ? ` (${emptyLayerCount})` : ""}
+          {emptyLayerCount > 0 ? t("layers.cleanCount", { count: emptyLayerCount }) : t("layers.clean")}
         </button>
         <button
           className="btn ghost sm"
           onClick={flattenLayers}
-          title="Move everything onto the default layer and remove the rest"
+          title={t("layers.flattenTitle")}
           data-testid="layer-flatten"
           disabled={!canFlatten}
         >
-          Flatten
+          {t("layers.flatten")}
         </button>
       </div>
       <div className="layerpanel-list">
@@ -90,7 +91,7 @@ export function LayerPanel() {
             >
               <button
                 className={`layer-eye ${layer.visible ? "" : "off"}`}
-                title={layer.visible ? "Hide layer" : "Show layer"}
+                title={layer.visible ? t("layers.hide") : t("layers.show")}
                 data-testid={`layer-toggle-${layer.name}`}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -101,7 +102,7 @@ export function LayerPanel() {
               </button>
               <button
                 className={`layer-eye ${layer.locked ? "on" : "off"}`}
-                title={layer.locked ? "Unlock layer" : "Lock layer — visible, but nothing on it can be selected"}
+                title={layer.locked ? t("layers.unlock") : t("layers.lock")}
                 data-testid={`layer-lock-${layer.name}`}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -115,7 +116,7 @@ export function LayerPanel() {
               {vp && (
                 <button
                   className={`layer-eye ${vp.frozenLayers?.includes(layer.name) ? "on" : "off"}`}
-                  title={vp.frozenLayers?.includes(layer.name) ? "Thaw in this viewport" : "Freeze in this viewport only"}
+                  title={vp.frozenLayers?.includes(layer.name) ? t("layers.vpThaw") : t("layers.vpFreeze")}
                   data-testid={`layer-vpfreeze-${layer.name}`}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -132,7 +133,7 @@ export function LayerPanel() {
               {vp && (
                 <button
                   className={`layer-eye ${vp.layerOverrides?.[layer.name] ? "on" : "off"}`}
-                  title="Colour and linetype in this viewport only"
+                  title={t("layers.vpStyle")}
                   data-testid={`layer-vpstyle-${layer.name}`}
                   style={vp.layerOverrides?.[layer.name]?.color ? { color: vp.layerOverrides[layer.name].color } : undefined}
                   onClick={(e) => {
@@ -166,7 +167,7 @@ export function LayerPanel() {
                     setDraft(layer.name);
                     setEditing(layer.name);
                   }}
-                  title={layer.name === DEFAULT_LAYER ? "Default layer" : "Double-click to rename"}
+                  title={layer.name === DEFAULT_LAYER ? t("layers.default") : t("layers.rename")}
                 >
                   {layer.name}
                 </span>
@@ -177,8 +178,8 @@ export function LayerPanel() {
                 className="layer-del"
                 title={
                   layer.name === DEFAULT_LAYER
-                    ? "The default layer can't be removed"
-                    : "Delete layer (its geometry moves to the default layer)"
+                    ? t("layers.noDelete")
+                    : t("layers.delete")
                 }
                 data-testid={`layer-delete-${layer.name}`}
                 disabled={layer.name === DEFAULT_LAYER}
@@ -196,7 +197,7 @@ export function LayerPanel() {
         })}
       </div>
       <div className="layerpanel-footer">
-        New geometry is drawn on <b>{activeLayer}</b>
+        {t("layers.drawnOn")} <b>{activeLayer}</b>
       </div>
     </aside>
   );
@@ -280,7 +281,7 @@ function LayerColorSwatch({ name }: { name: string }) {
   return (
     <label
       className="layer-eye"
-      title={color ? `Layer colour ${color} (right-click: automatic)` : "Layer colour: automatic - click to choose"}
+      title={color ? t("layers.color", { color }) : t("layers.colorAuto")}
       data-testid={`layer-color-${name}`}
       onClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => {

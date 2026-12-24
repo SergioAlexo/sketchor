@@ -1,5 +1,6 @@
 import { placeTableCommands, tableBody, type Entity, type Point, type TableSpec } from "@sketchor/core";
 import { layerProp, type Pick, type Tool, type ToolContext } from "./tool";
+import { t } from "../i18n";
 
 /**
  * D-12: places a table (the parts list from the `table` / `bom` command) at a picked top-left corner, with the
@@ -16,7 +17,7 @@ export class TableTool implements Tool {
   readonly id = "table" as const;
 
   prompt(): string {
-    return pending ? `Table: click the top-left corner (${pending.rows.length} row${pending.rows.length === 1 ? "" : "s"}) - Esc cancels` : "Table: start it with the table command";
+    return pending ? t("table.click", { count: pending.rows.length }) : t("table.start");
   }
 
   busy(): boolean {

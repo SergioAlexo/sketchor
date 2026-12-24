@@ -2,6 +2,7 @@ import type { Entity, Point, SplineEntity } from "@sketchor/core";
 import { CURVE_SAMPLES, equationCurve, newEntityId, nextEntityName, paramEnv, parseCurveText, PARAMS_TABLE, type CurveSpec } from "@sketchor/core";
 import type { ToolId } from "../state/store";
 import { layerProp, type Pick, type Tool, type ToolContext } from "./tool";
+import { t } from "../i18n";
 
 /**
  * Curve from formulas (SK-14). The formulas are typed on the command line -
@@ -18,7 +19,7 @@ export class CurveTool implements Tool {
   prompt(): string {
     if (this.message) return this.message;
     const { x, y, from, to } = this.spec;
-    return `Curve x = ${x}, y = ${y}, t from ${from} to ${to}: click its origin (type "x(t) ; y(t) ; from ; to" to change it)`;
+    return t("curve.click", { x, y, from, to });
   }
 
   busy(): boolean {
@@ -37,7 +38,7 @@ export class CurveTool implements Tool {
     if (!text.includes(";")) return false;
     const spec = parseCurveText(text);
     const check = "error" in spec ? spec : equationCurve(spec, paramEnv(ctx.doc.records(PARAMS_TABLE)));
-    if ("error" in check) this.message = `Curve: ${check.error}`;
+    if ("error" in check) this.message = t("curve.error", { error: check.error });
     else {
       this.spec = spec as CurveSpec;
       this.message = null;
