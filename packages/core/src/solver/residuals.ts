@@ -1,5 +1,6 @@
 import type { Constraint, ConstraintId } from "../constraints";
 import { curveEval, footOf } from "./footCurves";
+import { jointResidual } from "./tangentJoints";
 import { centerOf, directionOf, pointOf, radiusOf, rotationOf, sweepOf, type SketchModel } from "./model";
 import {
   add,
@@ -195,6 +196,9 @@ export function rowsFor(model: SketchModel, c: Constraint): Row[] {
     case "tangent": {
       const foot = footTangent(model, c, row);
       if (foot) return foot;
+      const joint = model.joints?.get(c.id);
+      const atJoint = joint && jointResidual(model, c.a, c.b, joint);
+      if (atJoint) return [row(atJoint)];
       const ca = centerOf(model, c.a);
       const ra = radiusOf(model, c.a);
       const cb = centerOf(model, c.b);

@@ -35,6 +35,8 @@ export interface SketchModel {
   rigid?: Map<EntityId, RigidGroup>;
   /** Auxiliary unknowns past the entity parameters: constraint id -> index in `values` (a foot parameter, see footCurves.ts). */
   aux?: Map<string, number>;
+  /** SK-10: tangent constraint id -> a point both its curves pass through anyway (tangentJoints.ts). */
+  joints?: Map<string, PointRef>;
 }
 
 /**

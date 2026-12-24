@@ -5,6 +5,7 @@ import type { Entity, EntityId } from "../entities";
 import type { Point } from "../geometry";
 import { applyModel, buildModel, freeIndices, freezeEntity, pointOf, type SketchModel } from "./model";
 import { addFootParams } from "./footCurves";
+import { addTangentJoints } from "./tangentJoints";
 import { allRows, type Row } from "./residuals";
 import { konst, sub, type Num } from "./num";
 import { span } from "../profile";
@@ -224,6 +225,7 @@ function solveComponent(
   for (const c of constraints) for (const id of constraintEntityIds(c)) referenced.add(id);
   const model = buildModel(entities, referenced, rigidSets(constraints));
   addFootParams(model, constraints);
+  addTangentJoints(model, constraints);
   for (const c of constraints) if (c.type === "fix") freezeEntity(model, c.entityId);
   for (const id of options.fixed ?? []) freezeEntity(model, id);
 
