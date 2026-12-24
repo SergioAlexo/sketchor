@@ -24,6 +24,7 @@ import {
 } from "@sketchor/core";
 import { bus, doc, useApp } from "../state/store";
 import { useDimStyleUi } from "./dimStyleUi";
+import { useEscape } from "../useEscape";
 
 /**
  * The dimension style manager (D-03): the styles in the drawing, a live
@@ -158,6 +159,7 @@ export function DimStyleManager() {
   const records = useMemo<TableRecord[]>(() => doc.records("dimStyles"), [revision, open]); // eslint-disable-line react-hooks/exhaustive-deps
   // Every hook stays above the early return: one below it crashes the app the moment the manager opens.
   const importRef = useRef<HTMLInputElement>(null);
+  useEscape(open, () => setOpen(false));
   if (!open) return null;
 
   const current = doc.settings.currentDimStyle ?? "";

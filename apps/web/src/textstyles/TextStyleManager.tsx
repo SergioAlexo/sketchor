@@ -17,6 +17,7 @@ import {
 import { bus, doc, useApp } from "../state/store";
 import { useTextStyleUi } from "./textStyleUi";
 import { addFontFile } from "./fontStore";
+import { useEscape } from "../useEscape";
 
 /**
  * D-01: the text style manager - the drawing's styles, the properties of the selected one with a sample, and
@@ -33,6 +34,7 @@ export function TextStyleManager() {
   const [selected, setSelected] = useState("");
   const [newName, setNewName] = useState("");
   const [note, setNote] = useState("");
+  useEscape(open, () => setOpen(false));
   if (!open) return null;
 
   const styles = textStyleList(doc);
