@@ -156,6 +156,8 @@ export function DimStyleManager() {
   const [note, setNote] = useState("");
 
   const records = useMemo<TableRecord[]>(() => doc.records("dimStyles"), [revision, open]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Every hook stays above the early return: one below it crashes the app the moment the manager opens.
+  const importRef = useRef<HTMLInputElement>(null);
   if (!open) return null;
 
   const current = doc.settings.currentDimStyle ?? "";
@@ -171,7 +173,6 @@ export function DimStyleManager() {
   const diffs = record && other ? diffDimStyles(dimStyleOf(record), dimStyleOf(other)) : [];
 
   // D-03: dimension styles from another drawing (a company template DXF); existing names are never overwritten.
-  const importRef = useRef<HTMLInputElement>(null);
   const importFrom = async (file: File) => {
     try {
       const styles = parseDxf(decodeDxfBytes(new Uint8Array(await file.arrayBuffer()))).dimStyles;
