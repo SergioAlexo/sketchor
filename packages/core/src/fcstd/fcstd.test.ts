@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { CommandBus } from "../commands";
 import { SketchDocument } from "../document";
-import type { ArcEntity, LineEntity } from "../entities";
+import type { ArcEntity, DimensionEntity, LineEntity } from "../entities";
 import { writeZip } from "../mesh/zipWrite";
 import { importFcstd } from ".";
 
@@ -56,6 +56,12 @@ describe("importFcstd", () => {
     });
     expect(bus.lastSolve).toMatchObject({ dof: 0, conflicts: [] });
     const [bottom, right] = r.entities.map((e) => doc.get(e.id) as LineEntity);
+    // The two lengths are driving dimensions: editing one reshapes the sketch.
+    const width = r.entities.find((e) => e.type === "dimension")!;
+    expect(width).toMatchObject({ driving: true, value: 40 });
+    bus.execute({ type: "update-entity", entity: { ...(width as DimensionEntity), value: 55 } });
+    expect((doc.get(bottom.id) as LineEntity).b.x).toBeCloseTo(55, 6);
+    bus.undo();
     expect(bottom.a.x).toBeCloseTo(0, 6);
     expect(bottom.a.y).toBeCloseTo(0, 6);
     expect(bottom.b.x).toBeCloseTo(40, 6);
@@ -70,7 +76,8 @@ describe("importFcstd", () => {
     expect(a.startAngle).toBeCloseTo(Math.PI / 2, 9);
     expect(a.endAngle).toBeCloseTo(Math.PI, 9);
     expect(r.entities[1]).toMatchObject({ construction: true });
-    expect(r.constraints).toEqual([expect.objectContaining({ type: "radius", value: 10 })]);
+    expect(r.constraints).toEqual([]);
+    expect(r.entities).toContainEqual(expect.objectContaining({ type: "dimension", kind: "radial", target: a.id, driving: true, value: 10 }));
     expect(r.warnings).toHaveLength(2);
   });
 

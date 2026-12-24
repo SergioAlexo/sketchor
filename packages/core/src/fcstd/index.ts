@@ -1,12 +1,14 @@
 import type { Constraint, PointRef } from "../constraints";
+import { dimBetweenPoints, dimOfCircle } from "../dimensions/build";
 import { newEntityId, type Entity, type EntityId } from "../entities";
-import type { Point } from "../geometry";
+import { arcSweep, type Point } from "../geometry";
 import { openZip } from "../mesh/parse2";
 
 /**
  * IO-01: the sketches of a FreeCAD `.FCStd` file, constraints included. The
  * file is a zip; `Document.xml` holds each sketch's geometry and constraint
- * list as plain XML, so no CAD kernel is needed. Each sketch lands on its own
+ * list as plain XML, so no CAD kernel is needed. Lengths and radii arrive as
+ * driving dimensions, so their values stay editable. Each sketch lands on its own
  * layer in its own local XY (its 3D placement is not applied). Never throws:
  * a failure comes back as `error`.
  */
@@ -170,7 +172,12 @@ function convert(sketch: RawSketch, layer: string, out: FcstdImportResult): void
   if (unread) out.warnings.push(`${sketch.name}: ${unread} shapes of a kind Sketchor cannot read (periodic B-splines and others) were skipped`);
 
   let skipped = 0;
+  let dimensions = 0;
   let n = 0;
+  const drive = (dim: Entity) => {
+    out.entities.push(dim);
+    dimensions++;
+  };
   const cid = () => `fc-${newEntityId()}-${n++}`;
   const push = (c: Constraint) => out.constraints.push(c);
   const helpers = new Map<string, Entity>();
@@ -201,9 +208,8 @@ function convert(sketch: RawSketch, layer: string, out: FcstdImportResult): void
     if (pos === 3) return e.type === "circle" || e.type === "arc" || e.type === "ellipse" ? ref("center") : null;
     return e.type === "circle" ? null : ref(pos === 2 ? "b" : "a");
   };
-  /** A construction line between two points, for relations we only express on lines. */
-  const joining = (a: PointRef, b: PointRef): EntityId => {
-    const at = (r: PointRef): Point => {
+  /** Where a referenced point is now. */
+  const at = (r: PointRef): Point => {
       const e = out.entities.find((x) => x.id === r.entityId)!;
       if (e.type === "line") return r.point === "b" ? e.b : e.a;
       if (e.type === "point") return e.p;
@@ -213,7 +219,9 @@ function convert(sketch: RawSketch, layer: string, out: FcstdImportResult): void
         return { x: e.center.x + e.radius * Math.cos(t), y: e.center.y + e.radius * Math.sin(t) };
       }
       return (e as { center?: Point }).center ?? { x: 0, y: 0 };
-    };
+  };
+  /** A construction line between two points, for relations we only express on lines. */
+  const joining = (a: PointRef, b: PointRef): EntityId => {
     const line: Entity = { id: newEntityId(), layer, construction: true, linetype: "DASHED", type: "line", a: at(a), b: at(b) };
     out.entities.push(line);
     push({ id: cid(), type: "coincident", a: { entityId: line.id, point: "a" }, b: a });
@@ -237,7 +245,7 @@ function convert(sketch: RawSketch, layer: string, out: FcstdImportResult): void
     const a = first !== -2000 ? pointOf(first, p1) : null;
     const b = second !== -2000 ? pointOf(second, p2) : null;
     const add = (k: Constraint) => push({ ...k, ...off });
-    const before = out.constraints.length;
+    const before = out.constraints.length + dimensions;
 
     switch (type) {
       case T.coincident:
@@ -281,7 +289,17 @@ function convert(sketch: RawSketch, layer: string, out: FcstdImportResult): void
         break;
       case T.radius:
       case T.diameter:
-        if (isRound(A) && value > 0) add({ id: cid(), type: "radius", entityId: A!.id, value: type === T.radius ? value : value / 2 });
+        if (!isRound(A) || !(value > 0)) break;
+        if (c.IsActive === "0") add({ id: cid(), type: "radius", entityId: A!.id, value: type === T.radius ? value : value / 2 });
+        else {
+          const round = A as Extract<Entity, { type: "circle" | "arc" }>;
+          // The leader leaves through the middle of an arc, up and to the right of a circle.
+          const sweep = round.type === "arc" ? arcSweep(round.startAngle, round.endAngle, round.ccw) : 0;
+          const angle = round.type === "arc" ? round.startAngle + (round.ccw ? sweep : -sweep) / 2 : Math.PI / 4;
+          const through = { x: round.center.x + round.radius * Math.cos(angle), y: round.center.y + round.radius * Math.sin(angle) };
+          const dim = dimOfCircle(round, through, type === T.radius ? "radial" : "diametric", { layer });
+          if (dim) drive({ ...dim, driving: true, value });
+        }
         break;
       case T.distance:
       case T.distanceX:
@@ -297,7 +315,21 @@ function convert(sketch: RawSketch, layer: string, out: FcstdImportResult): void
           from = { entityId: helper("origin").id, point: "a" };
           to = a;
         }
-        if (from && to && Number.isFinite(value) && value !== 0) add({ id: cid(), type: "distance", a: from, b: to, value: Math.abs(value), ...axis });
+        if (!from || !to || !Number.isFinite(value) || value === 0) break;
+        if (c.IsActive === "0") add({ id: cid(), type: "distance", a: from, b: to, value: Math.abs(value), ...axis });
+        else {
+          const [s, e] = [at(from), at(to)];
+          const length = Math.hypot(e.x - s.x, e.y - s.y);
+          const off = Math.max(5, length * 0.15);
+          const mid = { x: (s.x + e.x) / 2, y: (s.y + e.y) / 2 };
+          // Beside the measured direction: below a horizontal one, left of a vertical one, off to the side of a slope.
+          const placement =
+            type === T.distanceX ? { x: mid.x, y: Math.min(s.y, e.y) - off }
+            : type === T.distanceY ? { x: Math.min(s.x, e.x) - off, y: mid.y }
+            : { x: mid.x - ((e.y - s.y) / (length || 1)) * off, y: mid.y + ((e.x - s.x) / (length || 1)) * off };
+          const dim = dimBetweenPoints(s, e, placement, "axis" in axis ? "linear" : "aligned", { layer }, [from, to]);
+          drive({ ...dim, ...("axis" in axis ? { angle: axis.axis === "x" ? 0 : Math.PI / 2 } : {}), driving: true, value: Math.abs(value) });
+        }
         break;
       }
       case T.angle: {
@@ -314,7 +346,7 @@ function convert(sketch: RawSketch, layer: string, out: FcstdImportResult): void
       default:
         break;
     }
-    if (out.constraints.length === before) skipped++;
+    if (out.constraints.length + dimensions === before) skipped++;
   }
   if (skipped) out.warnings.push(`${sketch.name}: ${skipped} constraints with no equivalent here were skipped`);
 }
