@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { boundsOf } from "@sketchor/core";
 import { buildModel } from "./buildModel";
-import { faceEdges, outlineOfFace, outlineOfView } from "./faceTo2d";
+import { faceEdges, outlineOfFace, drawModel, type ViewRequest } from "./faceTo2d";
 import type { OcctMesh, OcctResult } from "./types";
 
 /**
@@ -79,14 +79,34 @@ describe("outlineOfFace", () => {
   });
 });
 
-describe("outlineOfView", () => {
+describe("drawModel", () => {
+  const top: ViewRequest = { kind: "view", dir: [0, 0, 1], up: [0, 1, 0], label: "top" };
   it("the top view of a box is its footprint; hiding every part reports why", () => {
     const m = model(box(80, 30, 5));
-    const r = outlineOfView(m, new Set(), [0, 0, 1], [0, 1, 0], "top");
+    const r = drawModel(m, new Set(), top);
     if ("error" in r) throw new Error(r.error);
-    const b = boundsOf(r.entities)!;
+    const b = boundsOf(r.visible)!;
     expect(b.maxX).toBeCloseTo(80, 3);
     expect(b.maxY).toBeCloseTo(30, 3);
-    expect("error" in outlineOfView(m, new Set([0]), [0, 0, 1], [0, 1, 0], "top")).toBe(true);
+    expect("error" in drawModel(m, new Set([0]), top)).toBe(true);
+  });
+
+  it("three views through the real topology tables: true sizes, 32-bit noise and all", () => {
+    const m = model(box(80, 30, 5));
+    const r = drawModel(m, new Set(), { kind: "three", angle: "third" });
+    if ("error" in r) throw new Error(r.error);
+    expect(r.visible).toHaveLength(12);
+    expect(r.visible.every((e) => e.type === "line" && e.layer === "VISIBLE")).toBe(true);
+    expect(r.hidden).toEqual([]);
+    const b = boundsOf(r.visible)!;
+    expect(b.maxX).toBeCloseTo(80 + 16 + 30, 3);
+    expect(b.maxY).toBeCloseTo(5 + 16 + 30, 3);
+  });
+
+  it("an iso view puts the three far edges on HIDDEN", () => {
+    const r = drawModel(model(box(80, 30, 5)), new Set(), { kind: "view", dir: [1, -1, 1], up: [0, 0, 1], label: "iso" });
+    if ("error" in r) throw new Error(r.error);
+    expect(r.visible).toHaveLength(9);
+    expect(r.hidden.map((e) => e.layer)).toEqual(["HIDDEN", "HIDDEN", "HIDDEN"]);
   });
 });
