@@ -19,6 +19,7 @@ import type { Motion2D, Stage2D } from "./viewer2d";
 import type { Measurement } from "./three/measure";
 import type { LayerInfo } from "./measure2d";
 import type { Drawing2D } from "./parse2d";
+import type { PartRow } from "./partList";
 
 type ViewerModule = typeof import("./viewer");
 let viewerModule: Promise<ViewerModule> | null = null;
@@ -98,6 +99,8 @@ export class SketchorView extends HTMLElement {
   private palette: EmbedPalette = defaultPalette("dark");
   /** The current drawing's layer names (E-02 `layers` is matched against them). */
   private layerNames: string[] = [];
+  /** The rows of a 3D model's parts list; its checkboxes hold indices into this. */
+  private partRows: PartRow[] = [];
   private drawing: Drawing2D | null = null;
   private themeToken = 0;
   private darkQuery = typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)") : null;
@@ -366,7 +369,14 @@ export class SketchorView extends HTMLElement {
 
   private buildLayerList(layers: LayerInfo[]): void {
     this.layerNames = layers.map((l) => l.name);
+    this.partRows = [];
     this.buildToggles("Layers", layers.map((l) => ({ value: l.name, label: l.name, color: l.color, count: l.count })));
+  }
+
+  private buildPartList(rows: PartRow[]): void {
+    this.layerNames = [];
+    this.partRows = rows;
+    this.buildToggles("Parts", rows.map((r, i) => ({ value: String(i), label: r.label, color: r.color, count: r.parts.length > 1 ? r.parts.length : null })));
   }
 
   /**
@@ -422,9 +432,11 @@ export class SketchorView extends HTMLElement {
     const boxes = [...this.root.querySelectorAll<HTMLInputElement>(".layer-list input")];
     const hidden = boxes.filter((b) => !b.checked).map((b) => b.value);
     const btn = this.$(".layers-btn");
-    btn.textContent = hidden.length ? `Layers ${boxes.length - hidden.length}/${boxes.length}` : `Layers (${boxes.length})`;
+    const title = this.stage?.kind === "3d" ? "Parts" : "Layers";
+    btn.textContent = hidden.length ? `${title} ${boxes.length - hidden.length}/${boxes.length}` : `${title} (${boxes.length})`;
     this.$(".layer-list").classList.toggle("some-off", hidden.length > 0);
     if (this.stage?.kind === "2d") this.stage.setHiddenLayers(hidden);
+    else this.stage?.setHiddenParts(hidden.flatMap((i) => this.partRows[Number(i)]?.parts ?? []));
   }
 
   /** Back to what the page asked for: every part, every layer, or the `layers` attribute's choice (E-02). */
@@ -559,7 +571,7 @@ export class SketchorView extends HTMLElement {
       this.showMeasure(null);
       this.resize();
       this.stage.setModel(model);
-      this.buildLayerList([]);
+      this.buildPartList(viewer.partRows(model));
       this.stage.setVisible(this.seen && !document.hidden);
       this.stage.renderOnce();
       this.setState("idle");

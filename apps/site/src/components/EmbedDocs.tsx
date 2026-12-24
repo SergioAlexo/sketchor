@@ -51,7 +51,7 @@ export default function EmbedDocs() {
             <h1>Put 3D models and drawings on any page</h1>
             <p className="sub">
               <code>&lt;sketchor-view&gt;</code> is Sketchor&apos;s viewer as one web component. A 3D part turns on a turntable, leans
-              toward the cursor, orbits when dragged, opens full screen — where a click measures faces, edges and the distance between them — and opens in Sketchor with one click.
+              toward the cursor, orbits when dragged, opens full screen — where a click measures faces, edges and the distance between them, and a list switches parts off — and opens in Sketchor with one click.
               A DXF, SVG, EPS or PDF drawing floats, or draws itself in; in full view it pans, zooms, measures point to point with snapping and switches layers off. About 12 kB until a preview
               scrolls into view. MIT licensed.
             </p>

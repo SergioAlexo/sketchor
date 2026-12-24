@@ -374,6 +374,41 @@
         return `${part.join(" → ")} of ${whole}`;
       });
 
+      await check("a model with several parts gets a Parts list that hides them", async () => {
+        const two = () => {
+          const { json, bin } = gltfParts();
+          json.nodes = [{ mesh: 0, name: "Base" }, { mesh: 0, name: "Lid", translation: [0.02, 0, 0] }];
+          json.scenes = [{ nodes: [0, 1] }];
+          json.buffers[0].uri = "data:application/octet-stream;base64," + btoa(String.fromCharCode(...bin));
+          return enc(JSON.stringify(json));
+        };
+        const el = view({ cache: "off" });
+        const d = await loadInto(el, two(), "two.gltf");
+        assert(d.parts === 2, `parts ${d.parts}`);
+        el.shadowRoot.querySelector(".full").click();
+        await new Promise((res) => setTimeout(res, 400));
+        const btn = el.shadowRoot.querySelector(".layers-btn");
+        assert(btn.textContent === "Parts (2)", `button "${btn.textContent}"`);
+        assert(getComputedStyle(el.shadowRoot.querySelector(".layers")).display !== "none", "the list is not shown");
+        const labels = [...el.shadowRoot.querySelectorAll(".layer-list .ln")].map((n) => n.textContent);
+        assert(labels.join() === "Base,Lid", labels.join());
+        const shot = () => { el.stage.renderOnce(); const c = document.createElement("canvas"); c.width = 200; c.height = 150; const g = c.getContext("2d"); g.drawImage(el.shadowRoot.querySelector("canvas"), 0, 0, 200, 150); const q = g.getImageData(0, 0, 200, 150).data; let n = 0; for (let i = 0; i < q.length; i += 4) if (Math.abs(q[i] - q[0]) + Math.abs(q[i + 1] - q[1]) + Math.abs(q[i + 2] - q[2]) > 60) n++; return n; };
+        const both = shot();
+        const lid = [...el.shadowRoot.querySelectorAll(".layer-list input")][1];
+        lid.checked = false;
+        lid.dispatchEvent(new Event("change", { bubbles: true }));
+        const one = shot();
+        assert(one < both * 0.75 && one > both * 0.25, `${both} → ${one} px with the lid off`);
+        assert(btn.textContent === "Parts 1/2", `button "${btn.textContent}"`);
+        el.shadowRoot.querySelector(".full").click();
+        await new Promise((res) => setTimeout(res, 300));
+        assert(shot() > 0 && lid.checked, "leaving full view should show every part again");
+        const single = view({ cache: "off" });
+        await loadInto(single, stl(), "one.stl");
+        assert(!single.hasAttribute("data-layers"), "a one-part model has no list");
+        return `${both} → ${one} px`;
+      });
+
       await check("theme=light / blueprint recolour the element", async () => {
         const el = view({ theme: "light", cache: "off" });
         await loadInto(el, stl(), "t.stl");

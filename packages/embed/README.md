@@ -102,7 +102,8 @@ Keyboard (element focused): Space/Enter play/pause, `F` full view, Esc closes it
 Drag orbits; in full view the wheel zooms, right-drag pans, and a click measures:
 a face gives its area, an edge its length or diameter, a vertex its position;
 Shift-click a second for the distance and angle between them (mm). Esc clears
-the measurement, then closes full view.
+the measurement, then closes full view. A model with more than one part gets a
+**Parts** list to hide and show them; leaving full view shows them all again.
 
 A drawing's full view pans (drag), zooms (wheel, at the cursor) and fits
 (double-click). Click two points to measure between them — the pointer snaps to

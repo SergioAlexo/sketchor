@@ -8,9 +8,9 @@
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { buildLights, buildModelObjects, fitClipPlanes, framePerspective, STAGE_BACKGROUND, type ModelObjects } from "./three/modelScene";
+import { buildLights, buildModelObjects, fitClipPlanes, framePerspective, setHiddenParts, STAGE_BACKGROUND, type ModelObjects } from "./three/modelScene";
 import type { Model3D } from "./three/types";
-import { edgePoints, vertexPoint, type Measurement, type SelRef } from "./three/measure";
+import { edgePoints, partOf, vertexPoint, type Measurement, type SelRef } from "./three/measure";
 import { pickEdge, pickVertex, type Projector } from "./three/picking";
 import { faceTrianglePositions, measureForEmbed, nextSelection, partOfTriangle } from "./measureView";
 import { atRest, spring, stepSpring, TURNTABLE_RAD_PER_S, type Spring } from "./motion";
@@ -26,6 +26,9 @@ export interface StageOptions {
   /** E-02 `fit-padding`: margin around the fitted model, a fraction of the view (default 0.08). */
   fitPadding?: number;
 }
+
+// The element reads the parts list through this chunk, so the entry script stays small.
+export { partRows } from "./partList";
 
 /** Seconds after a drag before the turntable takes over again. */
 const RESUME_AFTER_S = 2;
@@ -138,6 +141,19 @@ export class Stage {
     this.clearOverlay();
     this.objects.group.add(this.overlay);
     this.fit();
+  }
+
+  /** E-06: parts not drawn (indices into the model's parts), nor picked; a measurement on one is dropped. */
+  setHiddenParts(parts: Iterable<number>): void {
+    if (!this.model || !this.objects) return;
+    const hidden = new Set(parts);
+    setHiddenParts(this.objects, this.model, hidden);
+    const kept = this.selection.filter((r) => !hidden.has(partOf(this.model!, r)));
+    if (kept.length !== this.selection.length) {
+      this.selection = kept;
+      this.showSelection();
+    }
+    this.wake();
   }
 
   /** Frames the whole model from the isometric view and remembers that as "home". */

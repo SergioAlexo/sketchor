@@ -154,6 +154,28 @@ export function buildModelObjects(model: Model3D): ModelObjects {
 }
 
 /**
+ * Shows every part but `hidden`. Hidden parts get degenerate triangles and
+ * segments in place, so every other part's ranges stay where they are, and a
+ * raycast finds nothing there.
+ */
+export function setHiddenParts(objects: ModelObjects, model: Model3D, hidden: ReadonlySet<number>): void {
+  const index = objects.geometry.getIndex()!;
+  const idx = index.array as Uint32Array;
+  idx.set(model.indices);
+  const edgeAttr = objects.edgeGeometry.getAttribute("position") as THREE.BufferAttribute;
+  const edges = edgeAttr.array as Float32Array;
+  edges.set(drawnEdges(model));
+  for (const pi of hidden) {
+    const p = model.parts[pi];
+    if (!p) continue;
+    idx.fill(p.vertexStart, p.indexStart, p.indexStart + p.indexCount);
+    edges.fill(0, p.edgeStart * 6, (p.edgeStart + p.edgeCount) * 6);
+  }
+  index.needsUpdate = true;
+  edgeAttr.needsUpdate = true;
+}
+
+/**
  * Fraction of the model's bounding radius that edges are drawn in front of the
  * faces they sit on. Keep it small: a hidden edge shows through as a stub whose
  * length grows with this, and in an assembly the radius is the whole model's, so
