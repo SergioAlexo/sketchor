@@ -9,7 +9,7 @@ import { parseDxf } from "./dxf";
 import { entitiesToDxf2018 } from "./dxfw";
 import type { CircleEntity, Entity } from "./entities";
 import { gridCells, type PatternSpec } from "./pattern";
-import { createPatternCommands, patternOf, patternRecords, updatePatternCommands } from "./patternRecord";
+import { createPatternCommands, mirrorAxisLine, patternOf, patternRecords, updatePatternCommands } from "./patternRecord";
 
 const source: Entity = { id: "c", type: "circle", center: { x: 0, y: 0 }, radius: 5 };
 const grid = (columns: number, columnSpacing = 20, rows = 1): PatternSpec => ({ kind: "rectangular", columns, rows, columnSpacing, rowSpacing: 30 });
@@ -122,5 +122,44 @@ describe("editable path arrays", () => {
     bus.execute({ type: "delete-entities", ids: ["p"] });
     expect(updatePatternCommands(doc, "P1", { ...spec, count: 2 })).toEqual([]);
     expect(xs()).toHaveLength(5);
+  });
+});
+
+describe("linked mirrors", () => {
+  const setup = () => {
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    const axis: Entity = { id: "axis", type: "line", a: { x: 10, y: 0 }, b: { x: 10, y: 50 } };
+    bus.execute({ type: "add-entity", entity: source });
+    bus.execute({ type: "add-entity", entity: axis });
+    const line = mirrorAxisLine(doc, { x: 10, y: 50 }, { x: 10, y: 0 }, ["c"]);
+    bus.execute({ type: "batch", commands: createPatternCommands(doc, ["c"], { kind: "mirror", a: { x: 10, y: 50 }, b: { x: 10, y: 0 }, line }) });
+    const copy = () => doc.all().find((e): e is CircleEntity => e.type === "circle" && e.id !== "c")!;
+    return { doc, bus, axis, line, copy };
+  };
+
+  it("follows the original and the picked line, and undoes", () => {
+    const { bus, axis, line, copy } = setup();
+    expect(line).toBe("axis");
+    expect(copy().center.x).toBeCloseTo(20, 9);
+    bus.execute({ type: "update-entity", entity: { ...source, center: { x: 4, y: 0 } } as Entity });
+    expect(copy().center.x).toBeCloseTo(16, 9);
+    bus.execute({ type: "update-entity", entity: { ...axis, a: { x: 30, y: 0 }, b: { x: 30, y: 50 } } as Entity });
+    expect(copy().center.x).toBeCloseTo(56, 9);
+    bus.undo();
+    expect(copy().center.x).toBeCloseTo(16, 9);
+  });
+
+  it("survives a DXF round trip", () => {
+    const { doc } = setup();
+    const back = parseDxf(entitiesToDxf2018(doc.all(), { patterns: doc.records("patterns") }));
+    expect(back.patterns).toEqual(patternRecords(doc));
+  });
+
+  it("leaves the copy in place when the line is deleted", () => {
+    const { bus, copy } = setup();
+    bus.execute({ type: "delete-entities", ids: ["axis"] });
+    bus.execute({ type: "update-entity", entity: { ...source, center: { x: -5, y: 0 } } as Entity });
+    expect(copy().center.x).toBeCloseTo(20, 9);
   });
 });

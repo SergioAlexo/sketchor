@@ -8,6 +8,8 @@ import { patternConstraints } from "./associative";
 import type { Command } from "./commands";
 import { constraintEntityIds } from "./constraints";
 import type { SketchDocument } from "./document";
+import type { Point } from "./geometry";
+import { mirrored } from "./mirror";
 import { newEntityId, type Entity, type EntityId } from "./entities";
 import { pathPatternPlacements, patternPlacements, type PathPattern, type PatternSpec } from "./pattern";
 import type { TableRecord } from "./tables";
@@ -17,7 +19,15 @@ export const PATTERNS_TABLE = "patterns";
 /** An array along a path as recorded: the originals are always kept (there would be nothing to follow otherwise). */
 export type PathArraySpec = { kind: "path" } & Omit<PathPattern, "replaceSource">;
 
-export type ArraySpec = PatternSpec | PathArraySpec;
+/** A mirror kept linked to its originals. With `line`, the axis follows that line; `a`/`b` record where it was picked. */
+export interface MirrorSpec {
+  kind: "mirror";
+  a: Point;
+  b: Point;
+  line?: EntityId;
+}
+
+export type ArraySpec = PatternSpec | PathArraySpec | MirrorSpec;
 
 export interface ArrayRecord extends TableRecord {
   spec: ArraySpec;
@@ -34,7 +44,7 @@ export function patternRecords(doc: SketchDocument): ArrayRecord[] {
 
 function isArrayRecord(r: TableRecord): r is ArrayRecord {
   const kind = (r.spec as ArraySpec | undefined)?.kind;
-  return (kind === "rectangular" || kind === "circular" || kind === "path") && Array.isArray(r.sources) && Array.isArray(r.copies);
+  return (kind === "rectangular" || kind === "circular" || kind === "path" || kind === "mirror") && Array.isArray(r.sources) && Array.isArray(r.copies);
 }
 
 /** The pattern an entity belongs to, as an original or a copy. */
@@ -53,16 +63,37 @@ function sourcesOf(doc: SketchDocument, ids: readonly EntityId[]): Entity[] {
   return ids.map((id) => doc.get(id)).filter((e): e is Entity => !!e);
 }
 
-const placementsOf = (doc: SketchDocument, sources: Entity[], spec: ArraySpec): { key: string; entity: Entity }[] =>
-  spec.kind === "path" ? pathPatternPlacements(doc, sources, spec) : patternPlacements(sources, spec);
+function mirrorPlacements(doc: SketchDocument, sources: Entity[], spec: MirrorSpec): { key: string; entity: Entity }[] {
+  const line = spec.line ? doc.get(spec.line) : undefined;
+  // A deleted axis line leaves the copies where they are.
+  if (spec.line && line?.type !== "line") return [];
+  const { a, b } = line?.type === "line" ? line : spec;
+  return sources.map((source, i) => ({ key: `m:${i}`, entity: mirrored(source, a, b) }));
+}
 
-// A path array has no constraint form: its copies follow through the record only.
+function placementsOf(doc: SketchDocument, sources: Entity[], spec: ArraySpec): { key: string; entity: Entity }[] {
+  if (spec.kind === "path") return pathPatternPlacements(doc, sources, spec);
+  if (spec.kind === "mirror") return mirrorPlacements(doc, sources, spec);
+  return patternPlacements(sources, spec);
+}
+
+/** The line, other than one being mirrored, whose ends are the two picked points. */
+export function mirrorAxisLine(doc: SketchDocument, a: Point, b: Point, exclude: readonly EntityId[]): EntityId | undefined {
+  const at = (p: Point, q: Point) => Math.hypot(p.x - q.x, p.y - q.y) < 1e-6;
+  return doc.all().find((e) => e.type === "line" && !exclude.includes(e.id) && ((at(e.a, a) && at(e.b, b)) || (at(e.a, b) && at(e.b, a))))?.id;
+}
+
+// A path array or linked mirror has no constraint form here: its copies follow through the record only.
 const constraintsFor = (sources: Entity[], copies: Entity[], spec: ArraySpec): Command[] =>
-  spec.kind === "path" ? [] : patternConstraints(sources, copies, spec).map((constraint) => ({ type: "add-constraint", constraint }));
+  spec.kind === "path" || spec.kind === "mirror" ? [] : patternConstraints(sources, copies, spec).map((constraint) => ({ type: "add-constraint", constraint }));
+
+/** The entity a spec follows besides its originals. */
+const guideOf = (spec: ArraySpec): EntityId | undefined => (spec.kind === "path" ? spec.path : spec.kind === "mirror" ? spec.line : undefined);
 
 /** The array as one batch: the copies, the record, and in Sketch mode the constraints that tie them. */
 export function createPatternCommands(doc: SketchDocument, ids: readonly EntityId[], spec: ArraySpec, constrained = false): Command[] {
-  const sources = sourcesOf(doc, spec.kind === "path" ? ids.filter((id) => id !== spec.path) : ids);
+  const guide = guideOf(spec);
+  const sources = sourcesOf(doc, ids.filter((id) => id !== guide));
   if (sources.length === 0) return [];
   const placed = placementsOf(doc, sources, spec);
   if (placed.length === 0) return [];
@@ -95,7 +126,7 @@ export function updatePatternCommands(doc: SketchDocument, name: string, spec: A
   if (sources.length !== record.sources.length) return [];
   const placed = placementsOf(doc, sources, spec);
   // A path that is gone or too short places nothing: keep the pattern rather than delete every copy.
-  if (placed.length === 0 && spec.kind === "path") return [];
+  if (placed.length === 0 && guideOf(spec)) return [];
   const known = new Map(record.copies.map((c) => [c.key, c.id]));
   const commands: Command[] = [];
   const copies: ArrayRecord["copies"] = [];
@@ -146,7 +177,10 @@ export function explodePatternCommands(name: string): Command[] {
 }
 
 /** What a pattern's copies are computed from. */
-const inputsOf = (r: ArrayRecord): EntityId[] => (r.spec.kind === "path" ? [...r.sources, r.spec.path] : r.sources);
+const inputsOf = (r: ArrayRecord): EntityId[] => {
+  const guide = guideOf(r.spec);
+  return guide ? [...r.sources, guide] : r.sources;
+};
 
 /** Every pattern's inputs as they are now (for the bus to see what a command changed). */
 export function patternSnapshot(doc: SketchDocument): Map<EntityId, Entity> {

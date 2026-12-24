@@ -38,7 +38,7 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (!current) return;
     const s = current.spec;
-    if (s.kind === "path") return;
+    if (s.kind === "path" || s.kind === "mirror") return;
     setKind(s.kind);
     if (s.kind === "rectangular") {
       setColumns(s.columns);
@@ -62,6 +62,10 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
       : { kind, count, center, totalAngle: (totalAngle * Math.PI) / 180, rotateItems };
 
   const willAdd = selection.length ? patternCopyCount(spec, selection.length) : 0;
+
+  if (current && current.spec.kind === "mirror") {
+    return <LinkedMirror name={current.name} followsLine={!!current.spec.line} onClose={onClose} />;
+  }
 
   if (current && current.spec.kind === "path") {
     return <PathArrayFields key={currentKey} name={current.name} spec={current.spec} onClose={onClose} />;
@@ -279,6 +283,30 @@ function PathArrayFields({ name, spec, onClose }: { name: string; spec: PathArra
         <button className="btn" onClick={() => explodePattern(name)} title="Keep the copies, forget the pattern" data-testid="pattern-explode">
           Explode
         </button>
+      </div>
+    </aside>
+  );
+}
+
+/** SK-09: a mirror made with "keep linked". It has no numbers to edit, only the link to drop. */
+function LinkedMirror({ name, followsLine, onClose }: { name: string; followsLine: boolean; onClose: () => void }) {
+  return (
+    <aside className="diagpanel" data-testid="pattern-panel">
+      <div className="diagpanel-header">
+        <span>Linked mirror</span>
+        <button className="btn ghost" onClick={onClose} title="Hide panel">
+          ✕
+        </button>
+      </div>
+      <div className="diagpanel-actions">
+        <button className="btn" onClick={() => explodePattern(name)} title="Keep the copies, forget the link" data-testid="pattern-explode">
+          Explode
+        </button>
+      </div>
+      <div className="diagpanel-list">
+        <div className="diagpanel-empty">
+          {name}: the mirrored copies follow their originals{followsLine ? " and the mirror line" : ""}. Explode to edit them on their own.
+        </div>
       </div>
     </aside>
   );
