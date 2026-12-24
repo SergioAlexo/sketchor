@@ -56,10 +56,28 @@ describe("relieveCorners", () => {
     expect(r.entity.points).toContainEqual({ x: 20, y: 20 });
   });
 
-  it("skips corners whose edges are too short, and ignores open or arc-cornered outlines", () => {
+  it("dogbones the corners beside an arc, the arc staying on its own circle", () => {
+    // A pocket whose right side is an arc curving in.
+    const d = { ...pocket([{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 30 }, { x: 0, y: 30 }]), bulges: [0, -0.5, 0, 0] };
+    const leg = bulgeToArc(d.points[1], d.points[2], -0.5)!;
+    const r = relieveCorners(d, 2);
+    expect(r).toMatchObject({ relieved: 4, skipped: 0 });
+    const found = arcs(r.entity);
+    const relief = found.filter((a) => Math.abs(a.radius - 2) < 1e-6);
+    expect(relief).toHaveLength(4);
+    // Every corner is still reached: each sits on one relief circle.
+    for (const corner of d.points) expect(relief.filter((a) => Math.abs(dist(a.center, corner) - 2) < 1e-6)).toHaveLength(1);
+    const kept = found.find((a) => Math.abs(a.radius - 2) > 1e-6)!;
+    expect(kept.radius).toBeCloseTo(leg.radius, 6);
+    expect(dist(kept.center, leg.center)).toBeCloseTo(0, 6);
+  });
+
+  it("skips corners whose edges are too short, and ignores open or tangent outlines", () => {
     expect(relieveCorners(pocket(square), 40)).toMatchObject({ relieved: 0, skipped: 4 });
     expect(relieveCorners(pocket(square, false), 3).relieved).toBe(0);
-    expect(relieveCorners({ ...pocket(square), bulges: [1, 1, 1, 1] }, 3).relieved).toBe(0);
+    // A slot: its arcs run on smoothly from its sides, so there is no corner to relieve.
+    const slot = { ...pocket([{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 10 }, { x: 0, y: 10 }]), bulges: [0, 1, 0, 1] };
+    expect(relieveCorners(slot, 2).relieved).toBe(0);
     expect(relieveCorners(pocket(square), 0).relieved).toBe(0);
   });
 });

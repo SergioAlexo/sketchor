@@ -43,6 +43,7 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-23 | **MF-01** follow-up | Dogbones now relieve corners beside arc legs too (measured between tangents; the arc is trimmed on its own circle). T-bones stay on straight edges. |
 | 2026-12-23 | **QA-02** follow-up | A hatch now has an area (islands out per its style, edges exact): Properties, `measure`, `inspect` and area fields show it - found by writing the hatch reference case, which got none. |
 | 2026-12-23 | **SK-02** follow-up | The gap and lean tolerances of Validate sketch are now editable in the panel (kept for the session, used by `autoconstrain` too). Not checked in the browser. |
 | 2026-12-23 | **IO-01**, **IO-02** follow-up | FreeCAD B-splines (non-periodic) import as exact splines; KiCad slotted holes import as closed slot outlines. Both tested on hand-written files only. |
