@@ -127,6 +127,7 @@ import { acquireLine, acquirePoint, parallelTrack, trackAlignment, trackingAngle
 import { fitToBounds, gridStep, screenToWorld, wheelZoomFactor, worldToScreen, zoomAt, type View } from "./view";
 import { getTool, type Pick, type PointerGesture, type ToolContext } from "../tools";
 import { copySelectionToClipboard, pasteFromClipboard } from "../io/clipboard";
+import { DRAG_HELD_BACK, DragSolver } from "../tools/dragSolve";
 import { applyTracking, trackingIncrement, useTracking } from "../tools/tracking";
 import { useSnapSettings } from "../tools/snapSettings";
 import { parseTypedInput, resolveTypedInput, startsTypedInput } from "../tools/typedInput";
@@ -773,6 +774,7 @@ export function Viewport() {
    * that point comes along — the drag-solve that makes a constrained
    * sketch feel alive rather than stuck (roadmap T-40).
    */
+  const dragSolverRef = useRef(new DragSolver());
   const gripPreviewFor = (entity: Entity, grip: Grip, target: Point): Entity[] => {
     // D-08: the grip was grabbed on the entity as drawn; the edit goes back to its stored paper size.
     const shown = shownEntity(entity) ?? entity;
@@ -780,7 +782,8 @@ export function Viewport() {
     if (doc.constraints().length === 0) return plain;
     const ref = gripPointRef(entity, grip);
     if (!ref) return plain;
-    const solved = bus.solveSilently({ drag: { ref, to: target } });
+    const solved = dragSolverRef.current.solve(grip, { ref, to: target }, (options) => bus.solveSilently(options));
+    if (dragSolverRef.current.isHeldBack(grip)) useApp.getState().setPrompt(DRAG_HELD_BACK);
     return solved && solved.updates.length > 0 ? solved.updates : plain;
   };
 
@@ -1422,6 +1425,7 @@ export function Viewport() {
       pendingTouchRef.current = null;
       if (interactionRef.current.kind !== "pinch") {
         getTool(useApp.getState().tool)?.abortGesture?.();
+        syncPrompt();
         interactionRef.current = { kind: "pinch" };
         redraw();
       }
@@ -1479,6 +1483,7 @@ export function Viewport() {
     // The pan tool does the same with the primary button (one finger).
     if (e.button === 1 || e.button === 2 || (e.button === 0 && getTool(app.tool)?.panDrag)) {
       getTool(app.tool)?.abortGesture?.();
+      syncPrompt();
       interactionRef.current = {
         kind: "pan",
         lastX: screen.x,
@@ -1671,6 +1676,7 @@ export function Viewport() {
     if (upTool?.gestureActive?.()) {
       const upScreen = screenPos(e);
       upTool.release?.(toolCtx, gestureFrom(e, upScreen, screenToWorld(viewRef.current, upScreen)));
+      syncPrompt();
       redraw();
       try {
         canvasRef.current!.releasePointerCapture(e.pointerId);

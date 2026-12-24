@@ -5,4 +5,4 @@
  * here, so that swapping the engine stays a local change (and so generic
  * names like `add`/`sub` don't collide with the geometry module's).
  */
-export { solveSketch, type SolveOptions, type SolveResult, type SolveStatus } from "./solve";
+export { solveDeadline, solveSketch, type SolveOptions, type SolveResult, type SolveStatus } from "./solve";

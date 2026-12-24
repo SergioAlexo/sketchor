@@ -3,10 +3,11 @@ import { constraintEntityIds, type Constraint, type ConstraintId, type PointRef 
 import { isActive } from "../constraints";
 import type { Entity, EntityId } from "../entities";
 import type { Point } from "../geometry";
-import { applyModel, buildModel, freeIndices, freezeEntity, pointOf, type SketchModel } from "./model";
+import { applyModel, buildModel, freeIndices, freezeEntity, modelSize, paramCount, pointOf, type SketchModel } from "./model";
 import { addFootParams } from "./footCurves";
+import { addTangentJoints } from "./tangentJoints";
 import { allRows, type Row } from "./residuals";
-import { konst, sub, type Num } from "./num";
+import { konst, scale, sub, type Num } from "./num";
 import { span } from "../profile";
 
 /**
@@ -56,7 +57,22 @@ export interface SolveResult {
   iterations: number;
   /** False when the solver ran out of iterations without converging. */
   converged: boolean;
+  /** SK-11: set when the solve was given up (see `signal`, `maxParameters`). Nothing moved and the other fields say nothing about the sketch. */
+  aborted?: "cancelled" | "too-large";
 }
+
+const gaveUp = (aborted: "cancelled" | "too-large"): SolveResult => ({
+  updates: [],
+  status: "under-constrained",
+  dof: 0,
+  conflicts: [],
+  redundant: [],
+  underDefined: [],
+  residual: 0,
+  iterations: 0,
+  converged: false,
+  aborted,
+});
 
 export interface SolveOptions {
   /** Entities to hold still (in addition to any `fix` constraints) — the rest of a drag. */
@@ -71,6 +87,26 @@ export interface SolveOptions {
   /** Convergence threshold, in mm / radians. */
   tolerance?: number;
   maxIterations?: number;
+  /**
+   * SK-11: looked at before every iteration; once `aborted` is true the solve
+   * stops and reports no updates. An `AbortSignal` fits, but nothing can raise
+   * one while a synchronous solve is running - there, pass {@link solveDeadline}.
+   */
+  signal?: { readonly aborted: boolean };
+  /** SK-11: with `drag`, give up at once when the dragged sketch has more unknowns than this. */
+  maxParameters?: number;
+  /** `false` = only move the geometry: `dof`, `redundant` and `underDefined` are left empty. In a large sketch they cost more than the solve. */
+  diagnose?: boolean;
+}
+
+/** A signal that raises itself `ms` from now. */
+export function solveDeadline(ms: number): { readonly aborted: boolean } {
+  const end = performance.now() + ms;
+  return {
+    get aborted() {
+      return performance.now() >= end;
+    },
+  };
 }
 
 // Tight enough that a radius constraint of 4 comes back as 4, not
@@ -79,6 +115,19 @@ export interface SolveOptions {
 // that can't reach this still reports its real residual.
 const DEFAULT_TOLERANCE = 1e-12;
 const DEFAULT_MAX_ITERATIONS = 64;
+
+/** SK-11: steps a hard edit is divided into, and the iterations each may take; a step that needs more is not going to arrive. */
+const CONTINUATION_STEPS = 16;
+const CONTINUATION_ITERATIONS = 16;
+const CONTINUATION_TOLERANCE = 1e-7;
+/** An edit is large when some equation starts out this fraction of the sketch's size away from holding. */
+const LARGE_EDIT = 0.2;
+/** Below this the error has no downhill direction left: the constraints contradict each other and no path will help. */
+const STATIONARY = 0.01;
+/** Residuals up to this count as satisfied (as in the conflict report). */
+const SATISFIED = 1e-6;
+/** Thrown through a component when the caller's signal is raised, so nothing half-solved can leave the solver. */
+const CANCELLED = Symbol("cancelled");
 
 /** SK-13: from this many free parameters the sparse routines take over (dense is as fast below it). */
 const SPARSE_FROM = 120;
@@ -108,7 +157,14 @@ export function solveSketch(
   constraints: readonly Constraint[],
   options: SolveOptions = {},
 ): SolveResult {
-  return span("solve", () => solveSketchTimed(entities, constraints, options));
+  return span("solve", () => {
+    try {
+      return solveSketchTimed(entities, constraints, options);
+    } catch (e) {
+      if (e === CANCELLED) return gaveUp("cancelled");
+      throw e;
+    }
+  });
 }
 
 function solveSketchTimed(
@@ -130,6 +186,12 @@ function solveSketchTimed(
     else members[i].push(e);
   }
   const dragAt = options.drag ? owner.get(options.drag.ref.entityId) : undefined;
+  if (dragAt !== undefined && options.maxParameters !== undefined) {
+    let unknowns = 0;
+    const rigid = new Set(rigidSets(groups[dragAt].constraints).flatMap((s) => [...s]));
+    for (const e of members[dragAt]) if (!rigid.has(e.id)) unknowns += paramCount(e);
+    if (unknowns > options.maxParameters) return gaveUp("too-large");
+  }
   const parts: SolveResult[] = groups.map((g, i) =>
     solveComponent(members[i], g.constraints, {
       ...options,
@@ -224,6 +286,7 @@ function solveComponent(
   for (const c of constraints) for (const id of constraintEntityIds(c)) referenced.add(id);
   const model = buildModel(entities, referenced, rigidSets(constraints));
   addFootParams(model, constraints);
+  addTangentJoints(model, constraints);
   for (const c of constraints) if (c.type === "fix") freezeEntity(model, c.entityId);
   for (const id of options.fixed ?? []) freezeEntity(model, id);
 
@@ -247,6 +310,13 @@ function solveComponent(
     return rows;
   };
 
+  const stepOf = (rows: readonly Row[], lambda: number): number[] | null => {
+    if (options.signal?.aborted) throw CANCELLED;
+    return free.length < SPARSE_FROM
+      ? lmStep(rows, column, free.length, lambda)
+      : sparseNormalStep(sparseRows(rows, column), rows.map((r) => r.residual.v), free.length, lambda);
+  };
+
   /** Levenberg–Marquardt from `start`, returning where it got to. */
   const run = (start: readonly number[], withDrag: boolean) => {
     const values = [...start];
@@ -257,10 +327,7 @@ function solveComponent(
     let converged = maxResidual(rows) <= tolerance;
     while (!converged && iterations < maxIterations && rows.length > 0 && free.length > 0) {
       iterations += 1;
-      const step =
-        free.length < SPARSE_FROM
-          ? lmStep(rows, column, free.length, lambda)
-          : sparseNormalStep(sparseRows(rows, column), rows.map((r) => r.residual.v), free.length, lambda);
+      const step = stepOf(rows, lambda);
       if (!step) break;
       const candidate = [...values];
       for (let i = 0; i < free.length; i++) candidate[free[i]] += step[i];
@@ -282,6 +349,51 @@ function solveComponent(
   };
 
   /**
+   * SK-11: walks from `start` to the solution instead of jumping. What is
+   * interpolated is the residual, not a value: at step k every equation is
+   * asked to have shed k/16 of the error it began with, so it does not matter
+   * which constraint was edited, or how many. Each step is short, so the
+   * sketch stays on the branch it is on - the same side of a line, the same
+   * mirror image of a triangle. `values` is null when a step cannot be reached.
+   *
+   * Rows are divided by their gradient here, which puts them all in mm of
+   * movement. Raw, a radian weighs as much as a millimetre: swinging a 60 mm
+   * line stretches it a little, that costs more than the swing gains, and the
+   * search creeps along with ever shorter steps until it gives up.
+   */
+  const walk = (start: readonly number[]): { values: number[] | null; iterations: number } => {
+    const from = rowsAt(start, false).map((r) => r.residual.v);
+    let values = [...start];
+    let iterations = 0;
+    for (let k = 1; k <= CONTINUATION_STEPS; k++) {
+      const left = 1 - k / CONTINUATION_STEPS;
+      const errorAt = (v: readonly number[]): Row[] =>
+        rowsAt(v, false).map((r, i) => ({ constraint: r.constraint, residual: { v: r.residual.v - from[i] * left, d: r.residual.d } }));
+      let rows = errorAt(values);
+      let lambda = 1e-6;
+      for (let i = 0; maxResidual(rows) > CONTINUATION_TOLERANCE; i++) {
+        if (i === CONTINUATION_ITERATIONS) {
+          if (k < CONTINUATION_STEPS) return { values: null, iterations };
+          break; // at the target itself the ordinary solve finishes the job
+        }
+        iterations += 1;
+        const weights = rows.map((r) => gradientScale(r, column));
+        const step = stepOf(weighted(rows, weights), lambda);
+        if (!step) return { values: null, iterations };
+        const candidate = [...values];
+        for (let j = 0; j < free.length; j++) candidate[free[j]] += step[j];
+        const next = errorAt(candidate);
+        if (sumSquares(weighted(next, weights)) < sumSquares(weighted(rows, weights))) {
+          values = candidate;
+          rows = next;
+          lambda = Math.max(lambda * 0.3, 1e-12);
+        } else lambda *= 8;
+      }
+    }
+    return { values, iterations };
+  };
+
+  /**
    * A drag is solved in two passes. The first includes the cursor's pull
    * as just another equation, which lands somewhere between what the
    * cursor wants and what the constraints allow. The second drops the
@@ -293,8 +405,20 @@ function solveComponent(
    * every constraint slightly violated in proportion to how hard the user
    * is pulling.
    */
-  const first = run(model.values, !!options.drag);
+  let first = run(model.values, !!options.drag);
   const second = options.drag ? run(first.values, false) : null;
+  // SK-10/11: a jump that gave up short of a solution, or one so long that it
+  // may have landed on another branch, is checked by walking there.
+  if (!options.drag && options.maxIterations === undefined && free.length > 0) {
+    const failed = maxResidual(first.rows) > SATISFIED;
+    if (failed ? !isStationary(first.rows, column) : isLargeEdit(rowsAt(model.values, false), column, model)) {
+      const path = walk(model.values);
+      const arrived = path.values && run(path.values, false);
+      const better = arrived && maxResidual(arrived.rows) <= SATISFIED && arrived.values.some((v, i) => Math.abs(v - first.values[i]) > SATISFIED);
+      const spent = first.iterations + path.iterations + (arrived ? arrived.iterations : 0);
+      first = { ...(better ? arrived : first), iterations: spent };
+    }
+  }
   const values = second ? second.values : first.values;
   const rows = second ? second.rows : first.rows;
   const iterations = first.iterations + (second?.iterations ?? 0);
@@ -303,6 +427,11 @@ function solveComponent(
   // Diagnosis is done on the *constraint* rows only: the drag's pull is a
   // temporary wish, not a statement about how constrained the sketch is.
   const constraintRows = rows.filter((r) => r.constraint !== DRAG);
+  if (options.diagnose === false) {
+    const conflicts = [...new Set(constraintRows.filter((r) => Math.abs(r.residual.v) > Math.max(tolerance, SATISFIED)).map((r) => r.constraint))];
+    const status = conflicts.length > 0 ? "over-constrained" : "under-constrained";
+    return { updates: applyModel(model, values), status, dof: 0, conflicts, redundant: [], underDefined: [], residual, iterations, converged: residual <= Math.max(tolerance, SATISFIED) };
+  }
   const echelon = free.length < SPARSE_FROM ? null : sparseEchelon(sparseRows(constraintRows, column), free.length);
   const rank = echelon ? echelon.rank : jacobianRank(constraintRows, column, free.length);
   const dof = Math.max(0, free.length - rank);
@@ -339,6 +468,34 @@ function solveComponent(
     converged: residual <= Math.max(tolerance, 1e-6),
   };
 }
+
+/** One over the length of a row's gradient: multiplied by it, a residual reads in mm of movement. */
+function gradientScale(row: Row, column: ReadonlyMap<number, number>): number {
+  let total = 0;
+  for (const [i, g] of row.residual.d) if (column.has(i)) total += g * g;
+  return total > 1e-24 ? 1 / Math.sqrt(total) : 1;
+}
+
+const weighted = (rows: readonly Row[], weights: readonly number[]): Row[] =>
+  rows.map((r, i) => ({ constraint: r.constraint, residual: scale(r.residual, weights[i]) }));
+
+/**
+ * Whether the error is flat here, i.e. the solver stopped because the
+ * constraints cancel each other out rather than because it ran out of steam.
+ * This is what keeps an over-constrained sketch from paying for a walk; it
+ * costs one pass over the gradients that are already there.
+ */
+function isStationary(rows: readonly Row[], column: ReadonlyMap<number, number>): boolean {
+  const scaled = weighted(rows, rows.map((r) => gradientScale(r, column)));
+  const slope = new Map<number, number>();
+  for (const r of scaled) for (const [i, g] of r.residual.d) if (column.has(i)) slope.set(i, (slope.get(i) ?? 0) + g * r.residual.v);
+  let total = 0;
+  for (const g of slope.values()) total += g * g;
+  return Math.sqrt(total) <= STATIONARY * Math.sqrt(sumSquares(scaled));
+}
+
+const isLargeEdit = (start: readonly Row[], column: ReadonlyMap<number, number>, model: SketchModel): boolean =>
+  maxResidual(start) > SATISFIED && maxResidual(weighted(start, start.map((r) => gradientScale(r, column)))) > LARGE_EDIT * modelSize(model);
 
 function maxResidual(rows: readonly Row[]): number {
   let worst = 0;
