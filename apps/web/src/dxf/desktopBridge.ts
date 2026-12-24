@@ -3,18 +3,20 @@ import { DWG_UNREADABLE, dwgToDxfText } from "../browser/dwgImport";
 import { importEpsFromReader, tauriReader } from "../io/epsImport";
 import { decodeDxfBytes } from "@sketchor/core";
 import { bindDxfVersion, bindSavePath, openModelBytes } from "../io/drawingFile";
+import { installThemeFile } from "../theme/installThemeFile";
 
 /**
  * Desktop-only: when Sketchor is launched by double-clicking a file (or via
  * "Open with"), the Rust side reads it and emits an event. We load it into a
  * tab (reusing the active one if it's still blank, else opening a new one —
- * see openIntoSession). Three file kinds are handled:
+ * see openIntoSession). These are handled:
  *
  *  - `open-dxf` → import DXF geometry (payload.text)
  *  - `open-svg` → import SVG geometry (payload.text)
  *  - `open-dwg` → import DWG geometry, since DWG is binary — see dwgImport.ts
- *  - `open-model` → open a STEP/IGES model in a 3D viewer tab; the exact
- *    bytes are the model cache key — see model3d/
+ *  - `open-model` → open a 3D model (STEP, STL, 3MF, 3DM, …) in a 3D viewer
+ *    tab; the exact bytes are the model cache key — see model3d/
+ *  - `open-theme` → offer to install a theme file (TH-05); never opens a tab
  *
  * `open-dwg`/`open-model` carry only `payload.path`: the bytes are fetched
  * separately via `read_file_bytes`, which arrives as raw bytes over IPC
@@ -116,6 +118,11 @@ export function initDesktopFileOpen(): void {
       openModelBytes(payload.name, bytes);
       revealFolder(payload.dir);
     });
+  });
+
+  tauri.event.listen("open-theme", ({ payload }) => {
+    if (!payload) return;
+    payloadBytes(tauri, payload).then((bytes) => bytes && installThemeFile(new File([bytes], payload.name)));
   });
 
   tauri.event.listen("open-dwg", ({ payload }) => {

@@ -28,6 +28,18 @@ build-quicklook-macos.sh   builds DxfThumbnail.appex (no Xcode needed)
 render-sample.sh           builds + runs the sample renderer
 ```
 
+## More formats
+
+The Rust half is ready for formats beyond DXF and tested on Windows
+(`cargo test` in `ffi/`), but **no Swift calls it and nothing here has been
+built or run on a Mac with it**. `sketchor_picture(path, size)` returns RGBA
+pixels for EPS/AI, STL, 3MF, 3DM, Inventor and SolidWorks files
+(`native/file-preview`); `step_project` is `dxf_project` for STEP. Left to do on
+a Mac: draw them in `DxfRender.swift`, choose by extension in
+`ThumbnailProvider.swift`, export a type per extension in the app's
+`src-tauri/Info.plist` and list the same types in this folder's `Info.plist`
+(after checking which ones Finder already previews).
+
 ## Build
 
 Needs the Rust toolchain plus Swift/`codesign` from the Command Line Tools

@@ -1,0 +1,19 @@
+[package]
+name = "file-preview"
+version = "0.1.0"
+license = "AGPL-3.0-or-later"
+edition = "2021"
+description = "Square RGBA previews of EPS/AI, Inventor/SolidWorks, STL, 3MF and 3DM files, shared by Sketchor's Explorer and Quick Look thumbnailers"
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+png = "0.17"
+# Inventor / SolidWorks (OLE2 container) and DEFLATE for them, 3MF and 3DM.
+cfb = "0.10"
+miniz_oxide = "0.8"
+
+# Tests push millions of triangles through the rasteriser.
+[profile.test]
+opt-level = 2

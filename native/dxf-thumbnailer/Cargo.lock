@@ -160,10 +160,9 @@ version = "0.1.0"
 name = "dxf-thumbnailer"
 version = "0.1.0"
 dependencies = [
- "cfb",
  "dxf-parse",
+ "file-preview",
  "image",
- "miniz_oxide",
  "png 0.17.16",
  "sha2",
  "step-wire",
@@ -188,6 +187,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
 dependencies = [
  "simd-adler32",
+]
+
+[[package]]
+name = "file-preview"
+version = "0.1.0"
+dependencies = [
+ "cfb",
+ "miniz_oxide",
+ "png 0.17.16",
 ]
 
 [[package]]

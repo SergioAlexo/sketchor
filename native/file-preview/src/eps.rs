@@ -12,12 +12,7 @@
 
 use std::io::{Read, Seek, SeekFrom};
 
-/// A decoded preview: RGBA8, square (`size` x `size`, centred on white), the
-/// shape `render::bitmap_from_rgba` takes.
-pub struct Preview {
-    pub rgba: Vec<u8>,
-    pub size: u32,
-}
+use crate::image::Preview;
 
 /// Largest TIFF read from a file: the biggest previews seen are ~5 MB.
 const MAX_TIFF_BYTES: u64 = 48 * 1024 * 1024;

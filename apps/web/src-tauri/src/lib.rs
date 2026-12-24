@@ -31,14 +31,12 @@ struct OpenFile {
     path: String,
 }
 
+/// The UI event a file opens through, by its name, and whether the UI fetches
+/// the bytes itself; None for a file Sketchor doesn't open.
 #[cfg(desktop)]
-/// Reads a `.dxf`, `.svg`, `.dwg`, or `.step`/`.iges` file and forwards its
-/// content to the web UI, which loads it onto the canvas (or, for 3D models,
-/// into a viewer tab). The event name selects how the UI interprets it.
-/// Reading in Rust avoids needing filesystem permissions in the frontend.
-fn emit_file(app: &AppHandle, path: &str) {
+fn open_event(path: &str) -> Option<(&'static str, bool)> {
     let lower = path.to_lowercase();
-    let (event, is_binary) = if lower.ends_with(".dxf") {
+    Some(if lower.ends_with(".dxf") {
         // Path-only: the UI reads the bytes and picks UTF-8 or the file's
         // $DWGCODEPAGE (a Cyrillic 1251 file is not valid UTF-8).
         ("open-dxf", true)
@@ -50,10 +48,27 @@ fn emit_file(app: &AppHandle, path: &str) {
         ("open-eps", true)
     } else if is_model_path(&lower) {
         ("open-model", true)
+    } else if THEME_EXTS.iter().any(|e| lower.ends_with(e)) {
+        // TH-05: the UI checks it and asks before installing anything.
+        ("open-theme", true)
     } else {
-        return;
-    };
+        return None;
+    })
+}
 
+/// Theme files (`isThemeFileName` in theme/themeFileInstall.ts). Windows only
+/// associates the last extension, so just the first is registered with the
+/// system; the others arrive through "Open with".
+#[cfg(desktop)]
+const THEME_EXTS: [&str; 3] = [".sketchor-theme", ".sketchor-theme.json", ".sketchor-theme.zip"];
+
+#[cfg(desktop)]
+/// Reads a `.dxf`, `.svg`, `.dwg`, or `.step`/`.iges` file and forwards its
+/// content to the web UI, which loads it onto the canvas (or, for 3D models,
+/// into a viewer tab). The event name selects how the UI interprets it.
+/// Reading in Rust avoids needing filesystem permissions in the frontend.
+fn emit_file(app: &AppHandle, path: &str) {
+    let Some((event, is_binary)) = open_event(path) else { return };
     let p = Path::new(path);
     let name = p
         .file_name()
@@ -94,16 +109,7 @@ fn is_model_path(lower: &str) -> bool {
 
 #[cfg(desktop)]
 fn first_drawing_arg(args: &[String]) -> Option<String> {
-    args.iter()
-        .skip(1)
-        .find(|a| {
-            let l = a.to_lowercase();
-            l.ends_with(".dxf") || l.ends_with(".svg") || l.ends_with(".dwg")
-                || l.ends_with(".eps")
-                || l.ends_with(".ai")
-                || is_model_path(&l)
-        })
-        .cloned()
+    args.iter().skip(1).find(|a| open_event(a).is_some()).cloned()
 }
 
 /// A drawing file found by `list_drawings_in_dir`, listed in the in-app file
@@ -305,10 +311,11 @@ fn write_thumbnail_cache(hash: String, png_base64: String) -> Result<bool, Strin
 /// Off Windows both report "not applicable".
 ///
 /// `.eps`/`.ai` (F-03) usually already have another program's marker (Illustrator,
-/// Acrobat), and `.svg` (SV-07) may have PowerToys' or Inkscape's: only
-/// *missing* keys are ever written, never overwritten.
-const THUMB_MARKER_EXTS: [&str; 14] = [
+/// Acrobat), `.svg` (SV-07) may have PowerToys' or Inkscape's, and `.stl`/`.3mf`
+/// (F-11) Windows' own or a slicer's: only *missing* keys are ever written, never overwritten.
+const THUMB_MARKER_EXTS: [&str; 17] = [
     ".step", ".stp", ".iges", ".igs", ".dxf", ".eps", ".ai", ".svg", ".ipt", ".iam", ".idw", ".sldprt", ".sldasm", ".slddrw",
+    ".stl", ".3mf", ".3dm",
 ];
 const SHELLEX_THUMB: &str = "{E357FCCD-A995-4576-B01F-234630154E96}";
 const SKETCHOR_THUMB_CLSID: &str = "{6F9E2A31-7C4B-4D8E-9A1F-2B3C4D5E6F70}";
@@ -563,6 +570,29 @@ mod tests {
         assert_eq!(mid, Ok(vec![12, 13, 14]));
         assert_eq!(tail, Ok(vec![14, 15]));
         assert_eq!(past, Ok(vec![]));
+    }
+
+    /// A double-clicked file whose name maps to no event opens an empty Sketchor
+    /// with no message. Themes must reach the event that asks, not a drawing one.
+    #[test]
+    #[cfg(desktop)]
+    fn associated_files_reach_their_event() {
+        let args = |file: &str| vec!["sketchor.exe".to_string(), "--flag".into(), file.to_string()];
+        for (file, event) in [
+            (r"C:\a b\Part.STL", "open-model"),
+            ("plate.3mf", "open-model"),
+            ("Model.3dm", "open-model"),
+            ("a.dxf", "open-dxf"),
+            ("Night.sketchor-theme", "open-theme"),
+            ("night.Sketchor-Theme.JSON", "open-theme"),
+            ("night.sketchor-theme.zip", "open-theme"),
+        ] {
+            assert_eq!(open_event(file).unwrap().0, event, "{file}");
+            assert_eq!(first_drawing_arg(&args(file)).as_deref(), Some(file));
+        }
+        for file in ["settings.json", "a.zip", "sketchor-theme", "a.stl.exe"] {
+            assert!(first_drawing_arg(&args(file)).is_none(), "{file}");
+        }
     }
 
     /// The .reg import is the only way the markers get created on a user's

@@ -48,8 +48,8 @@
 
 ; Same, but only when that extension has no marker yet: .eps/.ai normally belong
 ; to Illustrator/Acrobat, .svg may belong to PowerToys/Inkscape, and the
-; Inventor/SolidWorks ones to those programs, whose
-; handler we must not overwrite. $3 is scratch.
+; Inventor/SolidWorks ones to those programs, .stl/.3mf to Windows itself or a
+; slicer and .3dm to Rhino, whose handler we must not overwrite. $3 is scratch.
 !macro WRITE_THUMB_MARKER_IF_MISSING EXT
   ClearErrors
   ReadRegStr $3 HKLM "Software\Classes\${EXT}\ShellEx\${SHELLEX_THUMB}" ""
@@ -106,6 +106,9 @@
         !insertmacro WRITE_THUMB_MARKER_IF_MISSING ".sldprt"
         !insertmacro WRITE_THUMB_MARKER_IF_MISSING ".sldasm"
         !insertmacro WRITE_THUMB_MARKER_IF_MISSING ".slddrw"
+        !insertmacro WRITE_THUMB_MARKER_IF_MISSING ".stl"
+        !insertmacro WRITE_THUMB_MARKER_IF_MISSING ".3mf"
+        !insertmacro WRITE_THUMB_MARKER_IF_MISSING ".3dm"
         FileClose $2
         ExecShellWait "runas" "regedit.exe" '/s "$TEMP\sketchor-explorer-previews.reg"' SW_HIDE
         Delete "$TEMP\sketchor-explorer-previews.reg"

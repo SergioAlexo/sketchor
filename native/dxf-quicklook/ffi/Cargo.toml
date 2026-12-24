@@ -11,6 +11,8 @@ crate-type = ["staticlib"]
 
 [dependencies]
 dxf-parse = { path = "../../dxf-parse" }
+step-wire = { path = "../../step-wire" }
+file-preview = { path = "../../file-preview" }
 
 [profile.release]
 opt-level = "z"
