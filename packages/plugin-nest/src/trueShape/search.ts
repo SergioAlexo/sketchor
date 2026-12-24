@@ -1,5 +1,5 @@
 import { nestTrueShape, type TrueNestOptions, type TrueNestPart, type TrueNestResult } from "./trueNest";
-import type { StockRow } from "./stock";
+import type { StockRow } from "../stock";
 
 /**
  * Time-budgeted search (N-14): `nestTrueShape` itself is one deterministic

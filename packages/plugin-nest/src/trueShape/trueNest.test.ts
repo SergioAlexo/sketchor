@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ForbiddenIndex, localFrame, nestTrueShape, TRUE_NEST_MAX_INSTANCES, placementTransform, type TrueNestPart } from "./trueNest";
-import type { StockRow } from "./stock";
-import { bounds, normalize, polygonsClash, rotate, translate, insideSheet, pointInPolygon } from "./geometry";
-import type { Point } from "./types";
+import type { StockRow } from "../stock";
+import { bounds, normalize, polygonsClash, rotate, translate, insideSheet, pointInPolygon } from "../geometry";
+import type { Point } from "../types";
 
 /**
  * N-15's invariants: no overlap and everything inside its sheet hold no

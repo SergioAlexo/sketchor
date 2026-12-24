@@ -4,7 +4,7 @@ import type { Command } from "@sketchor/plugin-sdk";
 import { NEST_HOLES_LAYER, NEST_LABELS_LAYER, NEST_PARTS_LAYER, NEST_SHEET_LAYER } from "./layout";
 import { buildSideBySideLayout, describeGroup, groupIdenticalSheets, type SignaturePlacement } from "./sheetGroups";
 import type { SheetPlacementEntities } from "./trueLayout";
-import type { TrueNestSheet } from "./trueNest";
+import type { TrueNestSheet } from "./trueShape/trueNest";
 
 /**
  * Collapsing identical sheets is only safe if the signature is exact: two

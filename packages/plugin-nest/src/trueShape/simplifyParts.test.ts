@@ -5,10 +5,10 @@
  * is not conservative about spacing, the requested kerf gap is silently lost.
  */
 import { describe, expect, it } from "vitest";
-import { bounds, rotate, segmentDistance, translate } from "./geometry";
+import { bounds, rotate, segmentDistance, translate } from "../geometry";
 import { simplifyParts } from "./simplifyParts";
 import { nestTrueShape, placementTransform, type TrueNestPart } from "./trueNest";
-import type { Point } from "./types";
+import type { Point } from "../types";
 
 /** A disc of `n` vertices - a flattened circle, as partExtraction produces. */
 const disc = (r: number, n: number): Point[] =>

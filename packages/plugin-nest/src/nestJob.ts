@@ -15,8 +15,8 @@ import {
 } from "./catalog";
 import type { PartRotationSpec } from "./rotation";
 import type { StockRow } from "./stock";
-import type { Gravity, TrueNestPart } from "./trueNest";
-import type { SearchLevel } from "./search";
+import type { Gravity, TrueNestPart } from "./trueShape/trueNest";
+import type { SearchLevel } from "./trueShape/search";
 import type { LengthFormat } from "./units";
 import { parseLen } from "./units";
 import type { RasterAccuracy, RasterNestPart } from "./raster/rasterNest";

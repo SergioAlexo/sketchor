@@ -9,7 +9,7 @@
 import { describe, expect, it } from "vitest";
 import { area, bounds, pointInPolygon, rotate, segmentDistance, translate } from "../geometry";
 import type { StockRow } from "../stock";
-import { placementTransform, type TrueNestPart } from "../trueNest";
+import { placementTransform, type TrueNestPart } from "../trueShape/trueNest";
 import type { Point } from "../types";
 import { chooseCell, nestRasterMm, nestRasterMmAsync, type RasterNestPart } from "./rasterNest";
 

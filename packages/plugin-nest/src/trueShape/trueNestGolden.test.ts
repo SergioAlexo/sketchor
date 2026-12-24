@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { nestTrueShape, type TrueNestPart } from "./trueNest";
-import type { StockRow } from "./stock";
-import type { Point } from "./types";
+import type { StockRow } from "../stock";
+import type { Point } from "../types";
 
 /**
  * N-50 made the true-shape candidate search incremental (kept per sheet and

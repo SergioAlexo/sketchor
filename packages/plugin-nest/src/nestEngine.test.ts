@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { bounds, rotate, segmentDistance, translate } from "./geometry";
 import { engineFor, NEST_ENGINES, TRUE_SHAPE_MAX_INSTANCES, type NestRequest } from "./nestEngine";
 import { jobParts, parseNestJob, type NestJob } from "./nestJob";
-import { placementTransform } from "./trueNest";
+import { placementTransform } from "./trueShape/trueNest";
 import type { Point } from "./types";
 
 const rect = (w: number, h: number): Point[] => [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }];

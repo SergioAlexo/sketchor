@@ -1,8 +1,8 @@
 /// <reference path="./clipper-lib.d.ts" />
 import ClipperLib, { type IntPoint } from "clipper-lib";
-import { area, isCCW } from "./geometry";
+import { area, isCCW } from "../geometry";
 import { offsetPolygon } from "./polygonOps";
-import type { Point } from "./types";
+import type { Point } from "../types";
 
 /**
  * No-fit polygons (N-10): the locus of positions an "orbiting" part's

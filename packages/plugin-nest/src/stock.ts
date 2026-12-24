@@ -16,21 +16,6 @@ export interface StockRow {
 }
 
 /**
- * Which stock row to open the next sheet from: the first row (in list order)
- * with remaining quantity — "open the next from inventory" taken literally,
- * not size-optimized. `used[i]` is how many sheets have already been opened
- * from row `i`; the caller owns that array, so a dry-run check never mutates
- * `stock` itself.
- */
-export function openNextStock(stock: StockRow[], used: number[]): { index: number; row: StockRow } | null {
-  for (let i = 0; i < stock.length; i++) {
-    const row = stock[i];
-    if (row.qty === null || (used[i] ?? 0) < row.qty) return { index: i, row };
-  }
-  return null;
-}
-
-/**
  * After nesting, the last sheet often only needed a fraction of the stock
  * size it was opened from — this finds the smallest available row (by area)
  * that `lastSheetBounds` (plus `margin` on every side) still fits inside, or

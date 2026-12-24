@@ -1,26 +1,24 @@
-import { translated, type Entity } from "@sketchor/core";
-import { add, polyline, text, type Command, type DocumentReadModel } from "@sketchor/plugin-sdk";
+import type { Entity } from "@sketchor/core";
+import { polyline, text, type DocumentReadModel } from "@sketchor/plugin-sdk";
 import { extractParts } from "./partExtraction";
 import { polygonsClash } from "./geometry";
-import { NEST_HOLES_LAYER, NEST_LABELS_LAYER, NEST_PARTS_LAYER, NEST_SHEET_LAYER, newGroupId, rectPoly, TRUE_NEST_LAYERS } from "./layout";
+import { NEST_LABELS_LAYER, NEST_SHEET_LAYER, rectPoly, TRUE_NEST_LAYERS } from "./layout";
 import type { Point } from "./types";
-import type { TrueNestSheet } from "./trueNest";
+import type { TrueNestSheet } from "./trueShape/trueNest";
 
 /**
- * Canvas output for the true-shape engine (N-21) — mirrors `layout.ts`'s
- * `buildNestLayout` (same stack-sheets-downward, bucket-then-group
- * convention), but draws each placement from its `materializeInstance()`
- * output instead of a baked polygon, so real arcs make it onto the canvas,
- * titles each sheet, and numbers each part.
+ * The per-sheet drawing pieces both engines' results share: a sheet's outline
+ * and title, the stacking offsets of an "all sheets in one file" export, and
+ * "Check nest". The canvas layout itself is `sheetGroups.ts`'s
+ * `buildSideBySideLayout`.
  *
  * N-31 needs outer-profile cuts, hole cuts and labels separable in the
  * exported DXF, and this codebase's "one drawing, three renderings" rule
- * means canvas/PDF/DXF all read the *same* entities — so the canvas layout
- * itself routes onto `NEST_SHEET_LAYER`/`NEST_PARTS_LAYER`/`NEST_HOLES_LAYER`/
- * `NEST_LABELS_LAYER` (`layout.ts`) rather than one flat layer.
+ * means canvas/PDF/DXF all read the *same* entities, so everything here goes
+ * onto the layers in `layout.ts` rather than one flat layer.
  */
 
-/** Sheets are stacked downward with this gap between them, in mm — matches `layout.ts`'s own convention (kept as a separate constant since the two layouts are otherwise independent). */
+/** Sheets are stacked downward with this gap between them, in mm. */
 const SHEET_GAP = 200;
 
 export interface SheetPlacementEntities {
@@ -56,72 +54,6 @@ export function sheetOutlineEntities(sheet: TrueNestSheet, label: string): { out
   const outline = polyline(rectPoly(0, 0, sheet.width, sheet.height), true, { layer: NEST_SHEET_LAYER, name: label });
   const title = text({ x: 0, y: -12 }, label, { layer: NEST_LABELS_LAYER, height: 10 });
   return { outline, title };
-}
-
-/**
- * Draws the nested layout: one titled outline per sheet, every placed
- * part's real, materialized geometry (outer on `NEST_PARTS_LAYER`, holes on
- * `NEST_HOLES_LAYER`), a number label per part, each sheet grouped. Prepend
- * `clearPreviousLayout` (from `layout.ts`, reusable as-is); apply as one batch.
- */
-export function buildTrueNestLayout(
-  sheets: TrueNestSheet[],
-  placements: SheetPlacementEntities[],
-  sheetLabel: (sheet: TrueNestSheet, index: number) => string,
-): Command[] {
-  const commands: Command[] = [];
-  const offsets = sheetOffsets(sheets);
-
-  const perSheet = new Map<number, string[]>();
-  const bucket = (s: number): string[] => {
-    let b = perSheet.get(s);
-    if (!b) {
-      b = [];
-      perSheet.set(s, b);
-    }
-    return b;
-  };
-
-  sheets.forEach((sheet, i) => {
-    const offsetY = offsets[i];
-    const label = sheetLabel(sheet, i);
-    const { outline: localOutline, title: localTitle } = sheetOutlineEntities(sheet, label);
-    const outline = translated(localOutline, 0, offsetY);
-    commands.push(add(outline));
-    bucket(i).push(outline.id);
-    const title = translated(localTitle, 0, offsetY);
-    commands.push(add(title));
-    bucket(i).push(title.id);
-  });
-
-  for (const placement of placements) {
-    const offsetY = offsets[placement.sheet] ?? 0;
-    for (const entity of placement.outerEntities) {
-      const shifted = { ...translated(entity, 0, offsetY), layer: NEST_PARTS_LAYER };
-      commands.push(add(shifted));
-      bucket(placement.sheet).push(shifted.id);
-    }
-    for (const entity of placement.holeEntities) {
-      const shifted = { ...translated(entity, 0, offsetY), layer: NEST_HOLES_LAYER };
-      commands.push(add(shifted));
-      bucket(placement.sheet).push(shifted.id);
-    }
-    const label = text(
-      { x: placement.label.at.x, y: placement.label.at.y + offsetY },
-      String(placement.number),
-      { layer: NEST_LABELS_LAYER, height: placement.label.height },
-    );
-    commands.push(add(label));
-    bucket(placement.sheet).push(label.id);
-  }
-
-  for (const [s, ids] of perSheet) {
-    if (ids.length > 0) {
-      commands.push({ type: "group-entities", groupId: newGroupId(), ids, name: sheetLabel(sheets[s], s) });
-    }
-  }
-
-  return commands;
 }
 
 /**

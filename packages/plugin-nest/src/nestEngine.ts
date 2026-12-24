@@ -1,9 +1,9 @@
 import { jobParamsMm, jobSheets, type EngineId, type NestJob } from "./nestJob";
 import { nestRasterMmAsync, type RasterNestPart, type RasterNestResult } from "./raster/rasterNest";
-import { DEFAULT_SIMPLIFY_TOLERANCE, simplifyParts } from "./simplifyParts";
-import { LEVEL_BUDGET_MS, nestTrueShapeSearch } from "./search";
+import { DEFAULT_SIMPLIFY_TOLERANCE, simplifyParts } from "./trueShape/simplifyParts";
+import { LEVEL_BUDGET_MS, nestTrueShapeSearch } from "./trueShape/search";
 import type { StockRow } from "./stock";
-import { TRUE_NEST_MAX_INSTANCES, type TrueNestPlacement, type TrueNestSheet } from "./trueNest";
+import { TRUE_NEST_MAX_INSTANCES, type TrueNestPlacement, type TrueNestSheet } from "./trueShape/trueNest";
 
 /**
  * One interface over both nesting engines (RN-06): "raster" (default, fast,

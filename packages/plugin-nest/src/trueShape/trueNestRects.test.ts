@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { nestTrueShape } from "./trueNest";
-import type { Point } from "./types";
+import type { Point } from "../types";
 
 const rect = (w: number, h: number): Point[] => [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }];
 const stock = (w: number, h: number) => [{ size: { name: "S", width: w, height: h }, qty: null }];

@@ -2,7 +2,7 @@ import { area, bounds, pointInPolygon, rotate } from "../geometry";
 import { rotationCandidates } from "../rotation";
 import type { StockRow } from "../stock";
 import type { Point } from "../types";
-import type { TrueNestPart, TrueNestPlacement, TrueNestResult, TrueNestSheet } from "../trueNest";
+import type { TrueNestPart, TrueNestPlacement, TrueNestResult, TrueNestSheet } from "../trueShape/trueNest";
 import { nestRaster, nestRasterSync, type RasterAsyncHooks, type RasterBest, type RasterInput, type RasterResult } from "./engine";
 
 /**
