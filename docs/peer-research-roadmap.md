@@ -43,6 +43,9 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-24 | **SK-10** done | The earlier probe looked at triangles only; tangent joints were the real failure. Tangency at a shared point is now a statement about directions there (`solver/tangentJoints.ts`): slot edits drop from about 60 iterations to about 9, flips from 86 to 7 in 600 trials. |
+| 2026-12-24 | **SK-11** done | A solve that stops short, or whose edit was large enough to land elsewhere, is redone by shrinking every residual in 16 steps; contradictory sketches are recognised by their flat error and do not walk (the cost that sank the first attempt). `signal`, `maxParameters` and a 250 ms drag budget (`tools/dragSolve.ts`). With SK-10: 9,069 random edits, failures 1,046 to 10, flips 127 to 4 (`flips.test.ts`). |
+| 2026-12-24 | **DR-04** done | Pure TS, no wasm rebuild needed. See F-07 in `cad-fidelity-plan.md`. |
 | 2026-12-24 | **SK-07** done | Every virtual sharp now shows faint dashed extension lines from the cut legs (screen only, not exported). |
 | 2026-12-24 | **SK-09** done | A mirror can be kept linked (press K while mirroring; off by default) and follows its originals and the line it was picked on; a grid can take its column direction from a line and keeps following it (no sketch constraints are added for such a grid). |
 | 2026-12-23 | **SK-09** path arrays | An array along a path made with `keep` is now recorded too: its copies follow the originals and the path, and the pattern panel changes the count, spacing and alignment. With the default `replace` the copies stay plain (there is no original left to follow). |
@@ -148,8 +151,8 @@ Sizes as in the other plans: **S** ≤ 2 days · **M** ≤ 1 week · **L** 1–3
 | **SK-07** | Virtual sharps: fillets keep the corner dimensions measured to — ✅ 2026-12-24 | P2 | M | SolidCraft |
 | **SK-08** | Rigid groups (constrain an imported logo or text as one body) — ✅ 2026-12-23 | P2 | M | FreeCAD |
 | **SK-09** | Associative patterns and mirrors with editable parameters — ✅ 2026-12-24 | P2 | L | SolidCraft |
-| **SK-10** | Constructive seed before LM (fewer flips, faster) | P2 | L | SolidCraft |
-| **SK-11** | Continuation, cancel and size limits for hard solves | P2 | M | SolidCraft |
+| **SK-10** | Constructive seed before LM (fewer flips, faster) — ✅ 2026-12-24 | P2 | L | SolidCraft |
+| **SK-11** | Continuation, cancel and size limits for hard solves — ✅ 2026-12-24 | P2 | M | SolidCraft |
 | **SK-12** | Configurations (named parameter sets, batch export) — ✅ 2026-12-22 | P2 | M | SolidCraft |
 | **SK-13** | Sparse normal equations for very large components — ✅ 2026-12-23 | P3 | M | SolidCraft |
 | **SK-14** | Equation curves (splines from formulas) — ✅ 2026-12-23 | P3 | M | SolidCraft |
@@ -158,7 +161,7 @@ Sizes as in the other plans: **S** ≤ 2 days · **M** ≤ 1 week · **L** 1–3
 | **DR-01** | TrueType/OpenType text to exact outlines (closes D-01) — ✅ 2026-12-01 as D-01 | P1 | M | SolidCraft, FreeCAD |
 | **DR-02** | Object fields and area labels (live length/area in text) — ✅ 2026-12-23 | P2 | M | FreeCAD |
 | **DR-03** | Weld symbols (ISO 2553 / AWS A2.4) — ✅ 2026-12-22 | P2 | M | SolidCraft, FreeCAD |
-| **DR-04** | Hidden-line projection of 3D models to 2D views (closes F-07) | P2 | L | FreeCAD, SolidCraft |
+| **DR-04** | Hidden-line projection of 3D models to 2D views (closes F-07) — ✅ 2026-12-24 | P2 | L | FreeCAD, SolidCraft |
 | **IO-01** | FreeCAD `.FCStd` sketch import, constraints included — ✅ 2026-12-22 | P2 | M | FreeCAD, FerroCAD |
 | **IO-02** | KiCad board outline import — ✅ 2026-12-22 | P3 | M | SolidCraft |
 | **MF-01** | Dogbone / T-bone corner relief for CNC routers — ✅ 2026-12-22 | P2 | M | FreeCAD |
@@ -703,7 +706,7 @@ most). `data-testid`s and metrics action ids stay English and unchanged.
 Now (P1)    AG-03 → AG-01 → AG-02      SK-01 · SK-03 · SK-02 · SK-04      QA-01      (DR-01 done)
 Next (P2)   AG-04 · SK-05 · SK-06 · SK-07 · SK-08 · SK-12 · DR-02 · DR-03 · MF-01 · IO-01 · QA-02 · QA-03
             SK-09 (after SK-04: copies must keep refs) · SK-10 → SK-11 (solver track, one person)
-            DR-04 (needs a wasm rebuild; schedule with the next occt-import-js bump) · UX-01
+            DR-04 · UX-01
 Later (P3)  SK-13 (only if the benchmark says so) · SK-14 · SK-15 · SK-16 · IO-02 · QA-04
 ```
 
