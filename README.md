@@ -138,9 +138,11 @@ plus spacing) or **around a circle** (count, sweep angle, centre, and whether
 copies rotate to follow the arc). A full 360° sweep divides by the instance
 count rather than count−1, so it doesn't stack a duplicate on the original.
 
-Copies are ordinary independent entities added in a single undoable step —
-there's no live array object linking them back to the source, so each copy is
-editable afterwards like anything else.
+Copies are ordinary entities added in a single undoable step, so each can be
+edited like anything else. The array is also remembered: select any of its
+members and the panel shows its values again — **Update** respaces or recounts
+it (existing copies keep their identity), **Explode** forgets the array and
+keeps the copies. Editing an original updates its copies.
 
 ### Measure tool
 

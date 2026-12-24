@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { CommandBus } from "../commands";
 import { SketchDocument } from "../document";
-import type { ArcEntity, LineEntity } from "../entities";
+import type { ArcEntity, DimensionEntity, LineEntity } from "../entities";
 import { writeZip } from "../mesh/zipWrite";
 import { importFcstd } from ".";
 
@@ -56,6 +56,12 @@ describe("importFcstd", () => {
     });
     expect(bus.lastSolve).toMatchObject({ dof: 0, conflicts: [] });
     const [bottom, right] = r.entities.map((e) => doc.get(e.id) as LineEntity);
+    // The two lengths are driving dimensions: editing one reshapes the sketch.
+    const width = r.entities.find((e) => e.type === "dimension")!;
+    expect(width).toMatchObject({ driving: true, value: 40 });
+    bus.execute({ type: "update-entity", entity: { ...(width as DimensionEntity), value: 55 } });
+    expect((doc.get(bottom.id) as LineEntity).b.x).toBeCloseTo(55, 6);
+    bus.undo();
     expect(bottom.a.x).toBeCloseTo(0, 6);
     expect(bottom.a.y).toBeCloseTo(0, 6);
     expect(bottom.b.x).toBeCloseTo(40, 6);
@@ -70,8 +76,21 @@ describe("importFcstd", () => {
     expect(a.startAngle).toBeCloseTo(Math.PI / 2, 9);
     expect(a.endAngle).toBeCloseTo(Math.PI, 9);
     expect(r.entities[1]).toMatchObject({ construction: true });
-    expect(r.constraints).toEqual([expect.objectContaining({ type: "radius", value: 10 })]);
+    expect(r.constraints).toEqual([]);
+    expect(r.entities).toContainEqual(expect.objectContaining({ type: "dimension", kind: "radial", target: a.id, driving: true, value: 10 }));
     expect(r.warnings).toHaveLength(2);
+  });
+
+  it("reads a B-spline exactly, its ends usable by constraints", async () => {
+    const pole = (x: number, y: number, w = 1) => `<Pole X="${x}" Y="${y}" Z="0" Weight="${w}"/>`;
+    const curve = (periodic: number, poles: string) =>
+      `<Geometry type="Part::GeomBSplineCurve"><BSplineCurve PolesCount="4" KnotsCount="2" Degree="3" IsPeriodic="${periodic}">${poles}<Knot Value="0" Mult="4"/><Knot Value="1" Mult="4"/></BSplineCurve><Construction value="0"/></Geometry>`;
+    const poles = pole(0, 0) + pole(1, 2, 2) + pole(3, 2) + pole(4, 0);
+    const r = await open(documentXml([curve(0, poles), line(4, 0, 9, 0), curve(1, poles)], [c(1, 0, 2, 1, 1)]));
+    expect(r.entities[0]).toMatchObject({ type: "spline", degree: 3, knots: [0, 0, 0, 0, 1, 1, 1, 1], weights: [1, 2, 1, 1] });
+    expect(r.entities).toHaveLength(2);
+    expect(r.constraints).toEqual([expect.objectContaining({ type: "coincident" })]);
+    expect(r.warnings).toEqual([expect.stringContaining("periodic")]);
   });
 
   it("returns an error rather than throwing on anything that is not a sketch file", async () => {

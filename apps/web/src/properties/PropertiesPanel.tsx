@@ -4,7 +4,7 @@ import { dynamicSpecOf, paramFields, resetParams, withParamValue } from "@sketch
 import type { BlockDefinition, BlockTreeNode, Command, Entity, HatchEntity, InsertEntity, PolylineEntity, SplineEntity } from "@sketchor/core";
 import { parseLin, resetAttributePositions } from "@sketchor/core";
 import { GRADIENT_NAMES, blockTree, editableAttributes, isMirroredInsert, withAttributeValues, withInsertArray, withInsertScale, explodeHatchCommands, recreateBoundaryCommands, drawOrderCommands, sameVariantIds, entityArea, entityLength, arcPointAt, arcSweep, bulgeToArc, BUILTIN_LINETYPES, dist, ellipseSweep, nurbsDomain, nurbsPointAt, findClosedRegions, isFullEllipse, layerOf, polylineLength, addSplinePoint, polylineToSpline, rebuildSpline, refitSpline, removeSplinePoint, splineToControlPoints, splineToPolyline, relieveCorners, type ReliefStyle } from "@sketchor/core";
-import { tableOf, updateTableCommand, withCell, withColumnAdded, withColumnRemoved, withRowAdded, withRowRemoved, type TableSpec } from "@sketchor/core";
+import { TableCells } from "./TableCells";
 import { canBeAnnotative, isAnnotative, scaleOffsetOf, withAnnotative, withScaleAdded, withScaleOffset, withScaleOffsetsReset, withScaleRemoved } from "@sketchor/core";
 import { cannotDrive, dimEditValue, dimValueKind, drivingCheck, withDriving, type DimensionEntity } from "@sketchor/core";
 import { dimStyleFor, FCF_MODIFIERS, fcfToggleTolerance, fcfWithSymbol, GDT_SYMBOLS, gdtSymbolSvgPath, parseFcf, toleranceWithTextHeight } from "@sketchor/core";
@@ -319,6 +319,7 @@ function Geometry({ entity, unit }: { entity: Entity; unit: DisplayUnit }) {
       return (
         <Section title="Hatch">
           <ReadRow label="Loops" value={String(entity.loops.length)} />
+          {entityArea(entity) !== null && <ReadRow label="Area" value={formatArea(entityArea(entity)!, unit)} />}
           {entity.sources && entity.sources.length > 0 && (
             <ReadRow label="Boundary" value={entity.boundaryLost ? "lost (open)" : entity.associative ? "associative" : "not associative"} />
           )}
@@ -620,44 +621,6 @@ function AnnotativeSection({ entities, applyAll, unit }: { entities: Entity[]; a
             )}
           </>
         )}
-      </div>
-    </Section>
-  );
-}
-
-/**
- * D-12: the cells of a table (a block carrying `table` data): every cell editable in place, rows and columns added
- * or removed. Each change is one `update-block`, so every instance of the table follows.
- */
-function TableCells({ insert }: { insert: InsertEntity }) {
-  const spec = tableOf(doc.getRecord("blocks", insert.block) as BlockDefinition | undefined);
-  if (!spec) return null;
-  const apply = (next: TableSpec) => {
-    const c = updateTableCommand(doc, insert.block, next);
-    if (c) bus.execute(c);
-  };
-  const cols = spec.headers.length;
-  return (
-    <Section title="Table">
-      <div data-testid="prop-table" style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, minmax(3em, 1fr))`, gap: 2 }}>
-        {spec.headers.map((h, c) => (
-          <TextField key={`h${c}`} value={h} testId={`prop-table-h-${c}`} onCommit={(v) => apply(withCell(spec, -1, c, v))} />
-        ))}
-        {spec.rows.flatMap((r, i) => r.map((v, c) => <TextField key={`${i}-${c}`} value={v} testId={`prop-table-${i}-${c}`} onCommit={(t) => apply(withCell(spec, i, c, t))} />))}
-      </div>
-      <div className="propspanel-row propspanel-actions">
-        <button className="btn ghost sm" data-testid="prop-table-add-row" onClick={() => apply(withRowAdded(spec))}>
-          + Row
-        </button>
-        <button className="btn ghost sm" data-testid="prop-table-remove-row" disabled={spec.rows.length === 0} onClick={() => apply(withRowRemoved(spec, spec.rows.length - 1))}>
-          - Row
-        </button>
-        <button className="btn ghost sm" data-testid="prop-table-add-col" onClick={() => apply(withColumnAdded(spec))}>
-          + Column
-        </button>
-        <button className="btn ghost sm" data-testid="prop-table-remove-col" disabled={cols <= 1} onClick={() => apply(withColumnRemoved(spec, cols - 1))}>
-          - Column
-        </button>
       </div>
     </Section>
   );
@@ -1138,7 +1101,7 @@ function DimensionDriving({ dim, unit }: { dim: DimensionEntity; unit: DisplayUn
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+export function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="propspanel-section">
       <div className="propspanel-section-title">{title}</div>
@@ -1166,7 +1129,7 @@ function ReadRow({ label, value }: { label: string; value: string }) {
 }
 
 /** A text field that commits on Enter/blur and reverts on Escape, re-syncing when the value changes underneath it. */
-function TextField({ value, onCommit, testId, placeholder }: { value: string; onCommit: (v: string) => void; testId?: string; placeholder?: string }) {
+export function TextField({ value, onCommit, testId, placeholder }: { value: string; onCommit: (v: string) => void; testId?: string; placeholder?: string }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   return (

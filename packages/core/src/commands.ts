@@ -13,6 +13,7 @@ import { planDefineBlock, planDeleteBlock, planExplode, planRenameBlock, planUpd
 import type { AttributeDef, BlockDefinition } from "./blocks/types";
 import { planAddLayout, planDeleteLayout, planMoveToSpace, planRenameLayout, planReorderLayouts } from "./layouts/ops";
 import { withSpace, type LayoutRecord } from "./layouts/types";
+import { followPatternSources, patternSnapshot } from "./patternRecord";
 import { carryRigid, rigidSnapshot } from "./rigidCarry";
 import { followEquation } from "./equationCurve";
 import { PARAMS_TABLE, paramEnv, refreshExpressions, validateParam, type ParamEnv } from "./expr";
@@ -169,12 +170,13 @@ export class CommandBus {
     setActiveLinetypes(this.doc);
     const assoc = associationState(this.doc);
     const rigid = rigidSnapshot(this.doc);
+    const patterns = patternSnapshot(this.doc);
     const inverse = this.apply(command);
     // The solver runs as a middleware here (roadmap T-40): whatever the
     // command did, the constraints then have their say, and the moves
     // they cause join the *same* undo entry. Anything else would make
     // Ctrl+Z leave a sketch that satisfies nothing.
-    this.undoStack.push({ command, inverse: [...this.afterApply(assoc, rigid), ...inverse] });
+    this.undoStack.push({ command, inverse: [...this.afterApply(assoc, rigid, patterns), ...inverse] });
     this.redoStack = [];
     this.emit();
   }
@@ -199,12 +201,16 @@ export class CommandBus {
   }
 
   /** Middleware after a command: the solver, then H-05 associative hatches following their boundary. Returns the inverse commands. */
-  private afterApply(assoc: ReturnType<typeof associationState>, rigid: ReadonlyMap<EntityId, Entity>): Command[] {
+  private afterApply(assoc: ReturnType<typeof associationState>, rigid: ReadonlyMap<EntityId, Entity>, patterns: ReadonlyMap<EntityId, Entity>): Command[] {
     // SK-08: members a command left behind follow their rigid group before anything is solved.
     const carried: Command[] = [];
     for (const entity of carryRigid(this.doc, rigid)) carried.unshift(...this.apply({ type: "update-entity", entity }));
+    // SK-09: pattern copies follow an edited original before the solve, so their ties have nothing to pull back.
+    for (const entity of followPatternSources(this.doc, patterns)) carried.unshift(...this.apply({ type: "update-entity", entity }));
     const solved = this.solveAfterCommand();
     const followed: Command[] = [];
+    // ...and again for originals the solver moved.
+    for (const entity of followPatternSources(this.doc, patterns)) followed.unshift(...this.apply({ type: "update-entity", entity }));
     for (const entity of reassociate(this.doc, assoc)) followed.unshift(...this.apply({ type: "update-entity", entity }));
     return [...followed, ...solved, ...carried];
   }
@@ -285,8 +291,9 @@ export class CommandBus {
     // doesn't describe where the constraints then put the geometry.
     const assoc = associationState(this.doc);
     const rigid = rigidSnapshot(this.doc);
+    const patterns = patternSnapshot(this.doc);
     const inverse = this.apply(entry.command);
-    entry.inverse = [...this.afterApply(assoc, rigid), ...inverse];
+    entry.inverse = [...this.afterApply(assoc, rigid, patterns), ...inverse];
     this.undoStack.push(entry);
     this.emit();
   }

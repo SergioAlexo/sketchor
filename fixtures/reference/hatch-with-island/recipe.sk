@@ -1,0 +1,2 @@
+# a 40 x 20 solid fill with a 10 x 10 hole: the island is not part of the area
+hatch H1 solid #808080 boundary (0, 0) (40, 0) (40, 20) (0, 20) | (5, 5) (15, 5) (15, 15) (5, 15)

@@ -2,12 +2,14 @@ import { arcFrom3Points } from "../arcs";
 import { newEntityId, type Entity } from "../entities";
 import { dist, type Point } from "../geometry";
 import { joinEntitiesExact } from "../joinExplode";
+import { straightSlot } from "../shapes";
 
 /**
  * IO-02: the board outline of a KiCad `.kicad_pcb`, for enclosure panels and
  * jigs. `Edge.Cuts` graphics (board level and inside footprints) become exact
  * lines, arcs, circles and curves, joined where their ends meet within
- * 0.01 mm; drilled holes become circles on a `DRILLS` layer. KiCad's Y points
+ * 0.01 mm; drilled holes become circles and slotted
+ * holes closed slot outlines on a `DRILLS` layer. KiCad's Y points
  * down and is flipped. Never throws: a failure comes back as `error`.
  */
 
@@ -173,6 +175,25 @@ export function importKicad(bytes: Uint8Array): KicadImportResult {
     if (diameter > 0 && drills.length < MAX_ENTITIES) drills.push({ id: newEntityId(), layer: DRILL_LAYER, type: "circle", center: up(at), radius: diameter / 2 });
   };
 
+  /** An oval drill `w` x `h` turned `degrees` counterclockwise; a height left out means a round hole. */
+  const slot = (at: Point, w: number, h: number, degrees: number): boolean => {
+    if (!(w > 0)) return false;
+    const height = h > 0 ? h : w;
+    const width = Math.min(w, height);
+    const half = (Math.max(w, height) - width) / 2;
+    if (half < 1e-9) {
+      hole(at, width);
+      return true;
+    }
+    const a = ((degrees + (height > w ? 90 : 0)) * Math.PI) / 180;
+    const c = up(at);
+    const d = { x: Math.cos(a) * half, y: Math.sin(a) * half };
+    const shape = straightSlot({ x: c.x - d.x, y: c.y - d.y }, { x: c.x + d.x, y: c.y + d.y }, width);
+    if (!shape || drills.length >= MAX_ENTITIES) return false;
+    drills.push({ id: newEntityId(), layer: DRILL_LAYER, type: "polyline", ...shape, closed: true });
+    return true;
+  };
+
   for (const n of board) {
     if (!isList(n) || typeof n[0] !== "string") continue;
     if (n[0].startsWith("gr_")) graphic(n, (p) => p);
@@ -191,8 +212,9 @@ export function importKicad(bytes: Uint8Array): KicadImportResult {
           const drill = child(g, "drill");
           const pos = xy(child(g, "at"));
           if (!drill || !pos) continue;
-          if (drill[1] === "oval") unread++;
-          else hole(place(pos), number(drill[1]));
+          // A pad's angle is its total orientation: KiCad already counts the footprint's turn in it.
+          if (drill[1] !== "oval") hole(place(pos), number(drill[1]));
+          else if (!slot(place(pos), number(drill[2]), number(drill[3]), number(child(g, "at")?.[3]) || 0)) unread++;
         }
       }
     }

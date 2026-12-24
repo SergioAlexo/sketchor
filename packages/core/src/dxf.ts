@@ -695,6 +695,7 @@ export interface DxfParseResult {
   constraints: Constraint[];
   params: TableRecord[];
   configurations?: TableRecord[];
+  patterns?: TableRecord[];
   /** X-09: unmodelled entities kept verbatim for re-save. */
   foreign: ForeignRecord[];
   /** X-04: the LAYER table as layer records (colour, on/off, locked, default linetype and lineweight); layers with only defaults are left out. */
@@ -1559,9 +1560,21 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
   // H-08: another program's DRAWORDER.
   const sortents = readSortents(collectSectionRecords(allPairs, "OBJECTS"));
 
+  // A damaged file must not put a shape with no real position in the drawing: it breaks zoom-to-fit and every export.
+  let unusable = 0;
+  const usable = (list: Entity[]): Entity[] => {
+    const kept = list.filter((e) => saneNumbers(e));
+    unusable += list.length - kept.length;
+    return kept;
+  };
+  const sane = usable(entities);
+  const sanePaper = usable(paper.entities);
+  const saneBlocks = blockDefs.map((d) => (d.entities.every((e) => saneNumbers(e)) ? d : { ...d, entities: usable(d.entities) }));
+  if (unusable) warnings.push(`${unusable} damaged ${unusable === 1 ? "shape" : "shapes"} with impossible coordinates skipped`);
+
   return {
-    entities: sortByDrawOrderTable(entities, handleToId, sortents),
-    blocks: blockDefs,
+    entities: sortByDrawOrderTable(sane, handleToId, sortents),
+    blocks: saneBlocks,
     dimStyles: dimStyles.filter((r) => !(r.name === "Standard" && Object.keys(r).length === 1)),
     warnings: dedupe(warnings),
     report: buildImportReport(allRaws),
@@ -1575,11 +1588,19 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     constraints: sketchor.data?.constraints ?? [],
     params: sketchor.data?.params ?? [],
     ...(sketchor.data?.configurations ? { configurations: sketchor.data.configurations } : {}),
+    ...(sketchor.data?.patterns ? { patterns: sketchor.data.patterns } : {}),
     layouts: paper.layouts,
-    paperEntities: sortByDrawOrderTable(paper.entities, handleToId, sortents),
+    paperEntities: sortByDrawOrderTable(sanePaper, handleToId, sortents),
     ...(sketchor.data?.sheetSet ? { sheetSet: sketchor.data.sheetSet } : !sketchor.data ? foreignSheetSet(allPairs) : {}),
     ...(sketchor.data?.annotation ? { annotation: sketchor.data.annotation } : {}),
   };
+}
+
+/** Every number in an entity is finite and small enough that arithmetic on it stays finite. */
+function saneNumbers(value: unknown, depth = 0): boolean {
+  if (typeof value === "number") return Math.abs(value) < 1e12; // false for NaN too
+  if (!value || typeof value !== "object" || depth > 8) return true;
+  return Object.values(value).every((v) => saneNumbers(v, depth + 1));
 }
 
 /** X-09: other applications' root-dictionary data (XRECORD / DICTIONARY trees) as `foreign` records with `objects`. */

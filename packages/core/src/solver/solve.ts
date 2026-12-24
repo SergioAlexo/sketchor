@@ -1,3 +1,4 @@
+import { removable, sparseEchelon, sparseNormalStep, type Echelon, type SparseRow } from "./sparse";
 import { constraintEntityIds, type Constraint, type ConstraintId, type PointRef } from "../constraints";
 import { isActive } from "../constraints";
 import type { Entity, EntityId } from "../entities";
@@ -78,6 +79,19 @@ export interface SolveOptions {
 // that can't reach this still reports its real residual.
 const DEFAULT_TOLERANCE = 1e-12;
 const DEFAULT_MAX_ITERATIONS = 64;
+
+/** SK-13: from this many free parameters the sparse routines take over (dense is as fast below it). */
+const SPARSE_FROM = 120;
+
+const sparseRows = (rows: readonly Row[], column: ReadonlyMap<number, number>): SparseRow[] =>
+  rows.map((row) => {
+    const out: SparseRow = [];
+    for (const [paramIndex, g] of row.residual.d) {
+      const col = column.get(paramIndex);
+      if (col !== undefined && g !== 0) out.push([col, g]);
+    }
+    return out;
+  });
 
 /**
  * Solves `constraints` over `entities`, returning what moved and how constrained the sketch now is.
@@ -243,7 +257,10 @@ function solveComponent(
     let converged = maxResidual(rows) <= tolerance;
     while (!converged && iterations < maxIterations && rows.length > 0 && free.length > 0) {
       iterations += 1;
-      const step = lmStep(rows, column, free.length, lambda);
+      const step =
+        free.length < SPARSE_FROM
+          ? lmStep(rows, column, free.length, lambda)
+          : sparseNormalStep(sparseRows(rows, column), rows.map((r) => r.residual.v), free.length, lambda);
       if (!step) break;
       const candidate = [...values];
       for (let i = 0; i < free.length; i++) candidate[free[i]] += step[i];
@@ -286,12 +303,13 @@ function solveComponent(
   // Diagnosis is done on the *constraint* rows only: the drag's pull is a
   // temporary wish, not a statement about how constrained the sketch is.
   const constraintRows = rows.filter((r) => r.constraint !== DRAG);
-  const rank = jacobianRank(constraintRows, column, free.length);
+  const echelon = free.length < SPARSE_FROM ? null : sparseEchelon(sparseRows(constraintRows, column), free.length);
+  const rank = echelon ? echelon.rank : jacobianRank(constraintRows, column, free.length);
   const dof = Math.max(0, free.length - rank);
   const violated = new Set<ConstraintId>();
   for (const r of constraintRows) if (Math.abs(r.residual.v) > Math.max(tolerance, 1e-6)) violated.add(r.constraint);
 
-  const under = underDefinedColumns(constraintRows, column, free.length);
+  const under = echelon ? echelon.under : underDefinedColumns(constraintRows, column, free.length);
   const underDefined: EntityId[] = [];
   for (const [id, group] of model.rigid ?? []) {
     if ([0, 1, 2].some((i) => under.has(column.get(group.start + i) ?? -1))) underDefined.push(id);
@@ -315,7 +333,7 @@ function solveComponent(
     dof,
     conflicts: [...violated],
     underDefined,
-    redundant: violated.size === 0 ? redundantConstraints(constraintRows, column, free.length, rank) : [],
+    redundant: violated.size > 0 ? [] : echelon ? sparseRedundant(constraintRows, echelon) : redundantConstraints(constraintRows, column, free.length, rank),
     residual,
     iterations,
     converged: residual <= Math.max(tolerance, 1e-6),
@@ -504,4 +522,12 @@ function redundantConstraints(
     if (jacobianRank(without, column, n) === rank) out.push(id);
   }
   return out;
+}
+
+/** {@link redundantConstraints} read off the dependencies the sparse reduction already found. */
+function sparseRedundant(rows: readonly Row[], echelon: Echelon): ConstraintId[] {
+  if (echelon.dependencies.length === 0) return [];
+  const own = new Map<ConstraintId, number[]>();
+  rows.forEach((r, i) => (own.get(r.constraint) ?? own.set(r.constraint, []).get(r.constraint)!).push(i));
+  return [...own].filter(([, indices]) => removable(echelon.dependencies, indices)).map(([id]) => id);
 }

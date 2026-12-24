@@ -128,6 +128,47 @@ export function polylineCornerCommands(doc: SketchDocument, corners: readonly { 
   return commands;
 }
 
+/**
+ * The extension lines of every virtual sharp: a construction point held on two
+ * or more straight legs, joined to each leg it lies beyond. Screen aid only.
+ */
+export function virtualSharpExtensions(doc: SketchDocument): { pointId: EntityId; hostId: EntityId; a: Point; b: Point }[] {
+  const held = new Map<EntityId, { hostId: EntityId; segment?: number }[]>();
+  for (const c of doc.constraints()) {
+    if (c.type !== "point-on-curve" || c.active === false) continue;
+    const point = doc.get(c.point.entityId);
+    if (point?.type !== "point" || !point.construction) continue;
+    const list = held.get(point.id) ?? [];
+    list.push({ hostId: c.entityId, segment: c.segment });
+    held.set(point.id, list);
+  }
+  const out: { pointId: EntityId; hostId: EntityId; a: Point; b: Point }[] = [];
+  for (const [pointId, hosts] of held) {
+    const p = (doc.get(pointId) as { p: Point }).p;
+    if (hosts.length < 2) continue;
+    for (const { hostId, segment } of hosts) {
+      const host = doc.get(hostId);
+      let ends: [Point, Point] | null = null;
+      if (host?.type === "line") ends = [host.a, host.b];
+      else if (host?.type === "polyline" && segment !== undefined && !host.bulges?.[segment]) {
+        const a = host.points[segment];
+        const b = host.points[(segment + 1) % host.points.length];
+        if (a && b) ends = [a, b];
+      }
+      if (!ends) continue;
+      const [a, b] = ends;
+      const length = dist(a, b);
+      if (length <= 1e-9) continue;
+      // Only past an end: a point on the leg itself needs no extension, one off its line has none.
+      const t = ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / (length * length);
+      const off = Math.abs((p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x)) / length;
+      if ((t >= -1e-9 && t <= 1 + 1e-9) || off > 1e-4 * Math.max(1, length)) continue;
+      out.push({ pointId, hostId, a: t < 0 ? a : b, b: p });
+    }
+  }
+  return out;
+}
+
 /** Where the two lines, extended without limit, cross; null when parallel. */
 function carrierCrossing(l: LineEntity, m: LineEntity): Point | null {
   const u = { x: l.b.x - l.a.x, y: l.b.y - l.a.y };

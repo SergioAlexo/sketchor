@@ -12,6 +12,7 @@ import {
   transformed,
   translated,
   inDrawOrder,
+  virtualSharpExtensions,
   spaceOf,
   kindBounds,
   type HighlightMark,
@@ -278,6 +279,24 @@ function renderTimed(
     ctx.setLineDash([6, 4]);
     for (const p of ui.preview) drawEntity(ctx, view, p, COLORS.preview, 1.25);
     ctx.setLineDash([]);
+  }
+
+  // SK-07: faint dashes from the cut legs to the virtual sharp.
+  for (const ext of virtualSharpExtensions(doc)) {
+    const ends = [doc.get(ext.pointId), doc.get(ext.hostId)];
+    if (ends.some((e) => !e || ui.hiddenLayers.has(layerOf(e)) || (spaceOf(e) ?? null) !== layoutName)) continue;
+    const a = worldToScreen(paperV, ext.a);
+    const b = worldToScreen(paperV, ext.b);
+    ctx.save();
+    ctx.globalAlpha = 0.45;
+    ctx.strokeStyle = COLORS.entity;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+    ctx.restore();
   }
 
   if (ui.trackingRay) drawTrackingRay(ctx, width, height, view, ui.trackingRay);

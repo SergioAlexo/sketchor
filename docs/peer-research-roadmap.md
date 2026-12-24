@@ -43,6 +43,18 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-24 | **SK-07** done | Every virtual sharp now shows faint dashed extension lines from the cut legs (screen only, not exported). |
+| 2026-12-24 | **SK-09** done | A mirror can be kept linked (press K while mirroring; off by default) and follows its originals and the line it was picked on; a grid can take its column direction from a line and keeps following it (no sketch constraints are added for such a grid). |
+| 2026-12-23 | **SK-09** path arrays | An array along a path made with `keep` is now recorded too: its copies follow the originals and the path, and the pattern panel changes the count, spacing and alignment. With the default `replace` the copies stay plain (there is no original left to follow). |
+| 2026-12-23 | **MF-01** follow-up | Dogbones now relieve corners beside arc legs too (measured between tangents; the arc is trimmed on its own circle). T-bones stay on straight edges. |
+| 2026-12-23 | **QA-02** follow-up | A hatch now has an area (islands out per its style, edges exact): Properties, `measure`, `inspect` and area fields show it - found by writing the hatch reference case, which got none. |
+| 2026-12-23 | **SK-02** follow-up | The gap and lean tolerances of Validate sketch are now editable in the panel (kept for the session, used by `autoconstrain` too). Not checked in the browser. |
+| 2026-12-23 | **IO-01**, **IO-02** follow-up | FreeCAD B-splines (non-periodic) import as exact splines; KiCad slotted holes import as closed slot outlines. Both tested on hand-written files only. |
+| 2026-12-23 | **SK-09** spacing modes | Grid patterns can spread over a total size and put copies on both sides of the originals (two checkboxes in the panel). Still not done: picked direction lines, mirrors and path arrays as records. |
+| 2026-12-23 | **SK-10** not started | Probed first: a triangle on a fixed base with both side lengths changed by up to 10x at once, 423 random trials - no mirror flips and no failed solves. Like SK-11 it needs a real failing sketch before a seeding pass earns its complexity. |
+| 2026-12-23 | **AG-03** follow-up | The plugin sandbox boundary now runs `validateCommand` too. Found on the way: a NaN coordinate passed validation (bounds skip it), so entity numbers are now checked one by one. |
+| 2026-12-23 | **SK-13** done | A 300-line connected sketch took 323 ms (150 ms already solved), over the 50 ms target. Components of 120+ free parameters now use a skyline Cholesky and a sparse row reduction (`solver/sparse.ts`): 85 ms / 17 ms; redundant constraints are read off the reduction's dependencies. The whole core suite passes with the sparse path forced on. A first solve of 300 lines is still above 50 ms. |
+| 2026-12-23 | **SK-09** done | Every pattern is recorded in a `patterns` table (`patternRecord.ts`): the Pattern panel updates its count and spacing in place (copies keep their ids, a deleted copy stays deleted), Explode forgets it, copies follow edits to the originals, and the record survives DXF. Sketch-mode constraints are re-made on update. Not done: SolidCraft's extent / centred distance types, picked direction lines, mirrors and path arrays. |
 | 2026-12-23 | **SK-08** done | Constraint kind `rigid` (button in the Constraints panel): the members share three unknowns, so the group solves as one body and other constraints may still reference its members; moving or turning one member carries the rest, reshaping one changes the group's shape. No separate frame line and no special handling of dimensions inside the group. |
 | 2026-12-23 | **AG-02**, **QA-02** follow-up | MCP `measure` tool (length, area, bounds and totals by id); reference cases can carry constraints (`commands.json`, expected DOF) - added a constrained rectangle and a parameters case. |
 | 2026-12-23 | **SK-07** polyline corners | Rounding a polyline corner now moves constraints and dimensions on it to a virtual sharp (held by `point-on-curve` with a new `segment` field naming the leg) and renumbers the references to later vertices - before this they silently held the wrong corner. No extension lines are drawn to the point. |
@@ -60,7 +72,7 @@ dimension`) and tick them off in the progress log.
 | 2026-12-22 | **SK-12** done | `configurations` table and `configurations.ts` (3 tests): save the current parameter values as a named row, activate it in one undo step; Variables panel section; kept in the native format and AC1032 DXF; CLI `convert --configuration <name>` / `--each-configuration "{name}.dxf"`. |
 | 2026-12-22 | **SK-15** done | Rectangle tool has two more Tab modes: rounded (typed radius; one closed polyline with quarter-arc bulges) and frame (typed thickness; outer and inner outline in one undo step). `roundedRect` / `insetRect` in `shapes.ts` (3 tests); checked in the app. No radius constraints are added in Sketch mode. |
 | 2026-12-22 | **IO-02** done | `core/kicad` (4 tests): Edge.Cuts lines, rectangles, arcs (KiCad 5 and 6+ forms), circles, polygons and Béziers, board level and in footprints, joined within 0.01 mm; pad and via drills as circles on DRILLS. Open, drag-drop, overlay and CLI. Slotted holes are only counted. Tested on hand-written files, not one saved by KiCad. |
-| 2026-12-22 | **IO-01** done | `core/fcstd` (3 tests): every sketch of an .FCStd on its own layer with lines, arcs, circles, ellipses, points, construction flags, and coincident / H / V / parallel / perpendicular / tangent / equal / point-on / symmetric / block / radius / diameter / distance / angle constraints (axes and origin become fixed construction geometry). Open, drag-drop, overlay (geometry only) and `sketchor` CLI. Values arrive as plain constraints, not driving dimensions; 3D placement is not applied; B-splines are skipped. Tested against hand-built XML only, not a file saved by FreeCAD. |
+| 2026-12-22 | **IO-01** done | `core/fcstd` (3 tests): every sketch of an .FCStd on its own layer with lines, arcs, circles, ellipses, points, construction flags, and coincident / H / V / parallel / perpendicular / tangent / equal / point-on / symmetric / block / radius / diameter / distance / angle constraints (axes and origin become fixed construction geometry). Open, drag-drop, overlay (geometry only) and `sketchor` CLI. Lengths and radii arrive as driving dimensions (2026-12-23), angles as plain constraints; 3D placement is not applied; B-splines are skipped. Tested against hand-built XML only, not a file saved by FreeCAD. |
 | 2026-12-22 | **SK-16** done | `axisAlignment.ts` (2 tests): replaces horizontal / vertical with parallel within each direction and one perpendicular between them, so the sketch can rotate without changing shape; button in the Constraints panel (selection or whole sketch, one undo step). |
 | 2026-12-22 | **QA-03** done | `fuzz.test.ts`: seeded random edit sequences (including constraints and validate-sketch fixes) must undo and redo exactly, random drawings survive the native and DXF round trips, and trim / split / extend / offset / fillet never throw or return non-finite numbers. No defects found on the first run. |
 | 2026-12-22 | **MF-01** done | `cornerRelief.ts` (5 tests): dogbone and T-bone arcs through the inside corners of a closed polyline read as a pocket; Properties has a cutter diameter with Dogbone / T-bone buttons. Lines only (corners beside arc legs are left); rectangles drawn as four separate lines must be joined first. |
@@ -133,13 +145,13 @@ Sizes as in the other plans: **S** ≤ 2 days · **M** ≤ 1 week · **L** 1–3
 | **SK-04** | Dimensions re-associate after trim/split/fillet — ✅ 2026-12-22 | P1 | M | FreeCAD |
 | **SK-05** | Inactive and hidden constraints — ✅ 2026-12-22 | P2 | S | FreeCAD |
 | **SK-06** | Constraint suggestions while dragging a grip — ✅ 2026-12-22 | P2 | S | FreeCAD |
-| **SK-07** | Virtual sharps: fillets keep the corner dimensions measured to — 🟡 2026-12-22 | P2 | M | SolidCraft |
+| **SK-07** | Virtual sharps: fillets keep the corner dimensions measured to — ✅ 2026-12-24 | P2 | M | SolidCraft |
 | **SK-08** | Rigid groups (constrain an imported logo or text as one body) — ✅ 2026-12-23 | P2 | M | FreeCAD |
-| **SK-09** | Associative patterns and mirrors with editable parameters (🟡 copies constrained 2026-12-01) | P2 | L | SolidCraft |
+| **SK-09** | Associative patterns and mirrors with editable parameters — ✅ 2026-12-24 | P2 | L | SolidCraft |
 | **SK-10** | Constructive seed before LM (fewer flips, faster) | P2 | L | SolidCraft |
 | **SK-11** | Continuation, cancel and size limits for hard solves | P2 | M | SolidCraft |
 | **SK-12** | Configurations (named parameter sets, batch export) — ✅ 2026-12-22 | P2 | M | SolidCraft |
-| **SK-13** | Sparse normal equations for very large components | P3 | M | SolidCraft |
+| **SK-13** | Sparse normal equations for very large components — ✅ 2026-12-23 | P3 | M | SolidCraft |
 | **SK-14** | Equation curves (splines from formulas) — ✅ 2026-12-23 | P3 | M | SolidCraft |
 | **SK-15** | Rounded and framed rectangles — ✅ 2026-12-22 | P3 | S | FreeCAD |
 | **SK-16** | Remove axis alignment (make a constrained sketch rotatable) — ✅ 2026-12-22 | P3 | S | FreeCAD |
@@ -379,7 +391,7 @@ and document) and the members none; after the solve the members get one
 `transformed` by the frame's motion. Members are excluded from other constraints
 while grouped (refuse with a reason, as `constraintBuilder` does).
 
-### SK-09 · Associative patterns and mirrors — **P2, L** — 🟡 copies tied by constraints 2026-12-01 (`66935e5`); the editable pattern record below is still open
+### SK-09 · Associative patterns and mirrors — **P2, L** — ✅ 2026-12-24 (see the progress log)
 
 **From:** SolidCraft `docs/sketch-patterns.md` + `crates/sketch/src/pattern.rs`
 (stored parameters and stable entity ids for editing an existing pattern): per

@@ -44,10 +44,19 @@ export function LayoutTabs() {
   const layouts = layoutList(doc);
   const [menu, setMenu] = useState<{ x: number; y: number; name: string } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
-  const [setup, setSetup] = useState<string | null>(null);
-  const [sheets, setSheets] = useState(false);
-  const [wizard, setWizard] = useState(false);
-  const [publishing, setPublishing] = useState(false);
+  // One dialog at a time: they sit over each other and have no backdrop.
+  const [dialog, setDialog] = useState<{ kind: "setup"; name: string } | { kind: "sheets" | "wizard" | "publish" } | null>(null);
+  const closeDialog = () => setDialog(null);
+  useEffect(() => {
+    if (!dialog) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      setDialog(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [dialog]);
 
   // A layout can disappear under the user (delete, undo of its creation): fall back to Model.
   const gone = space.layout !== null && !doc.hasRecord(LAYOUTS_TABLE, space.layout);
@@ -146,7 +155,7 @@ export function LayoutTabs() {
       <button className="layout-tab add" data-testid="layout-tab-add" onClick={add} title="New layout">
         +
       </button>
-      <button className="layout-tab" data-testid="layout-from-model" onClick={() => setWizard(true)} title="Create a layout from the model: paper, title block, scale or fit, one viewport">
+      <button className="layout-tab" data-testid="layout-from-model" onClick={() => setDialog({ kind: "wizard" })} title="Create a layout from the model: paper, title block, scale or fit, one viewport">
         From model...
       </button>
       {space.layout === null && (
@@ -180,7 +189,7 @@ export function LayoutTabs() {
         </button>
       )}
       {space.layout && (
-        <button className="layout-tab" data-testid="layout-sheets" title="Edit project, client, drawn by... for every sheet at once" onClick={() => setSheets(true)}>
+        <button className="layout-tab" data-testid="layout-sheets" title="Edit project, client, drawn by... for every sheet at once" onClick={() => setDialog({ kind: "sheets" })}>
           Sheets...
         </button>
       )}
@@ -195,22 +204,23 @@ export function LayoutTabs() {
         </button>
       )}
       {layouts.length > 1 && (
-        <button className="layout-tab" data-testid="layout-publish" title="Publish chosen layouts as the pages of one PDF" onClick={() => setPublishing(true)}>
+        <button className="layout-tab" data-testid="layout-publish" title="Publish chosen layouts as the pages of one PDF" onClick={() => setDialog({ kind: "publish" })}>
           Publish...
         </button>
       )}
       {space.layout && (
-        <button className="layout-tab setup" data-testid="layout-page-setup" onClick={() => setSetup(space.layout)} title="Page setup">
+        <button className="layout-tab setup" data-testid="layout-page-setup" onClick={() => setDialog({ kind: "setup", name: space.layout! })} title="Page setup">
           Page setup
         </button>
       )}
+      {space.layout && <ViewportControls layout={space.layout} />}
       {menu && (
         <div className="layout-menu" style={{ left: menu.x, bottom: window.innerHeight - menu.y + 4 }} onPointerDown={(e) => e.stopPropagation()}>
           <button onClick={() => { setRenaming(menu.name); setMenu(null); }}>Rename</button>
           <button onClick={() => { duplicate(menu.name); setMenu(null); }}>Duplicate</button>
           <button onClick={() => { move(menu.name, -1); setMenu(null); }}>Move left</button>
           <button onClick={() => { move(menu.name, 1); setMenu(null); }}>Move right</button>
-          <button onClick={() => { setSetup(menu.name); setMenu(null); }}>Page setup...</button>
+          <button onClick={() => { setDialog({ kind: "setup", name: menu.name }); setMenu(null); }}>Page setup...</button>
           <button onClick={() => { remove(menu.name); setMenu(null); }}>Delete</button>
           {/* L-02 / L-09: an installed sheet template in one click; with none installed the wizard offers to install one. */}
           {loadContributedTemplates().slice(0, 8).map((t, i) => (
@@ -219,14 +229,14 @@ export function LayoutTabs() {
             </button>
           ))}
           {loadContributedTemplates().length === 0 && (
-            <button data-testid="layout-menu-template" onClick={() => { setWizard(true); setMenu(null); }}>New from template...</button>
+            <button data-testid="layout-menu-template" onClick={() => { setDialog({ kind: "wizard" }); setMenu(null); }}>New from template...</button>
           )}
         </div>
       )}
-      {publishing && <PublishDialog current={space.layout} onClose={() => setPublishing(false)} />}
-      {wizard && <LayoutWizard onClose={() => setWizard(false)} />}
-      {sheets && <SheetsDialog onClose={() => setSheets(false)} />}
-      {setup && <PageSetupDialog name={setup} onClose={() => setSetup(null)} />}
+      {dialog?.kind === "publish" && <PublishDialog current={space.layout} onClose={closeDialog} />}
+      {dialog?.kind === "wizard" && <LayoutWizard onClose={closeDialog} />}
+      {dialog?.kind === "sheets" && <SheetsDialog onClose={closeDialog} />}
+      {dialog?.kind === "setup" && <PageSetupDialog key={dialog.name} name={dialog.name} onClose={closeDialog} />}
     </div>
   );
 }

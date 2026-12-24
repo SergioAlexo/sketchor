@@ -142,10 +142,54 @@ function mismatch(value: unknown, schema: Schema, path: string): string | null {
   }
 }
 
+/** The path of the first NaN or infinite number inside a value, as a message. */
+function nonFinite(value: unknown, path: string, depth: number): string | null {
+  if (typeof value === "number") return Number.isFinite(value) ? null : `${path} must be a finite number`;
+  if (typeof value !== "object" || value === null || depth > 12) return null;
+  for (const [key, item] of Object.entries(value)) {
+    const bad = nonFinite(item, `${path}.${key}`, depth + 1);
+    if (bad) return bad;
+  }
+  return null;
+}
+
+/**
+ * Fields the plain kinds cannot do without. Bounds alone do not catch a missing
+ * one: a text without `rotation` passed, then measured as NaN everywhere.
+ */
+const REQUIRED_FIELDS: Record<string, string> = {
+  line: "a:p b:p",
+  circle: "center:p radius:n",
+  arc: "center:p radius:n startAngle:n endAngle:n",
+  point: "p:p",
+  polyline: "points:a closed:b",
+  text: "at:p text:s height:n rotation:n",
+  mtext: "at:p width:n attachment:n text:s height:n rotation:n",
+  image: "insert:p width:n height:n rotation:n",
+};
+
+function missingField(value: Record<string, unknown>, path: string): string | null {
+  for (const spec of REQUIRED_FIELDS[value.type as string]?.split(" ") ?? []) {
+    const [name, kind] = spec.split(":");
+    const v = value[name];
+    const ok =
+      kind === "p" ? isObject(v) && typeof v.x === "number" && typeof v.y === "number"
+      : kind === "n" ? typeof v === "number"
+      : kind === "s" ? typeof v === "string"
+      : kind === "b" ? typeof v === "boolean"
+      : Array.isArray(v);
+    if (!ok) return `${path}.${name} is required`;
+  }
+  return null;
+}
+
 /** An entity the drawing can actually work with: an id, a registered kind, and geometry that has finite bounds. */
 function badEntity(value: Record<string, unknown>, path: string): string | null {
   if (typeof value.id !== "string" || !value.id) return `${path}.id must be a non-empty string`;
   if (typeof value.type !== "string" || !getKind(value.type)) return `${path}.type "${String(value.type)}" is not an entity type`;
+  // Bounds skip a NaN point, so the numbers are checked one by one.
+  const bad = nonFinite(value, path, 0) ?? missingField(value, path);
+  if (bad) return bad;
   // A block instance's bounds come from its definition, which the command may be about to add.
   if (value.type === "insert") return mismatch(value.insert, point, `${path}.insert`);
   try {

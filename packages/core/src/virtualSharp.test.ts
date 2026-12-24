@@ -3,7 +3,7 @@
  * part was designed around, and the sketch must not become over-constrained.
  */
 import { filletCorners, filletPolylineCorner } from "./fillet";
-import { polylineCornerCommands } from "./virtualSharp";
+import { polylineCornerCommands, virtualSharpExtensions } from "./virtualSharp";
 import type { PolylineEntity } from "./entities";
 import type { PointRef } from "./constraints";
 import { describe, expect, it } from "vitest";
@@ -96,6 +96,13 @@ describe("virtual sharps on polyline corners", () => {
     expect(at("w", "b")).toEqual({ x: 0, y: 30 });
     expect(bus.lastSolve?.status).not.toBe("conflict");
     expect(bus.lastSolve?.updates).toEqual([]);
+  });
+
+  it("draws an extension from each cut leg to the old corner", () => {
+    const { doc } = build((pl) => ({ polyline: filletPolylineCorner(pl, 2, 5)!, cut: [2] }));
+    const lines = virtualSharpExtensions(doc);
+    expect(lines.map((l) => l.b)).toEqual([{ x: 40, y: 30 }, { x: 40, y: 30 }]);
+    expect(lines.map((l) => `${l.a.x},${l.a.y}`).sort()).toEqual(["35,30", "40,25"]);
   });
 
   it("works with every corner rounded at once, and undoes in one step", () => {

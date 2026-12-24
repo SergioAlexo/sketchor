@@ -1,12 +1,12 @@
-import { useState } from "react";
-import { centroidOfEntities, patternCopyCount, type Entity, type PatternSpec } from "@sketchor/core";
-import { applyPattern, doc, useApp } from "../state/store";
+import { useEffect, useState } from "react";
+import { centroidOfEntities, patternCopyCount, patternOf, type Entity, type PathArraySpec, type PatternSpec } from "@sketchor/core";
+import { applyPattern, doc, explodePattern, updatePattern, useApp } from "../state/store";
 
 /**
  * Pattern (array) panel: repeats the current selection in a grid or around a
- * circle. Copies are ordinary independent entities added in one undoable
- * step — there's no live array object linking them to the source, so each
- * copy can be edited afterwards like anything else.
+ * circle. The copies are ordinary entities added in one undoable step; the
+ * array is also recorded (SK-09), so selecting any of its members brings its
+ * parameters back here to be changed.
  */
 export function PatternPanel({ onClose }: { onClose: () => void }) {
   const selection = useApp((s) => s.selection);
@@ -20,6 +20,9 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
   const [count, setCount] = useState(6);
   const [totalAngle, setTotalAngle] = useState(360);
   const [rotateItems, setRotateItems] = useState(true);
+  const [extent, setExtent] = useState(false);
+  const [centred, setCentred] = useState(false);
+  const [followLine, setFollowLine] = useState(false);
 
   // Default the circular centre to the selection's centroid, recomputed as the
   // selection changes so it stays sensible without extra fiddling.
@@ -30,12 +33,51 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
     ? { x: Number(centerOverride.x) || 0, y: Number(centerOverride.y) || 0 }
     : centroid;
 
+  // SK-09: the recorded array the selection belongs to, whose values the fields then show.
+  const current = selection.map((id) => patternOf(doc, id)).find((p) => !!p) ?? null;
+  const currentKey = current ? JSON.stringify([current.name, current.spec]) : "";
+  useEffect(() => {
+    if (!current) return;
+    const s = current.spec;
+    if (s.kind === "path" || s.kind === "mirror") return;
+    setKind(s.kind);
+    if (s.kind === "rectangular") {
+      setColumns(s.columns);
+      setRows(s.rows);
+      setColumnSpacing(s.columnSpacing);
+      setRowSpacing(s.rowSpacing);
+      setExtent(!!s.extent);
+      setCentred(!!s.centred);
+      setFollowLine(!!s.direction);
+    } else {
+      setCount(s.count);
+      setTotalAngle(Math.round(((s.totalAngle * 180) / Math.PI) * 1e6) / 1e6);
+      setRotateItems(s.rotateItems);
+      setCenterOverride({ x: String(s.center.x), y: String(s.center.y) });
+    }
+    // Only when another pattern (or new values of this one) comes into view, not on every render.
+  }, [currentKey]);
+
+  // The grid's direction: a recorded array keeps its own line, a new one takes the line selected last.
+  const recordedLine = current?.spec.kind === "rectangular" ? current.spec.direction : undefined;
+  const line = recordedLine ?? (selectionEntities.length > 1 ? [...selectionEntities].reverse().find((e) => e.type === "line")?.id : undefined);
+  const direction = followLine ? line : undefined;
+
   const spec: PatternSpec =
     kind === "rectangular"
-      ? { kind, columns, rows, columnSpacing, rowSpacing }
+      ? { kind, columns, rows, columnSpacing, rowSpacing, ...(extent ? { extent } : {}), ...(centred ? { centred } : {}), ...(direction ? { direction } : {}) }
       : { kind, count, center, totalAngle: (totalAngle * Math.PI) / 180, rotateItems };
 
-  const willAdd = selection.length ? patternCopyCount(spec, selection.length) : 0;
+  const sourceCount = selection.filter((id) => id !== (spec.kind === "rectangular" ? spec.direction : undefined)).length;
+  const willAdd = sourceCount ? patternCopyCount(spec, sourceCount) : 0;
+
+  if (current && current.spec.kind === "mirror") {
+    return <LinkedMirror name={current.name} followsLine={!!current.spec.line} onClose={onClose} />;
+  }
+
+  if (current && current.spec.kind === "path") {
+    return <PathArrayFields key={currentKey} name={current.name} spec={current.spec} onClose={onClose} />;
+  }
 
   return (
     <aside className="diagpanel" data-testid="pattern-panel">
@@ -79,7 +121,7 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
               />
             </label>
             <label>
-              Column spacing
+              {extent ? "Total width" : "Column spacing"}
               <input
                 type="number"
                 value={columnSpacing}
@@ -98,7 +140,7 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
               />
             </label>
             <label>
-              Row spacing
+              {extent ? "Total height" : "Row spacing"}
               <input
                 type="number"
                 value={rowSpacing}
@@ -106,6 +148,20 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
                 data-testid="pattern-row-spacing"
               />
             </label>
+            <label className="checkbox">
+              <input type="checkbox" checked={extent} onChange={(e) => setExtent(e.target.checked)} data-testid="pattern-extent" />
+              Spread over a total size
+            </label>
+            <label className="checkbox">
+              <input type="checkbox" checked={centred} onChange={(e) => setCentred(e.target.checked)} data-testid="pattern-centred" />
+              Copies on both sides
+            </label>
+            {line && (
+              <label className="checkbox" title="Columns run along the line selected last, and keep following it">
+                <input type="checkbox" checked={followLine} onChange={(e) => setFollowLine(e.target.checked)} data-testid="pattern-direction" />
+                Columns follow the selected line
+              </label>
+            )}
           </>
         ) : (
           <>
@@ -169,6 +225,16 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
       </div>
 
       <div className="diagpanel-actions">
+        {current && (
+          <>
+            <button className="btn primary" onClick={() => updatePattern(current.name, spec)} data-testid="pattern-update">
+              Update {current.name}
+            </button>
+            <button className="btn" onClick={() => explodePattern(current.name)} title="Keep the copies, forget the pattern" data-testid="pattern-explode">
+              Explode
+            </button>
+          </>
+        )}
         <button
           className="btn primary"
           onClick={() => applyPattern(spec)}
@@ -183,7 +249,77 @@ export function PatternPanel({ onClose }: { onClose: () => void }) {
         <div className="diagpanel-empty" data-revision={revision}>
           {selection.length === 0
             ? "Select the geometry to repeat, then choose a layout."
-            : `${selection.length} selected — ${willAdd} ${willAdd === 1 ? "copy" : "copies"} will be added as one undoable step.`}
+            : `${sourceCount} to repeat — ${willAdd} ${willAdd === 1 ? "copy" : "copies"} will be added as one undoable step.`}
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+/** SK-09: the values of a recorded array along a path (made by the `arraypath` tool with `keep`). */
+function PathArrayFields({ name, spec, onClose }: { name: string; spec: PathArraySpec; onClose: () => void }) {
+  const [draft, setDraft] = useState(spec);
+  const byCount = draft.mode === "count";
+  return (
+    <aside className="diagpanel" data-testid="pattern-panel">
+      <div className="diagpanel-header">
+        <span>Array along path</span>
+        <button className="btn ghost" onClick={onClose} title="Hide panel">
+          ✕
+        </button>
+      </div>
+      <div className="diagpanel-options">
+        <label className="checkbox">
+          <input type="checkbox" checked={!byCount} onChange={(e) => setDraft({ ...draft, mode: e.target.checked ? "spacing" : "count", spacing: draft.spacing > 0 ? draft.spacing : 10 })} data-testid="pattern-path-by-spacing" />
+          Set the spacing instead of the count
+        </label>
+        <label>
+          {byCount ? "Count" : "Spacing"}
+          <input
+            type="number"
+            value={byCount ? draft.count : draft.spacing}
+            onChange={(e) => {
+              const v = Number(e.target.value) || 0;
+              setDraft(byCount ? { ...draft, count: Math.max(1, Math.floor(v)) } : { ...draft, spacing: v });
+            }}
+            data-testid="pattern-path-value"
+          />
+        </label>
+        <label className="checkbox">
+          <input type="checkbox" checked={draft.align} onChange={(e) => setDraft({ ...draft, align: e.target.checked })} data-testid="pattern-path-align" />
+          Turn copies with the path
+        </label>
+      </div>
+      <div className="diagpanel-actions">
+        <button className="btn primary" disabled={!byCount && !(draft.spacing > 0)} onClick={() => updatePattern(name, draft)} data-testid="pattern-update">
+          Update {name}
+        </button>
+        <button className="btn" onClick={() => explodePattern(name)} title="Keep the copies, forget the pattern" data-testid="pattern-explode">
+          Explode
+        </button>
+      </div>
+    </aside>
+  );
+}
+
+/** SK-09: a mirror made with "keep linked". It has no numbers to edit, only the link to drop. */
+function LinkedMirror({ name, followsLine, onClose }: { name: string; followsLine: boolean; onClose: () => void }) {
+  return (
+    <aside className="diagpanel" data-testid="pattern-panel">
+      <div className="diagpanel-header">
+        <span>Linked mirror</span>
+        <button className="btn ghost" onClick={onClose} title="Hide panel">
+          ✕
+        </button>
+      </div>
+      <div className="diagpanel-actions">
+        <button className="btn" onClick={() => explodePattern(name)} title="Keep the copies, forget the link" data-testid="pattern-explode">
+          Explode
+        </button>
+      </div>
+      <div className="diagpanel-list">
+        <div className="diagpanel-empty">
+          {name}: the mirrored copies follow their originals{followsLine ? " and the mirror line" : ""}. Explode to edit them on their own.
         </div>
       </div>
     </aside>

@@ -1,12 +1,14 @@
 import type { Constraint, PointRef } from "../constraints";
+import { dimBetweenPoints, dimOfCircle } from "../dimensions/build";
 import { newEntityId, type Entity, type EntityId } from "../entities";
-import type { Point } from "../geometry";
+import { arcSweep, type Point } from "../geometry";
 import { openZip } from "../mesh/parse2";
 
 /**
  * IO-01: the sketches of a FreeCAD `.FCStd` file, constraints included. The
  * file is a zip; `Document.xml` holds each sketch's geometry and constraint
- * list as plain XML, so no CAD kernel is needed. Each sketch lands on its own
+ * list as plain XML, so no CAD kernel is needed. Lengths and radii arrive as
+ * driving dimensions, so their values stay editable. Each sketch lands on its own
  * layer in its own local XY (its 3D placement is not applied). Never throws:
  * a failure comes back as `error`.
  */
@@ -24,6 +26,7 @@ const MAX_XML_BYTES = 64 * 1024 * 1024;
 const MAX_GEOMETRY = 50_000;
 const MAX_CONSTRAINTS = 100_000;
 const MAX_COORD = 1e9;
+const MAX_POLES = 10_000;
 
 /** FreeCAD's `Sketcher::ConstraintType`. */
 const T = { coincident: 1, horizontal: 2, vertical: 3, parallel: 4, tangent: 5, distance: 6, distanceX: 7, distanceY: 8, angle: 9, perpendicular: 10, radius: 11, equal: 12, pointOnObject: 13, symmetric: 14, internal: 15, block: 17, diameter: 18 } as const;
@@ -50,6 +53,9 @@ interface RawGeometry {
   kind: string;
   attrs: Attrs;
   construction: boolean;
+  /** B-spline only: its control points and distinct knots. */
+  poles: Attrs[];
+  knots: Attrs[];
 }
 
 interface RawSketch {
@@ -82,9 +88,11 @@ function readSketches(xml: string): RawSketch[] {
       if (!sketch) sketches.set(object, (sketch = { name: object, geometry: [], constraints: [] }));
       // "ExternalGeo" repeats the axes and projected edges; only the sketch's own geometry is read.
       if (property === "Geometry") {
-        if (name === "Geometry" && sketch.geometry.length < MAX_GEOMETRY) sketch.geometry.push((geometry = { kind: attrs.type ?? "", attrs: {}, construction: false }));
+        if (name === "Geometry" && sketch.geometry.length < MAX_GEOMETRY) sketch.geometry.push((geometry = { kind: attrs.type ?? "", attrs: {}, construction: false, poles: [], knots: [] }));
         else if (geometry && name === "Construction") geometry.construction = attrs.value === "1";
-        else if (geometry && ["LineSegment", "Circle", "ArcOfCircle", "Ellipse", "ArcOfEllipse", "GeomPoint"].includes(name)) geometry.attrs = attrs;
+        else if (geometry && ["LineSegment", "Circle", "ArcOfCircle", "Ellipse", "ArcOfEllipse", "GeomPoint", "BSplineCurve"].includes(name)) geometry.attrs = attrs;
+        else if (geometry && name === "Pole" && geometry.poles.length < MAX_POLES) geometry.poles.push(attrs);
+        else if (geometry && name === "Knot" && geometry.knots.length < MAX_POLES) geometry.knots.push(attrs);
       } else if (property === "Constraints" && name === "Constrain" && sketch.constraints.length < MAX_CONSTRAINTS) sketch.constraints.push(attrs);
     }
   }
@@ -110,6 +118,24 @@ function toEntity(g: RawGeometry, layer: string): Entity | null {
   if (g.kind === "Part::GeomPoint") {
     const p = point(a, "X", "Y");
     return finite(p.x, p.y) ? { ...base, type: "point", p } : null;
+  }
+  if (g.kind === "Part::GeomBSplineCurve") {
+    // A periodic curve's knots wrap round; our splines are clamped, so those are left out.
+    if (a.IsPeriodic === "1") return null;
+    const degree = num(a, "Degree");
+    const controlPoints = g.poles.map((p) => point(p, "X", "Y"));
+    const weights = g.poles.map((p) => (p.Weight === undefined ? 1 : num(p, "Weight")));
+    const knots: number[] = [];
+    for (const k of g.knots) {
+      const value = num(k, "Value");
+      const mult = num(k, "Mult");
+      if (!(Number.isInteger(mult) && mult > 0 && mult <= 12) || !Number.isFinite(value) || value < (knots[knots.length - 1] ?? value)) return null;
+      for (let i = 0; i < mult; i++) knots.push(value);
+    }
+    if (!(Number.isInteger(degree) && degree >= 1 && degree <= 11) || controlPoints.length <= degree) return null;
+    if (knots.length !== controlPoints.length + degree + 1 || !finite(...controlPoints.flatMap((p) => [p.x, p.y])) || !weights.every((w) => w > 0)) return null;
+    const rational = weights.some((w) => w !== 1);
+    return { ...base, type: "spline", degree, controlPoints, knots, ...(rational ? { weights } : {}), closed: false };
   }
   const center = point(a, "CenterX", "CenterY");
   if (!finite(center.x, center.y)) return null;
@@ -143,10 +169,15 @@ function convert(sketch: RawSketch, layer: string, out: FcstdImportResult): void
   const geometry = sketch.geometry.map((g) => toEntity(g, layer));
   for (const e of geometry) if (e) out.entities.push(e);
   const unread = geometry.filter((e) => !e).length;
-  if (unread) out.warnings.push(`${sketch.name}: ${unread} shapes of a kind Sketchor cannot read (B-splines and others) were skipped`);
+  if (unread) out.warnings.push(`${sketch.name}: ${unread} shapes of a kind Sketchor cannot read (periodic B-splines and others) were skipped`);
 
   let skipped = 0;
+  let dimensions = 0;
   let n = 0;
+  const drive = (dim: Entity) => {
+    out.entities.push(dim);
+    dimensions++;
+  };
   const cid = () => `fc-${newEntityId()}-${n++}`;
   const push = (c: Constraint) => out.constraints.push(c);
   const helpers = new Map<string, Entity>();
@@ -177,18 +208,20 @@ function convert(sketch: RawSketch, layer: string, out: FcstdImportResult): void
     if (pos === 3) return e.type === "circle" || e.type === "arc" || e.type === "ellipse" ? ref("center") : null;
     return e.type === "circle" ? null : ref(pos === 2 ? "b" : "a");
   };
-  /** A construction line between two points, for relations we only express on lines. */
-  const joining = (a: PointRef, b: PointRef): EntityId => {
-    const at = (r: PointRef): Point => {
+  /** Where a referenced point is now. */
+  const at = (r: PointRef): Point => {
       const e = out.entities.find((x) => x.id === r.entityId)!;
       if (e.type === "line") return r.point === "b" ? e.b : e.a;
       if (e.type === "point") return e.p;
+      if (e.type === "spline") return e.controlPoints[r.point === "b" ? e.controlPoints.length - 1 : 0];
       if (e.type === "arc" && r.point !== "center") {
         const t = r.point === "b" ? e.endAngle : e.startAngle;
         return { x: e.center.x + e.radius * Math.cos(t), y: e.center.y + e.radius * Math.sin(t) };
       }
       return (e as { center?: Point }).center ?? { x: 0, y: 0 };
-    };
+  };
+  /** A construction line between two points, for relations we only express on lines. */
+  const joining = (a: PointRef, b: PointRef): EntityId => {
     const line: Entity = { id: newEntityId(), layer, construction: true, linetype: "DASHED", type: "line", a: at(a), b: at(b) };
     out.entities.push(line);
     push({ id: cid(), type: "coincident", a: { entityId: line.id, point: "a" }, b: a });
@@ -212,7 +245,7 @@ function convert(sketch: RawSketch, layer: string, out: FcstdImportResult): void
     const a = first !== -2000 ? pointOf(first, p1) : null;
     const b = second !== -2000 ? pointOf(second, p2) : null;
     const add = (k: Constraint) => push({ ...k, ...off });
-    const before = out.constraints.length;
+    const before = out.constraints.length + dimensions;
 
     switch (type) {
       case T.coincident:
@@ -256,7 +289,17 @@ function convert(sketch: RawSketch, layer: string, out: FcstdImportResult): void
         break;
       case T.radius:
       case T.diameter:
-        if (isRound(A) && value > 0) add({ id: cid(), type: "radius", entityId: A!.id, value: type === T.radius ? value : value / 2 });
+        if (!isRound(A) || !(value > 0)) break;
+        if (c.IsActive === "0") add({ id: cid(), type: "radius", entityId: A!.id, value: type === T.radius ? value : value / 2 });
+        else {
+          const round = A as Extract<Entity, { type: "circle" | "arc" }>;
+          // The leader leaves through the middle of an arc, up and to the right of a circle.
+          const sweep = round.type === "arc" ? arcSweep(round.startAngle, round.endAngle, round.ccw) : 0;
+          const angle = round.type === "arc" ? round.startAngle + (round.ccw ? sweep : -sweep) / 2 : Math.PI / 4;
+          const through = { x: round.center.x + round.radius * Math.cos(angle), y: round.center.y + round.radius * Math.sin(angle) };
+          const dim = dimOfCircle(round, through, type === T.radius ? "radial" : "diametric", { layer });
+          if (dim) drive({ ...dim, driving: true, value });
+        }
         break;
       case T.distance:
       case T.distanceX:
@@ -272,7 +315,21 @@ function convert(sketch: RawSketch, layer: string, out: FcstdImportResult): void
           from = { entityId: helper("origin").id, point: "a" };
           to = a;
         }
-        if (from && to && Number.isFinite(value) && value !== 0) add({ id: cid(), type: "distance", a: from, b: to, value: Math.abs(value), ...axis });
+        if (!from || !to || !Number.isFinite(value) || value === 0) break;
+        if (c.IsActive === "0") add({ id: cid(), type: "distance", a: from, b: to, value: Math.abs(value), ...axis });
+        else {
+          const [s, e] = [at(from), at(to)];
+          const length = Math.hypot(e.x - s.x, e.y - s.y);
+          const off = Math.max(5, length * 0.15);
+          const mid = { x: (s.x + e.x) / 2, y: (s.y + e.y) / 2 };
+          // Beside the measured direction: below a horizontal one, left of a vertical one, off to the side of a slope.
+          const placement =
+            type === T.distanceX ? { x: mid.x, y: Math.min(s.y, e.y) - off }
+            : type === T.distanceY ? { x: Math.min(s.x, e.x) - off, y: mid.y }
+            : { x: mid.x - ((e.y - s.y) / (length || 1)) * off, y: mid.y + ((e.x - s.x) / (length || 1)) * off };
+          const dim = dimBetweenPoints(s, e, placement, "axis" in axis ? "linear" : "aligned", { layer }, [from, to]);
+          drive({ ...dim, ...("axis" in axis ? { angle: axis.axis === "x" ? 0 : Math.PI / 2 } : {}), driving: true, value: Math.abs(value) });
+        }
         break;
       }
       case T.angle: {
@@ -289,7 +346,7 @@ function convert(sketch: RawSketch, layer: string, out: FcstdImportResult): void
       default:
         break;
     }
-    if (out.constraints.length === before) skipped++;
+    if (out.constraints.length + dimensions === before) skipped++;
   }
   if (skipped) out.warnings.push(`${sketch.name}: ${skipped} constraints with no equivalent here were skipped`);
 }

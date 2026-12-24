@@ -1076,7 +1076,8 @@ export function Viewport() {
   /** Zoom-extents: frames `ids` if given and non-empty, else every visible entity. */
   const fitView = (ids?: EntityId[]) => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    // A canvas with no size would "fit" at the smallest zoom and lose the drawing.
+    if (!canvas || canvas.clientWidth < 1 || canvas.clientHeight < 1) return;
     const hidden = hiddenLayerSet();
     const visible = doc.all().filter((e) => !hidden.has(layerOf(e)) && inActiveSpace(e));
     const targets = ids && ids.length ? visible.filter((e) => ids.includes(e.id)) : visible;

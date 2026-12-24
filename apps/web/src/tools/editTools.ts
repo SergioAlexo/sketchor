@@ -369,13 +369,15 @@ export class FilletTool implements Tool {
 export class ChamferTool implements Tool {
   readonly id = "chamfer" as const;
   distance = 0;
+  /** Distance along the second line when it differs ("5;8"; a comma would read as a typed point); null = the same as the first. */
+  second: number | null = null;
   private first: { entity: Entity; at: Point } | null = null;
   private message: string | null = null;
 
   prompt(): string {
     if (this.message) return this.message;
-    const d = `distance ${fmt(this.distance)}`;
-    return this.first ? `Chamfer (${d}): click the second line on the side to keep` : `Chamfer (${d}): type a distance, then click the first line on the side to keep`;
+    const d = this.second === null ? `distance ${fmt(this.distance)}` : `distances ${fmt(this.distance)}, ${fmt(this.second)}`;
+    return this.first ? `Chamfer (${d}): click the second line on the side to keep` : `Chamfer (${d}): type a distance (or two, as 5;8), then click the first line on the side to keep`;
   }
   busy(): boolean {
     return this.first !== null;
@@ -388,9 +390,11 @@ export class ChamferTool implements Tool {
     this.message = null;
   }
   typed(ctx: ToolContext, text: string): boolean {
-    const d = parseLength(text, ctx.displayUnit());
-    if (d === null || d < 0) return false;
+    const parts = text.split(";").map((t) => parseLength(t, ctx.displayUnit()));
+    const [d, e] = parts;
+    if (parts.length > 2 || parts.some((v) => v === null || v < 0) || d === null || d === undefined) return false;
     this.distance = d;
+    this.second = e === undefined || e === d ? null : e;
     this.message = null;
     return true;
   }
@@ -406,13 +410,14 @@ export class ChamferTool implements Tool {
       return;
     }
     if (this.first.entity.id === target.id) return;
-    if (this.distance <= 0) {
+    const d2 = this.second ?? this.distance;
+    if (this.distance <= 0 || d2 <= 0) {
       this.message = "Type a chamfer distance first";
       return;
     }
     if (this.first.entity.type !== "line" || target.type !== "line") {
       // T-17: distances are measured along each curve from where they meet; a circle is not trimmed.
-      const c = chamferCurves(this.first.entity, target, this.distance, this.distance, this.first.at, p.world);
+      const c = chamferCurves(this.first.entity, target, this.distance, d2, this.first.at, p.world);
       if (!c) {
         this.message = "Can't chamfer these: they don't meet, or the distance is too large for them";
         this.first = null;
@@ -426,7 +431,7 @@ export class ChamferTool implements Tool {
       this.first = null;
       return;
     }
-    const r = chamferLines(this.first.entity as LineEntity, target, this.distance, this.distance, this.first.at, p.world);
+    const r = chamferLines(this.first.entity as LineEntity, target, this.distance, d2, this.first.at, p.world);
     if (!r || !r.chamfer) {
       this.message = "Can't chamfer these: parallel lines, or the distance is too large for them";
       this.first = null;

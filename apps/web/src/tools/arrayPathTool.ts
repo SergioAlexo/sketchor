@@ -1,5 +1,5 @@
 import type { Command, Entity, Point } from "@sketchor/core";
-import { pathOf, pathPatternCommands, pathPatternCopyCount, type PathPattern } from "@sketchor/core";
+import { createPatternCommands, pathOf, pathPatternCommands, pathPatternCopyCount, type PathPattern } from "@sketchor/core";
 import type { ToolId } from "../state/store";
 import type { Pick, Tool, ToolContext } from "./tool";
 import { parseLength } from "./typedInput";
@@ -87,7 +87,9 @@ export class ArrayPathTool implements Tool {
       return;
     }
     const spec = this.spec(target.id);
-    const commands: Command[] = pathPatternCommands(ctx.doc, selection, spec);
+    // Kept originals make the array editable afterwards (SK-09); replacing them leaves plain copies.
+    const { replaceSource, ...path } = spec;
+    const commands: Command[] = replaceSource ? pathPatternCommands(ctx.doc, selection, spec) : createPatternCommands(ctx.doc, selection, { kind: "path", ...path });
     if (commands.length === 0) {
       this.message = pathPatternCopyCount(ctx.doc, spec, selection.length) === 0 ? "That layout puts nothing on this path" : "Nothing to array";
       return;
