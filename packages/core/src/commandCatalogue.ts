@@ -166,6 +166,11 @@ const REQUIRED_FIELDS: Record<string, string> = {
   text: "at:p text:s height:n rotation:n",
   mtext: "at:p width:n attachment:n text:s height:n rotation:n",
   image: "insert:p width:n height:n rotation:n",
+  ellipse: "center:p majorAxis:p ratio:n start:n end:n",
+  spline: "degree:n controlPoints:a knots:a closed:b",
+  hatch: "loops:a paint:o",
+  insert: "block:s insert:p scale:p rotation:n attributes:o",
+  dimension: "kind:s defPoints:a",
 };
 
 function missingField(value: Record<string, unknown>, path: string): string | null {
@@ -177,6 +182,7 @@ function missingField(value: Record<string, unknown>, path: string): string | nu
       : kind === "n" ? typeof v === "number"
       : kind === "s" ? typeof v === "string"
       : kind === "b" ? typeof v === "boolean"
+      : kind === "o" ? isObject(v)
       : Array.isArray(v);
     if (!ok) return `${path}.${name} is required`;
   }
