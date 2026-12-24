@@ -143,3 +143,22 @@ export function together(...solids: Solid[]): Solid {
   }
   return b.done();
 }
+
+/** The same solid with its normals averaged from the facets by area and rounded to 32 bits, as the STEP reader delivers it. */
+export function asImported(s: Solid): Solid {
+  const positions = Array.from(Float32Array.from(s.mesh.positions));
+  const normals = positions.map(() => 0);
+  const I = s.mesh.indices;
+  for (let t = 0; t < I.length; t += 3) {
+    const [a, b, c] = [I[t] * 3, I[t + 1] * 3, I[t + 2] * 3];
+    const [x, y] = [b, c].map((o) => [0, 1, 2].map((k) => positions[o + k] - positions[a + k]));
+    const m = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
+    for (const o of [a, b, c]) for (let k = 0; k < 3; k++) normals[o + k] += m[k];
+  }
+  for (let i = 0; i < normals.length; i += 3) {
+    const l = Math.hypot(normals[i], normals[i + 1], normals[i + 2]) || 1;
+    for (let k = 0; k < 3; k++) normals[i + k] /= l;
+  }
+  const edges = s.edges.map((e) => ({ ...e, points: Array.from(Float32Array.from(e.points)) }));
+  return { mesh: { ...s.mesh, positions, normals }, edges };
+}

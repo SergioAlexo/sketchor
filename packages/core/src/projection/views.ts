@@ -92,9 +92,9 @@ export function viewCommand(sheet: ViewSheet, opts: { hidden: boolean }): Comman
   return { type: "batch", commands };
 }
 
-/** About 80 HIDDEN dashes (4.5 mm each at scale 1) across the drawing, rounded to 1, 2 or 5 times a power of ten. */
+/** About 40 HIDDEN dashes (4.5 mm each at scale 1) across the drawing, rounded to 1, 2 or 5 times a power of ten. */
 function dashScale(extent: number): number {
-  const want = extent / (80 * 4.5);
+  const want = extent / (40 * 4.5);
   if (!(want > 0) || !Number.isFinite(want)) return 1;
   const ten = 10 ** Math.floor(Math.log10(want));
   const m = want / ten;

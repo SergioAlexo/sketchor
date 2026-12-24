@@ -6,7 +6,7 @@ import { SketchDocument } from "../document";
 import { ellipsePointAt } from "../ellipse";
 import { Occluder } from "./occlude";
 import type { V3 } from "./outline";
-import { box, round, together, torus, type Solid } from "./solidFixtures";
+import { asImported, box, round, together, torus, type Solid } from "./solidFixtures";
 import { projectView } from "./view";
 import { STANDARD_VIEWS, threeViews, viewCommand } from "./views";
 
@@ -100,7 +100,12 @@ describe("hidden and visible lines", () => {
   });
 });
 
-describe("exact curves", () => {
+describe.each([
+  ["with true normals", (x: Solid) => x],
+  ["as imported: normals averaged from facets, 32-bit points", asImported],
+])("exact curves, %s", (_how, load) => {
+  const view = (x: Solid, dir: V3) => projectView(load(x).mesh, load(x).edges, dir, { keepOrigin: true })!;
+
   it("a cylinder from the side is a rectangle of its true diameter", () => {
     const r = view(round(0, 0, 0, 50, 10), FRONT);
     expect(lines(r.entities)).toEqual(want([-10, 0, 10, 0], [10, 0, 10, 50], [10, 50, -10, 50], [-10, 50, -10, 0]));
@@ -121,6 +126,13 @@ describe("exact curves", () => {
       // The seen half is the one nearer the viewer: the bottom of the paper.
       expect(ellipsePointAt(low, (low.start + low.end) / 2).y).toBeLessThan(0);
       expect(kinds(r.hidden)).toBe("ellipse");
+    }
+  });
+
+  it("a contour that falls on the seam or between vertices is there either way", () => {
+    for (const turn of [0, 0.01, 0.13, 0.26]) {
+      const r = view(round(0, 0, 0, 50, 10, 6, 24, turn), FRONT);
+      expect(lines(r.entities)).toEqual(want([-10, 0, 10, 0], [10, 0, 6, 50], [6, 50, -6, 50], [-6, 50, -10, 0]));
     }
   });
 

@@ -5,9 +5,11 @@ import type { ProjectMesh } from "./view";
  * The outline of smooth faces (DR-04): where a curved face turns away from the
  * viewer there is no B-rep edge, but a drawing needs a line.
  *
- * A face whose vertices and normals fit a cylinder, cone or sphere gives the
- * true contour - straight generators at the real radius, or the real circle -
- * not the outline of its facets, which is inside it by the tessellation error.
+ * A face whose vertices fit a cylinder, cone or sphere gives the true contour -
+ * straight generators at the real radius, or the real circle - not the outline
+ * of its facets, which is inside it by the tessellation error. The fits use
+ * positions and facet planes, never vertex normals: the STEP reader averages
+ * those from the facets, so at a rim or a seam they lean by half a facet.
  * Any other face gets the curve where its interpolated normal is square to the
  * view, with points lifted off the facets by the normals (a PN-triangle edge).
  */
@@ -32,7 +34,7 @@ export function silhouettes(mesh: ProjectMesh, n: V3, eps: number): Contour[] {
   const { positions: P, indices: I, faceOfTriangle: F, facePlanar } = mesh;
   if (!F || !facePlanar) return [];
   const triCount = Math.floor(I.length / 3);
-  const N = mesh.normals ?? vertexNormals(P, I);
+  const N = mesh.normals;
   const byFace = new Map<number, number[]>();
   for (let t = 0; t < triCount; t++) {
     if (facePlanar[F[t]] === 1) continue;
@@ -41,130 +43,210 @@ export function silhouettes(mesh: ProjectMesh, n: V3, eps: number): Contour[] {
     else byFace.set(F[t], [t]);
   }
   const out: Contour[] = [];
-  const pos = (i: number): V3 => [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]];
-  const nor = (i: number): V3 => [N[i * 3], N[i * 3 + 1], N[i * 3 + 2]];
   for (const [face, tris] of byFace) {
-    // Seen wholly from one side: no contour, and no need to fit anything.
+    const facets: V3[] = [];
     let front = false, back = false, bad = false;
     for (const t of tris) {
-      for (let k = 0; k < 3; k++) {
-        const o = I[t * 3 + k] * 3;
-        const g = N[o] * n[0] + N[o + 1] * n[1] + N[o + 2] * n[2];
-        if (!Number.isFinite(g + P[o] + P[o + 1] + P[o + 2])) bad = true;
-        else if (g > 1e-6) front = true;
-        else if (g < -1e-6) back = true;
-        else front = back = true;
-      }
+      const m = facetNormal(P, I, t);
+      const g = dot(m, n), l = len(m);
+      if (!Number.isFinite(g)) bad = true;
+      if (!(l > 0)) continue;
+      facets.push([m[0] / l, m[1] / l, m[2] / l]);
+      if (g > -1e-6 * l) front = true;
+      if (g < 1e-6 * l) back = true;
     }
-    if (bad || !front || !back) continue;
-    const verts = [...new Set(tris.flatMap((t) => [I[t * 3], I[t * 3 + 1], I[t * 3 + 2]]))];
-    const ps = verts.map(pos), ns = verts.map(nor);
-    const rev = fitRevolved(ps, ns, eps);
-    if (rev) out.push(...generators(rev, tris, I, verts, ps, ns, n, face, eps));
-    else out.push(...zeroSet(tris, I, pos, nor, n, face, fitSphere(ps, ns, eps)));
+    if (bad || facets.length === 0) continue;
+    // All facets one way and no rim near the turn: no contour. Half a facet's tilt decides "near".
+    if (front !== back) {
+      const least = Math.min(...facets.map((m) => Math.abs(dot(m, n))));
+      if (least > 0.5) continue;
+    }
+    const s = new Patch(tris, P, I, N);
+    const rev = fitRevolved(s, facets, eps);
+    if (rev) out.push(...generators(rev, s, n, face, eps));
+    else if (front && back) out.push(...zeroSet(s, n, face, fitSphere(s, eps)));
   }
   return out;
 }
 
-/** Area-weighted vertex normals from the winding, for a mesh that came without. */
-function vertexNormals(P: ArrayLike<number>, I: ArrayLike<number>): Float64Array {
-  const N = new Float64Array(P.length);
-  for (let t = 0; t + 2 < I.length; t += 3) {
-    const [a, b, c] = [I[t] * 3, I[t + 1] * 3, I[t + 2] * 3];
-    const m = cross([P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]], [P[c] - P[a], P[c + 1] - P[a + 1], P[c + 2] - P[a + 2]]);
-    for (const o of [a, b, c]) for (let k = 0; k < 3; k++) N[o + k] += m[k];
+function facetNormal(P: ArrayLike<number>, I: ArrayLike<number>, t: number): V3 {
+  const a = I[t * 3] * 3, b = I[t * 3 + 1] * 3, c = I[t * 3 + 2] * 3;
+  return cross([P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]], [P[c] - P[a], P[c + 1] - P[a + 1], P[c + 2] - P[a + 2]]);
+}
+
+/** One face's triangles with vertices at the same point made one, so a closed face has no slit along its seam. */
+class Patch {
+  readonly ps: V3[] = [];
+  /** Vertex numbers into `ps`, three per triangle. */
+  readonly tri: [number, number, number][] = [];
+  private readonly given: V3[] = [];
+
+  constructor(tris: number[], P: ArrayLike<number>, I: ArrayLike<number>, N?: ArrayLike<number>) {
+    const at = new Map<string, number>();
+    const id = (i: number): number => {
+      const k = `${P[i * 3]},${P[i * 3 + 1]},${P[i * 3 + 2]}`;
+      let v = at.get(k);
+      if (v === undefined) {
+        at.set(k, (v = this.ps.length));
+        this.ps.push([P[i * 3], P[i * 3 + 1], P[i * 3 + 2]]);
+        if (N) this.given.push([N[i * 3], N[i * 3 + 1], N[i * 3 + 2]]);
+      }
+      return v;
+    };
+    for (const t of tris) this.tri.push([id(I[t * 3]), id(I[t * 3 + 1]), id(I[t * 3 + 2])]);
   }
-  for (let i = 0; i + 2 < N.length; i += 3) {
-    const l = Math.hypot(N[i], N[i + 1], N[i + 2]) || 1;
-    N[i] /= l;
-    N[i + 1] /= l;
-    N[i + 2] /= l;
+
+  /**
+   * The mesh's own normals when they say more than its facets do, else the
+   * facets averaged by corner angle - which, unlike by area, does not depend
+   * on which way each quad was split.
+   */
+  normals(): V3[] {
+    const zero = () => this.ps.map((): V3 => [0, 0, 0]);
+    const byArea = zero(), byAngle = zero();
+    for (const vs of this.tri) {
+      const [a, b, c] = vs.map((v) => this.ps[v]);
+      const m = cross(add(b, a, -1), add(c, a, -1)), l = len(m);
+      if (!(l > 0)) continue;
+      vs.forEach((v, k) => {
+        const p = this.ps[v], x = add(this.ps[vs[(k + 1) % 3]], p, -1), y = add(this.ps[vs[(k + 2) % 3]], p, -1);
+        const angle = Math.atan2(len(cross(x, y)), dot(x, y));
+        byArea[v] = add(byArea[v], m);
+        byAngle[v] = add(byAngle[v], m, angle / l);
+      });
+    }
+    const unit = (v: V3): V3 => {
+      const l = len(v) || 1;
+      return [v[0] / l, v[1] / l, v[2] / l];
+    };
+    // A corner of a single triangle tells: an averaged normal there is just that triangle's.
+    const uses = this.ps.map(() => 0);
+    for (const vs of this.tri) for (const v of vs) uses[v]++;
+    const real = this.given.length > 0 && this.given.some((v, i) => (uses[i] === 1 || uses[i] > 3) && len(add(v, unit(byArea[i]), -1)) > 1e-3 && len(add(v, unit(byArea[i]), -1)) < 0.5);
+    return real ? this.given : byAngle.map(unit);
   }
-  return N;
 }
 
 /* ------------------------------ surface fits ------------------------------ */
 
-/** A cylinder or cone: axis through `c`, radius r0 + m*h along the outward normal direction (negative for a hole). */
+/**
+ * A cylinder or cone: at height h along `axis` its surface is r0 + m*h from
+ * the line through `c`, measured along the outward normal's direction across
+ * the axis - so the radius is negative for a hole.
+ */
 interface Revolved {
   axis: V3;
   c: V3;
   r0: number;
   m: number;
-  /** Normal component along the axis, and across it. */
+  /** The surface normal's component along the axis, and across it. */
   k: number;
   s: number;
 }
 
-function fitRevolved(ps: V3[], ns: V3[], eps: number): Revolved | null {
-  return fitOnce(ps, ns, eps, true) ?? withoutApex(ps, ns, eps) ?? fitOnce(ps, ns, eps, false);
+function fitRevolved(f: Patch, facets: V3[], eps: number): Revolved | null {
+  // Every facet of a cylinder or cone leans the same way against the axis. A short arc's facets hardly
+  // differ, and then only "square to all of them" (a cylinder) still finds the axis.
+  return fitAround(f, facets, leastAxis(facets, true), eps) ?? fitAround(f, facets, leastAxis(facets, false), eps);
 }
 
-/** A cone's tip has no normal of its own; the fit is retried without the one point it sits at. */
-function withoutApex(ps: V3[], ns: V3[], eps: number): Revolved | null {
-  const axis = leastAxis(ns, true);
+function fitAround(f: Patch, facets: V3[], axis: V3 | null, eps: number): Revolved | null {
   if (!axis) return null;
-  const ks = ns.map((v) => dot(v, axis));
-  const mid = ks.slice().sort((a, b) => a - b)[ks.length >> 1];
-  let worst = 0;
-  ks.forEach((k, i) => Math.abs(k - mid) > Math.abs(ks[worst] - mid) && (worst = i));
-  const keep = ps.map((p) => len(add(p, ps[worst], -1)) > 4 * eps);
-  const kept = keep.filter(Boolean).length;
-  if (kept < 4 || kept === ps.length) return null;
-  return fitOnce(ps.filter((_, i) => keep[i]), ns.filter((_, i) => keep[i]), eps, true);
-}
-
-function fitOnce(ps: V3[], ns: V3[], eps: number, centred: boolean): Revolved | null {
-  const axis = leastAxis(ns, centred);
-  if (!axis) return null;
-  const k = ns.reduce((s, v) => s + dot(v, axis), 0) / ns.length;
-  const s = Math.sqrt(Math.max(0, 1 - k * k));
-  if (s < 0.02) return null;
-  const m = -k / s;
-  const es: V3[] = [], qs: V3[] = [];
-  for (let i = 0; i < ps.length; i++) {
-    if (Math.abs(dot(ns[i], axis) - k) > 2e-3) return null;
-    const e = add(ns[i], axis, -dot(ns[i], axis));
-    const l = len(e);
-    es.push([e[0] / l, e[1] / l, e[2] / l]);
-    const h = dot(ps[i], axis);
-    qs.push(add(add(ps[i], axis, -h), es[i], -m * h));
+  const k0 = facets.reduce((s, m) => s + dot(m, axis), 0) / facets.length;
+  if (Math.abs(k0) > 0.999 || facets.some((m) => Math.abs(dot(m, axis) - k0) > 0.02)) return null;
+  const x = cross(axis, Math.abs(axis[0]) < 0.7 ? [1, 0, 0] : [0, 1, 0]);
+  const e1 = add([0, 0, 0], x, 1 / len(x)), e2 = cross(axis, e1);
+  const base = f.ps[0];
+  const q = f.ps.map((p) => {
+    const d = add(p, base, -1);
+    return [dot(d, e1), dot(d, e2), dot(d, axis)];
+  });
+  // Start from the plain circle through the points, with the facets' slope; Gauss-Newton does the rest.
+  const slope0 = Math.abs(k0) < 1e-4 ? 0 : k0 / Math.sqrt(1 - k0 * k0);
+  let best: { cx: number; cy: number; r: number; m: number } | null = null;
+  for (const m0 of slope0 ? [slope0, -slope0] : [0]) {
+    // |q - c| = r + m*h, squared and rearranged: linear in cx, cy, r and r^2 - |c|^2.
+    const start = solve(q.map(([a, b, h]) => (m0 ? [2 * a, 2 * b, 2 * m0 * h, 1] : [2 * a, 2 * b, 1])), q.map(([a, b, h]) => a * a + b * b - m0 * m0 * h * h));
+    if (!start) continue;
+    let cx = start[0], cy = start[1], m = m0;
+    let r = m0 ? start[2] : Math.sqrt(Math.max(0, start[2] + cx * cx + cy * cy));
+    for (let i = 0; i < 8; i++) {
+      const J: number[][] = [], y: number[] = [];
+      for (const [a, b, h] of q) {
+        // On the axis (a cone's tip) every direction is as good as another; the row still fixes r + m*h.
+        const l = Math.hypot(a - cx, b - cy);
+        const u = l < 1e-9 ? [1, 0] : [(a - cx) / l, (b - cy) / l];
+        J.push(m0 ? [...u, 1, h] : [...u, 1]);
+        y.push(l - r - m * h);
+      }
+      const step = solve(J, y);
+      if (!step) break;
+      cx += step[0];
+      cy += step[1];
+      r += step[2];
+      m += step[3] ?? 0;
+    }
+    if (![cx, cy, r, m].every(Number.isFinite)) continue;
+    const rMax = Math.max(...q.map(([, , h]) => Math.abs(r + m * h)));
+    const tol = rMax * 3e-4 + 4 * eps;
+    if (q.every(([a, b, h]) => Math.abs(Math.hypot(a - cx, b - cy) - r - m * h) <= tol)) {
+      best = { cx, cy, r, m };
+      break;
+    }
   }
-  const fit = fitRadius(qs, es);
-  if (!fit) return null;
-  const { r: r0, c } = fit;
-  let rMax = 0;
-  for (let i = 0; i < ps.length; i++) rMax = Math.max(rMax, Math.abs(r0 + m * dot(ps[i], axis)));
-  const tol = rMax * 3e-4 + 4 * eps;
-  for (let i = 0; i < ps.length; i++) if (len(add(add(qs[i], c, -1), es[i], -r0)) > tol) return null;
-  return { axis, c, r0, m, k, s };
-}
-
-function fitSphere(ps: V3[], ns: V3[], eps: number): { c: V3; r: number } | null {
-  const fit = fitRadius(ps, ns);
-  if (!fit) return null;
-  const tol = Math.abs(fit.r) * 3e-4 + 4 * eps;
-  for (let i = 0; i < ps.length; i++) if (len(add(add(ps[i], fit.c, -1), ns[i], -fit.r)) > tol) return null;
-  return { c: fit.c, r: Math.abs(fit.r) };
-}
-
-/** Least squares for q = c + r*e. */
-function fitRadius(qs: V3[], es: V3[]): { c: V3; r: number } | null {
-  const mean = (vs: V3[]): V3 => {
-    const s: V3 = [0, 0, 0];
-    for (const v of vs) for (let k = 0; k < 3; k++) s[k] += v[k] / vs.length;
-    return s;
-  };
-  const qm = mean(qs), em = mean(es);
-  let num = 0, den = 0;
-  for (let i = 0; i < qs.length; i++) {
-    const de = add(es[i], em, -1);
-    num += dot(add(qs[i], qm, -1), de);
-    den += dot(de, de);
+  if (!best) return null;
+  const { cx, cy, r, m } = best;
+  const h0 = dot(base, axis);
+  const c = add(add(add(base, e1, cx), e2, cy), axis, -h0);
+  // Outward or inward: does the first facet that can tell face away from the axis?
+  let side = 0;
+  for (const [i, j, l] of f.tri) {
+    const u = cross(add(f.ps[j], f.ps[i], -1), add(f.ps[l], f.ps[i], -1));
+    const mid = [0, 1].map((d) => (q[i][d] + q[j][d] + q[l][d]) / 3 - (d ? cy : cx));
+    side += dot(u, e1) * mid[0] + dot(u, e2) * mid[1];
   }
-  if (den / qs.length < 1e-5) return null;
-  const r = num / den;
-  return Number.isFinite(r) && r !== 0 ? { c: add(qm, em, -r), r } : null;
+  const sign = side < 0 ? -1 : 1;
+  const w = Math.hypot(1, m);
+  return { axis, c, r0: sign * (r - m * h0), m: sign * m, k: (-sign * m) / w, s: 1 / w };
+}
+
+function fitSphere(f: Patch, eps: number): { c: V3; r: number } | null {
+  const o = f.ps[0];
+  const d = f.ps.map((p) => add(p, o, -1));
+  const x = solve(d.map((p) => [2 * p[0], 2 * p[1], 2 * p[2], 1]), d.map((p) => dot(p, p)));
+  if (!x) return null;
+  const c: V3 = [x[0], x[1], x[2]];
+  const r = Math.sqrt(x[3] + dot(c, c));
+  if (!(r > 0) || d.some((p) => Math.abs(len(add(p, c, -1)) - r) > r * 3e-4 + 4 * eps)) return null;
+  // Two rims of a cone lie on a sphere too; its long facets do not.
+  if (f.tri.some((vs) => vs.some((v, k) => len(add(f.ps[v], f.ps[vs[(k + 1) % 3]], -1)) > r * 0.8))) return null;
+  return { c: add(o, c), r };
+}
+
+/** Least squares by normal equations (columns scaled) with pivoting; null when the points do not pin the answer. */
+function solve(A: number[][], y: number[]): number[] | null {
+  const n = A[0]?.length ?? 0;
+  if (n === 0 || A.length < n) return null;
+  const scale = Array.from({ length: n }, (_, j) => Math.sqrt(A.reduce((s, row) => s + row[j] * row[j], 0)) || 1);
+  const M = Array.from({ length: n }, () => new Array<number>(n + 1).fill(0));
+  A.forEach((row, k) => {
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < n; j++) M[i][j] += (row[i] / scale[i]) * (row[j] / scale[j]);
+      M[i][n] += (row[i] / scale[i]) * y[k];
+    }
+  });
+  for (let i = 0; i < n; i++) {
+    let p = i;
+    for (let j = i + 1; j < n; j++) if (Math.abs(M[j][i]) > Math.abs(M[p][i])) p = j;
+    if (!(Math.abs(M[p][i]) > 1e-11)) return null;
+    [M[i], M[p]] = [M[p], M[i]];
+    for (let j = 0; j < n; j++) {
+      if (j === i) continue;
+      const f = M[j][i] / M[i][i];
+      for (let k = i; k <= n; k++) M[j][k] -= f * M[i][k];
+    }
+  }
+  return M.map((row, i) => row[n] / row[i] / scale[i]);
 }
 
 /** The direction the vectors vary least along (smallest eigenvector of their scatter, by Jacobi rotations). */
@@ -195,7 +277,7 @@ function leastAxis(vs: V3[], centred: boolean): V3 | null {
 
 /** The straight contour lines of a cylinder or cone, as long as the face reaches at that angle. */
 function generators(
-  f: Revolved, tris: number[], I: ArrayLike<number>, verts: number[], ps: V3[], ns: V3[], n: V3, face: number, eps: number,
+  f: Revolved, patch: Patch, n: V3, face: number, eps: number,
 ): Contour[] {
   const across = add(n, f.axis, -dot(n, f.axis));
   const l = len(across);
@@ -205,20 +287,19 @@ function generators(
   // n(theta).view = 0, theta measured from the view direction.
   const cos = (-f.k * dot(f.axis, n)) / (f.s * l);
   if (Math.abs(cos) >= 1) return [];
+  // Where each vertex sits round the axis, as the direction of its normal; the tip of a cone has none.
   const angle = new Map<number, number>();
-  const height = new Map<number, number>();
-  verts.forEach((v, i) => {
-    const h = dot(ps[i], f.axis);
-    height.set(v, h);
-    if (Math.abs(f.r0 + f.m * h) > 8 * eps) angle.set(v, Math.atan2(dot(ns[i], e2), dot(ns[i], e1)));
+  const height = patch.ps.map((p) => dot(p, f.axis));
+  patch.ps.forEach((p, v) => {
+    const r = f.r0 + f.m * height[v], d = add(p, f.c, -1);
+    if (Math.abs(r) > 8 * eps) angle.set(v, Math.atan2(dot(d, e2) * Math.sign(r), dot(d, e1) * Math.sign(r)));
   });
   const out: Contour[] = [];
   let widest = 0;
   const a0 = Math.acos(cos);
   for (const th of [a0, -a0]) {
     const spans: [number, number][] = [];
-    for (const t of tris) {
-      const vs = [I[t * 3], I[t * 3 + 1], I[t * 3 + 2]];
+    for (const vs of patch.tri) {
       const known = vs.filter((v) => angle.has(v));
       if (known.length < 2) continue;
       const first = wrap(angle.get(known[0])! - th);
@@ -233,7 +314,7 @@ function generators(
       for (let k = 0; k < 3; k++) {
         const j = (k + 1) % 3;
         const da = Number.isFinite(rel[k]) ? rel[k] : apex, db = Number.isFinite(rel[j]) ? rel[j] : apex;
-        const ha = height.get(vs[k])!, hb = height.get(vs[j])!;
+        const ha = height[vs[k]], hb = height[vs[j]];
         if (Math.abs(da) <= 1e-5) touch(ha);
         if (Math.abs(db) <= 1e-5) touch(hb);
         if (da * db < 0) touch(ha + ((hb - ha) * da) / (da - db));
@@ -271,17 +352,18 @@ function generators(
 
 /** Where the interpolated normal is square to the view, chained into curves; exact circles for a sphere. */
 function zeroSet(
-  tris: number[], I: ArrayLike<number>, pos: (i: number) => V3, nor: (i: number) => V3, n: V3, face: number, sphere: { c: V3; r: number } | null,
+  patch: Patch, n: V3, face: number, sphere: { c: V3; r: number } | null,
 ): Contour[] {
+  const ps = patch.ps;
+  const ns = sphere ? ps.map((p) => add([0, 0, 0], add(p, sphere.c, -1), 1 / sphere.r)) : patch.normals();
   // A rim that is itself square to the view (a fillet's tangent edge) is a B-rep edge already: give such a
   // vertex the sign of the face beside it, so it adds no second line.
   const g = new Map<number, number>();
   const uses = new Map<string, number>();
   const key = (a: number, b: number) => (a < b ? `${a},${b}` : `${b},${a}`);
   const lean = new Map<number, number>();
-  for (const t of tris) {
-    const vs = [I[t * 3], I[t * 3 + 1], I[t * 3 + 2]];
-    for (const v of vs) if (!g.has(v)) g.set(v, dot(nor(v), n));
+  for (const vs of patch.tri) {
+    for (const v of vs) if (!g.has(v)) g.set(v, dot(ns[v], n));
     const sum = vs.reduce((s, v) => s + g.get(v)!, 0);
     for (let k = 0; k < 3; k++) {
       lean.set(vs[k], (lean.get(vs[k]) ?? 0) + sum);
@@ -299,7 +381,7 @@ function zeroSet(
     if (!points.has(e)) {
       if (a > b) [a, b] = [b, a];
       const ga = g.get(a)!, f = ga / (ga - g.get(b)!);
-      const p = pos(a), q = pos(b), na = nor(a), nb = nor(b);
+      const p = ps[a], q = ps[b], na = ns[a], nb = ns[b];
       const d = add(q, p, -1);
       const wa = dot(d, na), wb = -dot(d, nb);
       const u = 1 - f;
@@ -314,12 +396,11 @@ function zeroSet(
   };
   const links = new Map<string, string[]>();
   let slack = 0;
-  for (const t of tris) {
-    const vs = [I[t * 3], I[t * 3 + 1], I[t * 3 + 2]];
+  for (const vs of patch.tri) {
     const cut: string[] = [];
     for (let k = 0; k < 3; k++) if (g.get(vs[k])! > 0 !== g.get(vs[(k + 1) % 3])! > 0) cut.push(cross0(vs[k], vs[(k + 1) % 3]));
     if (cut.length !== 2) continue;
-    for (let k = 0; k < 3; k++) slack = Math.max(slack, len(add(pos(vs[k]), pos(vs[(k + 1) % 3]), -1)));
+    for (let k = 0; k < 3; k++) slack = Math.max(slack, len(add(ps[vs[k]], ps[vs[(k + 1) % 3]], -1)));
     links.set(cut[0], [...(links.get(cut[0]) ?? []), cut[1]]);
     links.set(cut[1], [...(links.get(cut[1]) ?? []), cut[0]]);
   }
