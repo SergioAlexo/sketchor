@@ -150,7 +150,7 @@ export function rowsFor(model: SketchModel, c: Constraint): Row[] {
       const diff = sub(between, konst(c.value));
       return [row(sub(diff, konst(Math.round(diff.v / (Math.PI * 2)) * Math.PI * 2)))];
     }
-    case "angle3": {
+    case "anglePoints": {
       const v = pointOf(model, c.vertex);
       const a = pointOf(model, c.a);
       const b = pointOf(model, c.b);

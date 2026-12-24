@@ -143,7 +143,7 @@ export function trimConstraints(
       case "rigid":
         ids.push(...c.entityIds);
         break;
-      case "angle3":
+      case "anglePoints":
         ids.push(c.vertex.entityId, c.a.entityId, c.b.entityId);
         break;
       case "arclength":

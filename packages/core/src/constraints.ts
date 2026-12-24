@@ -46,7 +46,7 @@ type ConstraintKind =
   | { id: ConstraintId; type: "radius"; entityId: EntityId; value: number; expression?: string }
   | { id: ConstraintId; type: "angle"; a: EntityId; b: EntityId; value: number; expression?: string }
   /** D-02b: the signed angle at `vertex` from `a` to `b` (a three-point angular dimension). */
-  | { id: ConstraintId; type: "angle3"; vertex: PointRef; a: PointRef; b: PointRef; value: number }
+  | { id: ConstraintId; type: "anglePoints"; vertex: PointRef; a: PointRef; b: PointRef; value: number }
   /** D-02b: the length along an arc. */
   | { id: ConstraintId; type: "arclength"; entityId: EntityId; value: number }
   | { id: ConstraintId; type: "fix"; entityId: EntityId }
@@ -79,7 +79,7 @@ export function constraintEntityIds(c: Constraint): EntityId[] {
     case "coincident":
     case "distance":
       return [c.a.entityId, c.b.entityId];
-    case "angle3":
+    case "anglePoints":
       return [c.vertex.entityId, c.a.entityId, c.b.entityId];
     case "arclength":
     case "horizontal":
@@ -118,7 +118,7 @@ export const CONSTRAINT_LABELS: Record<Constraint["type"], string> = {
   distance: "Distance",
   radius: "Radius",
   angle: "Angle",
-  angle3: "Angle",
+  anglePoints: "Angle",
   arclength: "Arc length",
   fix: "Fix",
   concentric: "Concentric",

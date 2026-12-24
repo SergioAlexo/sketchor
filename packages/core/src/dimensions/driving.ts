@@ -13,7 +13,7 @@ import { resolveGeometry } from "./resolve";
  * What can drive: a linear dimension between two anchored points, horizontal
  * or vertical (`distance` with an axis); an aligned dimension (`distance`);
  * radial / jogged / diametric on a circle or arc (`radius`); angular between
- * two lines (`angle`); three attached points (`angle3`); an arc's length
+ * two lines (`angle`); three attached points (`anglePoints`); an arc's length
  * (`arclength`). Everything else (ordinate) stays a reference — `canDrive` says why.
  */
 
@@ -82,7 +82,7 @@ export function dimensionConstraint(e: DimensionEntity, lookup: Lookup): Constra
       const turn = (p: Point) => Math.atan2(p.y - v.y, p.x - v.x);
       const norm = (r: number) => ((r % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
       const way = norm(turn(at) - turn(a)) <= norm(turn(b) - turn(a)) ? 1 : -1;
-      return { id, type: "angle3", vertex: e.refs![0]!, a: e.refs![1]!, b: e.refs![2]!, value: way * e.value };
+      return { id, type: "anglePoints", vertex: e.refs![0]!, a: e.refs![1]!, b: e.refs![2]!, value: way * e.value };
     }
     case "angular2l": {
       const geo = resolveGeometry(e, lookup);
