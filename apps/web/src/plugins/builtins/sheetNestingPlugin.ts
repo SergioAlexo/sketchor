@@ -121,6 +121,7 @@ import { add, type DisplayUnitInfo, type PickedFolder, type PluginModule } from 
 import { displayUnitToDxfCode, factorFromMm } from "../../units";
 import { buildNestReportHtml, buildNestReportPdf, reportFileName, reportWithJob, type LastNest, type LastNestPlacement } from "./nestReport";
 import { SHEET_NESTING_PANEL_HTML } from "./sheetNestingPanel";
+import { parseNestLanguage } from "./nestI18n";
 import { barLayoutCommands, buildBarReportHtml, buildBarReportPdf } from "./barReport";
 import { issueMarks, readManualNest, trayPositions, type ManualInstance, type ManualReadResult, type ManualSheet } from "./nestManual";
 
@@ -147,6 +148,7 @@ const KEY_PROFILES = "machineProfiles";
 const KEY_BARCALC = "barCalc";
 const KEY_TUBECALC = "tubeCalc";
 const KEY_REMNANTS = "remnantLibrary";
+const KEY_LANGUAGE = "language";
 const MAX_PROFILES = 50;
 /** Groups mode looks up DXF drawings only (DWG needs a conversion step; add the file in Manual mode). */
 const DRAWING_EXTS = /\.dxf$/i;
@@ -426,6 +428,9 @@ const plugin: PluginModule = {
     const newProfileId = () => {
       for (let i = profiles.length + 1; ; i++) if (!profiles.some((x) => x.id === `m${i}`)) return `m${i}`;
     };
+
+    /** RN-52: the panel language the user picked; "" follows the system. The panel translates - everything here stays English. */
+    let language = parseNestLanguage(await sketchor.storage.get(KEY_LANGUAGE).catch(() => undefined));
 
     let lastNest: LastNest | null = null;
     /**
@@ -797,6 +802,7 @@ const plugin: PluginModule = {
         };
       });
       return {
+        language,
         job,
         status: ready.fields,
         canCalculate: ready.canCalculate && !running,
@@ -1561,6 +1567,11 @@ const plugin: PluginModule = {
         // NF-08: the autosave folder the Load Planner also uses.
         void sketchor.ui.printFolder().then((folder) => sketchor.ui.postMessage({ type: "print-folder", folder })).catch(() => undefined);
         return;
+      }
+      if (type === "set-language") {
+        language = parseNestLanguage(msg.language);
+        void sketchor.storage.set(KEY_LANGUAGE, language).catch(() => undefined);
+        return void (await pushView());
       }
       if (type === "pick-print-folder") {
         // Runs inside the panel's click, which is what lets the host open the OS folder picker.
