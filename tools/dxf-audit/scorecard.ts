@@ -200,6 +200,11 @@ function corpus(): Drawing[] {
       insUnits: 1,
       scale: 1 / 25.4,
     },
+    {
+      name: "19-image",
+      what: "a picture (a labelled box for other programs, the picture itself in Sketchor's record)",
+      entities: [{ id: id(), type: "image", ...base, name: "Logo", insert: P(10, 20), width: 80, height: 50, rotation: 0.3, dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" } as Entity],
+    },
   ];
 }
 

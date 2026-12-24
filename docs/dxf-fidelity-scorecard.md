@@ -34,6 +34,7 @@ in other CAD programs. The script exits non-zero on any problem.
 | 16-gdt | GD&T feature control frame (TOLERANCE) with a composite row | 0 errors | identical | manual | manual |
 | 17-sheet-dims-m | dimensions, leaders and a GD&T frame on the sheet of a metre drawing | 0 errors | identical | manual | manual |
 | 18-leader-styles | multileaders with their own leader styles | 0 errors | identical | manual | manual |
+| 19-image | a picture (a labelled box for other programs, the picture itself in Sketchor's record) | 0 errors | identical | manual | manual |
 
 The first run found one real defect: ezdxf auto-fixed "entity in group does not
 have group as persistent reactor" for every grouped entity. AutoCAD wants each

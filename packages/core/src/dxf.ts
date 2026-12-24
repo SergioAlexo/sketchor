@@ -23,6 +23,7 @@ import { STANDARD_TEXT_STYLE, hAlignFromCode, vAlignFromCode, type TextStyle } f
 import { overridesFromDstyle, readDstyleXdata, type RawPair } from "./dimensions/dxfOverrides";
 import { readSortents, sortByDrawOrderTable } from "./dxfDrawOrder";
 import { SKETCHOR_DICT_KEY, decodeDocData, parseEntityXdata, type BlockExtras, type SketchorDocData } from "./sketchorData";
+import { restoreImages } from "./dxfImages";
 import { canBeAnnotative } from "./annotative/annotative";
 import { newGroupId, type Group } from "./groups";
 import type { Constraint } from "./constraints";
@@ -1583,6 +1584,7 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
       if (x.dynamic !== undefined) d.dynamic = x.dynamic;
       if (x.constraints) d.constraints = x.constraints;
       restoreAnnotative(d.entities, x);
+      restoreImages(d.entities, x.images, sketchor.data.pictures);
       if (x.table && typeof x.table === "object") {
         const t = tableOf({ ...d, table: x.table as TableSpec });
         if (t) d.table = t;
@@ -1662,6 +1664,8 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
       }
     }
   }
+  restoreImages(entities, sketchor.data?.images, sketchor.data?.pictures);
+  restoreImages(paper.entities, sketchor.data?.images, sketchor.data?.pictures);
   // SK-14: the formulas behind a curve.
   if (sketchor.data?.equations) {
     for (const e of entities) {

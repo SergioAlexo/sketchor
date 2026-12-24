@@ -9,6 +9,7 @@ import { H_ALIGN_CODE, V_ALIGN_CODE } from "../textStyle";
 import { n, pair } from "./write";
 import { effectiveLtscale } from "../linetypes";
 import { entityXdataText } from "../sketchorData";
+import { imageLabelId } from "../dxfImages";
 import { hatchDxfPairs, type OutPair } from "../hatch/hatchDxf";
 
 const RAD_TO_DEG = 180 / Math.PI;
@@ -220,12 +221,9 @@ export function mtextEntity2018(e: MTextEntity, handle: string, owner: string): 
 
 /**
  * DXF's IMAGE entity references an external raster file through a separate
- * IMAGEDEF object — there's no way to embed pixels inline — and a true
- * round trip needs a sidecar PNG the caller writes next to the DXF (desktop:
- * a native path; web: a second File System Access write). That plumbing is
- * X-01 follow-up (image sidecar export isn't wired into any save path yet),
- * so for now an image keeps exporting as a labelled placeholder box, same as
- * the R12 writer — position/size/rotation survive, the picture doesn't.
+ * IMAGEDEF object — there's no way to embed pixels inline — so other programs
+ * get a labelled placeholder box, same as the R12 writer. The picture itself
+ * travels in the SKETCHOR record and comes back on that box (`dxfImages.ts`).
  */
 export function imageEntity2018(e: ImageEntity, handle: string, owner: string, nextHandle: () => string): string {
   const corners = imageCorners(e);
@@ -246,7 +244,8 @@ export function imageEntity2018(e: ImageEntity, handle: string, owner: string, n
     pair(40, labelHeight) +
     pair(1, `[image${e.name ? " " + e.name : ""}]`) +
     pair(7, "Standard") +
-    `100\nAcDbText\n`;
+    `100\nAcDbText\n` +
+    entityXdataText({ id: imageLabelId(e.id) });
   return box + label;
 }
 

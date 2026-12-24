@@ -25,6 +25,7 @@ import { BUILTIN_LINETYPES, CONTINUOUS, builtinLinetype } from "../linetypes";
 import { HandleAllocator } from "./handles";
 import { entityDxf2018, entityHead, mtextEntity2018 } from "./entities";
 import { entityXdataText } from "../sketchorData";
+import { imageRefs } from "../dxfImages";
 import { dstyleXdata } from "../dimensions/dxfOverrides";
 import { n, pair, unitsAndExtentsHeader } from "./write";
 import type { Group } from "../groups";
@@ -634,6 +635,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
 
   const groupsPart = groupObjects(plan, groups, (g) => flat(g.id), handleOf, groupHandles);
   const blockExtras: Record<string, BlockExtras> = {};
+  const pictures: string[] = [];
   for (const d of options.blocks ?? []) {
     const x: BlockExtras = {};
     if (d.explodable === false) x.explodable = false;
@@ -644,6 +646,8 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
     if (d.constraints?.length) x.constraints = [...d.constraints];
     if (d.table) x.table = d.table;
     Object.assign(x, annotativeData(d.entities));
+    const inBlock = imageRefs(d.entities, pictures);
+    if (Object.keys(inBlock).length) x.images = inBlock;
     if (Object.keys(x).length) blockExtras[d.name] = x;
   }
   // D-10: exact dimension fields and full style records (what DXF groups cannot hold) ride in the SKETCHOR record, keyed by the ids XDATA restores.
@@ -687,6 +691,9 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
   const hatches: Record<string, string[]> = {};
   for (const e of entities) if (e.type === "hatch" && e.associative && e.sources?.length) hatches[e.id] = [...e.sources];
   if (Object.keys(hatches).length) docData.hatches = hatches;
+  const images = imageRefs([...entitiesIn, ...(options.layouts ?? []).flatMap((l) => l.entities)], pictures);
+  if (Object.keys(images).length) docData.images = images;
+  if (pictures.length) docData.pictures = pictures;
   const equations: NonNullable<SketchorDocData["equations"]> = {};
   for (const e of entities) if (e.type === "spline" && e.equation) equations[e.id] = e.equation;
   if (Object.keys(equations).length) docData.equations = equations;
