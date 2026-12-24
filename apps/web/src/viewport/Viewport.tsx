@@ -22,6 +22,7 @@ import {
   gripMenuActions,
   gripMenuLabel,
   quickEditCommands,
+  quickEditPoint,
   quickEditTarget,
   cannotDrive,
   dimEditValue,
@@ -136,7 +137,7 @@ import { CommandBar, type CommandEcho } from "../tools/CommandBar";
 import { QuickEditBox } from "../tools/QuickEditBox";
 import { DimValueBox } from "../tools/DimValueBox";
 import type { GripMenuTarget } from "../tools";
-import { parseLength } from "../tools/typedInput";
+import { parseLength, parseSize } from "../tools/typedInput";
 import { useTheme } from "../theme/themeStore";
 import { useMTextUi } from "../mtext/mtextUi";
 import { getActiveLayoutRecord, getSpaceState, inActiveSpace, saveLayoutView, savedLayoutView, setMspace, useSpaceState } from "../layouts/layoutState";
@@ -559,14 +560,14 @@ export function Viewport() {
     useApp.getState().setHatchTinted(hatchesTinted());
   };
 
-  /** T-08: a line, circle or arc just committed by its own draw tool gets the quick-edit box beside it. */
+  /** T-08: a line, circle, arc, rectangle or polyline just committed by its own draw tool gets the quick-edit box beside it. */
   const offerQuickEdit = (commands: Command[]) => {
     const tool = useApp.getState().tool;
-    if (tool !== "line" && tool !== "circle" && tool !== "arc") return;
+    if (tool !== "line" && tool !== "circle" && tool !== "arc" && tool !== "rectangle" && tool !== "polyline") return;
     if (commands.length !== 1 || commands[0].type !== "add-entity") return;
     const entity = doc.get(commands[0].entity.id);
     if (!entity || !quickEditTarget(entity)) return;
-    const at = entity.type === "line" ? { x: (entity.a.x + entity.b.x) / 2, y: (entity.a.y + entity.b.y) / 2 } : entity.type === "circle" || entity.type === "arc" ? { x: entity.center.x + entity.radius, y: entity.center.y } : null;
+    const at = quickEditPoint(entity);
     if (at) setQuickEdit({ id: entity.id, screen: worldToScreen(viewRef.current, at) });
   };
 
@@ -575,9 +576,11 @@ export function Viewport() {
     const q = quickEditRef.current;
     const entity = q ? doc.get(q.id) : undefined;
     const app = useApp.getState();
-    const mm = parseLength(text, app.displayUnit);
-    if (!q || !entity || mm === null) return false;
-    const commands = quickEditCommands(entity, mm, { driving: app.drawingMode === "sketch", layer: app.activeLayer });
+    if (!q || !entity) return false;
+    const value = quickEditTarget(entity)?.kind === "size" ? parseSize(text, app.displayUnit) : parseLength(text, app.displayUnit);
+    if (value === null) return false;
+    const keep = app.tool === "rectangle" ? getTool("rectangle")?.quickEditKeep?.() : null;
+    const commands = quickEditCommands(entity, value, { driving: app.drawingMode === "sketch", layer: app.activeLayer, ...(keep ? { keep } : {}) });
     if (commands.length === 0) return false;
     bus.execute(commands.length === 1 ? commands[0] : { type: "batch", commands });
     // The line tool chains from its last end, which just moved: end the chain rather than continue from a stale point.
@@ -2215,9 +2218,9 @@ export function Viewport() {
         if (!target) return null;
         return (
           <QuickEditBox
-            key={`${quickEdit.id}:${target.value}`}
-            label={target.kind === "length" ? "Length" : "Radius"}
-            initial={formatLength(target.value, useApp.getState().displayUnit)}
+            key={`${quickEdit.id}:${target.value}:${target.height ?? ""}`}
+            label={target.kind === "length" ? "Length" : target.kind === "size" ? "Width x height" : "Radius"}
+            initial={[target.value, ...(target.height !== undefined ? [target.height] : [])].map((v) => formatLength(v, useApp.getState().displayUnit)).join(" x ")}
             screen={quickEdit.screen}
             onCommit={applyQuickEditText}
             onCancel={() => setQuickEdit(null)}

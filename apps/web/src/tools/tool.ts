@@ -129,6 +129,8 @@ export interface Tool {
   /** The anchor for relative typed input and ortho/polar tracking — usually the last placed point. */
   anchor(): Point | null;
   /** Drops in-progress state. Called on Esc and when the tool is deactivated. */
+  /** T-08: the point the quick-edit box keeps still when it resizes what this tool just drew. */
+  quickEditKeep?(): Point | null;
   cancel(ctx: ToolContext): void;
   /** Primary click, tap, or a typed coordinate. */
   pick(ctx: ToolContext, pick: Pick): void;

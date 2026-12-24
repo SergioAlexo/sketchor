@@ -318,6 +318,12 @@ export class RectangleTool implements Tool {
   /** Remembered corner radius (rounded) and wall thickness (frame), mm. */
   radius = 5;
   thickness = 5;
+  private kept: Point | null = null;
+
+  /** The first pick: the corner, the centre or the first edge's start. */
+  quickEditKeep(): Point | null {
+    return this.kept;
+  }
 
   prompt(): string {
     const modes = "(Tab: corners / center / 3-point / rounded / frame)";
@@ -373,6 +379,7 @@ export class RectangleTool implements Tool {
       type: "add-entity" as const,
       entity: { id: newEntityId(), type: "polyline" as const, name: i ? `${stem}${Number(n) + i}` : name, ...layerProp(ctx.activeLayer()), ...shape, closed: true },
     }));
+    this.kept = this.picks[0];
     ctx.execute(commands.length === 1 ? commands[0] : { type: "batch", commands });
     this.picks = [];
   }
