@@ -79,6 +79,24 @@ function paramLayout(entity: Entity): { points: number[]; vectors: number[]; ang
   }
 }
 
+/** The diagonal of the box around everything the model can move, as drawn. */
+export function modelSize(model: SketchModel): number {
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  const grow = (x: number, y: number, r = 0) => {
+    x0 = Math.min(x0, x - r);
+    y0 = Math.min(y0, y - r);
+    x1 = Math.max(x1, x + r);
+    y1 = Math.max(y1, y + r);
+  };
+  const add = (entity: Entity, v: readonly number[], at: number) => {
+    const reach = entity.type === "circle" || entity.type === "arc" ? Math.abs(v[at + 2]) : entity.type === "ellipse" ? Math.hypot(v[at + 2], v[at + 3]) : 0;
+    for (const i of paramLayout(entity).points) grow(v[at + i], v[at + i + 1], reach);
+  };
+  for (const [id, p] of model.byEntity) add(model.entities.get(id)!, model.values, p.start);
+  for (const [id, group] of model.rigid ?? []) add(model.entities.get(id)!, group.base.get(id)!, 0);
+  return x1 >= x0 ? Math.hypot(x1 - x0, y1 - y0) : 0;
+}
+
 /** How many parameters each entity kind contributes. */
 export function paramCount(entity: Entity): number {
   switch (entity.type) {
