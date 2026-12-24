@@ -41,6 +41,17 @@ describe("isNewer", () => {
     expect(isNewer("0.14.0-beta.1", "0.13.3")).toBe(true);
     expect(isNewer("0.13.3+build7", "0.13.3")).toBe(false);
   });
+
+  it("offers a beta user the finished release, and never a finished one its own beta", () => {
+    expect(isNewer("0.14.0", "0.14.0-beta.1")).toBe(true);
+    expect(isNewer("0.14.0-beta.1", "0.14.0")).toBe(false);
+    expect(isNewer("0.13.3+7", "0.13.3")).toBe(false);
+  });
+
+  it("orders prereleases as semver does, and never calls both sides newer", () => {
+    const order = ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0", "1.0.1"];
+    for (let i = 0; i < order.length; i++) for (let j = 0; j < order.length; j++) expect(isNewer(order[i]!, order[j]!)).toBe(i > j);
+  });
 });
 
 describe("shouldAutoDownload", () => {
