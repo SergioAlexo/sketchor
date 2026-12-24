@@ -11,11 +11,13 @@
  * recursion / marked-content nesting are capped, operand stacks are capped, and
  * non-finite or absurd coordinates are rejected.
  */
-import type { Entity, TextEntity } from "../entities";
+import type { Entity, HatchEntity, HatchLoop, TextEntity } from "../entities";
 import { newEntityId } from "../entities";
 import { nearestLinetype } from "../svgStyle";
 import { cmykToRgb, isBlackRgb, rgbToCss, type Rgb } from "../eps/color";
-import { pathSignature, pureKind, subpathToEntities, subpathsToHatch, type PSeg, type SubPath } from "../eps/paint";
+import { loopsToFill, pureKind, subpathToEntities, subpathsToHatch, type PSeg, type SubPath } from "../eps/paint";
+import { Clipper, rectSubPath, type Clip } from "../eps/clip";
+import { averageColor, makeFunction, makeShading, placeShading, shadingLimits, shadingPaint, type DictView, type Shading } from "../eps/shading";
 import type { PdfDoc, PageInfo } from "./doc";
 import { loadFont, type PdfFont } from "./font";
 import { Lexer, PdfCmd, PdfDict, PdfName, PdfRef, PdfStr, PdfStream, type PdfVal } from "./objects";
@@ -42,6 +44,8 @@ interface ColorSpace {
   n: number;
   initial: Rgb;
   toRgb(c: number[]): Rgb;
+  /** Work of one `toRgb` beyond a table lookup, charged to the op budget. */
+  cost?: number;
   pattern?: boolean;
 }
 
@@ -55,6 +59,8 @@ interface GState {
   ctm: Mat;
   fill: Rgb;
   stroke: Rgb;
+  /** A shading pattern as the fill; `fill` is then its average colour. */
+  fillShade: Shading | null;
   fillCS: ColorSpace;
   strokeCS: ColorSpace;
   lw: number;
@@ -67,6 +73,8 @@ interface GState {
   tl: number;
   rise: number;
   tr: number;
+  /** The visible area; null = everything. */
+  clip: Clip | null;
 }
 
 interface Marked {
@@ -99,7 +107,12 @@ export class PdfInterp {
   private path: SubPath[] = [];
   private cur: SubPath | null = null;
   private pen = { x: 0, y: 0 };
-  private pendingClip = false;
+  private pendingClip: "nonzero" | "evenodd" | null = null;
+  private clipper = new Clipper();
+  /** Where the current stream started: pattern matrices are relative to it, not to the CTM. */
+  private baseCtm: Mat;
+  private shadings = new Map<PdfDict, Shading | null>();
+  private textClip = false;
   private tm: Mat = IDENT;
   private tlm: Mat = IDENT;
   private res: PdfDict | null;
@@ -114,7 +127,8 @@ export class PdfInterp {
   constructor(private doc: PdfDoc, page: PageInfo, base: Mat, box: [number, number, number, number], private o: PdfInterpOptions) {
     this.res = page.resources;
     this.pageBox = box;
-    this.gs = { ctm: base, fill: [0, 0, 0], stroke: [0, 0, 0], fillCS: GRAY, strokeCS: GRAY, lw: 1, dash: [], font: null, fs: 0, tc: 0, tw: 0, th: 1, tl: 0, rise: 0, tr: 0 };
+    this.baseCtm = base;
+    this.gs = { ctm: base, clip: null, fillShade: null, fill: [0, 0, 0], stroke: [0, 0, 0], fillCS: GRAY, strokeCS: GRAY, lw: 1, dash: [], font: null, fs: 0, tc: 0, tw: 0, th: 1, tl: 0, rise: 0, tr: 0 };
     const root = doc.dict(doc.trailer.m.get("Root"));
     const ocp = doc.dict(root?.m.get("OCProperties"));
     const dcfg = doc.dict(ocp?.m.get("D"));
@@ -158,6 +172,7 @@ export class PdfInterp {
     } catch (e) {
       if (!(e instanceof Halt)) throw e;
     }
+    if (this.clipper.uncropped) this.bump("uncropped", this.clipper.uncropped);
     return { entities: this.out, truncated: this.truncated, budgetHit: this.budgetHit, stats: this.stats };
   }
 
@@ -319,8 +334,11 @@ export class PdfInterp {
         this.closeSub();
         return;
       }
-      case "W": case "W*":
-        this.pendingClip = true;
+      case "W":
+        this.pendingClip = "nonzero";
+        return;
+      case "W*":
+        this.pendingClip = "evenodd";
         return;
       case "n":
         return this.paint(false, false, false, false);
@@ -342,15 +360,16 @@ export class PdfInterp {
         return this.paint(true, true, true, true);
 
       /* ------------------------------ colour ------------------------------ */
-      case "g": gs.fillCS = GRAY; gs.fill = GRAY.toRgb([this.n(a, 0)]); return;
+      case "g": gs.fillShade = null; gs.fillCS = GRAY; gs.fill = GRAY.toRgb([this.n(a, 0)]); return;
       case "G": gs.strokeCS = GRAY; gs.stroke = GRAY.toRgb([this.n(a, 0)]); return;
-      case "rg": gs.fillCS = RGB; gs.fill = RGB.toRgb([this.n(a, 0), this.n(a, 1), this.n(a, 2)]); return;
+      case "rg": gs.fillShade = null; gs.fillCS = RGB; gs.fill = RGB.toRgb([this.n(a, 0), this.n(a, 1), this.n(a, 2)]); return;
       case "RG": gs.strokeCS = RGB; gs.stroke = RGB.toRgb([this.n(a, 0), this.n(a, 1), this.n(a, 2)]); return;
-      case "k": gs.fillCS = CMYK; gs.fill = CMYK.toRgb([this.n(a, 0), this.n(a, 1), this.n(a, 2), this.n(a, 3)]); return;
+      case "k": gs.fillShade = null; gs.fillCS = CMYK; gs.fill = CMYK.toRgb([this.n(a, 0), this.n(a, 1), this.n(a, 2), this.n(a, 3)]); return;
       case "K": gs.strokeCS = CMYK; gs.stroke = CMYK.toRgb([this.n(a, 0), this.n(a, 1), this.n(a, 2), this.n(a, 3)]); return;
       case "cs": case "CS": {
         const cs = this.colorSpace(a[0]);
         if (op === "cs") {
+          gs.fillShade = null;
           gs.fillCS = cs;
           gs.fill = cs.initial;
         } else {
@@ -362,20 +381,28 @@ export class PdfInterp {
       case "sc": case "scn": case "SC": case "SCN": {
         const stroke = op[0] === "S";
         const cs = stroke ? gs.strokeCS : gs.fillCS;
-        if (cs.pattern || a[a.length - 1] instanceof PdfName) {
-          this.bump("patterns");
+        const named = a[a.length - 1];
+        if (cs.pattern || named instanceof PdfName) {
+          const shade = named instanceof PdfName ? this.patternShading(named.n) : null;
+          if (!stroke) gs.fillShade = shade;
+          if (!shade) this.bump("patterns");
+          else if (stroke) gs.stroke = averageColor(shade);
+          else gs.fill = averageColor(shade);
           return;
         }
         const comps = a.map((x) => (typeof x === "number" ? x : 0)).slice(0, 32);
         while (comps.length < cs.n) comps.push(0);
+        this.ops += cs.cost ?? 0;
         const rgb = cs.toRgb(comps);
         if (stroke) gs.stroke = rgb;
-        else gs.fill = rgb;
+        else {
+          gs.fill = rgb;
+          gs.fillShade = null;
+        }
         return;
       }
       case "sh":
-        this.bump("shadings");
-        return;
+        return this.shadingFill(a[0]);
 
       /* ------------------------------- text ------------------------------- */
       case "BT":
@@ -383,6 +410,8 @@ export class PdfInterp {
         this.tlm = IDENT;
         return;
       case "ET":
+        if (this.textClip) gs.clip = { box: { x0: -LIMIT, y0: -LIMIT, x1: LIMIT, y1: LIMIT }, rect: null, paths: [], ...gs.clip, unknown: true };
+        this.textClip = false;
         return;
       case "Tc": gs.tc = this.n(a, 0) || 0; return;
       case "Tw": gs.tw = this.n(a, 0) || 0; return;
@@ -516,28 +545,40 @@ export class PdfInterp {
     if (close) this.closeSub();
     const subs = this.nonEmpty();
     const clip = this.pendingClip;
-    this.pendingClip = false;
+    this.pendingClip = null;
     this.endPath();
     if (!subs.length) return;
-    if (clip) this.recordClip(subs);
-    if (!fill && !stroke) return;
-    if (this.inHidden()) {
-      this.bump("hiddenLayerShapes");
-      return;
-    }
     void evenOdd; // hatch islands use even-odd already
-    let ents: Entity[] = [];
-    if (fill) ents = this.doFill(subs);
-    if (stroke) this.doStroke(subs, fill ? ents : null);
+    if ((fill || stroke) && this.inHidden()) this.bump("hiddenLayerShapes");
+    else {
+      let ents: Entity[] | null = null;
+      if (fill) ents = this.doFill(subs);
+      if (stroke) this.doStroke(subs, ents);
+    }
+    // The path is painted under the old clip; only what follows is cut by it.
+    if (clip) this.gs.clip = this.clipper.add(this.gs.clip, subs, clip === "evenodd");
   }
 
   private style(rgb: Rgb): { css: string; plain: boolean } {
     return { css: rgbToCss(rgb), plain: isBlackRgb(rgb) };
   }
 
-  private doFill(subs: SubPath[]): Entity[] {
+  /** Fills a path. Returns the outlines a stroke of the same path may restyle, or null when it has to draw its own. */
+  private doFill(subs: SubPath[]): Entity[] | null {
     const { css, plain } = this.style(this.gs.fill);
     const layer = this.layer();
+    const shade = this.gs.fillShade;
+    const left = this.clipper.fill(subs, shade ? this.limited(this.gs.clip, shade) : this.gs.clip, this.tf);
+    if (left === "none") return null;
+    if (shade) {
+      const loops = Array.isArray(left) ? left : subpathsToHatch(subs, this.tf, css)?.loops;
+      if (loops) this.addShaded(shade, loops);
+      return null;
+    }
+    if (Array.isArray(left)) {
+      this.add([loopsToFill(left, css, { ...(layer ? { layer } : {}), ...(plain ? {} : { color: css }) })]);
+      return null;
+    }
     const st = { ...(layer ? { layer } : {}), ...(plain ? {} : { color: css }) };
     const made: Entity[] = [];
     const pure = subs.length === 1 && this.singlePureClosed(subs[0]);
@@ -549,6 +590,82 @@ export class PdfInterp {
     }
     this.add(made);
     return made.filter((e) => e.type !== "hatch");
+  }
+
+  /** A hatch painted with the closest gradient Sketchor has. */
+  private addShaded(shade: Shading, loops: HatchLoop[]): void {
+    this.ops += 2000; // sampling and fitting are far dearer than one operator
+    const p = shadingPaint(shade, loops, (q) => ({ x: q.x / K, y: q.y / K }));
+    if (!p) return;
+    if (p.match !== "exact") this.bump(p.match === "average" ? "gradientsAveraged" : "gradientsSimplified");
+    const h: HatchEntity = { id: newEntityId(), type: "hatch", loops, paint: p.paint, style: "normal" };
+    const layer = this.layer();
+    if (layer) h.layer = layer;
+    this.add([h]);
+  }
+
+  /** `sh`: paints the whole visible area with a shading. */
+  private shadingFill(v: PdfVal | undefined): void {
+    if (this.inHidden()) return;
+    const raw = v instanceof PdfName ? this.doc.dict(this.res?.m.get("Shading") ?? null)?.m.get(v.n) : undefined;
+    const shade = this.shading(raw, this.gs.ctm);
+    const [x0, y0, x1, y1] = this.pageBox;
+    if (!shade || this.gs.clip?.unknown) {
+      this.bump("shadings");
+      return;
+    }
+    shade.background = undefined; // only patterns paint it
+    const clip = this.limited(this.clipper.add(this.gs.clip, [rectSubPath({ x0, y0, x1, y1 })], false), shade)!;
+    const area = clip.paths[0]?.subs ?? [rectSubPath(clip.rect ?? clip.box)];
+    const left = this.clipper.fill(area, clip, this.tf);
+    if (left === "none") return;
+    const loops = Array.isArray(left) ? left : subpathsToHatch(area, this.tf, "#000000")?.loops;
+    if (loops) this.addShaded(shade, loops);
+  }
+
+  private limited(clip: Clip | null, shade: Shading): Clip | null {
+    return shadingLimits(shade).reduce((c, sp) => this.clipper.add(c, [sp], false), clip);
+  }
+
+  private patternShading(name: string): Shading | null {
+    const raw = this.doc.dict(this.res?.m.get("Pattern") ?? null)?.m.get(name);
+    const d = this.doc.dict(raw);
+    if (!d || this.doc.num(d.m.get("PatternType")) !== 2) return null;
+    const m = this.doc.nums(d.m.get("Matrix"), 6);
+    return this.shading(d.m.get("Shading"), m && finiteMat(m) ? mmul(m as Mat, this.baseCtm) : this.baseCtm);
+  }
+
+  private shading(raw: PdfVal | undefined, toPage: Mat): Shading | null {
+    const d = this.doc.dict(raw);
+    if (!d) return null;
+    let s = this.shadings.get(d);
+    if (s === undefined) {
+      const cs = this.colorSpace(d.m.get("ColorSpace"));
+      this.ops += 2000 + 256 * (cs.cost ?? 0); // its function is evaluated 256 times, once per dictionary
+      s = makeShading(this.view(d), IDENT, (c) => cs.toRgb(c));
+      this.shadings.set(d, s);
+    }
+    return s && placeShading(s, toPage);
+  }
+
+  private view(v: PdfVal | undefined): DictView {
+    const s = this.doc.resolve(v);
+    const d = s instanceof PdfStream ? s.dict : s instanceof PdfDict ? s : new PdfDict();
+    return {
+      num: (k) => (d.m.has(k) ? this.doc.num(d.m.get(k), NaN) : null),
+      nums: (k) => this.doc.nums(d.m.get(k), 4096),
+      bools: (k) => this.doc.array(d.m.get(k))?.map((x) => this.doc.resolve(x) === true) ?? null,
+      dicts: (k) => {
+        const f = this.doc.resolve(d.m.get(k));
+        if (f === null) return [];
+        return (Array.isArray(f) ? f.slice(0, 1024) : [f]).map((x) => this.view(x));
+      },
+      bytes: () => (s instanceof PdfStream ? this.doc.streamData(s) : null),
+      code: () => {
+        const b = s instanceof PdfStream ? this.doc.streamData(s) : null;
+        return b ? new PdfStr(b.subarray(0, 200_000)).s : null;
+      },
+    };
   }
 
   private singlePureClosed(sp: SubPath): boolean {
@@ -575,8 +692,10 @@ export class PdfInterp {
   }
 
   /** `restyle` = entities made by the fill half of a fill+stroke op: they take the stroke style instead of duplicating. */
-  private doStroke(subs: SubPath[], restyle: Entity[] | null): void {
+  private doStroke(all: SubPath[], restyle: Entity[] | null): void {
     const s = this.strokeStyle();
+    const subs = this.clipper.strokes(all, this.gs.clip);
+    if (!subs.length) return;
     if (restyle) {
       for (const e of restyle) {
         const r = e as Entity & { color?: string; lineweight?: number; linetype?: string };
@@ -592,23 +711,6 @@ export class PdfInterp {
     const made: Entity[] = [];
     for (const sp of subs) made.push(...subpathToEntities(sp, this.tf, st, sp.closed));
     this.add(made);
-  }
-
-  private recordClip(subs: SubPath[]): void {
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    const grow = (x: number, y: number) => {
-      if (x < x0) x0 = x;
-      if (y < y0) y0 = y;
-      if (x > x1) x1 = x;
-      if (y > y1) y1 = y;
-    };
-    for (const sp of subs) {
-      grow(sp.x0, sp.y0);
-      for (const s of sp.segs) s.k === "L" ? grow(s.x, s.y) : (grow(s.x1, s.y1), grow(s.x2, s.y2), grow(s.x3, s.y3));
-    }
-    const [bx0, by0, bx1, by1] = this.pageBox;
-    const tol = 1;
-    if (x0 > bx0 + tol || y0 > by0 + tol || x1 < bx1 - tol || y1 < by1 - tol) this.bump("croppingClips");
   }
 
   /* --------------------------- colour spaces ----------------------------- */
@@ -667,6 +769,12 @@ export class PdfInterp {
         const alt = this.colorSpace(r[2], depth + 1);
         const fn = this.doc.dict(r[3]);
         const ftype = this.doc.num(fn?.m.get("FunctionType"), -1);
+        // Sampled, stitched and calculator tint transforms (spot colours): evaluate them, they are what the page shows.
+        const tint = fn && ftype !== 2 ? makeFunction(this.view(r[3])) : null;
+        if (tint && tint.inputs === n) {
+          const toRgb = (c: number[]): Rgb => alt.toRgb(tint.eval(c));
+          return { n, initial: toRgb(new Array<number>(n).fill(1)), toRgb, cost: tint.cost + (alt.cost ?? 0) };
+        }
         const c0 = this.doc.nums(fn?.m.get("C0")) ?? [0];
         const c1 = this.doc.nums(fn?.m.get("C1")) ?? [1];
         const N = this.doc.num(fn?.m.get("N"), 1);
@@ -758,12 +866,17 @@ export class PdfInterp {
       this.bump("textNoUnicode");
       return;
     }
+    // Letters added to the clip: their outlines are not known, so what is painted through them cannot be cropped.
+    if (gs.tr >= 4) this.textClip = true;
     if (gs.tr === 3 || gs.tr === 7) return; // invisible / clip-only
     const clean = text.replace(/[\u0000-\u0008\u000b-\u001f]/g, "").replace(/\s+$/, "");
     const trimmed = clean.replace(/^\s+/, "");
     if (!trimmed || size < 1e-4 || !Number.isFinite(size) || this.inHidden()) return;
     const origin = this.apply2(start, 0, gs.rise);
     if (!origin) return;
+    const pen = this.apply2(mmul(this.tm, gs.ctm), 0, gs.rise) ?? origin;
+    const reach = size / K;
+    if (this.clipper.hides(gs.clip, { x0: Math.min(origin.x, pen.x) - reach, y0: Math.min(origin.y, pen.y) - reach, x1: Math.max(origin.x, pen.x) + reach, y1: Math.max(origin.y, pen.y) + reach })) return;
     const lead = clean.length - trimmed.length;
     const rot = Math.atan2(start[1], start[0]);
     const { css, plain } = this.style(gs.fill);
@@ -825,6 +938,7 @@ export class PdfInterp {
     const savedRes = this.res;
     const savedPath = [this.path, this.cur, this.pendingClip] as const;
     const savedTm = [this.tm, this.tlm] as const;
+    const savedBase = this.baseCtm;
     this.gs = { ...saved };
     if (m && m.length === 6 && finiteMat(m)) {
       const c = mmul(m as Mat, saved.ctm);
@@ -834,7 +948,14 @@ export class PdfInterp {
     if (fr) this.res = fr;
     this.path = [];
     this.cur = null;
-    this.pendingClip = false;
+    this.pendingClip = null;
+    this.baseCtm = this.gs.ctm;
+    // A form shows only what lies in its /BBox.
+    const bb = this.doc.nums(s.dict.m.get("BBox"), 4);
+    if (bb && bb.length === 4) {
+      const p = [this.apply(bb[0], bb[1]), this.apply(bb[2], bb[1]), this.apply(bb[2], bb[3]), this.apply(bb[0], bb[3])];
+      if (p.every((q) => q)) this.gs.clip = this.clipper.add(this.gs.clip, [{ x0: p[0]!.x, y0: p[0]!.y, segs: p.slice(1).map((q) => ({ k: "L", x: q!.x, y: q!.y })), closed: true }], false);
+    }
     this.marked.push({ layer: oc.layer, hidden: oc.hidden });
     this.activeForms.add(s);
     try {
@@ -849,6 +970,7 @@ export class PdfInterp {
       this.pendingClip = savedPath[2];
       this.tm = savedTm[0];
       this.tlm = savedTm[1];
+      this.baseCtm = savedBase;
     }
   }
 }

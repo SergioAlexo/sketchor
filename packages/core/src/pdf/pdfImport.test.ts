@@ -184,10 +184,11 @@ describe("PDF import: paths", () => {
     expect(r.entities.filter((e) => e.type === "hatch")).toHaveLength(1);
   });
 
-  it("clipping paths smaller than the page are reported, not applied", () => {
-    const r = importPdf(pageDoc("10 10 20 20 re W n 0 0 m 100 0 l S"));
-    expect(poly(r.entities)).toHaveLength(1);
-    expect(r.warnings.join("\n")).toMatch(/clipping/);
+  it("clipping paths crop what follows them, inside their q/Q only", () => {
+    const r = importPdf(pageDoc("q 10 10 20 20 re W n 0 20 m 100 20 l S 0 50 m 100 50 l S Q 0 60 m 100 60 l S"));
+    const lines = r.entities.map((e) => (e.type === "polyline" ? e.points.map((p) => [Math.round(p.x / MM), Math.round(p.y / MM)]) : []));
+    expect(lines).toEqual([[[10, 20], [30, 20]], [[0, 60], [100, 60]]]);
+    expect(r.warnings.join("\n")).not.toMatch(/clip/);
   });
 });
 
