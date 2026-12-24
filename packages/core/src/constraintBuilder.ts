@@ -67,6 +67,8 @@ export const CONSTRAINT_HINTS: Record<ConstraintKind, string> = {
   radius: "A circle or arc — locks its current radius",
   distance: "Two entities — locks the current distance between their nearest ends",
   angle: "Two lines — locks the current angle between them",
+  angle3: "Made by a driving three-point angle dimension",
+  arclength: "Made by a driving arc length dimension",
   rotation: "Text or a block insert — locks its current rotation",
   fix: "Any geometry — pins it where it is",
   rigid: "Two or more entities — they keep their shape and only move or turn together",
@@ -297,6 +299,9 @@ export function buildConstraints(kind: ConstraintKind, selection: readonly Entit
       const value = Math.atan2(u.x * v.y - u.y * v.x, u.x * v.x + u.y * v.y);
       return { constraints: [{ id: ctx.newId(), type: "angle", a: usable[0].id, b: usable[1].id, value }] };
     }
+    case "angle3":
+    case "arclength":
+      return { error: CONSTRAINT_HINTS[kind] };
     case "rotation": {
       const usable = sel.filter((e) => e.type === "text" || e.type === "insert");
       const bad = need(usable.length > 0 && usable.length === sel.length);

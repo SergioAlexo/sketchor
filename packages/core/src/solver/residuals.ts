@@ -1,6 +1,6 @@
 import type { Constraint, ConstraintId } from "../constraints";
 import { curveEval, footOf } from "./footCurves";
-import { centerOf, directionOf, pointOf, radiusOf, rotationOf, type SketchModel } from "./model";
+import { centerOf, directionOf, pointOf, radiusOf, rotationOf, sweepOf, type SketchModel } from "./model";
 import {
   add,
   atan2Num,
@@ -149,6 +149,24 @@ export function rowsFor(model: SketchModel, c: Constraint): Row[] {
       const between = atan2Num(cross(u, v), dot(u, v));
       const diff = sub(between, konst(c.value));
       return [row(sub(diff, konst(Math.round(diff.v / (Math.PI * 2)) * Math.PI * 2)))];
+    }
+    case "angle3": {
+      const v = pointOf(model, c.vertex);
+      const a = pointOf(model, c.a);
+      const b = pointOf(model, c.b);
+      if (!v || !a || !b) return [];
+      const u = vsub(a, v);
+      const w = vsub(b, v);
+      const diff = sub(atan2Num(cross(u, w), dot(u, w)), konst(c.value));
+      return [row(sub(diff, konst(Math.round(diff.v / (Math.PI * 2)) * Math.PI * 2)))];
+    }
+    case "arclength": {
+      const radius = radiusOf(model, c.entityId);
+      const sweep = sweepOf(model, c.entityId);
+      if (!radius || !sweep) return [];
+      // Stored angles may be any number of turns apart: the shift that brings the sweep into (0, 2π] is a constant.
+      const turns = Math.ceil(sweep.v / (Math.PI * 2)) - 1;
+      return [row(sub(mul(radius, sub(sweep, konst(turns * Math.PI * 2))), konst(c.value)))];
     }
     case "distance": {
       const a = pointOf(model, c.a);

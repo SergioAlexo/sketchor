@@ -28,7 +28,7 @@ export function autoscaleBlocker(doc: SketchDocument, dimId: string): string | n
   for (const c of doc.solverConstraints()) {
     if (c.id === own) continue;
     if (c.type === "fix") return "something is fixed in place";
-    if (c.type === "distance" || c.type === "radius") return "another dimension already defines the scale";
+    if (c.type === "distance" || c.type === "radius" || c.type === "arclength") return "another dimension already defines the scale";
   }
   return null;
 }
