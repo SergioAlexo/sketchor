@@ -67,6 +67,44 @@ const normalAt = (c: XCurve, t: number): Point => {
   return { x: -d.y, y: d.x };
 };
 
+/**
+ * The most fillet centres one side combination can have. Offsetting a line or
+ * an arc gives a line or a circle, and two of those meet at most twice, or
+ * provably never - which spares the search its many hopeless starts. Infinity
+ * where that does not hold (other curves, collapsed offsets) or the
+ * two only touch, where the search needs all its starts.
+ */
+function maxCentres(a: XCurve, da: number, b: XCurve, db: number): number {
+  const p = offsetShape(a, da);
+  const q = offsetShape(b, db);
+  if (!p || !q) return Infinity;
+  if (p.rho === null && q.rho === null) return Infinity;
+  // An offset shrunk to its centre: every point of the arc is a foot, so the count is not two.
+  if ((p.rho ?? 1) < 1e-6 || (q.rho ?? 1) < 1e-6) return Infinity;
+  if (p.rho !== null && q.rho !== null) {
+    const d = dist(p.at, q.at);
+    const slack = 1e-6 * (1 + d + p.rho + q.rho);
+    const gap = Math.max(d - p.rho - q.rho, Math.abs(p.rho - q.rho) - d);
+    return gap > slack ? 0 : gap < -slack ? 2 : Infinity;
+  }
+  const [line, circle] = p.rho === null ? [p, q] : [q, p];
+  const rho = circle.rho ?? 0;
+  const off = Math.abs((circle.at.x - line.at.x) * line.dir.y - (circle.at.y - line.at.y) * line.dir.x);
+  const slack = 1e-6 * (1 + off + rho);
+  return off - rho > slack ? 0 : off - rho < -slack ? 2 : Infinity;
+}
+
+/** A curve's offset as a line (`rho` null: a point and unit direction) or a circle (centre and radius). */
+function offsetShape(c: XCurve, d: number): { at: Point; dir: Point; rho: number | null } | null {
+  if (c.kind !== "segment" && c.kind !== "arc") return null;
+  const p = pointAt(c, 0.5);
+  const n = normalAt(c, 0.5);
+  const at = { x: p.x + d * n.x, y: p.y + d * n.y };
+  const dir = { x: n.y, y: -n.x };
+  if (!(Math.abs(Math.hypot(dir.x, dir.y) - 1) < 1e-9)) return null; // no direction: a zero-length line
+  return c.kind === "segment" ? { at, dir, rho: null } : { at: c.center, dir, rho: dist(at, c.center) };
+}
+
 const clampT = (c: XCurve, t: number): number => (c.kind === "segment" ? t : Math.min(1, Math.max(0, t)));
 
 export function filletCurves(e1: Entity, e2: Entity, radius: number, near1: Point, near2: Point): CurveFillet | null {
@@ -91,11 +129,16 @@ export function filletCurves(e1: Entity, e2: Entity, radius: number, near1: Poin
 
   for (const s1 of [1, -1]) {
     for (const s2 of [1, -1]) {
-      for (const u of seedsOf(a)) {
+      const most = maxCentres(a.curve, s1 * radius, b.curve, s2 * radius);
+      if (most === 0) continue;
+      const before = found.length;
+      search: for (const u of seedsOf(a)) {
         for (const v of seedsOf(b)) {
           let t1 = u;
           let t2 = v;
           let ok = false;
+          let before1 = NaN;
+          let before2 = NaN;
           for (let it = 0; it < 40; it++) {
             const f = resid(s1, s2, t1, t2);
             if (Math.hypot(f.x, f.y) < 1e-10) {
@@ -117,8 +160,15 @@ export function filletCurves(e1: Entity, e2: Entity, radius: number, near1: Poin
             const d2 = (-j11 * f.y + j21 * f.x) / det;
             // Damp wild steps so a bad seed doesn't leap across the drawing.
             const k = Math.min(1, 1 / Math.max(Math.abs(d1), Math.abs(d2), 1e-12));
-            t1 = clampT(a.curve, t1 + d1 * k);
-            t2 = clampT(b.curve, t2 + d2 * k);
+            const next1 = clampT(a.curve, t1 + d1 * k);
+            const next2 = clampT(b.curve, t2 + d2 * k);
+            // A step depends on (t1, t2) alone, so standing still or going back
+            // to the state before (typical at a clamped end) never converges.
+            if ((next1 === t1 && next2 === t2) || (next1 === before1 && next2 === before2)) break;
+            before1 = t1;
+            before2 = t2;
+            t1 = next1;
+            t2 = next2;
           }
           if (!ok) continue;
           const bounded = (o: Operand, t: number): boolean => o.curve.kind === "segment" || (t >= -1e-9 && t <= 1 + 1e-9);
@@ -129,6 +179,7 @@ export function filletCurves(e1: Entity, e2: Entity, radius: number, near1: Poin
           const center = { x: f1.x + s1 * radius * n1.x, y: f1.y + s1 * radius * n1.y };
           if (found.some((c) => dist(c.center, center) < 1e-6 && dist(c.f1, f1) < 1e-6)) continue;
           found.push({ t1, t2, f1, f2, center });
+          if (found.length - before >= most) break search;
         }
       }
     }
