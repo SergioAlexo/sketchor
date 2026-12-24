@@ -20,7 +20,7 @@ import { clampedUniformKnots as clampedKnots, interpolateNurbs, isValidNurbs, ty
 import { unescapeDxfText } from "./dxfText";
 import { binaryDxfToText } from "./dxfBinary";
 import { STANDARD_TEXT_STYLE, hAlignFromCode, vAlignFromCode, type TextStyle } from "./textStyle";
-import { overridesFromDstyle, readDstyleXdata } from "./dimensions/dxfOverrides";
+import { overridesFromDstyle, readDstyleXdata, type RawPair } from "./dimensions/dxfOverrides";
 import { readSortents, sortByDrawOrderTable } from "./dxfDrawOrder";
 import { SKETCHOR_DICT_KEY, decodeDocData, parseEntityXdata, type SketchorDocData } from "./sketchorData";
 import { newGroupId, type Group } from "./groups";
@@ -32,7 +32,7 @@ import { toleranceFromRecord } from "./dimensions/gdt";
 import { dimStyleFromDxf } from "./dimensions/dxfVars";
 import { tableOf, type TableSpec } from "./blocks/table";
 import { layoutDimension } from "./dimensions/layout";
-import { DEFAULT_DIM_STYLE } from "./dimensions/style";
+import { DEFAULT_DIM_STYLE, dimStyleOf, type DimStyle } from "./dimensions/style";
 import { collectForeignObjects, type ForeignRecord } from "./foreign";
 import { planDynamicImport, type DynamicImportPlan } from "./blocks/dynamicImport";
 import { span } from "./profile";
@@ -730,6 +730,37 @@ function dimensionAgrees(e: Omit<DimensionEntity, "id">, measure: number | null)
   const close = (a: number, b: number) => Math.abs(a - b) <= 1e-3 * Math.max(1, Math.abs(a), Math.abs(b));
   const angular = e.kind === "angular2l" || e.kind === "angular3p";
   return angular ? close(lay.measure, measure) || close((lay.measure * 180) / Math.PI, measure) : close(lay.measure, measure);
+}
+
+/**
+ * D-10 / L-07: the style side of a dimension another program wrote. `over` are its DSTYLE overrides (file units,
+ * `modelK` mm each). `paperK` is set on a sheet: mm per plot unit there. The DIMSTYLE's numbers count in the units of the
+ * space the dimension sits in, but its record was read in the model's, so the difference goes into `scale` and the
+ * measurement factors. A leader's text height and arrow size are read off its record as drawn, so they are taken back
+ * to style sizes, which `scale` and DIMSCALE multiply.
+ */
+function applyForeignDimStyle(e: DimensionEntity, base: TableRecord | undefined, over: RawPair[], modelK: number, paperK = modelK): void {
+  const f = paperK / modelK;
+  const o: Partial<DimStyle> = overridesFromDstyle(base, over, modelK);
+  const own = dimStyleOf(base);
+  const st = dimStyleOf(base, o);
+  const same = (a: number, b: number) => Math.abs(a - b) <= 1e-5 * Math.abs(b);
+  if (Math.abs(f - 1) > 1e-9) {
+    if (same(st.scale * f, own.scale)) delete o.scale;
+    else e.scale = f;
+    if (e.kind !== "leader" && e.kind !== "tolerance") {
+      for (const key of ["lengthFactor", "altFactor"] as const) {
+        const v = st[key] / f;
+        if (same(v, own[key])) delete o[key];
+        else o[key] = v;
+      }
+    }
+  }
+  const drawn: Partial<DimStyle> = { ...e.overrides };
+  const total = dimStyleOf(base, o).scale * (e.scale ?? 1);
+  if (Math.abs(total - 1) > 1e-9) for (const key of ["textHeight", "arrowSize"] as const) if (drawn[key] !== undefined) drawn[key] = drawn[key]! / total;
+  const next = { ...drawn, ...o };
+  if (Object.keys(next).length) e.overrides = next;
 }
 
 /** D-10: the DIMSTYLE table as `dimStyles` records, lengths in mm (`k` mm per file unit). A bare default Standard carries no information. */
@@ -1452,7 +1483,7 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     }
   }
   const entities = scaleToMm(converted, insUnits);
-  const paper = importPaperSpace(allPairs, paperRaws, blocks, { blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, foreign: [], dynImport: dynPlan }, MM_PER_INSUNIT[insUnits] || 1, sheetInDrawingUnits(allPairs));
+  const paper = importPaperSpace(allPairs, paperRaws, blocks, { blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, foreign: [], dynImport: dynPlan, dstyle }, MM_PER_INSUNIT[insUnits] || 1, sheetInDrawingUnits(allPairs));
   const blockDefs = keep ? buildBlockDefinitions(blocks, { blocks, warnings, depth: 0, stack: new Set(), keep, handleToId: bodyHandles, dynImport: dynPlan }, insUnits, allPairs) : [];
   if (dynPlan) {
     for (const [name, spec] of dynPlan.specs(bodyHandles)) {
@@ -1481,7 +1512,7 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
 
   // D-10: a Sketchor-written file restores each dimension's exact fields (associations, driving value, overrides) and the full style records.
   if (sketchor.data?.dims) {
-    for (const e of entities) {
+    for (const e of [...entities, ...paper.entities]) {
       const x = e.type === "dimension" ? sketchor.data.dims[e.id] : undefined;
       if (!x) continue;
       // A leader's record also fills fields from the file's own numbers (text height, hookline, ...); the exact record is the whole truth, so those start empty.
@@ -1493,6 +1524,7 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
         delete e.textOverride;
         delete e.style;
       }
+      if (e.type === "dimension" && !("angle" in x)) delete e.angle;
       Object.assign(e, x);
     }
   }
@@ -1502,15 +1534,14 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     if (i >= 0) dimStyles[i] = exact;
     else dimStyles.push(exact);
   }
-  // D-10: another program's per-dimension overrides. A Sketchor record for the dimension is the exact truth and wins.
-  if (dstyle.size > 0) {
+  // D-10: another program's per-dimension overrides, and sizes in the units of the space they sit in. A Sketchor record for the dimension is the exact truth and wins.
+  const foreignDims = [...entities, ...paper.entities].filter((e): e is DimensionEntity => e.type === "dimension" && !sketchor.data?.dims?.[e.id]);
+  if (foreignDims.length > 0) {
     const blockRecords = new Map(collectSectionRecords(allPairs, "TABLES").filter((r) => r.type === "BLOCK_RECORD").map((r) => [str(r, 5, "").toUpperCase(), str(r, 2, "")] as const));
-    for (const e of entities) {
-      const raw = e.type === "dimension" && !sketchor.data?.dims?.[e.id] ? dstyle.get(e.id) : undefined;
-      if (e.type !== "dimension" || !raw) continue;
-      const base = dimStyles.find((r) => r.name === (e.style || "Standard"));
-      const over = overridesFromDstyle(base, readDstyleXdata(raw, (h) => blockRecords.get(h)), MM_PER_INSUNIT[insUnits] || 1);
-      if (Object.keys(over).length) e.overrides = { ...e.overrides, ...over };
+    for (const e of foreignDims) {
+      const raw = dstyle.get(e.id);
+      const over = raw ? readDstyleXdata(raw, (h) => blockRecords.get(h)) : [];
+      applyForeignDimStyle(e, dimStyles.find((r) => r.name === (e.style || "Standard")), over, MM_PER_INSUNIT[insUnits] || 1, paper.dimUnits.get(e.id));
     }
   }
   // X-08: an associative hatch gets its boundary back when every boundary entity is still in the file.
@@ -1668,7 +1699,7 @@ function importPaperSpace(
   ctx: ConvertContext,
   modelK: number,
   drawingUnitPaper: boolean,
-): { layouts: LayoutRecord[]; entities: Entity[] } {
+): { layouts: LayoutRecord[]; entities: Entity[]; dimUnits: Map<string, number> } {
   const tables = collectSectionRecords(pairs, "TABLES");
   const recordName = new Map<string, string>();
   const layerName = new Map<string, string>();
@@ -1686,11 +1717,13 @@ function importPaperSpace(
     infos.push({ name, tab, source: recordName.get(lastStr(r, 330, "").toUpperCase()) ?? null, raw: r });
   }
   infos.sort((a, b) => a.tab - b.tab);
-  if (infos.length === 0 && paperRaws.length === 0) return { layouts: [], entities: [] };
+  if (infos.length === 0 && paperRaws.length === 0) return { layouts: [], entities: [], dimUnits: new Map() };
   if (infos.length === 0) infos.push({ name: "Layout1", tab: 1, source: "*Paper_Space", raw: { type: "LAYOUT", pairs: [] } });
 
   const layouts: LayoutRecord[] = [];
   const entities: Entity[] = [];
+  /** mm per unit of the sheet a dimension sits on, by entity id. */
+  const dimUnits = new Map<string, number>();
   const taken = new Set<string>();
   const sourceOf = (info: Info, index: number): RawEntity[] => (info.source && info.source.toLowerCase() !== "*paper_space" ? (blocks.get(info.source)?.body ?? []) : index === 0 || info.source ? paperRaws : []);
   // The placeholder LAYOUT every AC1032 file carries (no paper size, nothing on it) is not a sheet.
@@ -1756,6 +1789,7 @@ function importPaperSpace(
       // The definition was scaled by the model's factor and the placement by the sheet's: the insert's scale carries the difference.
       const k = ke / modelK;
       if (e.type === "insert" && Math.abs(k - 1) > 1e-12) e = { ...e, scale: { x: e.scale.x * k, y: e.scale.y * k } };
+      if (e.type === "dimension") dimUnits.set(e.id, ke);
       entities.push({ ...e, space: name } as Entity);
     }
     for (const r of source) {
@@ -1766,7 +1800,7 @@ function importPaperSpace(
       if (vp) entities.push(vp);
     }
   });
-  return { layouts, entities };
+  return { layouts, entities, dimUnits };
 }
 
 /** One VIEWPORT record -> a viewport entity in mm (paper numbers x `kp`, model numbers x `modelK`); null when it has no usable size. */

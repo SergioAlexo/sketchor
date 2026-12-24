@@ -365,70 +365,69 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
   const { insUnits = 0, scale = 1 } = options;
   // D-10: dimensions with a DXF record type (linear, aligned, angular, radial, diametric, ordinate) are written as DIMENSION plus an anonymous `*D<n>` block holding their laid-out parts, so readers that do not recompute still draw our rendering; the rest (arc length, jogged) go in as their parts.
   const dimHost = activeDimHost();
-  const dimBlocks: BlockDefinition[] = [];
+  /** The `*D` blocks (mm) with the unit factor of the space their dimension is drawn in. */
+  const dimBlocks: { def: BlockDefinition; unit: number }[] = [];
+  /** File units per mm where a dimension sits (the sheet's plot units on paper), and its own `scale` before the entities are rescaled. */
+  const dimPlace = new Map<string, { unit: number; scale: number }>();
   const dimInfo = new Map<string, { block: string; style: string; textAt: { x: number; y: number }; measure: number }>();
   const leaderInfo = new Map<string, LeaderDxfInfo>();
   // D-06: a feature control frame is a real TOLERANCE record (the value is the DIMSTYLE it names).
   const tolStyle = new Map<string, string>();
-  const entities: Entity[] = [];
-  // H-08: file order is what other CAD paints by (handles ascend with it).
-  for (const e of inDrawOrder(entitiesIn)) {
-    if (e.type !== "dimension") {
-      entities.push(e);
-      continue;
+  /** Replaces what has no record type by its parts, and measures the rest in the units (`unit` per mm) of the space it is drawn in. */
+  const withDimensionRecords = (list: readonly Entity[], unit: number): Entity[] => {
+    const out: Entity[] = [];
+    // H-08: file order is what other CAD paints by (handles ascend with it).
+    for (const e of inDrawOrder(list)) {
+      if (e.type !== "dimension") {
+        out.push(e);
+        continue;
+      }
+      if (e.kind === "tolerance" && e.defPoints.length >= 1) {
+        tolStyle.set(e.id, e.style || "Standard");
+      } else if (hasLeaderRecord(e)) {
+        // D-10: a leader is a real LEADER (plain) or MULTILEADER (branches / balloon) record; its numbers are measured here, in file units.
+        leaderInfo.set(e.id, leaderDxfInfo(e, dimHost, unit));
+      } else if (hasDimensionRecord(e)) {
+        const layout = layoutOf(e, dimHost);
+        const block = `*D${dimBlocks.length + 1}`;
+        dimBlocks.push({ unit, def: { name: block, basePoint: { x: 0, y: 0 }, entities: explodeDimension(e, dimHost), attributeDefs: [], explodable: true, scaleUniformly: false } });
+        const lengthy = e.kind !== "angular2l" && e.kind !== "angular3p";
+        const at = layout.text ? layout.text.at : e.defPoints[e.defPoints.length - 1];
+        dimInfo.set(e.id, { block, style: e.style || "Standard", textAt: { x: at.x * unit, y: at.y * unit }, measure: layout.measure * (lengthy ? unit : 1) });
+      } else {
+        out.push(...explodeDimensions([e]));
+        continue;
+      }
+      dimPlace.set(e.id, { unit, scale: e.scale && e.scale > 0 ? e.scale : 1 });
+      out.push(e);
     }
-    if (e.kind === "tolerance" && e.defPoints.length >= 1) {
-      tolStyle.set(e.id, e.style || "Standard");
-      entities.push(e);
-      continue;
-    }
-    // D-10: a leader is a real LEADER (plain) or MULTILEADER (branches / balloon) record; its numbers are measured here, in file units.
-    if (hasLeaderRecord(e)) {
-      leaderInfo.set(e.id, leaderDxfInfo(e, dimHost, scale));
-      entities.push(e);
-      continue;
-    }
-    if (!hasDimensionRecord(e)) {
-      entities.push(...explodeDimensions([e]));
-      continue;
-    }
-    const layout = layoutOf(e, dimHost);
-    const block = `*D${dimBlocks.length + 1}`;
-    dimBlocks.push({ name: block, basePoint: { x: 0, y: 0 }, entities: explodeDimension(e, dimHost), attributeDefs: [], explodable: true, scaleUniformly: false });
-    const lengthy = e.kind !== "angular2l" && e.kind !== "angular3p";
-    dimInfo.set(e.id, {
-      block,
-      style: e.style || "Standard",
-      textAt: layout.text ? { x: layout.text.at.x * scale, y: layout.text.at.y * scale } : { x: e.defPoints[e.defPoints.length - 1].x * scale, y: e.defPoints[e.defPoints.length - 1].y * scale },
-      measure: layout.measure * (lengthy ? scale : 1),
-    });
-    entities.push(e);
-  }
+    return out;
+  };
+  const entities = withDimensionRecords(entitiesIn, scale);
+  // L-07: paper is measured in plot units (inches for an inch or foot drawing, else mm) whatever the model is measured in,
+  // so paper-space entities are scaled by `paperScale`, not `scale`. A paper insert's own scale makes up the difference,
+  // because the block definition it names is written in file units; a paper dimension's DIMSCALE and DIMLFAC do the same
+  // for its DIMSTYLE. (A viewport keeps its mm values and is converted where it is written.)
+  const paperInch = insUnits === 1 || insUnits === 2;
+  const paperScale = paperInch ? 1 / 25.4 : 1;
+  const paperLists = (options.layouts ?? []).map((l) => ({ layout: l.layout, entities: withDimensionRecords(l.entities, paperScale) }));
   // B-25: non-default instances of dynamic blocks point at anonymous *U<n> blocks holding what they show.
   const dynExport = planDynamicExport(options.blocks ?? [], [...entities, ...(options.layouts ?? []).flatMap((l) => l.entities)]);
   const blockHost = styleOnlyHost(dimHost);
+  const inUnits = (d: BlockDefinition, unit: number) => (unit !== 1 ? scaleBlockDefinition(d, unit) : d);
   const blockDefs = [
-    ...[...(options.blocks ?? []), ...dynExport.blocks].map((d) => (d.entities.some((e) => e.type === "dimension") ? { ...d, entities: explodeDimensions(d.entities, blockHost) } : d)),
-    ...dimBlocks,
-  ].map((d) => (scale !== 1 ? scaleBlockDefinition(d, scale) : d));
+    ...[...(options.blocks ?? []), ...dynExport.blocks].map((d) => inUnits(d.entities.some((e) => e.type === "dimension") ? { ...d, entities: explodeDimensions(d.entities, blockHost) } : d, scale)),
+    ...dimBlocks.map((d) => inUnits(d.def, d.unit)),
+  ];
   const defByName = new Map(blockDefs.map((d) => [d.name, d]));
   const scaled = scale !== 1 ? entities.map((e) => scaleEntityKeepingInserts(e, scale)) : entities;
-  // L-07: paper is measured in plot units (inches for an inch or foot drawing, else mm) whatever the model is measured in,
-  // so paper-space entities are scaled by `paperScale`, not `scale`. A paper insert's own scale makes up the difference,
-  // because the block definition it names is written in file units. (A dimension on a sheet is written as its parts; a
-  // viewport keeps its mm values and is converted where it is written.)
-  const paperInch = insUnits === 1 || insUnits === 2;
-  const paperScale = paperInch ? 1 / 25.4 : 1;
   const onPaper = (e: Entity): Entity => {
     if (e.type === "viewport") return e;
     const moved = paperScale === 1 ? e : scaleEntityKeepingInserts(e, paperScale);
     const k = paperScale / scale;
     return moved.type === "insert" && Math.abs(k - 1) > 1e-12 ? { ...moved, scale: { x: moved.scale.x * k, y: moved.scale.y * k } } : moved;
   };
-  const paperSheets = (options.layouts ?? []).map((l) => ({
-    layout: l.layout,
-    entities: inDrawOrder(l.entities).flatMap((e) => (e.type === "dimension" ? explodeDimension(e, dimHost) : [e])).map(onPaper),
-  }));
+  const paperSheets = paperLists.map((l) => ({ layout: l.layout, entities: l.entities.map(onPaper) }));
   const paperAll = paperSheets.flatMap((s) => s.entities);
   const everyEntity = [...scaled, ...paperAll, ...blockDefs.flatMap((d) => d.entities)];
   const unitOk = (f: ForeignRecord) => f.units === insUnits || f.units === 0 || insUnits === 0;
@@ -456,7 +455,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
   }));
   const handleOf = new Map<string, string>();
   // D-10: the MLEADERSTYLE object a MULTILEADER points at (allocated only when one is written).
-  const firstMLeader = entitiesIn.find((e) => e.type === "dimension" && leaderInfo.has(e.id) && !isPlainLeader(e));
+  const firstMLeader = [...entitiesIn, ...(options.layouts ?? []).flatMap((l) => l.entities)].find((e) => e.type === "dimension" && leaderInfo.has(e.id) && !isPlainLeader(e));
   const mlInfo = firstMLeader ? leaderInfo.get(firstMLeader.id) : undefined;
   const mleader = mlInfo ? { dict: next(), style: next(), textHeight: mlInfo.textHeight, arrow: mlInfo.arrow } : null;
   const groups = options.groups ?? [];
@@ -494,6 +493,20 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
     const preset = DIM_STYLE_PRESETS.find((p) => p.name === name);
     return options.dimStyles?.find((r) => r.name === name) ?? (preset ? dimStyleRecord(preset) : undefined);
   };
+  /**
+   * The `ACAD` style-override XDATA of a dimension. Its DIMSTYLE is in the model's file units, so on a sheet measured in other
+   * units DIMSCALE brings the sizes over, and DIMLFAC / DIMALTF keep the printed number; the dimension's own `scale` joins DIMSCALE.
+   */
+  const overrideXdata = (e: DimensionEntity, styleName: string): string => {
+    const base = baseStyle(styleName);
+    const place = dimPlace.get(e.id) ?? { unit: scale, scale: 1 };
+    const k = place.unit / scale;
+    const sized = k * place.scale;
+    if (Math.abs(k - 1) < 1e-12 && Math.abs(sized - 1) < 1e-12) return dstyleXdata(base, e.overrides, scale);
+    const st = dimStyleOf(base, e.overrides);
+    const measures = Math.abs(k - 1) >= 1e-12 && dimInfo.has(e.id);
+    return dstyleXdata(base, { ...e.overrides, scale: st.scale * sized, ...(measures ? { lengthFactor: st.lengthFactor / k, altFactor: st.altFactor / k } : {}) }, scale);
+  };
   const write = (e: Entity, owner: string): string => {
     const h = next();
     handleOf.set(e.id, h);
@@ -516,7 +529,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
         text = viewportEntityText(e, h, owner, { ...info, ...(clipHandle ? { clip: clipHandle } : {}) }) + clipText;
       }
     } else if (e.type === "dimension" && tolStyle.has(e.id)) {
-      text = `0\nTOLERANCE\n` + entityHead(h, owner, e) + toleranceRecordText(e, tolStyle.get(e.id)!) + entityXdataText(e);
+      text = `0\nTOLERANCE\n` + entityHead(h, owner, e) + toleranceRecordText(e, tolStyle.get(e.id)!) + overrideXdata(e, tolStyle.get(e.id)!) + entityXdataText(e);
     } else if (e.type === "dimension" && leaderInfo.has(e.id)) {
       const info = leaderInfo.get(e.id)!;
       if (isPlainLeader(e)) {
@@ -531,13 +544,13 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
             owner,
           );
         }
-        text = `0\nLEADER\n` + entityHead(h, owner, e) + leaderRecordText(e, info, annotation) + dstyleXdata(baseStyle(info.style), e.overrides, scale) + entityXdataText(e) + textRecord;
+        text = `0\nLEADER\n` + entityHead(h, owner, e) + leaderRecordText(e, info, annotation) + overrideXdata(e, info.style) + entityXdataText(e) + textRecord;
       } else {
         text = `0\nMULTILEADER\n` + entityHead(h, owner, e) + mleaderRecordText(e, info, mleader!.style) + entityXdataText(e);
       }
     } else if (e.type === "dimension") {
       const info = dimInfo.get(e.id);
-      text = info ? `0\nDIMENSION\n` + entityHead(h, owner, e) + dimensionRecordText(e, { blockName: info.block, style: info.style, textAt: info.textAt, measure: info.measure }) + dstyleXdata(baseStyle(info.style), e.overrides, scale) + entityXdataText(e) : "";
+      text = info ? `0\nDIMENSION\n` + entityHead(h, owner, e) + dimensionRecordText(e, { blockName: info.block, style: info.style, textAt: info.textAt, measure: info.measure }) + overrideXdata(e, info.style) + entityXdataText(e) : "";
     } else {
       text = entityDxf2018(e, h, owner, next);
     }
@@ -582,10 +595,10 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
   }
   // D-10: exact dimension fields and full style records (what DXF groups cannot hold) ride in the SKETCHOR record, keyed by the ids XDATA restores.
   const dimsData: Record<string, Partial<DimensionEntity>> = {};
-  for (const e of entitiesIn) {
+  for (const e of [...entitiesIn, ...(options.layouts ?? []).flatMap((l) => l.entities)]) {
     if (e.type !== "dimension" || !(dimInfo.has(e.id) || leaderInfo.has(e.id) || tolStyle.has(e.id))) continue;
-    const { id, type, name, layer, color, fill, linetype, lineweight, construction, ...rest } = e;
-    void id; void type; void name; void layer; void color; void fill; void linetype; void lineweight; void construction;
+    const { id, type, name, layer, color, fill, linetype, lineweight, construction, space, ...rest } = e as DimensionEntity & { space?: string };
+    void space; void id; void type; void name; void layer; void color; void fill; void linetype; void lineweight; void construction;
     // A leader always carries its scale: the reader multiplies it by the file-unit conversion, which the exact record must undo.
     dimsData[e.id] = leaderInfo.has(e.id) ? { ...rest, scale: rest.scale ?? 1 } : rest;
   }

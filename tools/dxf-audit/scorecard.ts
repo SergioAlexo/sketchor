@@ -55,6 +55,24 @@ interface Drawing {
   r12?: boolean;
 }
 
+/** One A4 sheet carrying every annotation that has a DXF record of its own. */
+function annotatedSheet(): NonNullable<Drawing["layouts"]> {
+  const dim = (kind: string, defPoints: { x: number; y: number }[], extra: object = {}) => withSpace({ id: id(), type: "dimension", ...base, kind, driving: false, defPoints, ...extra } as unknown as Entity, "Plan");
+  return [
+    {
+      layout: newLayout("Plan", paperSpec("A4", "landscape")),
+      entities: [
+        withSpace(line([10, 10], [287, 10]), "Plan"),
+        dim("linear", [P(20, 20), P(70, 20), P(45, 40)], { angle: 0 }),
+        dim("radial", [P(100, 100), P(112, 100)]),
+        dim("leader", [P(30, 90), P(40, 100), P(50, 100)], { textOverride: "SEE NOTE 4" }),
+        dim("leader", [P(80, 90), P(90, 100)], { branches: [[P(80, 80)]], textOverride: "WELD" }),
+        dim("tolerance", [P(200, 40)], { textOverride: "position|Ø0.5(M)|A|B" }),
+      ],
+    },
+  ];
+}
+
 /** One A4 sheet with a window onto the model, a border line and a note. */
 function sheet(): NonNullable<Drawing["layouts"]> {
   const vp = newViewport({ x: 20, y: 30, w: 150, h: 100 }, { center: P(500, 250), scale: 0.1 }, { id: id(), space: "Plan" });
@@ -166,6 +184,7 @@ function corpus(): Drawing[] {
       what: "GD&T feature control frame (TOLERANCE) with a composite row",
       entities: [{ id: id(), type: "dimension", ...base, kind: "tolerance", driving: false, defPoints: [P(0, 0)], textOverride: "position|Ø0.5(M)|A|B(M)|C\n|Ø0.2|A" } as unknown as Entity],
     },
+    { name: "17-sheet-dims-m", what: "dimensions, leaders and a GD&T frame on the sheet of a metre drawing", entities: [line([0, 0], [1000, 0])], insUnits: 6, scale: 0.001, layouts: annotatedSheet() },
   ];
 }
 
