@@ -1340,7 +1340,9 @@ function syncFromBus(): void {
   useApp.setState((s) => {
     const selection = s.selection.filter((id) => doc.has(id));
     return {
-      revision: doc.revision,
+      // A counter of its own: taking the document's number let a new tab repeat the last one, and panels
+      // that only recompute when it changes (layer counts) then missed the first edit.
+      revision: s.revision + 1,
       selection,
       // `dirty` lives on the session object, which the tab strip reads through
       // getSessions() rather than subscribing to. Bumping the version here is
@@ -1451,7 +1453,7 @@ export function switchToSession(id: string): void {
     selection: incoming.selection,
     activeLayer: incoming.activeLayer,
     displayUnit: incoming.displayUnit,
-    revision: incoming.doc.revision,
+    revision: state.revision + 1,
     // Tool-scoped state doesn't carry meaning across a document switch.
     referenceEdgeId: null,
     referenceEdgeSegment: null,
