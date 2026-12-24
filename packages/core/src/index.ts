@@ -48,6 +48,7 @@ export * from "./dimensions/styleOps";
 export * from "./dimensions/build";
 export * from "./dimensions/edit";
 export * from "./dimensions/repoint";
+export * from "./dimensions/convert";
 export * from "./dimensions/leader";
 export * from "./dimensions/leaderOps";
 export * from "./dimensions/gdt";

@@ -22,6 +22,7 @@ import {
   gripMenuActions,
   gripMenuLabel,
   quickEditCommands,
+  convertHandMadeDimensions,
   quickEditPoint,
   quickEditTarget,
   cannotDrive,
@@ -1851,6 +1852,16 @@ export function Viewport() {
         const r = runDimEdit(doc, app.selection, id, argument);
         if (r.command) bus.execute(r.command);
         return r.message;
+      }
+      case "dimConvert": {
+        // D-02c: hand-made dimensions (line + text) in the selection become real ones.
+        if (app.selection.length === 0) return "dimconvert: select the lines and texts of the hand-made dimensions first";
+        const r = convertHandMadeDimensions(doc, app.selection);
+        const left = r.skipped ? `, ${r.skipped} text${r.skipped === 1 ? "" : "s"} left as they are (no matching line with extension lines or arrows)` : "";
+        if (!r.command) return `no hand-made dimension found${left}`;
+        bus.execute(r.command);
+        app.setSelection(r.created);
+        return `${r.created.length} dimension${r.created.length === 1 ? "" : "s"} converted${left}`;
       }
       case "drawOrder":
       case "textToFront":

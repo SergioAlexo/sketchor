@@ -294,6 +294,7 @@ export const COMMAND_LINE_ACTIONS: Record<AppCommandId, string> = {
   leaderCollect: "dim.leaderCollect",
   leaderWrap: "dim.leaderWrap",
   balloonLink: "dim.balloonLink",
+  dimConvert: "dim.convert",
   drawOrder: "edit.drawOrder",
   textToFront: "edit.textToFront",
   hatchToBack: "edit.hatchToBack",

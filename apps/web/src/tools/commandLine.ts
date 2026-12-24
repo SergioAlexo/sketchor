@@ -53,6 +53,7 @@ export type AppCommandId =
   | "leaderCollect"
   | "leaderWrap"
   | "balloonLink"
+  | "dimConvert"
   | "drawOrder"
   | "textToFront"
   | "hatchToBack"
@@ -267,6 +268,7 @@ export const APP_ALIASES: Record<string, AppCommandId> = {
   mleadercollect: "leaderCollect",
   leaderwrap: "leaderWrap",
   balloonlink: "balloonLink",
+  dimconvert: "dimConvert",
   draworder: "drawOrder",
   dr: "drawOrder",
   texttofront: "textToFront",
