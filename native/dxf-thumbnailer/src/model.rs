@@ -33,7 +33,7 @@ pub fn is_model(path: &str) -> bool {
     ["step", "stp", "iges", "igs"].iter().any(|ext| lower.ends_with(&format!(".{ext}")))
 }
 
-fn is_step(path: &str) -> bool {
+pub fn is_step(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     lower.ends_with(".step") || lower.ends_with(".stp")
 }
@@ -77,12 +77,9 @@ pub fn sidecar(bytes: &[u8]) -> Option<Preview> {
     Some(Preview { rgba, size: info.width })
 }
 
-/// Tier 2: the STEP wireframe, projected isometrically, as 2D shapes for
-/// the shared DXF rasteriser. Empty for IGES or a file with no edges.
-pub fn wireframe(path: &str, text: &str) -> Vec<Shape> {
-    if !is_step(path) {
-        return Vec::new();
-    }
+/// Tier 2: the wireframe of a STEP file's text, projected isometrically, as
+/// 2D shapes for the shared DXF rasteriser. Empty for a file with no edges.
+pub fn wireframe_step(text: &str) -> Vec<Shape> {
     step_wire::iso_wireframe(text, MAX_DRAWN_SEGMENTS)
         .into_iter()
         .map(|l| Shape::Line(Pt { x: l.x1, y: l.y1 }, Pt { x: l.x2, y: l.y2 }))

@@ -8,12 +8,17 @@ use dxf_parse::{bounds, Shape};
 use windows::Win32::Foundation::{COLORREF, HANDLE, HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::*;
 
+/// How long one thumbnail may take end to end (parse + draw). Past it the
+/// drawing is cut short rather than make Explorer wait: at thumbnail size a
+/// drawing with millions of segments is saturated long before the last one.
+pub const BUDGET: std::time::Duration = std::time::Duration::from_millis(1500);
+
 fn rgb(r: u8, g: u8, b: u8) -> u32 {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
 }
 
 /// Paints background + shapes onto a device context, fitting to `size`.
-unsafe fn paint(dc: HDC, shapes: &[Shape], size: i32) {
+unsafe fn paint(dc: HDC, shapes: &[Shape], size: i32, deadline: Option<std::time::Instant>) {
     let bg = CreateSolidBrush(COLORREF(rgb(30, 31, 34)));
     let rect = RECT {
         left: 0,
@@ -61,12 +66,25 @@ unsafe fn paint(dc: HDC, shapes: &[Shape], size: i32) {
     SelectObject(dc, pen);
     let _ = DeleteObject(tint);
 
-    for s in shapes {
+    // `pen_at`: where GDI's current position is, so a chain of segments
+    // (flattened arcs and polylines) costs one LineTo each, not two calls.
+    let mut pen_at: Option<(i32, i32)> = None;
+    for (i, s) in shapes.iter().enumerate() {
+        if i % 8192 == 8191 && deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+            break;
+        }
         match s {
             Shape::Fill(_) => {}
             Shape::Line(a, c) => {
-                let _ = MoveToEx(dc, sx(a.x), sy(a.y), None);
-                let _ = LineTo(dc, sx(c.x), sy(c.y));
+                let (x0, y0, x1, y1) = (sx(a.x), sy(a.y), sx(c.x), sy(c.y));
+                if (x0, y0) == (x1, y1) {
+                    continue; // sub-pixel: LineTo would draw nothing
+                }
+                if pen_at != Some((x0, y0)) {
+                    let _ = MoveToEx(dc, x0, y0, None);
+                }
+                let _ = LineTo(dc, x1, y1);
+                pen_at = Some((x1, y1));
             }
             Shape::Circle(c, r) => {
                 let rr = (r * scale).round() as i32;
@@ -92,7 +110,21 @@ fn dib_header(size: i32) -> BITMAPINFO {
     bmi
 }
 
+/// GDI leaves the fourth byte of every pixel it draws at 0. The shell reads it
+/// as alpha when the handler runs in its surrogate, `WTSAT_RGB` or not, and
+/// the thumbnail comes out black.
+unsafe fn make_opaque(bits: *mut core::ffi::c_void, size: i32) {
+    let _ = GdiFlush();
+    let pixels = std::slice::from_raw_parts_mut(bits as *mut u8, size as usize * size as usize * 4);
+    pixels.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+}
+
 pub fn render_thumbnail(shapes: &[Shape], size: u32) -> Result<HBITMAP, ()> {
+    render_thumbnail_until(shapes, size, std::time::Instant::now() + BUDGET)
+}
+
+/// A `size`x`size` 32-bpp top-down DIB section, drawing stopped at `deadline`.
+pub fn render_thumbnail_until(shapes: &[Shape], size: u32, deadline: std::time::Instant) -> Result<HBITMAP, ()> {
     let size = size as i32;
     let bmi = dib_header(size);
     unsafe {
@@ -103,10 +135,16 @@ pub fn render_thumbnail(shapes: &[Shape], size: u32) -> Result<HBITMAP, ()> {
             return Err(());
         }
         let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
-        let hbmp = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &mut bits, HANDLE::default(), 0)
-            .map_err(|_| ())?;
+        let hbmp = match CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &mut bits, HANDLE::default(), 0) {
+            Ok(b) => b,
+            Err(_) => {
+                let _ = DeleteDC(dc);
+                return Err(());
+            }
+        };
         let old = SelectObject(dc, hbmp);
-        paint(dc, shapes, size);
+        paint(dc, shapes, size, Some(deadline));
+        make_opaque(bits, size);
         SelectObject(dc, old);
         let _ = DeleteDC(dc);
         Ok(hbmp)
@@ -167,6 +205,7 @@ pub fn bitmap_from_rgba(rgba: &[u8], src_size: u32, size: u32) -> Result<HBITMAP
         SetStretchBltMode(dst_dc, HALFTONE);
         let _ = SetBrushOrgEx(dst_dc, 0, 0, None);
         let _ = StretchBlt(dst_dc, 0, 0, dst, dst, src_dc, 0, 0, src, src, SRCCOPY);
+        make_opaque(dst_bits, dst);
         SelectObject(src_dc, old_src);
         SelectObject(dst_dc, old_dst);
         let _ = DeleteObject(src_bmp);
@@ -193,7 +232,7 @@ pub fn render_rgba(shapes: &[Shape], size: u32) -> Result<Vec<u8>, ()> {
         let hbmp = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &mut bits, HANDLE::default(), 0)
             .map_err(|_| ())?;
         let old = SelectObject(dc, hbmp);
-        paint(dc, shapes, s);
+        paint(dc, shapes, s, None);
         let _ = GdiFlush();
 
         let count = (size * size) as usize;

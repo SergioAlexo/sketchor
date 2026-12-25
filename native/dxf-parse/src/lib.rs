@@ -15,6 +15,8 @@
 
 use std::collections::HashMap;
 
+pub mod binary;
+
 #[derive(Clone, Copy)]
 pub struct Pt {
     pub x: f64,
@@ -399,6 +401,20 @@ fn hatch_rings(raw: &Raw) -> Vec<Vec<Pt>> {
     rings
 }
 
+/// Parses a DXF file's raw bytes: binary DXF (detected by its sentinel) or
+/// ASCII DXF in any encoding. Non-UTF-8 bytes (pre-2007 files are in the
+/// drawing's code page) become U+FFFD, which only ever lands in text values,
+/// never in the group codes or numbers the geometry comes from. This is the
+/// entry point for callers holding a buffer rather than a path, e.g. the
+/// Windows thumbnailer's `IInitializeWithStream`.
+pub fn parse_bytes(bytes: &[u8]) -> Vec<Shape> {
+    if binary::is_binary_dxf(bytes) {
+        return parse(&binary::to_text(bytes));
+    }
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(bytes);
+    parse(&String::from_utf8_lossy(bytes))
+}
+
 pub fn parse(text: &str) -> Vec<Shape> {
     let (raws, blocks) = collect(&tokenize(text));
     let mut out = Vec::new();
@@ -723,6 +739,87 @@ mod tests {
         assert!(parse("0\nSECTION\n2\nENTITIES\n0\nINSERT\n2\nNOPE\n0\nENDSEC\n").is_empty());
         assert!(parse("not a dxf at all").is_empty());
         let _ = parse("0\nSECTION\n2\nENTITIES\n0\nHATCH\n91\n9\n92\n2\n93\n5\n10\n1\n0\nENDSEC\n");
+    }
+}
+
+#[cfg(test)]
+mod bytes_tests {
+    use super::*;
+
+    const LINE_ASCII: &str = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n1.5\n20\n2\n11\n10\n21\n-4\n0\nCIRCLE\n10\n0\n20\n0\n40\n3\n0\nENDSEC\n0\nEOF\n";
+
+    /// Encodes `(code, value)` groups as binary DXF, R12 (1-byte codes) or
+    /// R13+ (2-byte codes), the way AutoCAD writes them.
+    fn binary(groups: &[(i32, &str)], two_byte: bool) -> Vec<u8> {
+        let mut b = b"AutoCAD Binary DXF\r\n\x1a\0".to_vec();
+        for &(code, v) in groups {
+            if two_byte {
+                b.extend_from_slice(&(code as i16).to_le_bytes());
+            } else if code < 255 {
+                b.push(code as u8);
+            } else {
+                b.push(255);
+                b.extend_from_slice(&(code as i16).to_le_bytes());
+            }
+            match code {
+                10..=59 => b.extend_from_slice(&v.parse::<f64>().unwrap().to_le_bytes()),
+                60..=79 => b.extend_from_slice(&v.parse::<i16>().unwrap().to_le_bytes()),
+                _ => {
+                    b.extend_from_slice(v.as_bytes());
+                    b.push(0);
+                }
+            }
+        }
+        b
+    }
+
+    fn groups() -> Vec<(i32, &'static str)> {
+        let lines: Vec<&str> = LINE_ASCII.lines().collect();
+        lines.chunks(2).map(|c| (c[0].parse().unwrap(), c[1])).collect()
+    }
+
+    fn summary(shapes: &[Shape]) -> String {
+        let b = bounds(shapes).unwrap();
+        format!("{} {:.3} {:.3} {:.3} {:.3}", shapes.len(), b.min_x, b.min_y, b.max_x, b.max_y)
+    }
+
+    #[test]
+    fn ascii_bytes_match_text_parse() {
+        assert_eq!(summary(&parse_bytes(LINE_ASCII.as_bytes())), summary(&parse(LINE_ASCII)));
+        // CRLF + BOM + a Latin-1 layer name (not valid UTF-8) still parse.
+        let mut crlf = vec![0xEF, 0xBB, 0xBF];
+        crlf.extend(LINE_ASCII.replace("8\n0\n", "8\n\u{0}\n").replace('\n', "\r\n").bytes());
+        let pos = crlf.iter().position(|&c| c == 0).unwrap();
+        crlf[pos] = 0xE9;
+        assert_eq!(summary(&parse_bytes(&crlf)), summary(&parse(LINE_ASCII)));
+    }
+
+    #[test]
+    fn binary_r12_and_r13_match_ascii() {
+        let want = summary(&parse(LINE_ASCII));
+        for two in [false, true] {
+            let bin = binary(&groups(), two);
+            assert!(binary::is_binary_dxf(&bin));
+            assert_eq!(summary(&parse_bytes(&bin)), want, "two-byte codes: {two}");
+        }
+    }
+
+    #[test]
+    fn empty_truncated_and_garbage_bytes_do_not_panic() {
+        assert!(parse_bytes(&[]).is_empty());
+        assert!(parse_bytes(b"AutoCAD Binary DXF").is_empty());
+        let bin = binary(&groups(), true);
+        for cut in 0..bin.len() {
+            let _ = parse_bytes(&bin[..cut]);
+        }
+        let mut noise = b"AutoCAD Binary DXF\r\n\x1a\0".to_vec();
+        let mut x: u32 = 12345;
+        for _ in 0..20_000 {
+            x = x.wrapping_mul(1103515245).wrapping_add(12345);
+            noise.push((x >> 16) as u8);
+        }
+        let _ = parse_bytes(&noise);
+        let _ = parse_bytes(&noise[22..]);
     }
 }
 

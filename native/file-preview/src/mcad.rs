@@ -6,7 +6,7 @@
 //! Two envelopes: an OLE2 compound file (Inventor, SolidWorks before 2015) and
 //! SolidWorks 2015+'s own ZIP-like blocks with nibble-swapped entry names.
 
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 
 use crate::image::{find_dib, find_png, square, Preview, WHITE};
 
@@ -21,19 +21,20 @@ pub fn is_mcad(path: &str) -> bool {
     EXTENSIONS.iter().any(|e| lower.ends_with(e))
 }
 
-/// The saved preview of the file at `path`, if it has a readable one.
-pub fn preview(path: &str) -> Option<Preview> {
-    let mut file = std::fs::File::open(path).ok()?;
+/// The saved preview of a file, read from its start, if it has a readable one.
+pub fn preview_in<R: Read + Seek>(mut file: R) -> Option<Preview> {
     let mut magic = [0u8; 8];
     file.read_exact(&mut magic).ok()?;
     let streams = if magic == CFB_MAGIC {
-        cfb_streams(path)?
+        file.rewind().ok()?;
+        cfb_streams(file)?
     } else {
-        if file.metadata().ok()?.len() > MAX_FILE {
+        if file.seek(SeekFrom::End(0)).ok()? > MAX_FILE {
             return None;
         }
-        let mut bytes = magic.to_vec();
-        file.read_to_end(&mut bytes).ok()?;
+        file.rewind().ok()?;
+        let mut bytes = Vec::new();
+        file.take(MAX_FILE).read_to_end(&mut bytes).ok()?;
         block_streams(&bytes)
     };
     best_picture(&streams)
@@ -45,8 +46,8 @@ fn is_candidate(name: &str) -> bool {
     n == "preview" || n == "previewpng" || n.starts_with('\u{5}') || n.starts_with("summaryinformation")
 }
 
-fn cfb_streams(path: &str) -> Option<Vec<Vec<u8>>> {
-    let mut comp = cfb::open(path).ok()?;
+fn cfb_streams<R: Read + Seek>(file: R) -> Option<Vec<Vec<u8>>> {
+    let mut comp = cfb::CompoundFile::open(file).ok()?;
     let paths: Vec<std::path::PathBuf> = comp
         .walk()
         .filter(|e| e.is_stream() && e.len() <= MAX_STREAM && is_candidate(e.name()))

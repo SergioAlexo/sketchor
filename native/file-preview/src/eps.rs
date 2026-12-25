@@ -15,7 +15,7 @@ use std::io::{Read, Seek, SeekFrom};
 use crate::image::Preview;
 
 /// Largest TIFF read from a file: the biggest previews seen are ~5 MB.
-const MAX_TIFF_BYTES: u64 = 48 * 1024 * 1024;
+pub const MAX_TIFF_BYTES: u64 = 48 * 1024 * 1024;
 /// Largest image decoded (pixels).
 const MAX_PIXELS: u64 = 40_000_000;
 
@@ -24,9 +24,8 @@ pub fn is_eps(path: &str) -> bool {
     lower.ends_with(".eps") || lower.ends_with(".ai")
 }
 
-/// The preview of the EPS at `path`, if it has a readable DOS-header TIFF.
-pub fn preview(path: &str) -> Option<Preview> {
-    let mut f = std::fs::File::open(path).ok()?;
+/// The preview of an EPS, read from its start, if it has a readable DOS-header TIFF.
+pub fn preview_in<R: Read + Seek>(mut f: R) -> Option<Preview> {
     let mut head = [0u8; 30];
     f.read_exact(&mut head).ok()?;
     let (off, len) = tiff_range(&head)?;

@@ -899,6 +899,15 @@ Both platforms preview DXF geometry on the file icon, sharing one renderer:
 - **Windows** (`native/dxf-thumbnailer`): a Rust COM `IThumbnailProvider` DLL,
   built/staged by `native/build-shell-extensions.ps1`, installed per-user via
   `install-thumbnailer.ps1`. Standalone crate; path-depends on `dxf-parse`.
+  It is **stream-initialised** (`IInitializeWithStream`) and runs isolated in
+  the shell's dllhost surrogate. Never bring back `DisableProcessIsolation` or
+  make it file-path-only: inside OneDrive/cloud sync roots the shell only uses
+  stream handlers and returns `WTS_E_EXTRACTIONPENDING` for anything else.
+  Anything it draws must work from a `Read + Seek`, never a path
+  (`read_content` in `lib.rs`, `embedded_in`/`rendered_from` in `native/file-preview`).
+  Every bitmap needs alpha 255 (`make_opaque`): GDI leaves 0, and the surrogate
+  then shows black while reporting success. Check with `examples/verify_stream.rs` and
+  `test-shell-thumbnail.ps1`.
 - **macOS** (`native/dxf-quicklook`): a `QLThumbnailProvider` `.appex`. Rust FFI
   (`ffi/`, a `staticlib` over `dxf-parse`) does parse+project; Swift
   (`Sources/`) strokes with Core Graphics. Built **without Xcode** (swiftc +
