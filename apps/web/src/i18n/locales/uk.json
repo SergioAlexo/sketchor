@@ -2914,5 +2914,7 @@
   "corev.packPatternFiles": "плагін може додати не більше файлів візерунків: {n}",
   "corev.packBlockFiles": "плагін може додати не більше файлів блоків: {n}",
   "corev.packTemplates": "плагін може додати не більше шаблонів: {n}",
-  "theme.cards": "Теми"
+  "theme.cards": "Теми",
+  "corev.packBlockUndrawable": "{file}: {name} містить об'єкти, які неможливо намалювати",
+  "corev.packUndrawable": "{file}: містить об'єкти, які неможливо намалювати"
 }

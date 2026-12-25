@@ -10,6 +10,7 @@ import { SketchDocument } from "../document";
 import { parseDxf } from "../dxf";
 import type { Entity } from "../entities";
 import { blockFromEntities, sanitizeBlockName, type LibraryEntry } from "../blocks/library";
+import { drawable } from "../blocks/fileBlocks";
 import type { BlockDefinition } from "../blocks/types";
 import { isBlocksOnly, validateManifest, type PluginManifest } from "./manifest";
 
@@ -125,6 +126,11 @@ export function loadBlockBundle(bundle: BlockBundle): BlockBundleResult {
       const key = entry.def.name.toUpperCase();
       if (seen.has(key)) {
         warnings.push(`${c.file}: ${entry.def.name} is defined twice, the first one is kept`);
+        continue;
+      }
+      // A block that cannot be measured would take the library panel (and with it the app) down every time it opens.
+      if (!drawable(entry)) {
+        errors.push(`${c.file}: ${entry.def.name} holds objects that cannot be drawn`);
         continue;
       }
       seen.add(key);

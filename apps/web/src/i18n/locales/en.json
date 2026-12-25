@@ -2649,5 +2649,7 @@
   "corev.packPatternFiles": "a plugin may contribute at most {n} pattern files",
   "corev.packBlockFiles": "a plugin may contribute at most {n} block files",
   "corev.packTemplates": "a plugin may contribute at most {n} templates",
-  "theme.cards": "Themes"
+  "theme.cards": "Themes",
+  "corev.packBlockUndrawable": "{file}: {name} holds objects that cannot be drawn",
+  "corev.packUndrawable": "{file}: holds objects that cannot be drawn"
 }

@@ -2743,5 +2743,7 @@
   "corev.packPatternFiles": "un complemento puede aportar como máximo {n} archivos de patrones",
   "corev.packBlockFiles": "un complemento puede aportar como máximo {n} archivos de bloques",
   "corev.packTemplates": "un complemento puede aportar como máximo {n} plantillas",
-  "theme.cards": "Temas"
+  "theme.cards": "Temas",
+  "corev.packBlockUndrawable": "{file}: {name} contiene objetos que no se pueden dibujar",
+  "corev.packUndrawable": "{file}: contiene objetos que no se pueden dibujar"
 }

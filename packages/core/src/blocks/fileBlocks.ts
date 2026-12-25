@@ -25,7 +25,7 @@ export function entryPreview(entry: LibraryEntry): Entity[] {
 }
 
 /** A hand-edited or half-written file can parse and still hold an object that throws when drawn, which would take the canvas down after an insert. */
-function drawable(entry: LibraryEntry): boolean {
+export function drawable(entry: LibraryEntry): boolean {
   try {
     const b = boundsOf(entryPreview(entry));
     return !!b && [b.minX, b.minY, b.maxX, b.maxY].every(Number.isFinite);
