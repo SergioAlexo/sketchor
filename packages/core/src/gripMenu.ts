@@ -1,5 +1,5 @@
-import type { PolylineEntity } from "./entities";
-import { bulgeToArc, type Point } from "./geometry";
+import type { ArcEntity, Entity, PolylineEntity } from "./entities";
+import { arcPointAt, arcSweep, bulgeToArc, dist, type Point } from "./geometry";
 
 /**
  * T-27 multifunction vertex grip (AutoCAD's hover menu): the edits offered
@@ -122,4 +122,94 @@ export function applyGripMenuAction(e: PolylineEntity, i: number, action: GripMe
 /** Menu label for an action. */
 export function gripMenuLabel(action: GripMenuAction): string {
   return { add: "Add vertex", remove: "Remove vertex", arc: "Convert to arc", line: "Convert to line" }[action];
+}
+
+/* ------------------------- line and arc end grips ------------------------- */
+
+/**
+ * The same menu on the end of a line or an arc (`index` 0 = start, 1 = end):
+ *  - stretch: that end goes to the point. An arc keeps its other end and its
+ *    included angle, so it grows or turns but keeps its shape;
+ *  - lengthen: the end slides along the line's own direction or the arc's own
+ *    circle;
+ *  - radius (arcs): same centre and angles, new radius.
+ */
+export type EndGripAction = "stretch" | "lengthen" | "radius";
+
+/** A new length: the change, the total, or a percentage of the present one. */
+export type LengthChange = { kind: "delta" | "total" | "percent"; value: number };
+
+const TINY = 1e-9;
+
+/** The menu of an end grip, in menu order; empty for anything but a line or an arc. */
+export function endGripActions(e: Entity): EndGripAction[] {
+  if (e.type === "arc") return ["stretch", "lengthen", "radius"];
+  if (e.type === "line" && !e.infinite && dist(e.a, e.b) > TINY) return ["stretch", "lengthen"];
+  return [];
+}
+
+/** Line length, arc length or (for `radius`) the radius: what the action's value box starts from. */
+export function endGripValue(e: Entity, action: EndGripAction): number | null {
+  if (e.type === "line") return dist(e.a, e.b);
+  if (e.type !== "arc") return null;
+  return action === "radius" ? e.radius : e.radius * arcSweep(e.startAngle, e.endAngle, e.ccw);
+}
+
+/** The entity with its end grip taken to `to`. Null when the result would vanish or the action does not apply. */
+export function endGripTo(e: Entity, index: number, action: EndGripAction, to: Point): Entity | null {
+  if (!endGripActions(e).includes(action)) return null;
+  if (e.type === "line") {
+    const fixed = index === 0 ? e.b : e.a;
+    const moving = index === 0 ? e.a : e.b;
+    if (action === "stretch") {
+      if (dist(fixed, to) < TINY) return null;
+      return index === 0 ? { ...e, a: to } : { ...e, b: to };
+    }
+    const length = dist(fixed, moving);
+    const along = ((to.x - fixed.x) * (moving.x - fixed.x) + (to.y - fixed.y) * (moving.y - fixed.y)) / length;
+    return withLength(e, index, along);
+  }
+  if (e.type !== "arc") return null;
+  if (action === "radius") return withRadius(e, dist(e.center, to));
+  if (action === "lengthen") {
+    if (dist(e.center, to) < TINY) return null;
+    const angle = Math.atan2(to.y - e.center.y, to.x - e.center.x);
+    const next = index === 0 ? { ...e, startAngle: angle } : { ...e, endAngle: angle };
+    const sweep = arcSweep(next.startAngle, next.endAngle, e.ccw);
+    return sweep > 1e-6 && sweep < 2 * Math.PI - 1e-6 ? next : null;
+  }
+  const sweep = arcSweep(e.startAngle, e.endAngle, e.ccw) * (e.ccw ? 1 : -1);
+  const a = index === 0 ? to : arcPointAt(e.center, e.radius, e.startAngle);
+  const b = index === 0 ? arcPointAt(e.center, e.radius, e.endAngle) : to;
+  const arc = bulgeToArc(a, b, Math.tan(sweep / 4));
+  return arc ? { ...e, ...arc } : null;
+}
+
+/** The entity with a typed value: the length for `lengthen`, the radius for `radius`. Null when it cannot have it. */
+export function endGripWithValue(e: Entity, index: number, action: EndGripAction, change: LengthChange): Entity | null {
+  const now = endGripValue(e, action);
+  if (now === null || action === "stretch" || !endGripActions(e).includes(action) || !Number.isFinite(change.value)) return null;
+  const value = change.kind === "total" ? change.value : change.kind === "delta" ? now + change.value : (now * change.value) / 100;
+  if (e.type === "arc" && action === "radius") return withRadius(e, value);
+  return withLength(e, index, value);
+}
+
+function withRadius(e: ArcEntity, radius: number): ArcEntity | null {
+  return radius > TINY && Number.isFinite(radius) ? { ...e, radius } : null;
+}
+
+function withLength(e: Entity, index: number, length: number): Entity | null {
+  if (!(length > TINY)) return null;
+  if (e.type === "line") {
+    const fixed = index === 0 ? e.b : e.a;
+    const moving = index === 0 ? e.a : e.b;
+    const f = length / dist(fixed, moving);
+    const p = { x: fixed.x + (moving.x - fixed.x) * f, y: fixed.y + (moving.y - fixed.y) * f };
+    return index === 0 ? { ...e, a: p } : { ...e, b: p };
+  }
+  if (e.type !== "arc") return null;
+  const sweep = length / e.radius;
+  if (sweep > 2 * Math.PI - 1e-6) return null; // an arc cannot run into itself
+  const signed = e.ccw ? sweep : -sweep;
+  return index === 0 ? { ...e, startAngle: e.endAngle - signed } : { ...e, endAngle: e.startAngle + signed };
 }

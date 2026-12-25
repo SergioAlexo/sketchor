@@ -140,7 +140,8 @@ import { track } from "../metrics/metrics";
 import { CommandBar, type CommandEcho } from "../tools/CommandBar";
 import { QuickEditBox } from "../tools/QuickEditBox";
 import { DimValueBox } from "../tools/DimValueBox";
-import type { GripMenuTarget } from "../tools";
+import type { GripEditTarget, GripMenuTarget } from "../tools";
+import { EndGripMenu, GripEditBox } from "../tools/EndGripMenu";
 import { parseLength, parseSize } from "../tools/typedInput";
 import { useTheme } from "../theme/themeStore";
 import { useMTextUi } from "../mtext/mtextUi";
@@ -363,6 +364,7 @@ export function Viewport() {
     gripMenuRef.current = m;
     setGripMenuState(m);
   };
+  const [gripEdit, setGripEdit] = useState<GripEditTarget | null>(null);
   // T-08: the box that retypes the length/radius of what a draw tool just committed.
   const [quickEdit, setQuickEditState] = useState<{ id: EntityId; screen: Point } | null>(null);
   const quickEditRef = useRef<{ id: EntityId; screen: Point } | null>(null);
@@ -658,6 +660,7 @@ export function Viewport() {
       select: {
         view: () => viewRef.current,
         setGripMenu: (m) => setGripMenu(m),
+        setGripEdit: (edit) => setGripEdit(edit),
         glyphAt: (screen) => glyphAt(screen),
         cyclingHit: (world, screen) => cyclingHit(viewRef.current, world, screen),
         gripPreview: (entity, grip, target) => gripPreviewFor(entity, grip, target),
@@ -2235,12 +2238,24 @@ export function Viewport() {
                   redraw();
                 }}
               >
-                {gripMenuLabel(action)}
+                {coreText(gripMenuLabel(action))}
               </button>
             ))}
           </div>
         );
       })()}
+      {gripMenu && (
+        <EndGripMenu
+          target={gripMenu}
+          at={worldToScreen(viewRef.current, gripMenu.point)}
+          ctx={toolCtx}
+          onClose={() => {
+            setGripMenu(null);
+            redraw();
+          }}
+        />
+      )}
+      {gripEdit && <GripEditBox key={`${gripEdit.entityId}:${gripEdit.index}:${gripEdit.action}`} edit={gripEdit} at={worldToScreen(viewRef.current, gripEdit.point)} ctx={toolCtx} />}
       {quickEdit && (() => {
         const ent = doc.get(quickEdit.id);
         const target = ent ? quickEditTarget(ent) : null;
