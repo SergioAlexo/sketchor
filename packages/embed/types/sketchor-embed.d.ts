@@ -37,6 +37,8 @@ export interface SketchorViewDrawingLoadDetail {
   layout: string | null;
   /** Names of the drawing's sheets, in tab order: what the `layout` attribute accepts. */
   layouts: string[];
+  /** True when the parsed drawing came from the IndexedDB cache (files under 64 kB are always parsed). */
+  cached: boolean;
 }
 
 export type SketchorViewLoadDetail = SketchorViewModelLoadDetail | SketchorViewDrawingLoadDetail;

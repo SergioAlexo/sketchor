@@ -3,6 +3,7 @@ import {
   curveLength,
   curvesToPolylines,
   curveStart,
+  endGaps,
   joinEntities,
   offsetPath,
   pathOf,
@@ -60,6 +61,8 @@ export interface ToolpathOptions {
   leadIn?: "line" | "arc";
   /** Toolpath start point (machine home), mm. Default {0,0}. */
   start?: Point;
+  /** Ends this close (mm) are one corner. Give it the tolerance the parts were found with, or a part the nest placed could go uncut. Default 0.02. */
+  joinTolerance?: number;
   /** N-53: evenly spaced uncut bridges on every closed contour. Default off (count 0 / omitted) - output is then unchanged. */
   tabs?: { count: number; width: number; /** Arc length of the first tab centre (default: half a spacing). */ offset?: number };
   /**
@@ -106,24 +109,39 @@ function isClosed(path: Path): boolean {
   return Math.hypot(a.x - b.x, a.y - b.y) < 1e-6;
 }
 
+const DEFAULT_JOIN_TOLERANCE = 0.02;
+
+const mm = (v: number) => String(Math.round(v * 1000) / 1000);
+
+/** Where a boundary is open, for a message: its widest gap, which is the one that has to be closed. */
+function openAt(pieces: readonly Entity[], counts: readonly number[]): string {
+  const runs = pieces.flatMap((e, i) => {
+    const p = pathOf(e);
+    return p && p.curves.length > 0 && !isClosed(p) ? [{ start: curveStart(p.curves[0]), end: curveEnd(p.curves[p.curves.length - 1]), pieces: counts[i] }] : [];
+  });
+  const gaps = endGaps(runs);
+  const worst = gaps.filter((g) => g.to).sort((a, b) => b.gap - a.gap)[0];
+  if (worst) return `is open: gap of ${mm(worst.gap)} mm at (${mm(worst.at.x)}, ${mm(worst.at.y)})`;
+  return gaps.length > 0 ? `is open: a piece at (${mm(gaps[0].at.x)}, ${mm(gaps[0].at.y)}) meets nothing` : "is not one closed outline";
+}
+
 /** Every entity's own curves, chained end to end into a single closed `Path` — a part's boundary is drawn as separate lines/arcs, not necessarily in travel order, so `joinEntities` (endpoint matching) does the real work; a lone already-closed entity (circle, closed polyline) just passes through `pathOf`. */
-function assembleLoop(entities: Entity[]): { path: Path } | { error: string } {
-  if (entities.length === 0) return { error: "empty boundary" };
+function assembleLoop(entities: Entity[], tolerance: number): { path: Path } | { error: string } {
+  if (entities.length === 0) return { error: "is empty" };
   if (entities.length === 1) {
     const p = pathOf(entities[0]);
-    if (!p) return { error: "boundary has no stroke" };
-    if (!isClosed(p)) return { error: "boundary did not close" };
+    if (!p) return { error: "has no stroke" };
+    if (!isClosed(p)) return { error: openAt(entities, [1]) };
     return { path: p };
   }
-  const joined = joinEntities(entities);
+  const joined = joinEntities(entities, tolerance);
   const used = new Set(joined.flatMap((j) => j.replaced));
   const leftover = entities.filter((e) => !used.has(e.id));
   if (joined.length === 1 && leftover.length === 0) {
     const p = pathOf(joined[0].polyline);
-    if (!p || !isClosed(p)) return { error: "boundary did not close" };
-    return { path: p };
+    if (p && isClosed(p)) return { path: p };
   }
-  return { error: `boundary split into ${joined.length + leftover.length} disconnected piece(s)` };
+  return { error: openAt([...joined.map((j) => j.polyline), ...leftover], [...joined.map((j) => j.replaced.length), ...leftover.map(() => 1)]) };
 }
 
 /**
@@ -133,23 +151,19 @@ function assembleLoop(entities: Entity[]): { path: Path } | { error: string } {
  * hole's own chain together; a hole that's a single already-closed entity
  * (a circle) is picked up from what `joinEntities` leaves unused.
  */
-function assembleHoleLoops(entities: Entity[]): { loops: Path[]; warnings: string[] } {
+function assembleHoleLoops(entities: Entity[], tolerance: number): { loops: Path[]; warnings: string[] } {
   const loops: Path[] = [];
-  const warnings: string[] = [];
-  const joined = joinEntities(entities);
-  const used = new Set(joined.flatMap((j) => j.replaced));
-  for (const { polyline } of joined) {
-    const p = pathOf(polyline);
-    if (p && isClosed(p)) loops.push(p);
-    else warnings.push("a hole's chained boundary did not close — skipped");
-  }
-  for (const e of entities) {
-    if (used.has(e.id)) continue;
+  const open: { e: Entity; pieces: number }[] = [];
+  const take = (e: Entity, pieces: number) => {
     const p = pathOf(e);
     if (p && isClosed(p)) loops.push(p);
-    else if (p) warnings.push(`entity ${e.id} isn't part of a closed hole boundary — skipped`);
-  }
-  return { loops, warnings };
+    else if (p) open.push({ e, pieces });
+  };
+  const joined = joinEntities(entities, tolerance);
+  const used = new Set(joined.flatMap((j) => j.replaced));
+  for (const j of joined) take(j.polyline, j.replaced.length);
+  for (const e of entities) if (!used.has(e.id)) take(e, 1);
+  return { loops, warnings: open.length > 0 ? [`a hole's outline ${openAt(open.map((o) => o.e), open.map((o) => o.pieces))} — not cut`] : [] };
 }
 
 /** A handful of sample points along a loop — enough for a bounding box or a rough centroid, not a faithful tessellation. */
@@ -307,6 +321,7 @@ function distance(a: Point, b: Point): number {
  */
 export function buildCutPlan(placements: GcodePlacement[], opts: ToolpathOptions = {}): CutPlan {
   const kerf = opts.kerf ?? 0;
+  const joinTol = opts.joinTolerance || DEFAULT_JOIN_TOLERANCE;
   const leadInLength = opts.leadInLength ?? 3;
   const leadInStyle = opts.leadIn ?? "line";
   const start = opts.start ?? { x: 0, y: 0 };
@@ -425,12 +440,12 @@ export function buildCutPlan(placements: GcodePlacement[], opts: ToolpathOptions
       outerEntities: curvesToPolylines(rawPlacement.outerEntities, 0.01),
       holeEntities: curvesToPolylines(rawPlacement.holeEntities, 0.01),
     };
-    const outerLoop = assembleLoop(placement.outerEntities);
+    const outerLoop = assembleLoop(placement.outerEntities, joinTol);
     if ("error" in outerLoop) {
-      warnings.push(`part #${placement.number}: outer profile ${outerLoop.error} — skipped`);
+      warnings.push(`part #${placement.number}: outer profile ${outerLoop.error} — part not cut`);
       continue;
     }
-    const { loops: holeLoops, warnings: holeWarnings } = assembleHoleLoops(placement.holeEntities);
+    const { loops: holeLoops, warnings: holeWarnings } = assembleHoleLoops(placement.holeEntities, joinTol);
     for (const w of holeWarnings) warnings.push(`part #${placement.number}: ${w}`);
 
     const features: CutFeature[] = [];

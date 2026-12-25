@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { parseDxf } from "@sketchor/core";
+import { decodePng, parseDxf } from "@sketchor/core";
 import { createMcpServer, serveMcp } from "./mcp";
 
 let root: string;
@@ -94,5 +94,26 @@ describe("MCP measure", () => {
     expect(out.totalLength).toBeCloseTo(20 * Math.PI, 6);
     expect(out.totalArea).toBeCloseTo(100 * Math.PI, 6);
     expect(out.missing).toEqual(["gone"]);
+  });
+
+  it("shows the drawing as a picture of the size asked for, and says what it could not letter", async () => {
+    const add = (entity: object) => ({ type: "add-entity", entity });
+    const r = await session([
+      ["render", { format: "png" }],
+      ["batch", { commands: [add(line("a", 0, 0, 100, 0)), add(line("b", 100, 0, 100, 50)), add({ id: "t", type: "text", at: { x: 5, y: 10 }, text: "漢 A", height: 10, rotation: 0 })] }],
+      ["render", { format: "png", size: 400 }],
+      ["render", {}],
+      ["render", { format: "png", size: 99999 }],
+      ["render", { format: "gif" }],
+    ]);
+    const png = r[2].content as unknown as { type: string; data: string; mimeType: string; text: string }[];
+    expect(png[0]).toMatchObject({ type: "image", mimeType: "image/png" });
+    const image = decodePng(new Uint8Array(Buffer.from(png[0].data, "base64")))!;
+    expect([image.width, image.height]).toEqual([400, 216]);
+    expect(image.rgba.some((v) => v < 50)).toBe(true);
+    expect(png[1].text).toMatch(/400 x 216.*漢/);
+    expect(r[0].isError).toBeUndefined();
+    expect(r[3].content[0].text).toContain("<svg");
+    expect([r[4].isError, r[5].isError]).toEqual([true, true]);
   });
 });

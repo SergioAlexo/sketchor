@@ -7,7 +7,7 @@
  * decisions behind them.
  */
 import { describe, expect, it } from "vitest";
-import { cacheKey, CACHE_VERSION, getCachedModel, modelBytes, pickEvictions, putCachedModel, sha256Hex } from "./modelCache";
+import { cacheKey, CACHE_VERSION, getCached, pickEvictions, putCached, sha256Hex, storedBytes } from "./modelCache";
 
 describe("cache keys", () => {
   it("depend on content, format and up axis, not on where the file came from", async () => {
@@ -17,15 +17,23 @@ describe("cache keys", () => {
     expect(a).not.toBe(b);
     expect(cacheKey(a, "stl", "z")).not.toBe(cacheKey(a, "stl", "y"));
     expect(cacheKey(a, "stl", "z")).not.toBe(cacheKey(a, "obj", "z"));
-    expect(cacheKey(a, "stl", "z").startsWith(`${CACHE_VERSION}:`)).toBe(true);
+    expect(cacheKey(a, "stl", "z").startsWith(`${CACHE_VERSION}.`)).toBe(true);
   });
 });
 
-describe("modelBytes", () => {
+describe("storedBytes", () => {
   it("counts every typed array once, however deep", () => {
     const shared = new Float32Array(10); // 40 bytes
     const m = { positions: new Float32Array(3), faces: { area: new Float64Array(2), ref: shared }, parts: [{ range: new Uint32Array(4) }], again: shared, name: "x" };
-    expect(modelBytes(m)).toBe(12 + 16 + 40 + 16);
+    const arrays = 12 + 16 + 40 + 16;
+    expect(storedBytes(m)).toBeGreaterThanOrEqual(arrays);
+    expect(storedBytes(m)).toBeLessThan(arrays + 100); // the names and the string, not the shared array again
+  });
+  it("sees a drawing, which holds no typed arrays: ten times the lines take ten times the room", () => {
+    const lines = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `e${i}`, type: "line", layer: "0", a: { x: i, y: 0 }, b: { x: i, y: 1 } }));
+    const one = storedBytes(lines(100));
+    expect(one).toBeGreaterThan(100 * 40);
+    expect(storedBytes(lines(1000)) / one).toBeCloseTo(10, 0);
   });
 });
 
@@ -42,7 +50,7 @@ describe("pickEvictions", () => {
 
 describe("without IndexedDB", () => {
   it("misses and stores nothing, without throwing", async () => {
-    expect(await getCachedModel("1:stl:z:00")).toBeNull();
-    await expect(putCachedModel("1:stl:z:00", {} as never)).resolves.toBeUndefined();
+    expect(await getCached("1:stl:z:00")).toBeNull();
+    await expect(putCached("1:stl:z:00", {} as never)).resolves.toBeUndefined();
   });
 });

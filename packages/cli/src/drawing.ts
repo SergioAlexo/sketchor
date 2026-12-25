@@ -3,7 +3,13 @@ import {
   foreignLossMessage,
   MM_PER_INSUNIT,
   SketchDocument,
+  dataUrlBytes,
+  decodePng,
   drawEntitiesToPdf,
+  drawFitted,
+  encodePng,
+  entitiesBounds,
+  RasterContext,
   entitiesToDxf,
   entitiesToDxf2018,
   entitiesToEps,
@@ -32,9 +38,9 @@ import {
   type TextStyle,
 } from "@sketchor/core";
 
-export type Format = "dxf" | "dxf-r12" | "svg" | "svg-laser" | "pdf" | "eps" | "sketchor" | "code";
+export type Format = "dxf" | "dxf-r12" | "svg" | "svg-laser" | "pdf" | "eps" | "sketchor" | "code" | "png";
 
-export const FORMATS: readonly Format[] = ["dxf", "dxf-r12", "svg", "svg-laser", "pdf", "eps", "sketchor", "code"];
+export const FORMATS: readonly Format[] = ["dxf", "dxf-r12", "svg", "svg-laser", "pdf", "eps", "sketchor", "code", "png"];
 
 export interface Drawing {
   doc: SketchDocument;
@@ -159,6 +165,38 @@ function toPdf(entities: Entity[], textStyles: TextStyle[]): Uint8Array {
   return pdf.bytes();
 }
 
+/** The longest side of a picture, in pixels. */
+export const PNG_SIDE = { min: 64, usual: 1200, max: 4000 };
+
+/** The entities black on white as the app draws them, the longest side `side` pixels. `missing`: characters shown as boxes. */
+function toPng(entities: Entity[], textStyles: TextStyle[], side = PNG_SIDE.usual): { bytes: Uint8Array; width: number; height: number; missing: string[] } {
+  const box = entitiesBounds(entities) ?? { minX: 0, minY: 0, maxX: 1, maxY: 1 };
+  const w = box.maxX - box.minX, h = box.maxY - box.minY, long = Math.max(w, h) || 1;
+  const pad = side * 0.04;
+  // Even a single straight line gets a strip one can see.
+  const px = (v: number) => Math.max(Math.round(side / 8), Math.round((v / long) * (side - 2 * pad) + 2 * pad));
+  const width = px(w), height = px(h);
+  const ctx = new RasterContext(width, height, "#ffffff");
+  const pictures = new Map<string, unknown>();
+  const image = (url: string) => {
+    if (!pictures.has(url)) pictures.set(url, decodePng(dataUrlBytes(url)?.bytes ?? new Uint8Array()));
+    return pictures.get(url) as CanvasImageSource | null;
+  };
+  drawFitted(ctx as unknown as CanvasRenderingContext2D, entities, {
+    width,
+    height,
+    padding: pad / Math.min(width, height),
+    lineWidth: Math.max(1, side / 800),
+    env: { ink: "#000000", bg: "#ffffff", textStyle: (name) => textStyles.find((s) => s.name === name), image },
+  });
+  return { bytes: encodePng(width, height, ctx.pixels), width, height, missing: [...ctx.missing] };
+}
+
+/** AG-02: the model as a picture an agent can look at. */
+export function renderPng({ doc }: Drawing, side?: number) {
+  return toPng(withByLayerStyle(doc, flattenInserts(doc, modelEntities(doc))), doc.records("textStyles") as TextStyle[], side);
+}
+
 export function writeDrawing(drawing: Drawing, format: Format): Uint8Array {
   const { doc, insUnits } = drawing;
   const utf8 = (s: string) => new TextEncoder().encode(s);
@@ -204,6 +242,7 @@ export function writeDrawing(drawing: Drawing, format: Format): Uint8Array {
   const styled = withByLayerStyle(doc, flat);
   if (format === "eps") return utf8(entitiesToEps(styled, { textStyles }));
   if (format === "pdf") return toPdf(styled, textStyles);
+  if (format === "png") return toPng(styled, textStyles).bytes;
   return utf8(
     entitiesToSvgDocument(styled, { unit: insUnits === 1 || insUnits === 2 ? "in" : "mm", mode: format === "svg-laser" ? "laser" : "document", textStyles }),
   );

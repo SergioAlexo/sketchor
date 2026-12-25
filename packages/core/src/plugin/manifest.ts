@@ -85,6 +85,12 @@ export interface CommandContribution {
   title: string;
   /** Optional icon token or data-URI. */
   icon?: string;
+  /**
+   * Other plugins may run this command, handing it data (`commands.run`), and it is left out of the palette, where
+   * there is none. The data is another plugin's word: the handler checks it like any outside input. Without this
+   * a command is only ever run by the user or the app.
+   */
+  handoff?: boolean;
 }
 
 export interface GeneratorContribution {

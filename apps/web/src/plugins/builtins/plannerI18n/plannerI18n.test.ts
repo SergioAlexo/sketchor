@@ -55,6 +55,7 @@ describe("string tables", () => {
 // ---------- the real panels against the real plugins ----------
 
 async function start(panel: (typeof panels)[number], locale: string, stored = new Map<string, unknown>()) {
+  const handlers = new Map<string, (ctx: any) => unknown>(), sent: [string, any][] = [];
   const saved: { name: string; data: string }[] = [], printed: { html: string; options: any }[] = [], applied: any[] = [], posted: any[] = [];
   const noop = () => undefined;
   let toPlugin: (m: any) => unknown = noop, entities: any[] = [];
@@ -102,7 +103,7 @@ async function start(panel: (typeof panels)[number], locale: string, stored = ne
     selection: { onChange: async () => noop, read: async () => [], set: async () => undefined },
     document: { read: async () => ({ entities, groups: [], constraints: [], revision: 1 }), onChange: async () => noop, apply },
     viewport: { fit: async () => undefined, zoomTo: async () => undefined },
-    commands: { register: noop },
+    commands: { register: (id: string, fn: any) => void handlers.set(id, fn), run: async (id: string, input: unknown) => void sent.push([id, JSON.parse(JSON.stringify(input))]) },
     scene: new Proxy({}, { get: () => async () => undefined }),
   };
   await (panel === "truck" ? truckPlugin : palletPlugin).activate(api as never);
@@ -121,7 +122,7 @@ async function start(panel: (typeof panels)[number], locale: string, stored = ne
   const text = () => { const body = doc.body.cloneNode(true); body.querySelectorAll("script,style,template").forEach((e: any) => e.remove()); return body.textContent as string; };
   const attributes = () => [...doc.querySelectorAll("body *")].flatMap((e: any) => ["title", "placeholder", "aria-label"].map((a) => e.getAttribute(a)).filter(Boolean)) as string[];
   const controls = () => [...doc.querySelectorAll("body *")].map((e: any) => `${e.tagName}#${e.id}.${e.className}${e.type ?? ""}`);
-  return { win, doc, type, send, deliver, click, settle, switchTo, text, attributes, controls, saved, printed, applied, posted, stored, entities: () => entities };
+  return { win, doc, type, send, deliver, click, settle, switchTo, text, attributes, controls, saved, printed, applied, posted, stored, handlers, sent, entities: () => entities };
 }
 type Panel = Awaited<ReturnType<typeof start>>;
 
@@ -253,6 +254,31 @@ describe("the pallet planner", () => {
     expect(es.doc.querySelector("#status").textContent).toBe(PLANNER_LOCALES.es!.pallet.msg.opened);
     expect(es.doc.querySelector("#jobs [name=productId]").value).toBe("Panel");
     expect(readPalletReport(uk.saved[0]!.data).pallets).toHaveLength(uk.doc.querySelector("#pallet-list").children.length);
+  });
+
+  it("sends a confirmed plan to the load planner, which adds a drop per job and says so in its own language", async () => {
+    const p = await plan("en");
+    expect(p.doc.querySelector("#send-to-load").disabled).toBe(true);
+    await p.click("#confirm");
+    await vi.waitFor(() => expect(p.doc.querySelector("#send-to-load").disabled).toBe(false));
+    await p.click("#send-to-load");
+    await vi.waitFor(() => expect(p.sent).toHaveLength(1));
+    const [id, input] = p.sent[0]!;
+    const n = input.pallets.length;
+    const truck = await start("truck", "uk");
+    await truck.handlers.get(id)!({ input });
+    await truck.settle();
+    const jobs = () => [...truck.doc.querySelectorAll("#orders .job")].map((e: any) => e.value);
+    expect(jobs()).toEqual(["J-1"]);
+    expect(truck.doc.querySelectorAll("#orders .pallet")).toHaveLength(n);
+    expect(truck.doc.querySelector("#results").textContent).toContain(`палет ${n}, нових точок 1`);
+    expect(truck.doc.querySelector("#results").textContent).toContain("«Розкласти»");
+    expect((truck.stored.get("state") as any).orders).toHaveLength(1);
+    await truck.click("#nest");
+    expect(truck.posted.filter((m) => m.type === "error")).toEqual([]);
+    expect(truck.posted.find((m) => m.type === "result").result.placed).toHaveLength(n);
+    await expect(truck.handlers.get(id)!({ input: { orders: [] } })).rejects.toThrow();
+    expect(jobs()).toEqual(["J-1"]);
   });
 
   it("shows a validation message with its label and value translated, and follows a language change", async () => {
