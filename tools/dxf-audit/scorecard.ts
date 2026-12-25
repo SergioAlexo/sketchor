@@ -53,6 +53,7 @@ interface Drawing {
   /** File units per mm. */
   scale?: number;
   layouts?: Parameters<typeof entitiesToDxf2018>[1] extends infer O ? (O extends { layouts?: infer L } ? L : never) : never;
+  colorNames?: Record<string, string>;
   r12?: boolean;
 }
 
@@ -142,11 +143,17 @@ function corpus(): Drawing[] {
     },
     {
       name: "06-hatches",
-      what: "solid, pattern, gradient hatches",
+      what: "solid, pattern, gradient hatches; an associative one with a background",
       entities: [
         hatch({ kind: "solid", color: "#ffaa00" }),
         { ...hatch({ kind: "pattern", name: "ANSI31", scale: 1, angle: 0 }), loops: [rectLoop(50, 0, 40, 30)] } as Entity,
         { ...hatch({ kind: "gradient", name: "LINEAR", colors: ["#ff0000", "#0000ff"], angle: 0 }), loops: [rectLoop(100, 0, 40, 30)] } as Entity,
+        { id: "hs1", type: "circle", ...base, center: P(20, 80), radius: 15 } as Entity,
+        { id: "hs2", ...square(15, 75, 10), ...base } as Entity,
+        {
+          ...hatch({ kind: "pattern", name: "ANSI31", scale: 1, angle: 0 }, { associative: true, sources: ["hs1", "hs2"], backgroundColor: "#ffeecc" }),
+          loops: [{ edges: [{ type: "arc", center: P(20, 80), radius: 15, startAngle: 0, endAngle: Math.PI * 2, ccw: true }] }, rectLoop(15, 75, 10, 10)],
+        } as Entity,
       ],
     },
     {
@@ -205,12 +212,36 @@ function corpus(): Drawing[] {
       what: "a picture (a labelled box for other programs, the picture itself in Sketchor's record)",
       entities: [{ id: id(), type: "image", ...base, name: "Logo", insert: P(10, 20), width: 80, height: 50, rotation: 0.3, dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" } as Entity],
     },
+    {
+      name: "22-colours-twist",
+      what: "colour-book name, BYBLOCK colour inside a block, a twisted viewport",
+      entities: [line([0, 0], [1000, 0], { color: "#a52019" }), ins("BYB", [35, 20])],
+      blocks: [{ name: "BYB", basePoint: P(0, 0), entities: [line([0, 0], [5, 0], { color: "BYBLOCK", linetype: "BYBLOCK" })], attributeDefs: [], explodable: true, scaleUniformly: false }],
+      colorNames: { "#a52019": "RAL CLASSIC$RAL 3001" },
+      layouts: sheet().map((s) => ({ ...s, entities: s.entities.map((e) => (e.type === "viewport" ? { ...e, twist: Math.PI / 6 } : e)) })),
+    },
+    {
+      name: "21-block-callouts",
+      what: "leader whose content is a block with an attribute (MULTILEADER, block content)",
+      entities: [
+        { id: id(), type: "dimension", ...base, kind: "leader", driving: false, defPoints: [P(0, 0), P(20, 20)], landing: 5, contentInsert: "tag1" } as unknown as Entity,
+        { ...ins("WHEEL", [35, 20], 0, { TAG: "7" }), id: "tag1", name: "Bubble" } as Entity,
+      ],
+      blocks: [wheel],
+    },
+    {
+      name: "20-draw-order",
+      what: "arranged entities in the model, on a sheet and in a block (SORTENTSTABLE)",
+      entities: [line([0, 0], [50, 0], { drawOrder: 2 }), circle([20, 0], 10), hatch({ kind: "solid", color: "#ffaa00" }, { drawOrder: -1 }), ins("STACK", [80, 0])],
+      blocks: [{ name: "STACK", basePoint: P(0, 0), entities: [line([0, 0], [9, 0], { drawOrder: 1 }), circle([4, 0], 3)], attributeDefs: [], explodable: true, scaleUniformly: false }],
+      layouts: [{ layout: newLayout("Plan", paperSpec("A4", "landscape")), entities: [withSpace(line([10, 10], [287, 10], { drawOrder: 3 }), "Plan"), withSpace(circle([50, 50], 5), "Plan")] }],
+    },
   ];
 }
 
 const sig = (e: Entity): string => {
   const x = e as unknown as Record<string, unknown>;
-  return [e.type, x.name ?? "", x.layer ?? "0", e.type === "hatch" ? "" : (x.color ?? ""), x.linetype ?? "", x.lineweight ?? "", x.construction ? "c" : "", e.type !== "hatch" ? (x.fill ?? "") : ""].join("|");
+  return [e.type, x.name ?? "", x.layer ?? "0", e.type === "hatch" ? "" : (x.color ?? ""), x.linetype ?? "", x.lineweight ?? "", x.drawOrder ?? 0, x.construction ? "c" : "", e.type !== "hatch" ? (x.fill ?? "") : `${x.backgroundColor ?? ""} ${[...((x.sources as string[]) ?? [])].sort().join("+")}`].join("|");
 };
 
 function auditAll(files: string[]): Map<string, { errors: string[]; fixes: string[] }> {
@@ -230,7 +261,7 @@ for (const d of corpus()) {
   const unitsTo = d.insUnits ?? 4;
   const text = d.r12
     ? entitiesToDxf(d.entities, unitsTo, 1, d.blocks)
-    : entitiesToDxf2018(d.entities, { insUnits: unitsTo, scale: d.scale, layouts: d.layouts, blocks: d.blocks, groups: d.groups, constraints: d.constraints, params: d.params, dimStyles: d.dimStyles });
+    : entitiesToDxf2018(d.entities, { insUnits: unitsTo, scale: d.scale, layouts: d.layouts, blocks: d.blocks, groups: d.groups, constraints: d.constraints, params: d.params, dimStyles: d.dimStyles, colorNames: d.colorNames });
   const file = join(OUT, `${d.name}.dxf`);
   writeFileSync(file, text);
   const back = parseDxf(text);

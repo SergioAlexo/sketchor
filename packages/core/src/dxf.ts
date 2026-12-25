@@ -3,17 +3,17 @@ import { attributeFromDxf } from "./blocks/evaluate";
 import { parseDxfHatch } from "./hatch/hatchDxf";
 import { hatchArt } from "./hatch/render";
 import type { DimensionEntity, Entity, InsertEntity, SplineEntity, ViewportEntity } from "./entities";
-import { newLayout, normalizeLayout, paperKeyFor, type LayoutRecord } from "./layouts/types";
+import { newLayout, normalizeLayout, paperKeyFor, spaceOf, type LayoutRecord } from "./layouts/types";
 import type { AttributeDef, BlockDefinition } from "./blocks/types";
 import { blockWouldCycle, insertMatrix } from "./blocks/evaluate";
 import { invertAffine } from "./blocks/refedit";
-import { readCustomProperties } from "./dxfCustomProps";
+import { mergeCustomProperties, readCustomProperties } from "./dxfCustomProps";
 import { BUILTIN_LINETYPES, type LinetypeRecord } from "./linetypes";
 import type { LayerRecord } from "./tables";
-import { imageCorners, newEntityId, polylineSegments, textCorners, transformed } from "./entities";
+import { BYBLOCK, UNSET_HATCH_COLOR, layerOf, imageCorners, newEntityId, polylineSegments, textCorners, transformed } from "./entities";
 import type { Point } from "./geometry";
 import { kindBounds, kindTessellate, kindTransform } from "./kinds/registry";
-import { arcExtentPoints, arcPointAt, arcSweep, bulgeToArc, dist } from "./geometry";
+import { arcExtentPoints, arcPointAt, arcSweep, bulgeToArc, dist, rotatePoint } from "./geometry";
 import { aciToHex } from "./aci";
 import { transformEllipse } from "./ellipse";
 import { clampedUniformKnots as clampedKnots, interpolateNurbs, isValidNurbs, type NurbsData } from "./nurbs";
@@ -31,7 +31,7 @@ import type { TableRecord } from "./tables";
 import { dimensionFromRecord } from "./dimensions/dxfDim";
 import { adoptLeaderStyle, leaderExtras, leaderStyleName, leaderStylesFromDxf } from "./dimensions/dxfLeaderStyle";
 import { arrowKindOf } from "./dimensions/dxfVars";
-import { leaderFromRecord, mleaderFromRecord } from "./dimensions/dxfLeader";
+import { leaderFromRecord, mleaderBlockFromRecord, mleaderFromRecord } from "./dimensions/dxfLeader";
 import { toleranceFromRecord } from "./dimensions/gdt";
 import { dimStyleFromDxf } from "./dimensions/dxfVars";
 import { tableBlock, tableBody, tableOf, type TableSpec } from "./blocks/table";
@@ -351,9 +351,9 @@ function scaleKept(e: Entity, k: number): Entity {
   };
 }
 
-/** T-45 / L-04: another CAD's drawing custom properties become sheet-set attributes (what its title-block fields read). */
-function foreignSheetSet(pairs: Pair[]): { sheetSet?: Record<string, string> } {
-  const props = readCustomProperties(pairs);
+/** T-45 / L-04: another CAD's drawing custom properties become sheet-set attributes (what its title-block fields read); in our own file they update the stored ones. */
+function sheetSetOf(pairs: Pair[], data: SketchorDocData | null): { sheetSet?: Record<string, string> } {
+  const props = mergeCustomProperties(data?.sheetSet ?? {}, readCustomProperties(pairs), data?.params ?? []);
   return Object.keys(props).length > 0 ? { sheetSet: props } : {};
 }
 
@@ -432,7 +432,7 @@ function rawColor(raw: RawEntity): string | undefined {
  */
 function rawLinetype(raw: RawEntity): string | undefined {
   const name = str(raw, 6, "");
-  return name && name !== "BYLAYER" && name !== "BYBLOCK" ? name : undefined;
+  return name && !/^by(layer|block)$/i.test(name) ? name : undefined;
 }
 
 /**
@@ -731,6 +731,8 @@ export interface DxfParseResult {
   paperEntities: Entity[];
   /** L-04: the sheet set's shared attributes from a Sketchor-written file. */
   sheetSet?: Record<string, string>;
+  /** X-04: colour-book names by colour. */
+  colorNames?: Record<string, string>;
   /** D-08: annotation scale settings from a Sketchor-written file (entity flags are already set on the entities). */
   annotation?: { scale?: string; scales?: string[]; allVisible?: boolean };
 }
@@ -1042,8 +1044,12 @@ interface ConvertContext {
    * it was placed on.
    */
   insertLayer?: string;
+  /** X-04: these records are a block definition's body, where colour / linetype BYBLOCK mean the insert's. */
+  definition?: boolean;
   /** HATCH sources (330 handles) to resolve once every entity has its handle: hatch entity id -> handles. */
   hatchSources?: Map<string, string[]>;
+  /** H-08: entity handle -> sort handle, for block bodies (the spaces are sorted once their entities are final). */
+  sortents?: ReadonlyMap<string, string>;
   /** Top-level entity handle (group 5) -> entity id, for the hatch sources above. */
   handleToId?: Map<string, string>;
   /** X-08: ids already restored from SKETCHOR XDATA in this scope; absent = don't restore ids (inserts being expanded). */
@@ -1056,6 +1062,9 @@ interface ConvertContext {
   dstyle?: Map<string, RawEntity["pairs"]>;
   /** D-05: the records of the MULTILEADERs read, by entity id. */
   mleaders?: Map<string, RawEntity>;
+  /** D-05: how a MULTILEADER names its block content (BLOCK_RECORD and ATTDEF handles), and what each leader's became (entity ids, by the leader's). */
+  calloutNames?: { blocks: ReadonlyMap<string, string>; attdefs: ReadonlyMap<string, string> };
+  callouts?: Map<string, string[]>;
   /** D-12: the drawing's TABLESTYLEs by handle, and the tables read so far (file units) by the block name each was given. */
   tableStyles?: Map<string, RawEntity>;
   tables?: Map<string, TableSpec>;
@@ -1092,6 +1101,8 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
     const rawLayer = str(raw, 8, "0") || "0";
     const layer = rawLayer === "0" && ctx.insertLayer ? ctx.insertLayer : rawLayer;
     const beforeCount = entities.length;
+    let boundaryHandles: string[] | undefined;
+    let calloutParts: Entity[] | undefined;
     switch (raw.type) {
       case "ATTRIB": {
         // A loose attribute (or one met while exploding): its value becomes visible text.
@@ -1198,7 +1209,7 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
           break;
         }
         const id = newEntityId();
-        const paint = parsed.paint.kind === "solid" ? { kind: "solid" as const, color: rawColor(raw) ?? "#9aa4b2" } : parsed.paint;
+        const paint = parsed.paint.kind === "solid" ? { kind: "solid" as const, color: rawColor(raw) ?? UNSET_HATCH_COLOR } : parsed.paint;
         entities.push({
           id,
           type: "hatch",
@@ -1207,8 +1218,9 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
           paint,
           style: parsed.style,
           ...(parsed.transparency !== undefined ? { transparency: parsed.transparency } : {}),
+          ...(parsed.backgroundColor ? { backgroundColor: parsed.backgroundColor } : {}),
         });
-        if (parsed.associative && ctx.hatchSources) ctx.hatchSources.set(id, parsed.sourceHandles);
+        if (parsed.associative) boundaryHandles = parsed.sourceHandles;
         break;
       }
       case "MTEXT": {
@@ -1378,8 +1390,11 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
         const t = leaderText.get(ri);
         if (t) content = unescapeDxfText(t.type === "MTEXT" ? t.pairs.filter((p) => p.code === 3).map((p) => p.value).join("") + str(t, 1, "") : str(t, 1, ""));
         const d = raw.type === "LEADER" ? leaderFromRecord(raw, content, t?.type === "MTEXT" ? num(t, 41, 0) : 0) : mleaderFromRecord(raw);
-        if (d) entities.push({ id: newEntityId(), ...d, ...(layer && layer !== "0" ? { layer } : {}) } as Entity);
-        else {
+        if (d) {
+          calloutParts = raw.type === "MULTILEADER" ? leaderBlockParts(raw, rawLayer, ctx) : undefined;
+          const content = calloutParts?.length === 1 && calloutParts[0].type === "insert" ? { contentInsert: calloutParts[0].id } : {};
+          entities.push({ id: newEntityId(), ...d, ...content, ...(layer && layer !== "0" ? { layer } : {}) } as Entity);
+        } else {
           warnings.push(`unsupported entity: ${raw.type}`);
           if (ctx.depth === 0) ctx.foreign?.push(raw);
         }
@@ -1477,9 +1492,11 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
       }
       // After the id is settled: hatch sources, groups and the draw-order table look entities up by handle.
       if (handle && ctx.handleToId && ctx.depth === 0) ctx.handleToId.set(handle.toUpperCase(), target.id);
-      const color = rawColor(raw);
+      if (boundaryHandles) ctx.hatchSources?.set(target.id, boundaryHandles);
+      const byBlock = !!ctx.definition && ctx.depth === 0;
+      const color = rawColor(raw) ?? (byBlock && num(raw, 62, 256) === 0 ? BYBLOCK : undefined);
       if (color) entities[entities.length - 1].color = color;
-      const linetype = rawLinetype(raw);
+      const linetype = rawLinetype(raw) ?? (byBlock && str(raw, 6, "").toUpperCase() === BYBLOCK ? BYBLOCK : undefined);
       if (linetype) entities[entities.length - 1].linetype = linetype;
       const lineweight = rawLineweight(raw);
       if (lineweight !== undefined) entities[entities.length - 1].lineweight = lineweight;
@@ -1487,13 +1504,75 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
       if (linetypeScale !== undefined) entities[entities.length - 1].linetypeScale = linetypeScale;
       if (target.type === "dimension" && raw.pairs.some((p) => p.code === 1001 && p.value.trim().toUpperCase() === "ACAD")) ctx.dstyle?.set(target.id, raw.pairs);
       if (raw.type === "MULTILEADER" && target.type === "dimension") ctx.mleaders?.set(target.id, raw);
+      if (calloutParts?.length) ctx.callouts?.set(target.id, calloutParts.map((e) => e.id));
     }
+    if (calloutParts) entities.push(...calloutParts);
   }
 
   // Second pass for legacy POLYLINE/VERTEX sequences.
   stitchLegacyPolylines(raws, entities, ctx.insertLayer);
 
   return entities;
+}
+
+/**
+ * D-05: what a MULTILEADER with block content shows beside its lines: one insert with the attribute values, or, for an
+ * anonymous block (or when blocks are being expanded), the block's parts. Undefined when its content is no block.
+ */
+function leaderBlockParts(raw: RawEntity, layer: string, ctx: ConvertContext): Entity[] | undefined {
+  const content = ctx.calloutNames && mleaderBlockFromRecord(raw);
+  if (!content) return undefined;
+  const name = ctx.calloutNames!.blocks.get(content.block);
+  if (!name) {
+    ctx.warnings.push("a leader names a block the file does not have - it was opened without its content");
+    return undefined;
+  }
+  const pairs: Pair[] = [[8, layer], [2, name], [10, content.at.x], [20, content.at.y], [41, content.scale.x], [42, content.scale.y], [50, (content.rotation * 180) / Math.PI]].map(([code, value]) => ({ code: code as number, value: String(value) }));
+  const parts = convertRecords([{ type: "INSERT", pairs }], { ...ctx, usedIds: undefined, handleToId: undefined, foreign: undefined });
+  const [first] = parts;
+  if (parts.length === 1 && first.type === "insert") {
+    for (const a of content.attribs) {
+      const tag = ctx.calloutNames!.attdefs.get(a.handle);
+      if (tag) first.attributes[tag] = attributeFromDxf(unescapeDxfText(a.value));
+    }
+    if (content.color) first.color = content.color;
+  }
+  return parts;
+}
+
+/**
+ * The leaders of a Sketchor-written file get their content insert back under its own id and with what the record has no
+ * place for (name, layer, dynamic values...); where it sits and what it says stays as the record has it now.
+ */
+function restoreCallouts(list: Entity[], saved: SketchorDocData["callouts"], callouts: Map<string, string[]>): void {
+  if (!saved) return;
+  const used = new Set(list.map((e) => e.id));
+  for (const leader of list) {
+    const x = saved[leader.id] as Partial<InsertEntity> | undefined;
+    if (!x || leader.type !== "dimension" || !callouts.has(leader.id)) continue;
+    const i = list.findIndex((e) => e.id === leader.contentInsert);
+    const now = list[i];
+    if (now?.type !== "insert" || typeof x.id !== "string" || typeof x.block !== "string" || used.has(x.id)) continue;
+    const { space } = now as { space?: string };
+    list[i] = { ...now, ...x, id: x.id, type: "insert", block: x.block, insert: now.insert, scale: now.scale, rotation: now.rotation, attributes: now.attributes, ...(space ? { space } : {}) } as InsertEntity;
+    used.add(x.id);
+    leader.contentInsert = x.id;
+    callouts.set(leader.id, [x.id]);
+  }
+}
+
+/** H-09: an associative HATCH follows its boundary objects only when every one of them came through, as an entity beside it. */
+function linkHatchSources(list: readonly Entity[], hatchSources: ReadonlyMap<string, string[]>, handleToId: ReadonlyMap<string, string>): void {
+  let present: Set<string> | null = null;
+  for (const e of list) {
+    const handles = e.type === "hatch" ? hatchSources.get(e.id) : undefined;
+    if (!handles?.length || e.type !== "hatch") continue;
+    present ??= new Set(list.map((x) => x.id));
+    const ids = handles.map((h) => handleToId.get(h.toUpperCase()));
+    if (!ids.every((x): x is string => !!x && present!.has(x))) continue;
+    e.associative = true;
+    e.sources = ids;
+  }
 }
 
 export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseResult {
@@ -1536,23 +1615,22 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
   // B-26: AutoCAD dynamic blocks. The plan only needs the tables and objects to say which `*U` states are live; the specs are finished once the definitions (and their entity ids) exist.
   const dynPlan = keep ? planDynamicImport(collectSectionRecords(allPairs, "TABLES"), collectSectionRecords(allPairs, "OBJECTS"), MM_PER_INSUNIT[insUnits] || 1) : undefined;
   const bodyHandles = new Map<string, string>();
+  // H-08: DRAWORDER as other programs (and the AC1032 writer) keep it.
+  const sortents = readSortents(collectSectionRecords(allPairs, "OBJECTS"));
   const dstyle = new Map<string, RawEntity["pairs"]>();
   const mleaders = new Map<string, RawEntity>();
   const tables = new Map<string, TableSpec>();
   const tableStyles = new Map(collectSectionRecords(allPairs, "OBJECTS").filter((r) => r.type === "TABLESTYLE").map((r) => [str(r, 5, "").toUpperCase(), r] as const));
-  const converted = convertRecords(raws, { tables, tableStyles, blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, foreign: foreignRaws, dynImport: dynPlan, dstyle, mleaders });
-  // H-09: an associative HATCH follows its boundary objects only when every one of them came through as an entity.
-  for (const e of converted) {
-    const handles = e.type === "hatch" ? hatchSources.get(e.id) : undefined;
-    if (!handles || e.type !== "hatch") continue;
-    const ids = handles.map((h) => handleToId.get(h.toUpperCase()));
-    if (ids.length > 0 && ids.every((x): x is string => !!x)) {
-      e.associative = true;
-      e.sources = ids;
-    }
-  }
+  const recordNames = (type: string) => new Map(collectSectionRecords(allPairs, "TABLES").filter((x) => x.type === type).map((x) => [str(x, 5, "").toUpperCase(), str(x, 2, "")] as const));
+  const callouts = new Map<string, string[]>();
+  const calloutNames = allPairs.some((p) => p.code === 0 && p.value.trim() === "MULTILEADER")
+    ? { blocks: recordNames("BLOCK_RECORD"), attdefs: new Map([...blocks.values()].flatMap((b) => b.body.filter((x) => x.type === "ATTDEF").map((x) => [str(x, 5, "").toUpperCase(), str(x, 2, "")] as const))) }
+    : undefined;
+  const converted = convertRecords(raws, { tables, tableStyles, blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, foreign: foreignRaws, dynImport: dynPlan, dstyle, mleaders, calloutNames, callouts });
+  linkHatchSources(converted, hatchSources, handleToId);
   const entities = scaleToMm(converted, insUnits);
-  const paper = importPaperSpace(allPairs, paperRaws, blocks, { tables, tableStyles, blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, dynImport: dynPlan, dstyle, mleaders }, insUnits, sheetInDrawingUnits(allPairs));
+  const paper = importPaperSpace(allPairs, paperRaws, blocks, { tables, tableStyles, blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, dynImport: dynPlan, dstyle, mleaders, calloutNames, callouts }, insUnits, sheetInDrawingUnits(allPairs));
+  linkHatchSources(paper.entities, hatchSources, handleToId);
   /** X-09: what the anonymous block an unmodelled record names draws, in mm. */
   const foreignBody = (raw: RawEntity, units: number): ForeignRecord["body"] => {
     const name = str(raw, 2, "");
@@ -1563,7 +1641,7 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     const good = drawn.filter((e) => saneNumbers(e));
     return good.length > 0 ? { basePoint: { x: def.base.x * u, y: def.base.y * u }, entities: good } : undefined;
   };
-  const blockDefs = keep ? buildBlockDefinitions(blocks, { tables, tableStyles, blocks, warnings, depth: 0, stack: new Set(), keep, handleToId: bodyHandles, dynImport: dynPlan }, insUnits, allPairs, foreignBody) : [];
+  const blockDefs = keep ? buildBlockDefinitions(blocks, { tables, tableStyles, blocks, warnings, depth: 0, stack: new Set(), keep, handleToId: bodyHandles, sortents, dynImport: dynPlan, calloutNames }, insUnits, allPairs, foreignBody) : [];
   for (const [name, spec] of tables) blockDefs.push(tableBlock(name, scaleTable(spec, MM_PER_INSUNIT[insUnits] || 1)));
   if (dynPlan) {
     for (const [name, spec] of dynPlan.specs(bodyHandles)) {
@@ -1572,7 +1650,19 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     }
     warnings.push(...dynPlan.warnings);
   }
-  const sketchor = readObjects(allPairs, handleToId, warnings, new Set(entities.map((e) => e.id)));
+  const objects = collectSectionRecords(allPairs, "OBJECTS");
+  const objectNames = dictionaryNames(objects);
+  const saved = readSketchorData(objects, objectNames, warnings);
+  // Before the groups and dimensions are matched up by id.
+  restoreCallouts(entities, saved?.callouts, callouts);
+  restoreCallouts(paper.entities, saved?.callouts, callouts);
+  const sketchor = { data: saved, groups: readGroups(objects, objectNames, saved, handleToId, new Set([...entities, ...paper.entities].map((e) => e.id))) };
+  // D-05: a leader and its block, one object in the program that wrote them, stay together.
+  const grouped = new Set(sketchor.groups.flatMap((g) => g.members));
+  for (const [leader, parts] of callouts) {
+    if (saved?.dims?.[leader] || [leader, ...parts].some((id) => grouped.has(id))) continue;
+    sketchor.groups.push({ id: newGroupId(), name: "Callout", members: [leader, ...parts] });
+  }
   if (sketchor.data?.blocks) {
     for (const d of blockDefs) {
       const x = sketchor.data.blocks[d.name];
@@ -1594,6 +1684,7 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
 
   // D-10: a Sketchor-written file restores each dimension's exact fields (associations, driving value, overrides) and the full style records.
   if (sketchor.data?.dims) {
+    const present = new Set([...entities, ...paper.entities].map((e) => e.id));
     for (const e of [...entities, ...paper.entities]) {
       const x = e.type === "dimension" ? sketchor.data.dims[e.id] : undefined;
       if (!x) continue;
@@ -1608,7 +1699,12 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
         delete e.style;
       }
       if (e.type === "dimension" && !("angle" in x)) delete e.angle;
+      const content = e.type === "dimension" ? e.contentInsert : undefined;
       Object.assign(e, x);
+      if (e.type === "dimension") {
+        if (content) e.contentInsert = content;
+        else if (e.contentInsert && !present.has(e.contentInsert)) delete e.contentInsert;
+      }
     }
   }
   const dimStyles = collectDimStyles(allPairs, MM_PER_INSUNIT[insUnits] || 1);
@@ -1655,8 +1751,8 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
   }
   // X-08: an associative hatch gets its boundary back when every boundary entity is still in the file.
   if (sketchor.data?.hatches) {
-    const present = new Set(entities.map((e) => e.id));
-    for (const e of entities) {
+    const present = new Set([...entities, ...paper.entities].map((e) => e.id));
+    for (const e of [...entities, ...paper.entities]) {
       const sources = e.type === "hatch" ? sketchor.data.hatches[e.id] : undefined;
       if (e.type === "hatch" && Array.isArray(sources) && sources.length && sources.every((s) => present.has(s))) {
         e.associative = true;
@@ -1687,9 +1783,6 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     }
   }
 
-  // H-08: another program's DRAWORDER.
-  const sortents = readSortents(collectSectionRecords(allPairs, "OBJECTS"));
-
   // A damaged file must not put a shape with no real position in the drawing: it breaks zoom-to-fit and every export.
   let unusable = 0;
   const usable = (list: Entity[]): Entity[] => {
@@ -1697,6 +1790,8 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     unusable += list.length - kept.length;
     return kept;
   };
+  const layers = collectLayers(allPairs);
+  fillByLayer([...entities, ...paper.entities, ...blockDefs.flatMap((d) => d.entities)], layers);
   const sane = usable(entities);
   const sanePaper = usable(paper.entities);
   const saneBlocks = blockDefs.map((d) => (d.entities.every((e) => saneNumbers(e)) ? d : { ...d, entities: usable(d.entities) }));
@@ -1712,7 +1807,7 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     unitSource: resolved.source,
     textStyles: collectTextStyles(allPairs, MM_PER_INSUNIT[insUnits] || 1),
     linetypes: collectLinetypes(allPairs, MM_PER_INSUNIT[insUnits] || 1),
-    layers: collectLayers(allPairs),
+    layers,
     foreign: [
       ...keepForeign(foreignRaws, allPairs, insUnits, foreignBody),
       ...paper.foreign.flatMap((f, i) => keepForeign(f.raws, allPairs, f.units, foreignBody, `foreign-p${i + 1}`).map((r) => ({ ...r, space: f.space }))),
@@ -1724,10 +1819,42 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     ...(sketchor.data?.configurations ? { configurations: sketchor.data.configurations } : {}),
     ...(sketchor.data?.patterns ? { patterns: sketchor.data.patterns } : {}),
     layouts: paper.layouts,
-    paperEntities: sortByDrawOrderTable(sanePaper, handleToId, sortents),
-    ...(sketchor.data?.sheetSet ? { sheetSet: sketchor.data.sheetSet } : !sketchor.data ? foreignSheetSet(allPairs) : {}),
+    // Each sheet has its own order.
+    paperEntities: [...new Set(sanePaper.map((e) => spaceOf(e)))].flatMap((sheet) => sortByDrawOrderTable(sanePaper.filter((e) => spaceOf(e) === sheet), handleToId, sortents)),
+    ...sheetSetOf(allPairs, sketchor.data),
+    ...colorNamesOf(allPairs),
     ...(sketchor.data?.annotation ? { annotation: sketchor.data.annotation } : {}),
   };
+}
+
+/** X-04: a solid hatch without a colour of its own shows its layer's (the fill keeps its colour in its paint). */
+function fillByLayer(list: readonly Entity[], layers: readonly LayerRecord[]): void {
+  const colorOf = new Map(layers.map((l) => [l.name, l.color] as const));
+  for (const e of list) {
+    if (e.type !== "hatch" || e.paint.kind !== "solid" || e.color !== undefined || e.paint.color !== UNSET_HATCH_COLOR) continue;
+    const color = colorOf.get(layerOf(e));
+    if (color) e.paint = { kind: "solid", color };
+  }
+}
+
+/** X-04: colour-book names (group 430 beside the 420 true colour) of layers and entities, by colour. */
+function colorNamesOf(pairs: Pair[]): { colorNames?: Record<string, string> } {
+  const names = new Map<string, string>();
+  let drawing = false;
+  let rgb = NaN;
+  for (let i = 0; i < pairs.length; i++) {
+    const p = pairs[i];
+    if (p.code === 0) {
+      rgb = NaN;
+      if (p.value.trim() === "SECTION") drawing = /^(TABLES|BLOCKS|ENTITIES)$/.test(pairs[i + 1]?.value.trim() ?? "");
+    } else if (!drawing) continue;
+    else if (p.code === 420) rgb = parseInt(p.value, 10);
+    else if (p.code === 430 && rgb >= 0 && p.value.trim()) {
+      const hex = `#${(rgb & 0xffffff).toString(16).padStart(6, "0")}`;
+      if (!names.has(hex)) names.set(hex, p.value.trim());
+    }
+  }
+  return names.size > 0 ? { colorNames: Object.fromEntries(names) } : {};
 }
 
 /** Every number in an entity is finite and small enough that arithmetic on it stays finite. */
@@ -1922,6 +2049,14 @@ function viewportFromRaw(raw: RawEntity, kp: number, modelK: number, layerName: 
   const flags = num(raw, 90, 0);
   const frozen = raw.pairs.filter((p) => p.code === 331).map((p) => layerName.get(p.value.trim().toUpperCase())).filter((x): x is string => !!x);
   const layer = str(raw, 8, "0") || "0";
+  // The view centre (12) is measured from the target (17) in the twisted view's axes (L-07).
+  const degrees = num(raw, 51, 0) % 360;
+  const twist = Math.abs(degrees) > 1e-6 && Math.abs(Math.abs(degrees) - 360) > 1e-6 ? (degrees * Math.PI) / 180 : 0;
+  const inView = { x: num(raw, 12), y: num(raw, 22) };
+  const at = twist ? rotatePoint(inView, ORIGIN, -twist) : inView;
+  const [dx, dy, dz] = [num(raw, 16, 0), num(raw, 26, 0), num(raw, 36, 1)];
+  if (Math.hypot(dx, dy) > 1e-6 * Math.abs(dz) || dz < 0) ctx.warnings.push(`a viewport on sheet '${space}' looks at the model from the side - it is shown from above`);
+  if (twist) ctx.warnings.push(`a viewport on sheet '${space}' is turned by ${Math.round(degrees * 100) / 100} degrees - it is shown unturned, and the turn is kept when you save as DXF 2018`);
   const e: ViewportEntity = {
     id: newEntityId(),
     type: "viewport",
@@ -1930,8 +2065,9 @@ function viewportFromRaw(raw: RawEntity, kp: number, modelK: number, layerName: 
     center: { x: num(raw, 10) * kp, y: num(raw, 20) * kp },
     width,
     height,
-    viewCenter: { x: num(raw, 12) * modelK, y: num(raw, 22) * modelK },
+    viewCenter: { x: (at.x + num(raw, 17, 0)) * modelK, y: (at.y + num(raw, 27, 0)) * modelK },
     scale: height / viewHeight,
+    ...(twist ? { twist } : {}),
     ...(flags & 16384 ? { locked: true } : {}),
     ...(frozen.length ? { frozenLayers: [...new Set(frozen)] } : {}),
   };
@@ -1983,20 +2119,18 @@ function sheetInDrawingUnits(pairs: Pair[]): boolean {
   return !!data?.layouts && data.paperUnits !== "plot";
 }
 
-function readObjects(
-  pairs: Pair[],
+function readGroups(
+  objs: readonly RawEntity[],
+  nameOf: ReadonlyMap<string, string>,
+  data: SketchorDocData | null,
   handleToId: Map<string, string>,
-  warnings: string[],
   entityIds: Set<string>,
-): { data: SketchorDocData | null; groups: Group[] } {
-  const objs = collectSectionRecords(pairs, "OBJECTS");
-  const nameOf = dictionaryNames(objs);
-  const data = readSketchorData(objs, nameOf, warnings);
+): Group[] {
   if (data?.groups) {
     const groups = data.groups
       .map((g) => ({ ...g, members: g.members.filter((m) => entityIds.has(m) || data!.groups!.some((o) => o.id === m)) }))
       .filter((g) => g.members.length > 0);
-    return { data, groups };
+    return groups;
   }
   const groups: Group[] = [];
   for (const r of objs) {
@@ -2006,7 +2140,7 @@ function readObjects(
     if (unique.length < 2) continue;
     groups.push({ id: newGroupId(), name: nameOf.get(str(r, 5, "").toUpperCase()) || str(r, 300, "") || "Group", members: unique });
   }
-  return { data, groups };
+  return groups;
 }
 
 /** Named (non-`*`) BLOCKs → definitions in mm: ATTDEFs become attribute defs, nested INSERTs stay inserts, self-nesting is cut with a warning. */
@@ -2035,8 +2169,13 @@ function buildBlockDefinitions(blocks: Map<string, BlockDef>, ctx: ConvertContex
       .filter((a) => a.tag !== "");
     const body = raw.body.filter((r) => r.type !== "ATTDEF");
     const unknown: RawEntity[] = [];
+    const hatchSources = new Map<string, string[]>();
+    const handles = new Map<string, string>();
     // Ids inside a definition are local to it; its constraints, dynamic actions and annotative flags name them.
-    const entities = convertRecords(body, { ...ctx, stack: new Set([name]), depth: 0, foreign: unknown, usedIds: new Set() }).map((e) => (k === 1 ? e : scaleImported(e, k)));
+    const read = convertRecords(body, { ...ctx, stack: new Set([name]), depth: 0, foreign: unknown, usedIds: new Set(), definition: true, hatchSources, handleToId: handles }).map((e) => (k === 1 ? e : scaleImported(e, k)));
+    linkHatchSources(read, hatchSources, handles);
+    const entities = sortByDrawOrderTable(read, handles, ctx.sortents ?? new Map());
+    for (const [h, id] of handles) ctx.handleToId?.set(h, id);
     const foreign = keepForeign(unknown, pairs, insUnits, bodyOf);
     defs.set(name, {
       name,

@@ -1,6 +1,6 @@
 import { shownText } from "../dimensions/context";
 import type { HatchEntity, ArcEntity, CircleEntity, EllipseEntity, Entity, SplineEntity, ImageEntity, LineEntity, PointEntity, PolylineEntity, TextEntity, MTextEntity } from "../entities";
-import { imageCorners, layerOf } from "../entities";
+import { BYBLOCK, UNSET_HATCH_COLOR, imageCorners, layerOf } from "../entities";
 import { dist } from "../geometry";
 import { ellipseSweep, isFullEllipse } from "../ellipse";
 import { kindTessellate } from "../kinds/registry";
@@ -10,7 +10,7 @@ import { n, pair } from "./write";
 import { effectiveLtscale } from "../linetypes";
 import { entityXdataText } from "../sketchorData";
 import { imageLabelId } from "../dxfImages";
-import { hatchDxfPairs, type OutPair } from "../hatch/hatchDxf";
+import { hatchBackgroundXdata, hatchDxfPairs, type OutPair } from "../hatch/hatchDxf";
 
 const RAD_TO_DEG = 180 / Math.PI;
 
@@ -24,13 +24,32 @@ const RAD_TO_DEG = 180 / Math.PI;
  */
 function colorGroups(e: Entity): string {
   if (!e.color) return "";
+  if (e.color === BYBLOCK) return "62\n0\n";
   const rgb = hexToRgb(e.color);
   if (!rgb) return ""; // a named CSS colour or similar — ACI/true-colour have no representation for it
   const aci = nearestAci(e.color);
   const trueColorInt = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
   const aciIsExact = aciToHex(aci) === `#${trueColorInt.toString(16).padStart(6, "0")}`;
   // 62 and 420 are integer groups — unlike pair()'s coordinates/radii, they must NOT get n()'s ".0" suffix.
-  return `62\n${aci}\n` + (aciIsExact ? "" : `420\n${trueColorInt}\n`);
+  const book = colorBookGroup(e.color);
+  return `62\n${aci}\n` + (aciIsExact && !book ? "" : `420\n${trueColorInt}\n`) + book;
+}
+
+let colorNames: Readonly<Record<string, string>> = {};
+/** X-04: runs `fn` (one file being written) with the drawing's colour-book names. */
+export function withColorNames<T>(names: Readonly<Record<string, string>> | undefined, fn: () => T): T {
+  const before = colorNames;
+  colorNames = names ?? {};
+  try {
+    return fn();
+  } finally {
+    colorNames = before;
+  }
+}
+/** Group 430, "BOOK$COLOUR", of a colour that came from a colour book; "" for any other. */
+export function colorBookGroup(hex: string): string {
+  const name = Object.hasOwn(colorNames, hex.toLowerCase()) ? String(colorNames[hex.toLowerCase()]).replace(/[\r\n]+/g, " ").trim() : "";
+  return name ? `430\n${name}\n` : "";
 }
 
 /** Z-04: linetype (group 6, BYLAYER when absent) and lineweight (group 370, hundredths of a millimetre, BYLAYER when absent); plus the entity's own linetype scale (group 48), only when it isn't the default 1. */
@@ -249,12 +268,15 @@ export function imageEntity2018(e: ImageEntity, handle: string, owner: string, n
   return box + label;
 }
 
-export function hatchEntity2018(e: HatchEntity, handle: string, owner: string): string {
-  const { head, body } = hatchDxfPairs(e);
+/** `sources`: per loop, the handles of the objects an associative hatch follows (H-09). */
+export function hatchEntity2018(e: HatchEntity, handle: string, owner: string, sources?: readonly (readonly string[])[], layerColor?: string): string {
+  const { head, body } = hatchDxfPairs(e, sources);
   const fmt = ([code, v, kind]: OutPair): string => `${code}\n${kind === "f" ? n(v as number) : kind === "i" ? String(Math.round(v as number)) : v}\n`;
   // A solid fill takes the entity colour in DXF, so the paint colour travels there.
-  const headOwner: HatchEntity = e.paint.kind === "solid" ? { ...e, color: e.paint.color } : e;
-  return `0\nHATCH\n` + entityHead(handle, owner, headOwner) + head.map(fmt).join("") + `100\nAcDbHatch\n` + body.map(fmt).join("") + entityXdataText(e);
+  // One that only shows its layer's or insert's colour says so instead (X-04).
+  const inherits = e.paint.kind === "solid" && (e.color === undefined || e.color === BYBLOCK) && (e.paint.color === UNSET_HATCH_COLOR || (e.color === undefined && e.paint.color === layerColor));
+  const headOwner: HatchEntity = e.paint.kind === "solid" && !inherits ? { ...e, color: e.paint.color } : e;
+  return `0\nHATCH\n` + entityHead(handle, owner, headOwner) + head.map(fmt).join("") + `100\nAcDbHatch\n` + body.map(fmt).join("") + hatchBackgroundXdata(e) + entityXdataText(e);
 }
 
 /**

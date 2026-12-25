@@ -423,6 +423,17 @@ export function layerOf(entity: Entity): string {
 
 export const DEFAULT_LAYER = "0";
 
+/** The `color` / `linetype` of a block definition's entity that takes its insert's (DXF colour 0). Only inside a definition; an evaluated insert has none left. */
+export const BYBLOCK = "BYBLOCK";
+
+/** An entity's own colour as something to draw with: BYBLOCK outside an insert is no colour of its own. */
+export function ownColor(e: { color?: string }): string | undefined {
+  return e.color === BYBLOCK ? undefined : e.color;
+}
+
+/** X-04: the fill of an imported solid hatch that names no colour and whose layer has none; written back as "by layer". */
+export const UNSET_HATCH_COLOR = "#9aa4b2";
+
 /** One boundary edge of a hatch loop — the geometry fields of the matching entity, without id/layer/style. */
 export type HatchEdge =
   | { type: "line"; a: Point; b: Point }
@@ -569,6 +580,8 @@ export interface ViewportEntity extends DrawOrdered {
   viewCenter: Point;
   /** Paper units per model unit (0.02 = 1:50). */
   scale: number;
+  /** L-07: view twist (radians, counterclockwise) another program gave this window. Kept for the file only: Sketchor draws the window untwisted. */
+  twist?: number;
   /** Pan/zoom inside the window is refused when set. */
   locked?: boolean;
   /** Layers hidden in this window. */
@@ -665,6 +678,8 @@ export interface DimensionEntity extends AnnotativeFields, DrawOrdered {
    * height: `scale` (and so annotative scaling) multiplies it, the style's own scale does not.
    */
   textWidth?: number;
+  /** D-05: the insert that is this leader's content (a MULTILEADER with block content): an ordinary entity of its own, written back into the one record. */
+  contentInsert?: EntityId;
 }
 
 /**

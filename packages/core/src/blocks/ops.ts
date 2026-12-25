@@ -2,7 +2,7 @@ import type { Command } from "../commands";
 import type { SketchDocument } from "../document";
 import type { Entity, EntityId, InsertEntity } from "../entities";
 import { kindTransform } from "../kinds/registry";
-import { applyAffine, attributeTexts, blockWouldCycle, getBlock, insertMatrix, referencedBlocks } from "./evaluate";
+import { applyAffine, attributeTexts, blockWouldCycle, getBlock, inherit, insertMatrix, referencedBlocks } from "./evaluate";
 import type { BlockDefinition } from "./types";
 import { splitAttributeTexts } from "./attributeTexts";
 import { registerEntityRefRewriter, registerRecordRefRewriter } from "../tables";
@@ -114,10 +114,7 @@ export function explodeInsert(doc: SketchDocument, insert: InsertEntity): Entity
       const m = insertMatrix(insert, def.basePoint, c * (arr?.colSpacing ?? 0), r * (arr?.rowSpacing ?? 0));
       const key = cols * rows > 1 ? `${c}.${r}` : "0";
       for (const e of def.entities) {
-        let src = e;
-        if ((e.layer === undefined || e.layer === "0") && insert.layer && insert.layer !== "0") src = { ...src, layer: insert.layer };
-        if (src.color === "BYBLOCK") src = { ...src, color: insert.color } as Entity;
-        if (src.linetype === "BYBLOCK") src = { ...src, linetype: insert.linetype } as Entity;
+        const src = inherit(e, insert);
         const id = `${insert.id}:${key}:${e.id}`;
         if (src.type === "insert") {
           const t = kindTransform(src, m);

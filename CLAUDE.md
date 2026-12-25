@@ -184,6 +184,16 @@ records land in the `foreign` table and are re-emitted by the AC1032 writer
 (only when the output unit equals the source's). Binary DXF is converted to
 ASCII text in `dxfBinary.ts` before parsing.
 
+**Handles that point at other records.** `dxfw/index.ts` writes `handleRef(...)` placeholders where a record names one
+that has no handle yet (hatch 330 sources, SORTENTSTABLE rows) and `resolve` fills them last; `dxfw/golden.test.ts` fails
+on a duplicate handle or a pointer to nothing. Any new entity field holding another entity's id must join
+`rewireReferences` (`clipboard.ts`), or a copy stays tied to the original. A leader's `contentInsert` is the insert it
+shows: both are written as one MULTILEADER with block content and read back as two entities. Colour `BYBLOCK` is legal
+only inside a block definition: draw with `ownColor`/`resolveColor`, never `e.color` alone. Colour-book names (group 430)
+are `settings.colorNames`, keyed by hex. `ViewportEntity.twist` is kept for the file and warned about, never drawn.
+Tables stay a block (no ACAD_TABLE is written): ezdxf's auditor accepts even a nonsense record, so nothing here can vouch
+for one.
+
 ## Theming
 
 `packages/core/src/theme.ts`'s `ThemeTokens` (`ui`/`canvas`/`model3d`/`code`)

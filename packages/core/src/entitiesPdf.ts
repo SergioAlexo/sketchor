@@ -4,7 +4,7 @@ import { inDrawOrder } from "./drawOrder";
 import { blendWithWhite, hatchArt } from "./hatch/render";
 import { isFullEllipse } from "./ellipse";
 import type { ArcEntity, Entity, PolylineEntity } from "./entities";
-import { polylineSegments } from "./entities";
+import { ownColor, polylineSegments } from "./entities";
 import type { Point } from "./geometry";
 import { arcPointAt, arcSweep, bulgeToArc } from "./geometry";
 import { boundsOf } from "./dxf";
@@ -92,7 +92,7 @@ export function drawEntitiesToPdf(
     const linePattern = "linetype" in e && e.linetype ? builtinLinetype(e.linetype).pattern : [];
     const k = effectiveLtscale(1, e);
     const dash = linePattern.length > 0 ? linePattern.map((v) => Math.max(Math.abs(v) * k * scale, 0.1)) : undefined;
-    return { stroke: e.color ?? stroke, fill, width: opts.widthOf?.(e) ?? width, dash };
+    return { stroke: ownColor(e) ?? stroke, fill, width: opts.widthOf?.(e) ?? width, dash };
   };
 
   /** An arc as a run of short chords — the same tessellation the SVG export uses. */
@@ -137,7 +137,7 @@ export function drawEntitiesToPdf(
       // The baseline start is `at` shifted by the vertical alignment (cap height ~0.7 em) along the text's own up axis.
       const lift = e.valign === "middle" ? -0.35 * e.height : e.valign === "top" ? -0.7 * e.height : 0;
       const p = at({ x: e.at.x - Math.sin(e.rotation) * lift, y: e.at.y + Math.cos(e.rotation) * lift });
-      pdf.text(p.x, p.y, shownText(e.text), { size: e.height * scale, color: e.color ?? stroke, align: e.halign ?? "left", ...(e.rotation ? { rotation: e.rotation } : {}) });
+      pdf.text(p.x, p.y, shownText(e.text), { size: e.height * scale, color: ownColor(e) ?? stroke, align: e.halign ?? "left", ...(e.rotation ? { rotation: e.rotation } : {}) });
     } else if (e.type === "polyline") {
       pdf.polyline(polylinePoints(e), paint, e.closed);
     } else if (e.type === "hatch") {
@@ -162,10 +162,10 @@ export function drawEntitiesToPdf(
           pdf.shade(rings, { kind: "radial", cx: c.x, cy: c.y, r: s.r * scale, fx: f.x, fy: f.y, stops });
         }
       } else if (a.kind === "tint") {
-        if (a.opacity > 0) pdf.rings(rings, { fill: blendWithWhite(e.color ?? stroke, 1 - a.opacity * (1 - t)) });
+        if (a.opacity > 0) pdf.rings(rings, { fill: blendWithWhite(ownColor(e) ?? stroke, 1 - a.opacity * (1 - t)) });
         else pdf.rings(rings, { stroke: paint.stroke, width: paint.width });
       } else {
-        const col = blendWithWhite(e.color ?? stroke, t);
+        const col = blendWithWhite(ownColor(e) ?? stroke, t);
         const flat: number[] = [];
         for (let i = 0; i < a.segments.length; i += 2) {
           const q = at({ x: a.segments[i], y: a.segments[i + 1] });

@@ -1,4 +1,5 @@
 import type { BlockDefinition } from "./blocks/types";
+import { rewireReferences } from "./clipboard";
 import type { Command } from "./commands";
 import type { Constraint } from "./constraints";
 import type { SketchDocument } from "./document";
@@ -21,6 +22,7 @@ export interface ImportExtras {
   layouts?: TableRecord[];
   paperEntities?: Entity[];
   sheetSet?: Record<string, string>;
+  colorNames?: Record<string, string>;
   annotation?: { scale?: string; scales?: string[]; allVisible?: boolean };
 }
 
@@ -40,7 +42,11 @@ export function importCommands(
   const commands: Command[] = [];
   if (!replace) {
     // Ids restored from SKETCHOR XDATA may already exist here: an add-import gets fresh ids, and the id-keyed extras are dropped.
-    entities = entities.map((e) => (doc.get(e.id) ? { ...e, id: newEntityId() } : e));
+    if (entities.some((e) => doc.get(e.id))) {
+      // What names another entity (a hatch's boundary, a dimension's geometry) must follow the new ids, not the drawing's own entities.
+      const idMap = new Map(entities.map((e) => [e.id, doc.get(e.id) ? newEntityId() : e.id] as const));
+      entities = entities.map((e) => rewireReferences({ ...e, id: idMap.get(e.id)! }, idMap));
+    }
     // D-12: a table's block name is made up on import (TABLE1...), so a clash is another table, not the same block again.
     const names = new Map<string, string>();
     const taken = new Set(blocks.map((b) => b.name));
@@ -56,7 +62,7 @@ export function importCommands(
       entities = entities.map(renamed);
       blocks = blocks.map((b) => ({ ...b, name: names.get(b.name) ?? b.name, entities: b.entities.map(renamed) }));
     }
-    extras = { dimStyles: extras.dimStyles, linetypes: extras.linetypes };
+    extras = { dimStyles: extras.dimStyles, linetypes: extras.linetypes, colorNames: extras.colorNames };
   }
   if (replace) {
     const ids = doc.all().map((e) => e.id);
@@ -73,6 +79,7 @@ export function importCommands(
     for (const r of doc.records("foreign")) commands.push({ type: "delete-table-record", table: "foreign", name: r.name });
     for (const r of doc.records("layouts")) commands.push({ type: "delete-table-record", table: "layouts", name: r.name });
     if (doc.settings.sheetSet) commands.push({ type: "set-settings", patch: { sheetSet: null as unknown as undefined } });
+    if (doc.settings.colorNames) commands.push({ type: "set-settings", patch: { colorNames: null as unknown as undefined } });
   }
   // D-01: the file's text styles; an add-import never overwrites an existing style of the same name.
   for (const s of textStyles) if (replace || !doc.hasRecord("textStyles", s.name)) commands.push({ type: "put-table-record", table: "textStyles", record: s });
@@ -89,6 +96,7 @@ export function importCommands(
   for (const record of extras.layouts ?? []) commands.push({ type: "put-table-record", table: "layouts", record });
   for (const entity of extras.paperEntities ?? []) commands.push({ type: "add-entity", entity });
   if (extras.sheetSet) commands.push({ type: "set-settings", patch: { sheetSet: extras.sheetSet } });
+  if (extras.colorNames) commands.push({ type: "set-settings", patch: { colorNames: replace ? extras.colorNames : { ...extras.colorNames, ...doc.settings.colorNames } } });
   if (extras.annotation) {
     const a = extras.annotation;
     commands.push({ type: "set-settings", patch: { ...(a.scale ? { annotationScale: a.scale } : {}), ...(a.scales ? { annotationScales: a.scales } : {}), ...(a.allVisible !== undefined ? { annoAllVisible: a.allVisible } : {}) } });

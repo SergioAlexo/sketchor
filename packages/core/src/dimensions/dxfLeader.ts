@@ -1,5 +1,6 @@
 import { withObjectFields } from "./objectFields";
-import type { DimensionEntity } from "../entities";
+import { colorFromRaw, colorToRaw } from "./dxfLeaderStyle";
+import type { DimensionEntity, InsertEntity } from "../entities";
 import type { Point } from "../geometry";
 import { pair } from "../dxfw/write";
 import { dimStyleFor, layoutOf } from "./resolve";
@@ -97,13 +98,21 @@ export function leaderTextPlacement(e: DimensionEntity, info: LeaderDxfInfo): { 
 const ARGB_BYBLOCK = -1056964608;
 const ARGB_BG = -939524096;
 
+/** D-05: the block a MULTILEADER shows instead of text; `insert` in file units, `attribs` = its attribute definitions in order. */
+export interface LeaderBlockContent {
+  record: string;
+  insert: InsertEntity;
+  attribs: readonly { handle: string; width: number; value: string }[];
+}
+
 /** The MULTILEADER body (after the entity head). `styleHandle` is the MLEADERSTYLE object, `arrow` the arrow's block record and `font` the STYLE, where the file has them. */
-export function mleaderRecordText(e: DimensionEntity, info: LeaderDxfInfo, styleHandle: string, arrow?: string, font?: string): string {
+export function mleaderRecordText(e: DimensionEntity, info: LeaderDxfInfo, styleHandle: string, arrow?: string, font?: string, block?: LeaderBlockContent): string {
   const pts = e.defPoints;
   const attach = pts[pts.length - 1];
   const side = info.side;
   const lines: Point[][] = [pts.slice(0, -1), ...(e.branches ?? []).map((b) => b.slice())];
-  const hasText = info.text !== "";
+  const hasText = info.text !== "" && !block;
+  const blockColor = (block?.insert.color && colorToRaw(block.insert.color)) || ARGB_BYBLOCK;
   const dog = info.landing;
   const textLoc = info.textAt
     ? { x: info.textAt.x - side * (e.balloon ? 0 : info.textWidth / 2), y: info.textAt.y }
@@ -130,8 +139,13 @@ export function mleaderRecordText(e: DimensionEntity, info: LeaderDxfInfo, style
     `290\n${hasText ? 1 : 0}\n` +
     (hasText ? pair(304, info.text.replace(/[\r\n]+/g, "\\P")) + P3(11, { x: 0, y: 0 }, 1) + (font ? `340\n${font}\n` : "") : "") +
     (hasText ? P3(12, textLoc) + P3(13, { x: 1, y: 0 }) + pair(42, 0) + pair(43, info.wrap || info.textWidth) + pair(44, info.textHeight) + pair(45, 1) : "") +
-    `170\n1\n90\n${ARGB_BYBLOCK}\n171\n1\n172\n1\n91\n${ARGB_BG}\n141\n1.5\n92\n0\n291\n0\n292\n0\n173\n0\n293\n0\n` +
-    pair(142, 0) + pair(143, 0) + `294\n0\n295\n1\n296\n0\n` +
+    (!block ? `170\n1\n90\n${ARGB_BYBLOCK}\n171\n1\n172\n1\n91\n${ARGB_BG}\n141\n1.5\n92\n0\n291\n0\n292\n0\n173\n0\n293\n0\n` +
+    pair(142, 0) + pair(143, 0) + `294\n0\n295\n1\n` : "") +
+    `296\n${block ? 1 : 0}\n` +
+    (block
+      ? `341\n${block.record}\n` + P3(14, { x: 0, y: 0 }, 1) + P3(15, block.insert.insert) + P3(16, block.insert.scale, 1) + pair(46, block.insert.rotation) + `93\n${blockColor}\n` +
+        [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1].map((v) => pair(47, v)).join("")
+      : "") +
     P3(110, { x: 0, y: 0 }) + P3(111, { x: 1, y: 0 }) + P3(112, { x: 0, y: 1 }) +
     `297\n0\n` +
     leaderBlock +
@@ -145,12 +159,14 @@ export function mleaderRecordText(e: DimensionEntity, info: LeaderDxfInfo, style
     pair(41, dog) +
     (arrow ? `342\n${arrow}\n` : "") +
     pair(42, info.arrow) +
-    `172\n${hasText ? 2 : 0}\n` +
+    `172\n${block ? 1 : hasText ? 2 : 0}\n` +
     (font ? `343\n${font}\n` : "") +
-    `173\n2\n95\n2\n174\n1\n175\n0\n92\n${ARGB_BYBLOCK}\n292\n${e.balloon ? 1 : 0}\n93\n${ARGB_BYBLOCK}\n` +
-    P3(10, { x: 1, y: 1 }, 1) +
-    pair(43, 0) +
-    `176\n0\n293\n0\n294\n0\n178\n0\n179\n1\n` +
+    `173\n2\n95\n2\n174\n1\n175\n0\n92\n${ARGB_BYBLOCK}\n292\n${e.balloon ? 1 : 0}\n${block ? `344\n${block.record}\n` : ""}93\n${blockColor}\n` +
+    P3(10, block?.insert.scale ?? { x: 1, y: 1 }, 1) +
+    pair(43, block?.insert.rotation ?? 0) +
+    `176\n${block ? 1 : 0}\n293\n0\n` +
+    (block?.attribs ?? []).map((a, i) => `330\n${a.handle}\n177\n${i + 1}\n${pair(44, a.width)}302\n${a.value}\n`).join("") +
+    `294\n0\n178\n0\n179\n1\n` +
     pair(45, 1) +
     `271\n0\n272\n9\n273\n9\n295\n0\n`
   );
@@ -203,6 +219,39 @@ export function leaderFromRecord(rec: LeaderRecordReader, text: string, wrap = 0
     if (wrap > 0) out.textWidth = wrap;
   }
   return out;
+}
+
+/** D-05: the block a MULTILEADER shows, as its record says (file units, radians); null when its content is not a block. */
+export interface LeaderBlockRecord {
+  block: string;
+  at: Point;
+  scale: Point;
+  rotation: number;
+  color: string;
+  attribs: { handle: string; value: string }[];
+}
+
+export function mleaderBlockFromRecord(rec: LeaderRecordReader): LeaderBlockRecord | null {
+  const ps = rec.pairs;
+  const start = ps.findIndex((p) => p.code === 300 && p.value.startsWith("CONTEXT_DATA"));
+  const end = ps.findIndex((p, i) => i > start && p.code === 301);
+  if (start < 0 || end < 0) return null;
+  const at296 = ps.findIndex((p, i) => i > start && i < end && p.code === 296 && p.value.trim() === "1");
+  if (at296 < 0) return null;
+  // The block's own groups follow the flag; the plane (110) or the first leader ends them.
+  let stop = at296 + 1;
+  while (stop < end && ps[stop].code !== 110 && ps[stop].code !== 302) stop++;
+  const own = ps.slice(at296 + 1, stop);
+  const get = (code: number): string | undefined => own.find((p) => p.code === code)?.value;
+  const block = (get(341) ?? "").trim().toUpperCase();
+  const at = { x: nz(get(15), NaN), y: nz(get(25), NaN) };
+  if (!block || !Number.isFinite(at.x) || !Number.isFinite(at.y)) return null;
+  const attribs: LeaderBlockRecord["attribs"] = [];
+  for (let i = end + 1; i < ps.length && ps[i].code < 1000; i++) {
+    if (ps[i].code === 330) attribs.push({ handle: ps[i].value.trim().toUpperCase(), value: "" });
+    else if (ps[i].code === 302 && attribs.length) attribs[attribs.length - 1].value = ps[i].value;
+  }
+  return { block, at, scale: { x: nz(get(16), 1) || 1, y: nz(get(26), 1) || 1 }, rotation: nz(get(46)), color: colorFromRaw(nz(get(93))), attribs };
 }
 
 /** A MULTILEADER as a `leader` dimension: first line is the main one, the others become branches. Null without a usable line. */

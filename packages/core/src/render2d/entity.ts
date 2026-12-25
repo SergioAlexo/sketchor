@@ -1,6 +1,6 @@
 import { shownText } from "../dimensions/context";
 import type { Entity, TextEntity } from "../entities";
-import { entityPoints, polylineSegments, textWidth } from "../entities";
+import { entityPoints, ownColor, polylineSegments, textWidth } from "../entities";
 import { bulgeToArc, type Point } from "../geometry";
 import { kindTessellate } from "../kinds/registry";
 import { insertContents } from "../kinds/insert";
@@ -77,7 +77,7 @@ export function drawEntity(
 
   if (entity.type === "insert") {
     // B-01: draw what the block stands for; a sub-entity keeps its own colour unless the instance is highlighted.
-    const plain = color === (entity.color ?? env.ink);
+    const plain = color === (ownColor(entity) ?? env.ink);
     for (const part of insertContents(entity)) {
       if (part.fill) drawFillHatch(ctx, view, part, part.fill);
       drawEntity(ctx, view, part, plain ? (part.color ?? color) : color, lineWidth, env, part.linetype ?? linetypeName, ltscale);

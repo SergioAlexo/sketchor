@@ -13,8 +13,9 @@ import type { Entity, HatchEntity } from "../entities";
 import "../kinds/builtin";
 import { hatchFill } from "./fillLines";
 import "./library";
-import { loopFromCircle, loopFromPoints, hatchPolygons, polygonArea } from "./loops";
-import { parseDxfHatch, type DxfPair } from "./hatchDxf";
+import { hatchContains, loopFromCircle, loopFromPoints, hatchPolygons, polygonArea } from "./loops";
+import { newLayout } from "../layouts/types";
+import { hatchSeedPoints, parseDxfHatch, type DxfPair } from "./hatchDxf";
 
 const sq = (x: number, y: number, s: number) => loopFromPoints([{ x, y }, { x: x + s, y }, { x: x + s, y: y + s }, { x, y: y + s }]);
 const base = (over: Partial<HatchEntity> = {}): HatchEntity => ({
@@ -108,6 +109,126 @@ describe("HATCH in AC1032", () => {
     const back = parseDxf(text).entities.find((e): e is HatchEntity => e.type === "hatch")!;
     expect(area(back)).toBeCloseTo(area(h), 1);
     expect(ink(back)).toBeCloseTo(ink(h), 0);
+  });
+});
+
+describe("boundary objects, seeds and background (H-09)", () => {
+  const square = (id: string, x: number, s: number): Entity => ({ id, type: "polyline", points: [{ x, y: 0 }, { x: x + s, y: 0 }, { x: x + s, y: s }, { x, y: s }], closed: true });
+  const assoc = (over: Partial<HatchEntity> = {}): HatchEntity => base({ associative: true, sources: ["outer", "hole"], ...over });
+  const outer = square("outer", 0, 40);
+  const hole: Entity = { id: "hole", type: "circle", center: { x: 20, y: 20 }, radius: 8 };
+  const records = (text: string): string[][] => {
+    const out: string[][] = [];
+    const lines = text.split("\n");
+    for (let i = 0; i + 1 < lines.length; i += 2) {
+      if (lines[i] === "0") out.push([lines[i + 1]]);
+      else out[out.length - 1].push(lines[i], lines[i + 1]);
+    }
+    return out;
+  };
+  const handleOf = (r: string[]) => r[r.indexOf("5") + 1];
+  /** The file without Sketchor's own document record: only what other programs see too. */
+  const plain = (text: string) => text.replace(/SKETCHOR_DATA/g, "OTHER_DATA");
+  const hatchIn = (list: readonly Entity[]) => list.find((e): e is HatchEntity => e.type === "hatch")!;
+
+  it("names its boundary objects per path, and they name it back as a reactor, whichever is written first", () => {
+    for (const list of [[outer, hole, assoc()], [assoc(), hole, outer]]) {
+      const text = entitiesToDxf2018(list, { insUnits: 4 });
+      expect(text).not.toContain("\u0001");
+      const recs = records(text);
+      const rec = (t: string) => recs.find((r) => r[0] === t)!;
+      const [h, poly, circle] = [rec("HATCH"), rec("LWPOLYLINE"), rec("CIRCLE")];
+      const paths = h.join("\n").split("\n92\n").slice(1);
+      expect(paths[0]).toContain(`97\n1\n330\n${handleOf(poly)}`);
+      expect(paths[1]).toContain(`97\n1\n330\n${handleOf(circle)}`);
+      for (const s of [poly, circle]) expect(s.join("\n")).toContain(`{ACAD_REACTORS\n330\n${handleOf(h)}\n102\n}`);
+      const back = hatchIn(parseDxf(plain(text)).entities);
+      expect(back.associative).toBe(true);
+      expect([...back.sources!].sort()).toEqual(["hole", "outer"]);
+    }
+  });
+
+  it("keeps the association on a sheet and inside a block, whose local ids may repeat the model's", () => {
+    const block = { name: "B", basePoint: { x: 0, y: 0 }, entities: [square("outer", 0, 40), hole, assoc()], attributeDefs: [], explodable: true, scaleUniformly: false };
+    const model = [square("outer", 100, 5), { id: "i", type: "insert", block: "B", insert: { x: 0, y: 0 }, scale: { x: 1, y: 1 }, rotation: 0, attributes: {} } as Entity];
+    const layout = newLayout("Sheet");
+    const onSheet = [square("po", 0, 40), { ...hole, id: "ph" }, assoc({ id: "pp", sources: ["po", "ph"] })].map((e) => ({ ...e, space: "Sheet" }) as Entity);
+    const r = parseDxf(plain(entitiesToDxf2018(model, { insUnits: 4, blocks: [block], layouts: [{ layout, entities: onSheet }] })));
+    expect([...hatchIn(r.blocks[0].entities).sources!].sort()).toEqual(["hole", "outer"]);
+    expect([...hatchIn(r.paperEntities).sources!].sort()).toEqual(["ph", "po"]);
+  });
+
+  it("a boundary object with no record of its own keeps the association through Sketchor's data, with no dangling handle", () => {
+    const ray: Entity = { id: "outer", type: "line", a: { x: 0, y: 0 }, b: { x: 1, y: 0 }, infinite: true };
+    const text = entitiesToDxf2018([ray, hole, assoc()], { insUnits: 4 });
+    expect(records(text).find((r) => r[0] === "HATCH")!.join("\n")).toContain("\n71\n0\n91\n");
+    expect(text).not.toContain("ACAD_REACTORS");
+  });
+
+  it("an association another program removed does not come back", () => {
+    const text = entitiesToDxf2018([outer, hole, assoc()], { insUnits: 4 }).replace("\n71\n1\n91\n", "\n71\n0\n91\n");
+    expect(hatchIn(parseDxf(text).entities).associative).toBeUndefined();
+  });
+
+  it("every separate region gets a seed point inside its painted part", () => {
+    const h = base({ loops: [sq(0, 0, 40), loopFromCircle({ x: 20, y: 20 }, 15), sq(100, 0, 10)] });
+    const seeds = hatchSeedPoints(h);
+    expect(seeds).toHaveLength(2);
+    for (const s of seeds) expect(hatchContains(h, s)).toBe(true);
+    expect(seeds.some((s) => s.x > 100)).toBe(true);
+    expect(entitiesToDxf2018([h], { insUnits: 4 })).toContain("\n98\n2\n10\n");
+    expect(hatchSeedPoints(base({ loops: [loopFromPoints([{ x: 0, y: 0 }, { x: 1, y: 0 }])] }))).toEqual([]);
+  });
+
+  it("the background colour round-trips and an indexed one reads as its palette colour", () => {
+    expect(roundTrip(base({ backgroundColor: "#ffee12" })).backgroundColor).toBe("#ffee12");
+    expect(roundTrip(base()).backgroundColor).toBeUndefined();
+    const text = entitiesToDxf2018([base({ backgroundColor: "#ffee12" })], { insUnits: 4 });
+    const value = /HATCHBACKGROUNDCOLOR\n1071\n(-?\d+)/.exec(text)![1];
+    expect(Number(value) >>> 0).toBe(0xc2ffee12);
+    const indexed = text.replace(`1071\n${value}`, `1071\n${0xc3000001 | 0}`);
+    expect(hatchIn(parseDxf(indexed).entities).backgroundColor).toBe("#ff0000");
+  });
+
+  // A half disc bounded clockwise: the straight side at x = 0, the arc bulging to the left.
+  const arcLoop = (extra: Partial<Extract<HatchEntity["loops"][0]["edges"][0], { type: "arc" }>> = {}) =>
+    base({ loops: [{ edges: [{ type: "line", a: { x: 0, y: 10 }, b: { x: 0, y: -10 } }, { type: "arc", center: { x: 0, y: 0 }, radius: 10, startAngle: -Math.PI / 2, endAngle: Math.PI / 2, ccw: false, ...extra }] }] });
+  const bulgesLeft = (h: HatchEntity) => Math.min(...hatchPolygons(h, 0.01)[0].map((p) => p.x));
+
+  it("a clockwise arc edge is written mirrored, as DXF wants, and comes back on the same side", () => {
+    const h = arcLoop();
+    expect(bulgesLeft(h)).toBeCloseTo(-10, 6);
+    const text = entitiesToDxf2018([h], { insUnits: 4 });
+    expect(text).toContain("\n50\n90.0\n51\n270.0\n73\n0\n");
+    expect(bulgesLeft(roundTrip(h))).toBeCloseTo(-10, 6);
+  });
+
+  it("curved edges of a file that stored them unmirrored, or by parameter, still meet their neighbours", () => {
+    // Three-quarter arc from 0 clockwise to 90 degrees, closed by a line: stored raw as 0 / 90.
+    const edges = (from: number, to: number): [number, string | number][] => [
+      [91, 1], [92, 1], [93, 2],
+      [72, 2], [10, 0], [20, 0], [40, 10], [50, from], [51, to], [73, 0],
+      [72, 1], [10, 0], [20, 10], [11, 10], [21, 0], [97, 0], [75, 0], [76, 1], [98, 0],
+    ];
+    const read = (p: [number, string | number][]) => parseDxfHatch(p.map(([code, value]) => ({ code, value: String(value) })))!;
+    const area = (l: HatchEntity["loops"]) => Math.abs(polygonArea(hatchPolygons(base({ loops: l }), 0.001)[0]));
+    const want = 0.75 * Math.PI * 100 + 50;
+    expect(area(read(edges(0, 90)).loops)).toBeCloseTo(want, 0); // raw
+    expect(area(read(edges(0, 270)).loops)).toBeCloseTo(want, 0); // mirrored: 0 .. -270 = 90
+  });
+
+  it("an elliptic edge is stored by the angle its ends are seen at", () => {
+    const h = base({
+      loops: [{ edges: [
+        { type: "ellipse", center: { x: 0, y: 0 }, majorAxis: { x: 20, y: 0 }, ratio: 0.5, start: 0, end: Math.PI / 4 },
+        { type: "line", a: { x: 20 * Math.SQRT1_2, y: 10 * Math.SQRT1_2 }, b: { x: 0, y: 0 } },
+        { type: "line", a: { x: 0, y: 0 }, b: { x: 20, y: 0 } },
+      ] }],
+    });
+    const text = entitiesToDxf2018([h], { insUnits: 4 });
+    expect(Number(/\n51\n([\d.]+)\n73/.exec(text)![1])).toBeCloseTo((Math.atan(0.5) * 180) / Math.PI, 4);
+    const e = roundTrip(h).loops[0].edges[0];
+    expect(e.type === "ellipse" && e.end).toBeCloseTo(Math.PI / 4, 5);
   });
 });
 

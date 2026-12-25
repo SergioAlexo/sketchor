@@ -4,7 +4,7 @@ import { inDrawOrder, layerRuns } from "./drawOrder";
 import { activeDimHost, styleOnlyHost } from "./dimensions/context";
 import { hatchArt } from "./hatch/render";
 import type { HatchEntity, TextEntity, ArcEntity, CircleEntity, EllipseEntity, Entity, SplineEntity, ImageEntity, LineEntity, PolylineEntity } from "./entities";
-import { layerOf, newEntityId, polylineSegments, textWidth } from "./entities";
+import { layerOf, newEntityId, ownColor, polylineSegments, textWidth } from "./entities";
 import { newGroupId, type Group } from "./groups";
 import { textAsGeometry } from "./textOutline";
 import { STANDARD_TEXT_STYLE, type TextStyle } from "./textStyle";
@@ -213,7 +213,8 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
     if (laser) return ""; // the layer group carries the one colour; hairline width is the root's
     const closed = e.type === "circle" || (e.type === "spline" && e.closed) || (e.type === "ellipse" && isFullEllipse(e)) || (e.type === "polyline" && e.closed);
     let out = "";
-    if (e.color) out += ` stroke="${escapeXml(e.color)}"`;
+    const color = ownColor(e);
+    if (color) out += ` stroke="${escapeXml(color)}"`;
     if (closed && "fill" in e && e.fill) out += ` fill="${escapeXml(e.fill)}" fill-opacity="${fmt(fillOpacity)}"`;
     // Real mm dash lengths (Z-04): SVG coordinates are already in world (mm)
     // units here, so the linetype's own pattern (times the entity's own
@@ -323,7 +324,7 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
       } else if (e.type === "text") {
         const p = toSvg(e.at);
         const rot = e.rotation ? ` transform="rotate(${fmt((-e.rotation * 180) / Math.PI)} ${fmt(p.x)} ${fmt(p.y)})"` : "";
-        const col = e.color ? escapeXml(e.color) : stroke;
+        const col = escapeXml(ownColor(e) ?? "") || stroke;
         const anchor = e.halign === "center" ? ' text-anchor="middle"' : e.halign === "right" ? ' text-anchor="end"' : "";
         const baseline = e.valign === "middle" ? ' dominant-baseline="central"' : e.valign === "top" ? ' dominant-baseline="hanging"' : "";
         const ttf = e.style ? opts.textStyles?.find((s) => s.name === e.style)?.font : undefined;

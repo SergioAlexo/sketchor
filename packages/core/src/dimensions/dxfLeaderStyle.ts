@@ -47,13 +47,13 @@ const COLOR_TEXT = 93;
 const WEIGHT = 92;
 
 /** A raw colour: the high byte is the kind (C0 by layer, C1 by block, C2 RGB, C3 index). "" = follows the leader. */
-function colorFromRaw(raw: number): string {
+export function colorFromRaw(raw: number): string {
   const kind = (raw >>> 24) & 0xff;
   if (kind === 0xc2) return `#${(raw & 0xffffff).toString(16).padStart(6, "0")}`;
   const aci = raw & 0xffff;
   return kind === 0xc3 && aci >= 1 && aci <= 255 ? aciToHex(aci) : "";
 }
-function colorToRaw(hex: string): number | null {
+export function colorToRaw(hex: string): number | null {
   const c = hexToRgb(hex);
   return c && (0xc2 << 24) | (c[0] << 16) | (c[1] << 8) | c[2];
 }

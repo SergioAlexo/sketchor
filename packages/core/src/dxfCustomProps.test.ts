@@ -35,6 +35,18 @@ describe("DXF custom properties", () => {
     expect(back.params.map((p) => p.name)).toEqual(["width"]);
   });
 
+  it("properties another program added or changed in a Sketchor file are kept; a parameter's own is not doubled", () => {
+    const text = entitiesToDxf2018([line], { params: [P("width", "100"), P("broken", "nope")], sheetSet: { REV: "B", NOTE: "two\nlines" } })
+      .replace("$CUSTOMPROPERTY\n1\nB\n", "$CUSTOMPROPERTY\n1\nC\n9\n$CUSTOMPROPERTYTAG\n1\nCustomer\n9\n$CUSTOMPROPERTY\n1\nACME\n");
+    const back = parseDxf(text);
+    expect(back.sheetSet).toEqual({ REV: "C", NOTE: "two\nlines", Customer: "ACME" });
+    expect(back.params.map((p) => p.name)).toEqual(["width", "broken"]);
+    const again = parseDxf(entitiesToDxf2018(back.entities, { params: back.params, sheetSet: back.sheetSet }));
+    expect(again.sheetSet).toEqual(back.sheetSet);
+    // A program that drops the header variables does not take the attributes with it.
+    expect(parseDxf(text.replace(/9\n\$CUSTOMPROPERTY(TAG)?\n1\n.*\n/g, "")).sheetSet).toEqual({ REV: "B", NOTE: "two\nlines" });
+  });
+
   it("another CAD's custom properties open as sheet-set attributes and are written back", () => {
     const foreign =
       "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1032\n" +
