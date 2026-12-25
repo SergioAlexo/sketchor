@@ -4,24 +4,35 @@
  * boxes cells eight times the size, so neither a crowd of tiny marks nor a frame around the whole drawing is slow.
  */
 const COARSE = 8;
-/** A box over more small cells than this is kept in the big ones. */
-const BIG_CELLS = 64;
 
 export class PaintGrid {
   private readonly coarseCols: number;
-  private readonly fine: Int32Array;
+  private readonly fine: Int32Array | Uint8Array;
   /** Highest mark of big boxes, and of anything, per big cell. */
-  private readonly big: Int32Array;
-  private readonly any: Int32Array;
+  private readonly big: Int32Array | Uint8Array;
+  private readonly any: Int32Array | Uint8Array;
   /** Marked on everything ({@link markAll}), and the highest mark anywhere. */
   private floor = 0;
   private top = 0;
 
-  constructor(private readonly cols: number, private readonly rows: number) {
+  /**
+   * A box over more than `bigCells` small cells is kept in the big ones: quicker, and coarser about what it touches.
+   * `bytes` = no mark is over 255, which makes a large grid four times smaller.
+   */
+  constructor(readonly cols: number, readonly rows: number, private readonly bigCells = 64, bytes = false) {
+    const cells = bytes ? Uint8Array : Int32Array;
     this.coarseCols = Math.ceil(cols / COARSE);
-    this.fine = new Int32Array(cols * rows);
-    this.big = new Int32Array(this.coarseCols * Math.ceil(rows / COARSE));
-    this.any = new Int32Array(this.big.length);
+    this.fine = new cells(cols * rows);
+    this.big = new cells(this.coarseCols * Math.ceil(rows / COARSE));
+    this.any = new cells(this.big.length);
+  }
+
+  /** Forgets every mark. */
+  clear(): void {
+    this.fine.fill(0);
+    this.big.fill(0);
+    this.any.fill(0);
+    this.floor = this.top = 0;
   }
 
   /** The highest mark in the box's cells, 0 for none. Coordinates are in cells; outside counts as the edge. */
@@ -47,7 +58,7 @@ export class PaintGrid {
 
   private visit(x0: number, y0: number, x1: number, y1: number, value: number): number {
     const c0 = cell(x0, this.cols), c1 = cell(x1, this.cols), r0 = cell(y0, this.rows), r1 = cell(y1, this.rows);
-    const isBig = (c1 - c0 + 1) * (r1 - r0 + 1) > BIG_CELLS;
+    const isBig = (c1 - c0 + 1) * (r1 - r0 + 1) > this.bigCells;
     let last = this.floor;
     for (let r = (r0 / COARSE) | 0; r <= ((r1 / COARSE) | 0); r++) {
       const row = r * this.coarseCols;

@@ -72,6 +72,29 @@ export function mixed(n: number, run: number, dashedShare = 0.05, offset = 0, ex
 
 const rect = (x: number, y: number, w: number, h: number) => loopFromPoints([{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }])!;
 
+/**
+ * `n` cells of 60 mm, each a hatch (patterns, solid fills, some see-through, some with a background or a hole) between a
+ * line it covers and an outline that lies over it: the drawing whose paint order shows. Every seventh has a curved outline.
+ */
+export function hatched(n: number, offset = 0): Scene {
+  const rnd = random(11);
+  const cols = Math.ceil(Math.sqrt((n * 16) / 9));
+  const cell = 60;
+  const out: Entity[] = [];
+  const names = ["ANSI31", "ANSI37", "BOXES", "ANSI33", "DOTS", "HONEYCOMB", "ANSI32"];
+  for (let i = 0; i < n; i++) {
+    const x = offset + (i % cols) * cell, y = offset + Math.floor(i / cols) * cell;
+    const color = COLORS[Math.floor(rnd() * COLORS.length)];
+    const loops = i % 7 === 3 ? [{ edges: [{ type: "arc", center: { x: x + 25, y: y + 25 }, radius: 22, startAngle: 0, endAngle: Math.PI * 2, ccw: true }] }] : [loopFromPoints([{ x: x + 3, y: y + 2 }, { x: x + 47, y: y + 6 }, { x: x + 44, y: y + 46 }, { x: x + 24, y: y + 30 }, { x: x + 5, y: y + 44 }])];
+    if (i % 3 === 0) loops.push(rect(x + 15, y + 12, 12, 10));
+    const paint = i % 4 === 1 ? { kind: "solid", color } : { kind: "pattern", name: names[Math.floor(rnd() * names.length)], scale: 0.5 + rnd(), angle: Math.floor(rnd() * 4) * 15 };
+    out.push({ id: `u${i}`, type: "line", a: { x, y }, b: { x: x + 50, y: y + 50 }, color: "#ff4040" } as Entity);
+    out.push({ id: `h${i}`, type: "hatch", loops, style: "normal", color, paint, ...(i % 5 === 1 ? { transparency: 0.5 } : {}), ...(i % 9 === 2 ? { backgroundColor: "#334466" } : {}), ...(i % 11 === 5 ? { layer: "locked" } : {}) } as unknown as Entity);
+    out.push({ id: `e${i}`, type: "circle", center: { x: x + 25, y: y + 25 }, radius: 24 } as Entity);
+  }
+  return { doc: docOf(out), width: cols * cell, height: Math.ceil(n / cols) * cell };
+}
+
 /** One dotted hatch area of `size` mm square. */
 export function dots(size: number, name = "AR-SAND"): Scene {
   const e = { id: "sand", type: "hatch", loops: [rect(0, 0, size, size)], style: "normal", color: "#4aa3ff", paint: { kind: "pattern", name, scale: 1, angle: 0 } } as unknown as Entity;

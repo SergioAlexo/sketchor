@@ -39,9 +39,9 @@ import { gridStep, worldToScreen, type View } from "./view";
 import { classifyForView, regionWorthDrawing, viewWorldRect, type WorldRect } from "./cull";
 import type { Snap } from "./snapping";
 import { useGpuDrawing } from "./gpu/gpuDrawing";
-import { canvasStages, strokeColors } from "./gpu/strokeColors";
+import { canvasStages, strokeColors, tintedOnGpu } from "./gpu/strokeColors";
 import { getCachedImage } from "./imageCache";
-import { beginHatchFrame } from "./hatchRender";
+import { beginHatchFrame, noteHatchTinted } from "./hatchRender";
 import { span, withActiveDocument } from "@sketchor/core";
 import { PROPOSAL_STYLE } from "../assistant/assistantUi";
 import { t } from "../i18n";
@@ -436,16 +436,17 @@ function drawProposal(ctx: CanvasRenderingContext2D, view: View, { diff, result 
  */
 function beginGpuStrokes(ctx: CanvasRenderingContext2D, view: View, width: number, height: number, list: DisplayList, ui: RenderUiState): { left: (readonly number[])[]; paint: (stage: number) => void } | null {
   const layer = useGpuDrawing.getState().layer;
-  const buffers = layer?.buffersFor(list, view);
+  const buffers = layer?.buffersFor(list, view, ui.lockedLayers);
   if (!layer || !buffers) return null;
   const special = [...ui.selection, ui.referenceEdgeId, ui.hoverId];
   const colors = strokeColors(ctx, list, { ink: COLORS.entity, hidden: ui.hiddenLayers, locked: ui.lockedLayers, special, tint: (id) => dofColour(ui, id), tinted: ui.dofStates });
   if (!layer.begin(buffers, colors, view, width, height, ctx.getTransform().a, 1.5)) return null;
   const rect = viewWorldRect(view, width, height, 4);
+  if (tintedOnGpu(list, buffers, view.scale, ui.hiddenLayers, rect)) noteHatchTinted();
   return {
     left: canvasStages(list, buffers, special),
     paint: (stage) => {
-      const image = layer.stage(buffers, stage, rect);
+      const image = layer.stage(buffers, stage, rect, view.scale);
       if (!image) return;
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);

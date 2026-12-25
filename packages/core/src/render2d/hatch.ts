@@ -3,6 +3,7 @@ import { gradientSpec } from "../hatch/gradient";
 import { hatchFillForDisplay } from "../hatch/fillLines";
 import { hatchPolygons, paintedPolygons } from "../hatch/loops";
 import { DOT_RASTER_MIN, drawDotImage } from "./dotRaster";
+import { TINT_BELOW_PX } from "./strokeWriter";
 import { worldToScreen, type View } from "./view";
 
 /**
@@ -12,8 +13,6 @@ import { worldToScreen, type View } from "./view";
  * drawn as a tint instead, so a dense pattern never hangs the UI.
  */
 
-/** Closer than this many screen pixels and the lines read as a tint. */
-const TINT_BELOW_PX = 2.5;
 /** Side of a pattern dot in screen pixels. */
 const DOT_PX = 1.5;
 
@@ -52,6 +51,11 @@ export function beginHatchFrame(): void {
 }
 export function hatchesTinted(): boolean {
   return tintedThisFrame > 0;
+}
+
+/** For a renderer that drew a hatch as a tint without {@link drawHatchEntity} (the GPU layer). */
+export function noteHatchTinted(): void {
+  tintedThisFrame++;
 }
 
 export interface HatchDrawResult {

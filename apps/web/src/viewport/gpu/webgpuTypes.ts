@@ -9,13 +9,16 @@ export interface GpuPass {
   draw(vertices: number, instances: number, firstVertex: number, firstInstance: number): void;
   end(): void;
 }
+export interface GpuPipeline {
+  getBindGroupLayout(i: number): unknown;
+}
 export interface GpuDevice {
-  readonly limits: { maxBufferSize: number; maxTextureDimension2D: number };
+  readonly limits: { maxBufferSize: number; maxStorageBufferBindingSize: number; maxTextureDimension2D: number };
   readonly lost: Promise<{ reason: string; message: string }>;
   readonly queue: { writeBuffer(b: GpuBuffer, offset: number, data: BufferSource): void; submit(c: unknown[]): void };
   createBuffer(d: { size: number; usage: number }): GpuBuffer;
   createShaderModule(d: { code: string }): unknown;
-  createRenderPipelineAsync(d: unknown): Promise<{ getBindGroupLayout(i: number): unknown }>;
+  createRenderPipelineAsync(d: unknown): Promise<GpuPipeline>;
   createBindGroup(d: unknown): unknown;
   createCommandEncoder(): { beginRenderPass(d: unknown): GpuPass; finish(): unknown };
   addEventListener(type: "uncapturederror", fn: (e: { error: { message: string } }) => void): void;

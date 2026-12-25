@@ -8,7 +8,9 @@
   for the GPU to finish the last one, so it counts everything. "worst" is the longest gap between two animation frames. For numbers under 16 ms start the browser with
   --disable-gpu-vsync --disable-frame-rate-limit, or "frame" stops at the display's refresh rate.
   No pixel is read back while timing: a few getImageData calls make Chromium move the canvas to the CPU for good.
-  ?n=10000,50000,200000  &kinds=mixed,runs,dashed,dots  &zoom=fit,mid,close  &frames=40  &gpu=1 (GPU drawing layer)
+  ?n=10000,50000,200000  &kinds=mixed,runs,dashed,dots,hatched  &zoom=fit,mid,close  &frames=40  &gpu=1 (GPU drawing layer)
+  &edit=move|recolor|append|delete: one edit before every frame, whose cost is then in "js".
+  ?look=1 (zoom factor) shows one still frame; with &gpu=1 it is drawn both ways and __bench has how much the pictures differ.
 -->
 <style>
   body { font: 13px ui-monospace, monospace; background: #111; color: #ddd; margin: 0; }
