@@ -59,6 +59,8 @@ Query parameters are the attributes below. Pasting a model URL (or an
 `https://sketchor.sergioalexo.com/oembed?url=…`. The file must be served with
 CORS, since the frame fetches it from the Sketchor site's origin.
 
+WordPress: [`wordpress/`](wordpress/README.md) has a one-file plugin with a `[sketchor src="…"]` shortcode.
+
 ## Attributes
 
 | Attribute | Values | Default |

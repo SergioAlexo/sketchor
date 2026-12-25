@@ -16,8 +16,8 @@
 
 export const SITE = "https://sketchor.sergioalexo.com";
 
-/** Formats the embed draws. A link to anything else isn't offered as an oEmbed. */
-const PREVIEW_EXT = new Set(["stl", "obj", "ply", "3mf", "gltf", "glb"]);
+/** Formats the embed draws, models and drawings. A link to anything else isn't offered as an oEmbed. */
+const PREVIEW_EXT = new Set(["stl", "obj", "ply", "3mf", "gltf", "glb", "dxf", "svg", "eps", "ai", "pdf"]);
 
 type Check = (v: string) => string | null;
 

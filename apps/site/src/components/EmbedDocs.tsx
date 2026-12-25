@@ -81,6 +81,11 @@ export default function EmbedDocs() {
               <code>{SITE}/oembed?url=…</code>.
             </p>
             <pre className="snippet">{IFRAME_SNIPPET}</pre>
+            <p>
+              On WordPress, the{" "}
+              <a href="https://github.com/SergioAlexo/sketchor/tree/main/packages/embed/wordpress">one-file plugin</a> adds a shortcode:{" "}
+              <code>[sketchor src=&quot;/wp-content/uploads/bracket.glb&quot;]</code>.
+            </p>
 
             <h2>Attributes</h2>
             <div className="table-scroll">
