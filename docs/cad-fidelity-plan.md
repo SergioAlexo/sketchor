@@ -8,6 +8,8 @@ Written 2026-09-28 against `main` @ `8bafb82` (v0.28.0). Intended to be executed
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-25 | D-03, D-10 | Dimension text styles, block arrow heads and alternate units below the line are drawn the same on the canvas and in exports; styles can be imported from a DXF or `.sketchor` file; arrow and text-style overrides travel through DXF. Purge keeps styles, patterns and arrow blocks that are in use. ezdxf audit of an mm and an inch file: 0 errors; not opened in AutoCAD. Not built: line weights on the canvas (no entity shows them there). Limits: "alternate below" is only in the Sketchor record and the drawn block; `closedFilled30` and `bar` show as closed arrows in other programs; two different custom blocks on one dimension's ends keep one. |
+| 2026-12-25 | D-06, D-02c | Datum feature symbol tool (`datum`, `dfs`). Quick dimension has staggered and datum-point modes with preview. |
 | 2026-12-25 | E-03 | The embed caches parsed 2D drawings in IndexedDB as well as models (40 entries / 200 MB), and a new build ignores older entries. A 6 MB DXF: 1.6 to 2.1 s, about 0.45 s cached. SVG still parses on the main thread. |
 | 2026-12-25 | N-43 | Sheet Nesting plays the cut (play, pause, scrub, speed) on the same clock as the quoted time. Reduced motion is unit-tested only. |
 | 2026-12-25 | NF-03, SK-03 | **Bug fixed:** an outline with a gap of 0.0001 to 0.02 mm (or up to the job's tolerance) was nested and quoted but left out of the G-code. Nest and G-code now share one join tolerance ("Close gaps up to"), and messages give the size and place of a gap. |

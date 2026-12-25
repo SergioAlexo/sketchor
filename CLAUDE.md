@@ -79,6 +79,10 @@ D-05: leaders, multileaders and balloons are `DimensionEntity` kind `leader` (`d
 
 D-06: GD&T feature control frames are `DimensionEntity` kind `tolerance` (`defPoints[0]` = left edge of the first row, `angle`, content in `textOverride` as `position|Ø0.5(M)|A|B` rows); `dimensions/gdt.ts` is the pure parse/layout (strokes only)/DXF-string code, AC1032 writes a real TOLERANCE, tool `tolerance` (`tol`/`gdt`) takes the typed content.
 
+Lay dimensions out through `layoutOf`, never bare `layoutDimension`: `dimensions/resolve.ts` (`layoutInStyle`, `drawnDimStyle`) looks up the style's text style and arrow block. `dimTextAt(layout)` is where the text sits (`text.at` is only the upper row of a stack). `arrowBlock.ts`: tip at the base point, body towards -X, one unit = the arrow size, the same numbers in any DXF unit. `styleFile.ts` imports styles with their text styles and arrow blocks.
+
+**Variables:** a new place that stores an expression must register a rewriter in `paramRename.ts` (constraints: `registerConstraintRefRewriter`), or renaming a variable freezes it. Numeric UI fields go through `typedNumber`.
+
 ## Draw order (`drawOrder.ts`, H-08)
 
 Every entity may carry `drawOrder` (absent = 0, lower paints first, ties in document order). Anything new that
