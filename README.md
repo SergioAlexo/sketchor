@@ -247,7 +247,8 @@ elsewhere. Opening a file that's already open in a tab switches to that tab
 - **BREP / 3DM** - OpenCascade `.brep`/`.brp` (same wasm as STEP) and Rhino
   `.3dm` (rhino3dm, MIT - see `/NOTICE.md`). A 3dm shows its Breps through
   the render meshes Rhino saved (each Brep face stays one pickable face),
-  plus meshes and extrusions; curves, points, blocks and SubD are not drawn yet.
+  meshes, extrusions, block instances, curves and points (both can be picked and measured),
+  and SubD as an approximate mesh; annotations are not drawn.
 - **2D from 3D** - select a flat face in a model tab and press *To 2D*: its
   outline (lines, arcs, circles at true size, at the origin) opens in a new
   2D tab, ready to save as DXF for the laser.

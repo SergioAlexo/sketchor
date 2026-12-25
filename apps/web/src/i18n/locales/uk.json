@@ -1898,6 +1898,7 @@
   "core.Plane": "Площина",
   "core.Face": "Грань",
   "core.Circle": "Коло",
+  "core.Point": "Точка",
   "core.Arc": "Дуга",
   "core.Line": "Відрізок",
   "core.Edge": "Ребро",

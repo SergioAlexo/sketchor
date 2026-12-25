@@ -33,6 +33,7 @@ import { drawModelAsync, loadViewPrefs, saveViewPrefs, type ViewPrefs } from "./
 import { decimateParts, exportBytes, exportFileName, exportProblems, modelToMeshParts, repairParts, type MeshExportFormat, type MeshExportUnit } from "./exportMesh";
 import { saveBytesAs } from "../io/saveBytes";
 import { pickEdge, pickVertex, type Projector } from "./picking";
+import { NO_PART } from "./topology";
 import { useOpenLoads } from "./stepImport";
 import type { Model3D } from "./types";
 import { reorientModel, saveUpAxis, savedUpAxis, type UpAxis } from "./upAxis";
@@ -632,7 +633,8 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
     const tolPx = touch ? 14 : 7;
     // Only the part the ray actually hit competes for edges and vertices;
     // with nothing hit, the few parts the ray passes near do.
-    const parts = pr.hit ? [pr.hit.part] : pr.candidates.slice(0, 8).map((c) => c.part);
+    // Free curves and points (F-06) are always in reach: they belong to no part a ray could hit.
+    const parts = [...(pr.hit ? [pr.hit.part] : pr.candidates.slice(0, 8).map((c) => c.part)), NO_PART];
     const opts = {
       tolPx,
       maxDepth: pr.hit ? pr.hit.dist + pr.worldPerPixel(pr.hit.dist) * (tolPx + 2) : Infinity,
@@ -893,7 +895,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
           break;
         case "h": {
           const last = selection[selection.length - 1];
-          if (last) hidePart(partOf(model, last));
+          if (last && partOf(model, last) !== NO_PART) hidePart(partOf(model, last));
           break;
         }
         case "H":
@@ -902,7 +904,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
         case "i":
         case "I": {
           // Isolate what is selected; with nothing selected, show everything.
-          const parts = [...new Set(selection.map((r) => partOf(model, r)))];
+          const parts = partsOf(model, selection);
           if (parts.length > 0) isolateParts(parts);
           else showAllParts();
           break;
@@ -936,7 +938,8 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
   const size = useMemo(() => sizeOf(model.bounds), [model, displayUnit]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const shown = hover ?? selection[selection.length - 1] ?? null;
-  const statusPart = shown ? partOf(model, shown) : null;
+  const shownPart = shown ? partOf(model, shown) : NO_PART;
+  const statusPart = shownPart === NO_PART ? null : shownPart;
   const measurement = useMemo(
     () =>
       measureSelection(model, selection, {
@@ -1130,18 +1133,17 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
           label={t("model.isolate")}
           icon={ICONS.isolate}
           active={hidden.size > 0 && hidden.size === model.parts.length - visiblePartCount}
-          disabled={selection.length === 0}
-          onClick={() => isolateParts([...new Set(selection.map((r) => partOf(model, r)))])}
+          disabled={partsOf(model, selection).length === 0}
+          onClick={() => isolateParts(partsOf(model, selection))}
           testId="model-isolate"
         />
         <ToolButton
           title={t("model.hideTitle")}
           label={t("common.hide")}
           icon={ICONS.hide}
-          disabled={selection.length === 0}
+          disabled={!lastRef || partOf(model, lastRef) === NO_PART}
           onClick={() => {
-            const last = selection[selection.length - 1];
-            if (last) hidePart(partOf(model, last));
+            if (lastRef) hidePart(partOf(model, lastRef));
           }}
           testId="model-hide"
         />
@@ -1393,6 +1395,9 @@ const ICONS = {
     </svg>
   ),
 };
+
+/** The parts a selection touches; free curves and points (F-06) belong to none, so they can't be hidden or isolated. */
+const partsOf = (model: Model3D, refs: readonly SelRef[]): number[] => [...new Set(refs.map((r) => partOf(model, r)))].filter((p) => p !== NO_PART);
 
 function visibleBounds(model: Model3D, hidden: Set<number>) {
   const parts = model.parts.filter((_, i) => !hidden.has(i));

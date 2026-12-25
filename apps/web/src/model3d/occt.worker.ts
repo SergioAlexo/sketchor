@@ -220,7 +220,7 @@ async function handle3dm(req: ParseRequest, t0: number): Promise<void> {
     req.buffer = EMPTY_BUFFER;
   }
   const model = buildModel(imported.result, req.name, req.hash, req.format);
-  if (model.parts.length === 0 && !model.wires) {
+  if (model.parts.length === 0 && !model.free) {
     const why = imported.warnings.length ? ` (${imported.warnings.join("; ")})` : "";
     post({ id: req.id, ok: false, error: `the file contains no meshes, Breps with render meshes, curves or points to show${why}` });
     return;

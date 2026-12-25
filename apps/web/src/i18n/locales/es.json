@@ -1769,6 +1769,7 @@
   "core.Plane": "Plano",
   "core.Face": "Cara",
   "core.Circle": "Círculo",
+  "core.Point": "Punto",
   "core.Arc": "Arco",
   "core.Line": "Línea",
   "core.Edge": "Arista",

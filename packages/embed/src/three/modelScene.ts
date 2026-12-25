@@ -75,12 +75,33 @@ export interface ModelObjects {
   dispose(): void;
 }
 
-/** A copy of `model.edges` as drawn: seam edges collapse to nothing, so every range stays where it was. */
+/** A copy of the parts' `model.edges` as drawn: seam edges collapse to nothing, so every range stays where it was. */
 export function drawnEdges(model: Model3D): Float32Array {
-  const out = model.edges.slice();
+  const out = model.edges.slice(0, model.free ? model.free.segStart * 6 : undefined);
   const t = model.edgeTable;
   for (let e = 0; e < t.seam.length; e++) {
     if (t.seam[e]) out.fill(0, t.segStart[e] * 6, (t.segStart[e] + t.segCount[e]) * 6);
+  }
+  return out;
+}
+
+/** F-06: the free curves as segments, and each free point as a small 3D cross (1 % of the model across). */
+export function freeWires(model: Model3D): Float32Array | null {
+  const f = model.free;
+  if (!f) return null;
+  const { min, max } = model.bounds;
+  const r = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) * 0.005;
+  const curves = model.edges.subarray(f.segStart * 6);
+  const out = new Float32Array(curves.length + f.pointCount * 18);
+  out.set(curves);
+  for (let i = 0; i < f.pointCount; i++) {
+    const o = (f.nodeStart + i) * 3;
+    for (let axis = 0; axis < 3; axis++) {
+      const at = curves.length + i * 18 + axis * 6;
+      for (let k = 0; k < 3; k++) out[at + k] = out[at + 3 + k] = model.nodes.xyz[o + k];
+      out[at + axis] -= r;
+      out[at + 3 + axis] += r;
+    }
   }
   return out;
 }
@@ -124,9 +145,10 @@ export function buildModelObjects(model: Model3D): ModelObjects {
   edges.frustumCulled = false;
 
   let wires: THREE.LineSegments | null = null;
-  if (model.wires && model.wires.length >= 6) {
+  const free = freeWires(model);
+  if (free) {
     const wg = new THREE.BufferGeometry();
-    wg.setAttribute("position", new THREE.BufferAttribute(model.wires, 3));
+    wg.setAttribute("position", new THREE.BufferAttribute(free, 3));
     wg.boundingBox = geometry.boundingBox;
     wg.boundingSphere = geometry.boundingSphere;
     wires = new THREE.LineSegments(wg, edgeMaterial);

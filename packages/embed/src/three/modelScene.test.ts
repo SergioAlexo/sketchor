@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
-import { biasEdgesTowardEye, buildModelObjects, edgeBiasFor, EDGE_BIAS_FRACTION, fitClipPlanes } from "./modelScene";
+import { biasEdgesTowardEye, buildModelObjects, setHiddenParts, edgeBiasFor, EDGE_BIAS_FRACTION, fitClipPlanes } from "./modelScene";
 import { buildModel } from "./buildModel";
 
 describe("edge depth bias", () => {
@@ -58,20 +58,26 @@ describe("clip planes", () => {
   });
 });
 
-describe("wires (F-06)", () => {
-  it("draws free curves with the edge material, and only when there are some", () => {
-    const tri = { name: "t", attributes: { position: { array: [0, 0, 0, 1, 0, 0, 0, 1, 0] } }, index: { array: [0, 1, 2] } };
-    const wires = Float32Array.from([0, 0, 0, 50, 0, 0, 50, 0, 0, 50, 20, 0]);
-    const withWires = buildModel({ success: true, meshes: [tri], wires, root: { meshes: [0] } } as never, "w.3dm", "h", "3dm");
-    expect(withWires.bounds.max).toEqual([50, 20, 0]);
-    const o = buildModelObjects(withWires);
-    expect(o.wires).not.toBeNull();
+describe("free curves and points (F-06)", () => {
+  const tri = { name: "t", attributes: { position: { array: [0, 0, 0, 1, 0, 0, 0, 1, 0] } }, index: { array: [0, 1, 2] } };
+  it("draws them with the edge material, and only when there are some", () => {
+    const m = buildModel(
+      { success: true, meshes: [tri], curves: [Float32Array.from([0, 0, 0, 50, 0, 0, 50, 20, 0])], points: Float32Array.from([10, 10, 0]), root: { meshes: [0] } } as never,
+      "w.3dm",
+      "h",
+      "3dm",
+    );
+    const o = buildModelObjects(m);
     expect(o.wires!.material).toBe(o.edges.material);
     expect(o.group.children).toContain(o.wires);
+    // Two segments of curve and three of the point's cross; none of them drawn a second time as part edges.
+    expect(o.wires!.geometry.getAttribute("position").count).toBe((2 + 3) * 2);
+    expect(o.edgeGeometry.getAttribute("position").count).toBe(3 * 2);
+    // Hiding the only part leaves the curves and does not run past the shorter edge buffer.
+    setHiddenParts(o, m, new Set([0]));
+    expect(o.wires!.visible).toBe(true);
     o.dispose();
     const plain = buildModelObjects(buildModel({ success: true, meshes: [tri], root: { meshes: [0] } } as never, "t.3dm", "h", "3dm"));
     expect(plain.wires).toBeNull();
-    // A ragged array (not whole segments) is ignored rather than drawn wrong.
-    expect(buildModel({ success: true, meshes: [tri], wires: Float32Array.from([1, 2, 3, 4]) } as never, "r.3dm", "h", "3dm").wires).toBeUndefined();
   });
 });

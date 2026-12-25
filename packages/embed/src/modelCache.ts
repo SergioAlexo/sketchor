@@ -15,7 +15,7 @@
  */
 import type { Model3D } from "./three/types";
 
-export const CACHE_VERSION = 2;
+export const CACHE_VERSION = 3;
 const DB = "sketchor-embed";
 const STORE = "models";
 /** Oldest entries go first past either limit. */

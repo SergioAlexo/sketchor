@@ -44,12 +44,12 @@ export interface ThreeViews extends ViewSheet {
 export function threeViews(
   mesh: ProjectMesh,
   edges: ProjectableEdge[],
-  opts: { angle: ProjectionAngle; gap?: number },
+  opts: { angle: ProjectionAngle; gap?: number; points?: ArrayLike<number> },
 ): ThreeViews | null {
   const names = ["front", "top", "right"] as const;
   const seen = names.map((name) => {
     const { dir, up } = STANDARD_VIEWS[name];
-    const r = projectView(mesh, edges, [...dir], { up: [...up], layer: VISIBLE_LAYER, hiddenLayer: HIDDEN_LAYER, keepOrigin: true })!;
+    const r = projectView(mesh, edges, [...dir], { up: [...up], layer: VISIBLE_LAYER, hiddenLayer: HIDDEN_LAYER, keepOrigin: true, points: opts.points })!;
     return { r, b: boundsOf([...r.entities, ...r.hidden]) };
   });
   const [front, top, right] = seen.map((s) => s.b);
