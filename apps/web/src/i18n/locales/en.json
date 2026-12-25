@@ -627,7 +627,7 @@
   "constraint.point-on-curve": "Point on curve",
   "constraint.point-on-curve.hint": "A point and a line, circle, arc, ellipse or spline",
   "constraint.radius": "Radius",
-  "constraint.radius.hint": "A circle or arc — locks its current radius",
+  "constraint.radius.hint": "A circle, an arc or a polyline with equal rounded corners — locks its current radius",
   "constraint.distance": "Distance",
   "constraint.distance.hint": "Two entities — locks the current distance between their nearest ends",
   "constraint.angle": "Angle",

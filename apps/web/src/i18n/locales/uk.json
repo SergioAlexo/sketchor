@@ -696,7 +696,7 @@
   "constraint.point-on-curve": "Точка на кривій",
   "constraint.point-on-curve.hint": "Точка і відрізок, коло, дуга, еліпс або сплайн",
   "constraint.radius": "Радіус",
-  "constraint.radius.hint": "Коло або дуга — фіксує поточний радіус",
+  "constraint.radius.hint": "Коло, дуга або полілінія з однаково скругленими кутами — фіксує поточний радіус",
   "constraint.distance": "Відстань",
   "constraint.distance.hint": "Два об'єкти — фіксує поточну відстань між найближчими кінцями",
   "constraint.angle": "Кут",

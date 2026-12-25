@@ -106,10 +106,19 @@ export function constraintAnchors(lookup: EntityLookup, c: Constraint): Point[] 
     const at = pointRefAt(lookup, ref);
     return at ? [at] : [];
   };
+  /** On a polyline these hold one kind of leg: the first one's direction, or the arcs. Marked where they act, and apart. */
+  const ofLeg = (id: EntityId, arc: boolean): Point[] => {
+    const e = lookup(id);
+    if (e?.type !== "polyline" || e.points.length < 2) return ofEntity(id);
+    const i = arc ? (e.bulges ?? []).findIndex((b) => b !== 0) : 0;
+    return i < 0 ? ofEntity(id) : [mid(e.points[i], e.points[(i + 1) % e.points.length])];
+  };
   switch (c.type) {
     case "horizontal":
     case "vertical":
+      return ofLeg(c.entityId, false);
     case "radius":
+      return ofLeg(c.entityId, true);
     case "arclength":
     case "fix":
     case "rotation":

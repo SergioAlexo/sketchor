@@ -23,6 +23,7 @@ import {
   rectFrom3Points,
   rectFromCenter,
   roundedRect,
+  roundedRectConstraints,
   insetRect,
   regularPolygon,
   regularPolygonByEdge,
@@ -382,7 +383,10 @@ export class RectangleTool implements Tool {
       entity: { id: newEntityId(), type: "polyline" as const, name: i ? `${stem}${Number(n) + i}` : name, ...layerProp(ctx.activeLayer()), ...shape, closed: true },
     }));
     this.kept = this.picks[0];
-    ctx.execute(commands.length === 1 ? commands[0] : { type: "batch", commands });
+    // SK-15: in Sketch mode it stays a rounded rectangle when its sides are moved or sized.
+    const constraints = this.mode === "rounded" && ctx.drawingMode?.() === "sketch" ? commands.flatMap((c) => roundedRectConstraints(c.entity)) : [];
+    if (constraints.length) ctx.commit([...commands, ...constraints.map((constraint) => ({ type: "add-constraint" as const, constraint }))]);
+    else ctx.execute(commands.length === 1 ? commands[0] : { type: "batch", commands });
     this.picks = [];
   }
   preview(_ctx: ToolContext, cursor: Point | null): Entity[] {

@@ -648,7 +648,7 @@
   "constraint.point-on-curve": "Punto en curva",
   "constraint.point-on-curve.hint": "Un punto y una línea, círculo, arco, elipse o spline",
   "constraint.radius": "Radio",
-  "constraint.radius.hint": "Un círculo o arco — fija su radio actual",
+  "constraint.radius.hint": "Un círculo, un arco o una polilínea con esquinas redondeadas iguales — bloquea su radio actual",
   "constraint.distance": "Distancia",
   "constraint.distance.hint": "Dos objetos — fija la distancia actual entre sus extremos más cercanos",
   "constraint.angle": "Ángulo",

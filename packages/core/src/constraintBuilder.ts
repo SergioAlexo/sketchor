@@ -1,3 +1,4 @@
+import { polylineCornerRadius } from "./roundedCorners";
 import type { Constraint, ConstraintId, PointRef } from "./constraints";
 import { ellipsePointAt, isFullEllipse } from "./ellipse";
 import type { Entity, EntityId } from "./entities";
@@ -64,7 +65,7 @@ export const CONSTRAINT_HINTS: Record<ConstraintKind, string> = {
   midpoint: "A point and a line",
   symmetric: "Two points and a line to mirror them about",
   "point-on-curve": "A point and a line, circle, arc, ellipse or spline",
-  radius: "A circle or arc — locks its current radius",
+  radius: "A circle, an arc or a polyline with equal rounded corners — locks its current radius",
   distance: "Two entities — locks the current distance between their nearest ends",
   angle: "Two lines — locks the current angle between them",
   anglePoints: "Made by a driving three-point angle dimension",
@@ -166,6 +167,7 @@ function directionOf(e: Entity): Point | null {
 }
 
 function radiusOf(e: Entity): number | null {
+  if (e.type === "polyline") return polylineCornerRadius(e);
   return e.type === "circle" || e.type === "arc" ? e.radius : null;
 }
 
@@ -274,11 +276,10 @@ export function buildConstraints(kind: ConstraintKind, selection: readonly Entit
       return { constraints: [{ id: ctx.newId(), type: "point-on-curve", point, entityId: curve!.id }] };
     }
     case "radius": {
-      const bad = need(curves.length > 0 && curves.length === sel.length);
+      const radii = sel.map(radiusOf);
+      const bad = need(sel.length > 0 && !radii.includes(null));
       if (bad) return bad;
-      return {
-        constraints: curves.map((c) => ({ id: ctx.newId(), type: "radius", entityId: c.id, value: radiusOf(c)! })),
-      };
+      return { constraints: sel.map((c, i) => ({ id: ctx.newId(), type: "radius", entityId: c.id, value: radii[i]! })) };
     }
     case "distance": {
       const bad = need(sel.length === 2);
