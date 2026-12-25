@@ -132,7 +132,7 @@ describe("a hostile drawing", () => {
     for (const command of [
       { type: "update-entity", entity: url },
       { type: "add-entity", entity: { ...url, id: "new" } },
-      { type: "put-table-record", table: "blocks", record: { name: "B", base: { x: 0, y: 0 }, entities: [url] } },
+      { type: "put-table-record", table: "blocks", record: { name: "B", basePoint: { x: 0, y: 0 }, attributeDefs: [], entities: [url] } },
     ]) {
       const ws = new AssistantWorkspace(doc, null);
       expect(ws.run("run_commands", { commands: [command] }), command.type).toMatchObject({ isError: true, text: expect.stringMatching(/pictures/) });
