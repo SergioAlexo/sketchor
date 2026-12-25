@@ -3,6 +3,7 @@ import "../kinds/builtin";
 import { CommandBus } from "../commands";
 import { SketchDocument } from "../document";
 import type { Entity } from "../entities";
+import { rgbaToPngDataUrl } from "../eps/png";
 import { layoutPageSize, layoutToSvg, plotColor, plotLayoutsToPdf } from "./plot";
 import { paperSpec, newLayout } from "./types";
 import { planTitleBlock } from "./titleBlock";
@@ -59,6 +60,16 @@ describe("layout plot", () => {
     // It is drawn inside the clip (after it, before the closing Q), and the far-away line is culled.
     expect(text.indexOf(model!.slice(0, 1).map((v) => String(Math.round(v * 1000) / 1000))[0], clipAt)).toBeGreaterThan(clipAt);
     expect(segs.some((s) => s[0] > 1000)).toBe(false);
+  });
+
+  it("a picture prints on the sheet at paper size and in the window at the view's scale", () => {
+    const { doc, bus } = setup();
+    const dataUrl = rgbaToPngDataUrl(1, 1, Uint8Array.of(9, 9, 9, 255));
+    bus.execute({ type: "add-entity", entity: { id: "logo", type: "image", insert: { x: 10, y: 10 }, width: 30, height: 20, rotation: 0, dataUrl, space: "Plan" } as Entity });
+    bus.execute({ type: "add-entity", entity: { id: "photo", type: "image", insert: { x: 0, y: 0 }, width: 60, height: 40, rotation: 0, dataUrl } as Entity });
+    const text = latin1(plotLayoutsToPdf(doc, ["Plan"])!);
+    const widths = [...text.matchAll(/([\d.]+) 0 0 ([\d.]+) [\d.]+ [\d.]+ cm \/Im1 Do/g)].map((m) => [Number(m[1]) / PT, Number(m[2]) / PT].map(Math.round));
+    expect(widths).toEqual([[30, 20], [30, 20]]);
   });
 
   it("frozen layers stay out of that viewport, and hidden layers out of the file", () => {

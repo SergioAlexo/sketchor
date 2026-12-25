@@ -67,7 +67,7 @@ export function drawEntitiesToPdf(
 ): PdfDrawResult {
   const entities = withLoadedFontLettering(explodeDimensions(inDrawOrder(entitiesIn as Entity[])), opts.textStyles);
   const stroke = opts.strokeColor ?? "#111111";
-  const drawable = entities.filter((e) => !(e.type === "line" && e.infinite) && e.type !== "image");
+  const drawable = entities.filter((e) => !(e.type === "line" && e.infinite));
   const fixed = opts.fixed;
   const b = fixed ? null : boundsOf(drawable as Entity[]);
   if (!fixed && !b) return { scale: 1 };
@@ -140,6 +140,12 @@ export function drawEntitiesToPdf(
       pdf.text(p.x, p.y, shownText(e.text), { size: e.height * scale, color: e.color ?? stroke, align: e.halign ?? "left", ...(e.rotation ? { rotation: e.rotation } : {}) });
     } else if (e.type === "polyline") {
       pdf.polyline(polylinePoints(e), paint, e.closed);
+    } else if (e.type === "image") {
+      const [c, s] = [Math.cos(e.rotation), Math.sin(e.rotation)];
+      const corner = (x: number, y: number) => at({ x: e.insert.x + x * c - y * s, y: e.insert.y + x * s + y * c });
+      const [p, q, r] = [corner(0, 0), corner(e.width, 0), corner(0, e.height)];
+      // A format the writer cannot read (WebP, GIF) leaves its frame, so the place is not silently empty.
+      if (!pdf.image(e.dataUrl, p, q, r)) pdf.polyline([p, q, corner(e.width, e.height), r], { stroke, width: 0.25 }, true);
     } else if (e.type === "hatch") {
       // H-09: PDF here has no transparency, so a transparent hatch is blended toward the white paper instead.
       const art = hatchArt(e);

@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import "./kinds/builtin";
 import { entitiesToSvgDocument, parseSvgText } from "./svg";
 import { boundsOf } from "./dxf";
-import type { ArcEntity, CircleEntity, EllipseEntity, Entity, LineEntity, PointEntity, PolylineEntity, SplineEntity } from "./entities";
+import type { ArcEntity, CircleEntity, EllipseEntity, Entity, ImageEntity, LineEntity, PointEntity, PolylineEntity, SplineEntity } from "./entities";
+import { rgbaToPngDataUrl } from "./eps/png";
+import { dataUrlBytes, decodePng } from "./image/codec";
 import { nurbsDomain, nurbsPointAt } from "./nurbs";
 import type { Point } from "./geometry";
 
@@ -609,6 +611,32 @@ describe("export then import", () => {
     expect(back.dataUrl).toBe("data:image/png;base64,AAAA");
     expect(backRotated.rotation).toBeCloseTo(Math.PI / 6, 6);
     expectRigidTranslation([img, rotated], after);
+  });
+
+  it("places an <image> as a browser shows it: proportions kept in its box, stretched, mirrored", () => {
+    // 2 x 1 pixels, black then white.
+    const href = rgbaToPngDataUrl(2, 1, Uint8Array.of(0, 0, 0, 255, 255, 255, 255, 255));
+    const read = (attrs: string, g = "") => {
+      const r = parseSvgText(`<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100"><g ${g}><image ${attrs} href="${href}"/></g><path d="M0 0H100V100H0Z"/></svg>`);
+      return { im: r.entities.find((e): e is ImageEntity => e.type === "image")!, warnings: r.warnings };
+    };
+    const size = (im: ImageEntity) => [im.width, im.height].map((v) => Math.round(v * 1e6) / 1e6);
+    const fitted = read('x="10" y="10" width="40" height="40"').im;
+    expect(size(fitted)).toEqual([40, 20]);
+    const top = read('x="10" y="10" width="40" height="40" preserveAspectRatio="xMidYMin meet"').im;
+    expect(top.insert.y - fitted.insert.y).toBeCloseTo(10, 6);
+    expect(size(read('width="40" height="40" preserveAspectRatio="none"').im)).toEqual([40, 40]);
+    const stretched = read('width="40" height="20"', 'transform="scale(1 2)"');
+    expect(size(stretched.im)).toEqual([40, 40]);
+    expect(stretched.warnings).toEqual([]);
+    const mirrored = read('width="40" height="20"', 'transform="translate(50 0) scale(-1 1)"');
+    expect(size(mirrored.im)).toEqual([40, 20]);
+    expect(mirrored.warnings).toEqual([]);
+    // Same box, turned half round: rows flipped plus 180 degrees is a mirror.
+    expect(Math.abs(Math.cos(mirrored.im.rotation))).toBeCloseTo(1, 6);
+    const px = decodePng(dataUrlBytes(mirrored.im.dataUrl)!.bytes)!;
+    const leftIsWhite = Math.cos(mirrored.im.rotation) > 0 ? px.rgba[0] === 255 : px.rgba[4] === 255;
+    expect(leftIsWhite).toBe(true);
   });
 
   it("skips an <image> that references an external file instead of an embedded data: URI", () => {
