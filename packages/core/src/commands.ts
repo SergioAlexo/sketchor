@@ -13,7 +13,7 @@ import { planDefineBlock, planDeleteBlock, planExplode, planRenameBlock, planUpd
 import type { AttributeDef, BlockDefinition } from "./blocks/types";
 import { planAddLayout, planDeleteLayout, planMoveToSpace, planRenameLayout, planReorderLayouts } from "./layouts/ops";
 import { withSpace, type LayoutRecord } from "./layouts/types";
-import { followPatternSources, patternSnapshot } from "./patternRecord";
+import { followPatternParams, followPatternSources, patternsWithExpressions, patternSnapshot } from "./patternRecord";
 import { carryRigid, rigidSnapshot } from "./rigidCarry";
 import { followEquation } from "./equationCurve";
 import { PARAMS_TABLE, paramEnv, refreshExpressions, validateParam, type ParamEnv } from "./expr";
@@ -197,6 +197,8 @@ export class CommandBus {
       doc._putConstraint(constraint);
       if (previous) inverse.unshift({ type: "add-constraint", constraint: previous });
     }
+    // T-46: arrays whose count or spacing is an expression. One at a time: an array may repeat another's copies.
+    for (const name of patternsWithExpressions(doc)) for (const c of followPatternParams(doc, name)) inverse.unshift(...this.apply(c));
     return inverse;
   }
 

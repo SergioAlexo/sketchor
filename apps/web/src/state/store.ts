@@ -55,6 +55,7 @@ import {
   transformed,
   wholeGroupSelected,
   type Command,
+  type PatternExpressions,
   type CrossingIssue,
   type DuplicateIssue,
   type DuplicateOptions,
@@ -578,12 +579,12 @@ export function fixAllHeal(): void {
  * (originals plus copies) so it can be moved or patterned again. No-op when
  * nothing is selected or the spec produces no copies.
  */
-export function applyPattern(spec: PatternSpec): number {
+export function applyPattern(spec: PatternSpec, expressions?: PatternExpressions): number {
   const { selection } = useApp.getState();
   if (selection.length === 0) return 0;
   // T-46: in Sketch mode the copies stay tied to their originals (size, direction, spacing) - one undo step with the array.
   // SK-09: the array is recorded, so its count and spacing can be changed afterwards.
-  const commands = createPatternCommands(doc, selection, spec, useApp.getState().drawingMode === "sketch");
+  const commands = createPatternCommands(doc, selection, spec, useApp.getState().drawingMode === "sketch", expressions);
   if (commands.length === 0) return 0;
 
   bus.execute({ type: "batch", commands });
@@ -595,9 +596,9 @@ export function applyPattern(spec: PatternSpec): number {
 }
 
 /** T-35: arrays the selection along a path, from the Pattern panel. Returns how many entities were added. */
-export function applyPathArray(spec: PathPattern, linked: boolean): number {
+export function applyPathArray(spec: PathPattern, linked: boolean, expressions?: PatternExpressions): number {
   const { selection } = useApp.getState();
-  const commands = pathArrayCommands(doc, selection, spec, linked);
+  const commands = pathArrayCommands(doc, selection, spec, linked, expressions);
   if (commands.length === 0) return 0;
   bus.execute({ type: "batch", commands });
   const added = commands.flatMap((c) => (c.type === "add-entity" ? [c.entity.id] : []));
@@ -606,8 +607,8 @@ export function applyPathArray(spec: PathPattern, linked: boolean): number {
 }
 
 /** SK-09: gives a recorded array new parameters, as one undo step. */
-export function updatePattern(name: string, spec: ArraySpec): void {
-  const commands = updatePatternCommands(doc, name, spec);
+export function updatePattern(name: string, spec: ArraySpec, expressions: PatternExpressions = {}): void {
+  const commands = updatePatternCommands(doc, name, spec, expressions);
   if (commands.length) bus.execute({ type: "batch", commands });
   useApp.getState().setSelection(useApp.getState().selection.filter((id) => !!doc.get(id)));
 }

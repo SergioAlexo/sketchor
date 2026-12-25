@@ -12,6 +12,8 @@ import type { Point } from "./geometry";
 import { mirrored } from "./mirror";
 import { newEntityId, type Entity, type EntityId } from "./entities";
 import { pathPatternCommands, pathPatternPlacements, patternPlacements, type PathPattern, type PatternSpec } from "./pattern";
+import { PARAMS_TABLE, paramEnv } from "./expr";
+import { withPatternExpressions, type PatternExpressions } from "./patternExpressions";
 import type { TableRecord } from "./tables";
 
 export const PATTERNS_TABLE = "patterns";
@@ -36,6 +38,8 @@ export interface ArrayRecord extends TableRecord {
   copies: { key: string; id: EntityId }[];
   /** Created in Sketch mode: the copies are also held by constraints. */
   constrained?: boolean;
+  /** T-46: numbers of the spec that follow the drawing's variables; the spec holds what they last came to. */
+  expressions?: PatternExpressions;
 }
 
 export function patternRecords(doc: SketchDocument): ArrayRecord[] {
@@ -96,8 +100,10 @@ const constraintsFor = (sources: Entity[], copies: Entity[], spec: ArraySpec): C
 /** The entity a spec follows besides its originals. */
 const guideOf = (spec: ArraySpec): EntityId | undefined => (spec.kind === "path" ? spec.path : spec.kind === "mirror" ? spec.line : spec.kind === "rectangular" ? spec.direction : undefined);
 
+const hasAny = (expressions?: PatternExpressions): boolean => !!expressions && Object.keys(expressions).length > 0;
+
 /** The array as one batch: the copies, the record, and in Sketch mode the constraints that tie them. */
-export function createPatternCommands(doc: SketchDocument, ids: readonly EntityId[], spec: ArraySpec, constrained = false): Command[] {
+export function createPatternCommands(doc: SketchDocument, ids: readonly EntityId[], spec: ArraySpec, constrained = false, expressions?: PatternExpressions): Command[] {
   const guide = guideOf(spec);
   const sources = sourcesOf(doc, ids.filter((id) => id !== guide));
   if (sources.length === 0) return [];
@@ -110,6 +116,7 @@ export function createPatternCommands(doc: SketchDocument, ids: readonly EntityI
     sources: sources.map((s) => s.id),
     copies: placed.map((p, i) => ({ key: p.key, id: copies[i].id })),
     ...(constrained ? { constrained: true } : {}),
+    ...(hasAny(expressions) ? { expressions } : {}),
   };
   return [
     ...copies.map((entity): Command => ({ type: "add-entity", entity })),
@@ -123,10 +130,10 @@ export function createPatternCommands(doc: SketchDocument, ids: readonly EntityI
  * `linked` records it (SK-09) and so always keeps the originals; otherwise the
  * copies are plain entities and `replaceSource` may delete the originals.
  */
-export function pathArrayCommands(doc: SketchDocument, ids: readonly EntityId[], spec: PathPattern, linked: boolean): Command[] {
+export function pathArrayCommands(doc: SketchDocument, ids: readonly EntityId[], spec: PathPattern, linked: boolean, expressions?: PatternExpressions): Command[] {
   if (!linked) return pathPatternCommands(doc, [...ids], spec);
   const { replaceSource: _dropped, ...path } = spec;
-  return createPatternCommands(doc, ids, { kind: "path", ...path });
+  return createPatternCommands(doc, ids, { kind: "path", ...path }, false, expressions);
 }
 
 /** A copy as its placement says, keeping what makes it itself (id, name, layer). */
@@ -135,8 +142,10 @@ const replaced = (placed: Entity, old: Entity): Entity => ({ ...placed, id: old.
 /**
  * New parameters for a pattern. Copies that still exist keep their ids; a copy
  * the user deleted stays deleted; instances the pattern no longer has go.
+ * `expressions` replaces the recorded ones; left out, they stay. `newId` names
+ * what is added (by default a fresh random id).
  */
-export function updatePatternCommands(doc: SketchDocument, name: string, spec: ArraySpec): Command[] {
+export function updatePatternCommands(doc: SketchDocument, name: string, spec: ArraySpec, expressions?: PatternExpressions, newId?: (part: string) => string): Command[] {
   const record = patternRecords(doc).find((r) => r.name === name);
   if (!record) return [];
   const sources = sourcesOf(doc, record.sources);
@@ -157,7 +166,7 @@ export function updatePatternCommands(doc: SketchDocument, name: string, spec: A
       copies.push({ key: p.key, id });
       continue;
     }
-    const entity = old ? replaced(p.entity, old) : ({ ...p.entity, id: newEntityId(), name: undefined } as Entity);
+    const entity = old ? replaced(p.entity, old) : ({ ...p.entity, id: newId?.(p.key) ?? newEntityId(), name: undefined } as Entity);
     (old ? commands : fresh).push(old ? { type: "update-entity", entity } : { type: "add-entity", entity });
     copies.push({ key: p.key, id: entity.id });
     now.push(entity);
@@ -179,14 +188,37 @@ export function updatePatternCommands(doc: SketchDocument, name: string, spec: A
     : [];
   // Constraints are made per whole instance, so only an unbroken grid can be tied again.
   const tie = record.constrained && now.length === placed.length ? constraintsFor(sources, now, spec) : [];
+  if (newId) tie.forEach((c, i) => c.type === "add-constraint" && (c.constraint = { ...c.constraint, id: newId(`tie${i}`) }));
+  const { expressions: recorded, ...rest } = record;
+  const formulas = expressions ?? recorded;
   return [
     ...drop,
     ...(gone.length ? [{ type: "delete-entities", ids: gone } as Command] : []),
     ...commands,
     ...fresh,
-    { type: "put-table-record", table: PATTERNS_TABLE, record: { ...record, spec, copies } },
+    { type: "put-table-record", table: PATTERNS_TABLE, record: { ...rest, spec, copies, ...(hasAny(formulas) ? { expressions: formulas } : {}) } },
     ...tie,
   ];
+}
+
+/** The recorded arrays that follow variables. */
+export const patternsWithExpressions = (doc: SketchDocument): string[] => patternRecords(doc).filter((r) => hasAny(r.expressions)).map((r) => r.name);
+
+/**
+ * T-46: what brings a pattern up to date with the variables; empty when its numbers have not changed. The bus runs
+ * this inside the command that changed the variable, and again on redo, so new copies get ids made from the pattern
+ * and the instance: a later step in the redo history that names a copy must still find it.
+ */
+export function followPatternParams(doc: SketchDocument, name: string): Command[] {
+  const record = patternRecords(doc).find((r) => r.name === name);
+  if (!record?.expressions) return [];
+  const spec = withPatternExpressions(record.spec, record.expressions, paramEnv(doc.records(PARAMS_TABLE)));
+  if (JSON.stringify(spec) === JSON.stringify(record.spec)) return [];
+  return updatePatternCommands(doc, name, spec, undefined, (part) => {
+    let id = `${name}-${record.sources[0]}-${part}`;
+    while (doc.get(id) || doc.getConstraint(id)) id += "_";
+    return id;
+  });
 }
 
 /** Forgets the pattern; the copies stay as ordinary entities. */
