@@ -43,6 +43,8 @@ interface State {
 
 /** Sub-scanlines per pixel row; across a row coverage is exact. */
 const SUB = 8;
+/** Width of a character in em: what the text layouts measure with (`textWidth`), so lettering fills the room it was given. */
+const ADVANCE = 0.55;
 /** How far a flattened arc may stray from the true one, in pixels. */
 const ARC_TOL = 0.02;
 /** Dashes one path may be cut into; past it the rest is drawn solid. */
@@ -335,12 +337,14 @@ export class RasterContext {
     this.paint(rings, false, this.shade(round ? this.s.fillStyle : this.s.strokeStyle));
   }
 
+  private fontPx(): number { return Number(/([\d.]+)px/.exec(this.s.font)?.[1] ?? 10); }
+  measureText(text: string): { width: number } { return { width: [...text].length * this.fontPx() * ADVANCE }; }
+
   fillText(text: string, x: number, y: number): void {
-    const px = Number(/([\d.]+)px/.exec(this.s.font)?.[1] ?? 10);
+    const px = this.fontPx();
     const slant = /\bitalic\b/.test(this.s.font) ? 0.2 : 0;
     const chars = [...text];
-    // 0.55 em a character is what the text layouts measure with (`textWidth`), so lettering fills the room it was given.
-    const advance = px * 0.55, cap = px * 0.72, wide = advance / 0.82;
+    const advance = px * ADVANCE, cap = px * 0.72, wide = advance / 0.82;
     const left = x - (this.s.textAlign === "center" ? 0.5 : this.s.textAlign === "right" ? 1 : 0) * advance * chars.length;
     const base = y + ({ middle: cap / 2, top: px * 0.85, bottom: -px * 0.2 }[this.s.textBaseline] ?? 0);
     const runs: Point[][] = [];

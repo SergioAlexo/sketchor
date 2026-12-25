@@ -115,6 +115,21 @@ describe("RasterContext", () => {
     expect(parseColor("nonsense")).toEqual([0, 0, 0, 1]);
   });
 
+  it("measures text as wide as it draws it, so MTEXT words neither overlap nor drift apart", () => {
+    const c = ctx(400, 60);
+    c.font = "bold 40px sans-serif";
+    const width = c.measureText("HHHH").width;
+    c.fillText("HHHH", 10, 45);
+    let first = Infinity, last = 0;
+    for (let i = 0; i < c.pixels.length; i += 4) if (c.pixels[i] < 128) {
+      first = Math.min(first, (i / 4) % 400);
+      last = Math.max(last, (i / 4) % 400);
+    }
+    expect(first).toBeGreaterThanOrEqual(9);
+    expect(last).toBeLessThanOrEqual(10 + width + 1);
+    expect(last - first).toBeGreaterThan(width * 0.85);
+  });
+
   it("knows every call the renderer makes, for every kind of entity", () => {
     const base = { layer: "0" };
     const p = (x: number, y: number) => ({ x, y });

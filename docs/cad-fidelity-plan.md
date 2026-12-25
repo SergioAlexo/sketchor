@@ -8,6 +8,7 @@ Written 2026-09-28 against `main` @ `8bafb82` (v0.28.0). Intended to be executed
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-25 | Batch 10 together | Checked in one app: variable rename and undo, see-through shapes, MTEXT spacing, a viewport turned 30 degrees on a sheet, DXF round trip, and GPU against canvas pictures with see-through shapes and hatches (mean difference under 0.5 of 255 at every edit). **Fixed on the way:** PNG output failed on any drawing with MTEXT. With GPU drawing on, a drawing where many strokes lie over see-through objects can fall back to the canvas: those objects are the canvas's, and it has four turns in between. |
 | 2026-12-25 | D-04 | MTEXT lists, indents, tab stops, alignment and static / dynamic columns are read, drawn, edited and written (no UI to create columns). On the canvas, words, underlines and fractions follow the real font, so gaps are even; exported positions are unchanged. ezdxf reads our columns without errors, and Sketchor reads columns ezdxf wrote. |
 | 2026-12-25 | L-07, L-03 | A twisted viewport is drawn turned on the canvas, in PDF, SVG and the embed; picking and pan / zoom inside follow, and Properties has "View twist". Lasso, fence and box there take a dimension, block or hatch by any stroke. Twisted PDF and SVG were tested by coordinates, not by eye. |
 | 2026-12-25 | SV-03 | Every entity can have transparency: canvas, SVG, PDF, DXF 440, Properties; EPS blends to white; R12 has none. SVG `!important` is respected. Layer transparency only warns. |
