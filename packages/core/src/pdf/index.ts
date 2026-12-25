@@ -85,9 +85,11 @@ export function importPdf(bytes: Uint8Array, opts: PdfImportOptions = {}): PdfIm
     const s = r.stats;
     const plural = (n: number, w1: string) => `${n} ${w1}${n === 1 ? "" : "s"}`;
     if (s.images) warnings.push(`${plural(s.images, "raster image")} skipped (only vector content is imported)`);
-    if (s.shadings) warnings.push(`${plural(s.shadings, "gradient/shading")} skipped`);
+    if (s.shadings) warnings.push(`${plural(s.shadings, "gradient/shading")} skipped (only linear and radial gradients are imported)`);
+    if (s.gradientsSimplified) warnings.push(`${plural(s.gradientsSimplified, "gradient")} simplified to two colours`);
+    if (s.gradientsAveraged) warnings.push(`${plural(s.gradientsAveraged, "gradient")} drawn in the average colour (too complex)`);
     if (s.patterns) warnings.push(`${plural(s.patterns, "pattern fill")} drawn in the previous colour`);
-    if (s.croppingClips) warnings.push(`${plural(s.croppingClips, "clipping path")} ignored (shapes are not cropped)`);
+    if (s.uncropped) warnings.push(`${plural(s.uncropped, "shape")} kept whole - the clipping path is too complex to crop with`);
     if (s.textNoUnicode) warnings.push(`${plural(s.textNoUnicode, "text run")} skipped — the font has no Unicode mapping`);
     if (s.hiddenLayerShapes) warnings.push(`${plural(s.hiddenLayerShapes, "shape")} on hidden layers skipped`);
     if (s.formDepth) warnings.push("nested form XObjects were too deep (or recursive) — some content skipped");

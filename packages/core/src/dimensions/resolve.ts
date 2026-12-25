@@ -50,7 +50,7 @@ export function dimStyleFor(e: DimensionEntity, host?: Pick<DimHost, "getRecord"
 /** Layout of `e` against a host (default: the active document). */
 export function layoutOf(e: DimensionEntity, host: DimHost | null = activeDimHost()): DimLayout {
   const lookup = host ? (id: string) => host.get(id) : undefined;
-  return layoutDimension(lookup ? withObjectFields(e, lookup) : e, dimStyleFor(e, host), resolveGeometry(e, lookup));
+  return layoutDimension(host ? withObjectFields(e, host) : e, dimStyleFor(e, host), resolveGeometry(e, lookup));
 }
 
 /** The measured value of `e` right now (mm or radians); NaN if its geometry is degenerate. */

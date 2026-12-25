@@ -22,6 +22,7 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 use dxf_parse::{Pt, Shape};
+use file_preview::Preview;
 
 /// Segments handed to GDI at most: plenty for a 256px thumbnail, and keeps a
 /// million-edge assembly inside Explorer's patience.
@@ -44,15 +45,9 @@ pub fn cache_dir() -> Option<PathBuf> {
     Some(Path::new(&base).join("Sketchor").join("thumbs"))
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     digest.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// A decoded sidecar preview: RGBA8, square.
-pub struct Preview {
-    pub rgba: Vec<u8>,
-    pub size: u32,
 }
 
 /// Tier 1: the app-rendered preview for these exact bytes, if there is one.
@@ -88,12 +83,7 @@ pub fn wireframe(path: &str, text: &str) -> Vec<Shape> {
     if !is_step(path) {
         return Vec::new();
     }
-    let mut segments = step_wire::parse(text);
-    if step_wire::is_y_up(text) {
-        step_wire::y_up_to_z_up(&mut segments);
-    }
-    let segments = step_wire::thin(&segments, MAX_DRAWN_SEGMENTS);
-    step_wire::project_iso(&segments)
+    step_wire::iso_wireframe(text, MAX_DRAWN_SEGMENTS)
         .into_iter()
         .map(|l| Shape::Line(Pt { x: l.x1, y: l.y1 }, Pt { x: l.x2, y: l.y2 }))
         .collect()

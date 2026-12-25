@@ -8,12 +8,14 @@
  * this file provides directly. Anything unknown is counted and ignored; the
  * run is bounded by an operation budget, so hostile input always terminates.
  */
-import type { Entity, ImageEntity, TextEntity } from "../entities";
+import type { Entity, HatchEntity, HatchLoop, ImageEntity, TextEntity } from "../entities";
 import { newEntityId } from "../entities";
 import type { Point } from "../geometry";
 import { nearestLinetype } from "../svgStyle";
 import { cmykToRgb, hsbToRgb, isBlackRgb, rgbToCss, type Rgb } from "./color";
-import { pathSignature, pureKind, subpathToEntities, subpathsToHatch, type PSeg, type SubPath } from "./paint";
+import { Clipper, rectSubPath, type Clip } from "./clip";
+import { loopsToFill, pathSignature, pureKind, subpathToEntities, subpathsToHatch, type PSeg, type SubPath } from "./paint";
+import { averageColor, makeShading, shadingLimits, shadingPaint, type DictView, type Shading } from "./shading";
 import { downscale, type RgbaImage } from "./tiff";
 import { rgbaToPngDataUrl } from "./png";
 
@@ -40,7 +42,15 @@ export class PsFile {
 class PsMark {}
 const MARK = new PsMark();
 class PsSave {
-  constructor(public gs: Gs, public depth: number) {}
+  constructor(public gs: Gs, public depth: number, public path: PathMark) {}
+}
+/** The current path at a gsave. Paths only grow or are replaced, so lengths are enough to get it back. */
+interface PathMark {
+  path: SubPath[];
+  subs: number;
+  segs: number;
+  closed: boolean;
+  pt: { x: number; y: number } | null;
 }
 export type V = number | boolean | null | PsName | PsStr | PsArr | PsDict | PsOp | PsFile | PsMark | PsSave;
 
@@ -88,10 +98,13 @@ interface Gs {
   dash: number[];
   fontName: string;
   fontMatrix: Mat;
-  clip: [number, number, number, number] | null;
+  /** The visible area; null = everything. */
+  clip: Clip | null;
+  /** A shading pattern as the colour; `color` is then its average. */
+  shade: Shading | null;
 }
-const newGs = (): Gs => ({ ctm: [...IDENT] as Mat, color: [0, 0, 0], cs: "gray", spot: null, layer: undefined, lw: 1, dash: [], fontName: "", fontMatrix: [10, 0, 0, 10, 0, 0], clip: null });
-const cloneGs = (g: Gs): Gs => ({ ...g, ctm: [...g.ctm] as Mat, color: [...g.color] as Rgb, dash: g.dash.slice(), fontMatrix: [...g.fontMatrix] as Mat, clip: g.clip ? ([...g.clip] as Gs["clip"]) : null });
+const newGs = (): Gs => ({ ctm: [...IDENT] as Mat, color: [0, 0, 0], cs: "gray", spot: null, layer: undefined, lw: 1, dash: [], fontName: "", fontMatrix: [10, 0, 0, 10, 0, 0], clip: null, shade: null });
+const cloneGs = (g: Gs): Gs => ({ ...g, ctm: [...g.ctm] as Mat, color: [...g.color] as Rgb, dash: g.dash.slice(), fontMatrix: [...g.fontMatrix] as Mat });
 
 /* -------------------------------- scanner --------------------------------- */
 
@@ -370,8 +383,11 @@ export interface InterpOptions {
 export interface InterpResult {
   entities: Entity[];
   unsupported: Map<string, number>;
-  /** Clip regions that don't cover the page (their cropping is not applied). */
-  croppingClips: number;
+  /** Shapes a clip cuts that were kept whole (too complex to crop). */
+  uncropped: number;
+  /** Shadings that became a simpler gradient / their average colour. */
+  gradientsSimplified: number;
+  gradientsAveraged: number;
   errors: number;
   truncated: boolean;
   budgetHit: boolean;
@@ -388,7 +404,7 @@ export class Interp {
   private systemdict = new PsDict();
   private userdict = new PsDict();
   private gs: Gs = newGs();
-  private gstack: Gs[] = [];
+  private gstack: { gs: Gs; path: PathMark }[] = [];
   private path: SubPath[] = [];
   private cur: SubPath | null = null;
   private pt: { x: number; y: number } | null = null;
@@ -397,7 +413,10 @@ export class Interp {
   private ops = 0;
   private errors = 0;
   private truncated = false;
-  private clips: [number, number, number, number][] = [];
+  private clipper = new Clipper();
+  private simplified = 0;
+  private averaged = 0;
+  private pageSaves: PsSave[] = [];
   private lastFill: { sig: string; ents: Entity[] } | null = null;
   private resources = new Map<string, V>();
   private hiddenFilters = new Map<string, PsFile>();
@@ -526,8 +545,7 @@ export class Interp {
       if (!(e instanceof BudgetExceeded) && !(e instanceof Halt)) throw e;
     }
     const budgetHit = this.ops > this.o.maxOps;
-    const cropping = this.clips.filter((c) => c[0] > 1 || c[1] > 1 || c[2] < this.pageW - 1 || c[3] < this.pageH - 1).length;
-    return { entities: this.out, unsupported: this.unsupported, croppingClips: cropping, errors: this.errors, truncated: this.truncated, budgetHit, images: this.images, texts: this.texts };
+    return { entities: this.out, unsupported: this.unsupported, uncropped: this.clipper.uncropped, gradientsSimplified: this.simplified, gradientsAveraged: this.averaged, errors: this.errors, truncated: this.truncated, budgetHit, images: this.images, texts: this.texts };
   }
 
   /* ------------------------------- geometry ------------------------------ */
@@ -564,6 +582,20 @@ export class Interp {
     const next: SubPath = { x0: this.cur.x0, y0: this.cur.y0, segs: [], closed: false };
     this.cur = next;
     this.path.push(next);
+  }
+  private markPath(): PathMark {
+    return { path: this.path, subs: this.path.length, segs: this.cur?.segs.length ?? 0, closed: this.cur?.closed ?? false, pt: this.pt };
+  }
+  /** grestore brings the current path back too: `gsave fill grestore stroke` strokes what was filled. */
+  private restorePath(m: PathMark): void {
+    this.path = m.path;
+    this.path.length = Math.min(this.path.length, m.subs);
+    this.cur = this.path[this.path.length - 1] ?? null;
+    if (this.cur) {
+      this.cur.segs.length = Math.min(this.cur.segs.length, m.segs);
+      this.cur.closed = m.closed;
+    }
+    this.pt = m.pt;
   }
   private newPath(): void {
     this.path = [];
@@ -619,6 +651,19 @@ export class Interp {
     if (!subs.length) return;
     const { css, plain } = this.paintStyle();
     const st = { layer: this.gs.layer, ...(plain ? {} : { color: css }) };
+    const shade = this.gs.shade;
+    const left = this.clipper.fill(subs, shade ? this.limited(this.gs.clip, shade) : this.gs.clip, this.tf);
+    this.lastFill = null;
+    if (left === "none") return;
+    if (shade) {
+      const loops = Array.isArray(left) ? left : subpathsToHatch(subs, this.tf, css)?.loops;
+      if (loops) this.addShaded(shade, loops);
+      return;
+    }
+    if (Array.isArray(left)) {
+      this.add([loopsToFill(left, css, st)]);
+      return;
+    }
     const made: Entity[] = [];
     const pure = subs.length === 1 && this.singlePureClosed(subs[0]);
     if (pure) made.push(...subpathToEntities(subs[0], this.tf, st, true, css));
@@ -629,6 +674,105 @@ export class Interp {
     }
     this.add(made);
     this.lastFill = { sig: pathSignature(subs), ents: made.filter((e) => e.type !== "hatch") };
+  }
+
+  private limited(clip: Clip | null, shade: Shading): Clip | null {
+    return shadingLimits(shade).reduce((c, sp) => this.clipper.add(c, [sp], false), clip);
+  }
+
+  /** A hatch painted with the closest gradient Sketchor has. */
+  private addShaded(shade: Shading, loops: HatchLoop[]): void {
+    this.ops += 5000; // sampling and fitting are far dearer than one operator
+    const p = shadingPaint(shade, loops, (q) => ({ x: q.x / K + this.o.originX, y: q.y / K + this.o.originY }));
+    if (!p) return;
+    if (p.match === "simplified") this.simplified++;
+    else if (p.match === "average") this.averaged++;
+    const h: HatchEntity = { id: newEntityId(), type: "hatch", loops, paint: p.paint, style: "normal" };
+    if (this.gs.layer) h.layer = this.gs.layer;
+    this.add([h]);
+  }
+
+  /** `shfill`: paints the whole visible area with a shading. */
+  private shadingFill(d: V): void {
+    this.lastFill = null;
+    const shade = d instanceof PsDict ? this.shading(d, this.gs.ctm) : null;
+    if (!shade) return this.unknown("shfill (only linear and radial gradients are imported)");
+    shade.background = undefined; // only patterns paint it
+    let clip = this.gs.clip;
+    if (!clip) {
+      if (!(this.pageW > 0 && this.pageH > 0)) return this.unknown("shfill (no area to fill)");
+      const { originX: x, originY: y } = this.o;
+      clip = this.clipper.add(null, [rectSubPath({ x0: x, y0: y, x1: x + this.pageW, y1: y + this.pageH })], false)!;
+    }
+    clip = this.limited(clip, shade)!;
+    const area = clip.paths[0]?.subs ?? [rectSubPath(clip.rect ?? clip.box)];
+    const left = this.clipper.fill(area, clip, this.tf);
+    if (left === "none") return;
+    const loops = Array.isArray(left) ? left : subpathsToHatch(area, this.tf, "#000000")?.loops;
+    if (loops) this.addShaded(shade, loops);
+  }
+
+  private shading(d: PsDict, toPage: Mat): Shading | null {
+    this.ops += 20_000; // 256 evaluations of its function
+    const toRgb = this.shadingColors(d.m.get("ColorSpace") ?? null);
+    return makeShading(this.view(d), toPage, toRgb);
+  }
+
+  /** Components -> RGB for a shading's colour space; an unrecognised one goes by the number of components. */
+  private shadingColors(cs: V): (c: number[]) => Rgb {
+    const plain = (c: number[]): Rgb => {
+      const v = (i: number) => c[i] ?? 0;
+      return c.length >= 4 ? cmykToRgb(v(0), v(1), v(2), v(3)) : c.length === 3 ? [v(0), v(1), v(2)] : [v(0), v(0), v(0)];
+    };
+    const kind = cs instanceof PsArr ? cs.a[0] : cs;
+    const name = kind instanceof PsName ? kind.s : "";
+    if (!(cs instanceof PsArr) || (name !== "Separation" && name !== "DeviceN")) return plain;
+    const tint = cs.a[3];
+    const alt = this.componentCount(cs.a[2] ?? null);
+    return (c) => {
+      // The tint transform is a procedure: components in, alternative-space components out.
+      const base = this.ostack.length;
+      try {
+        if (!(tint instanceof PsArr)) throw new PsError("typecheck");
+        for (const v of c) this.push(v);
+        this.runProc(tint);
+        const out = this.ostack.slice(base).map((v) => num(v) ?? 0);
+        if (out.length) return plain(alt ? out.slice(-alt) : out);
+      } catch (e) {
+        if (e instanceof BudgetExceeded || e instanceof Halt) throw e;
+      } finally {
+        this.ostack.length = Math.min(this.ostack.length, base);
+      }
+      const t = 1 - Math.max(0, Math.min(1, Math.max(...c)));
+      return [t, t, t];
+    };
+  }
+
+  /** Number of components of a device space, 0 when unknown. */
+  private componentCount(cs: V): number {
+    const kind = cs instanceof PsArr ? cs.a[0] : cs;
+    const name = kind instanceof PsName ? kind.s : "";
+    return /CMYK|DEFG/.test(name) ? 4 : /RGB|ABC|Lab/.test(name) ? 3 : /Gray|BasedA$/.test(name) ? 1 : 0;
+  }
+
+  private view(d: PsDict): DictView {
+    const arr = (k: string): V[] | null => {
+      const v = d.m.get(k);
+      return v instanceof PsArr ? v.a.slice(0, 4096) : null;
+    };
+    return {
+      num: (k) => num(d.m.get(k) ?? null),
+      nums: (k) => arr(k)?.map((v) => num(v) ?? 0) ?? null,
+      bools: (k) => arr(k)?.map((v) => v === true || (v instanceof PsName && v.s === "true")) ?? null,
+      dicts: (k) => {
+        const v = d.m.get(k);
+        return (v instanceof PsArr ? v.a.slice(0, 1024) : [v]).filter((x): x is PsDict => x instanceof PsDict).map((x) => this.view(x));
+      },
+      bytes: () => {
+        const v = d.m.get("DataSource");
+        return v instanceof PsStr ? Uint8Array.from(v.s, (c) => c.charCodeAt(0) & 255) : null;
+      },
+    };
   }
 
   private singlePureClosed(sp: SubPath): boolean {
@@ -642,7 +786,7 @@ export class Interp {
   }
 
   private doStroke(): void {
-    const subs = this.nonEmptySubs();
+    let subs = this.nonEmptySubs();
     this.newPath();
     if (!subs.length) return;
     const { css, plain } = this.paintStyle();
@@ -654,8 +798,15 @@ export class Interp {
       if (d.some((v) => v > 0)) linetype = nearestLinetype(d.length % 2 ? [...d, ...d] : d);
     }
     const st = { layer: this.gs.layer, ...(plain ? {} : { color: css }), ...(lineweight !== undefined ? { lineweight } : {}), ...(linetype ? { linetype } : {}) };
-    const sig = pathSignature(subs);
-    if (this.lastFill && this.lastFill.sig === sig) {
+    const all = subs;
+    const sig = pathSignature(all);
+    subs = this.clipper.strokes(all, this.gs.clip);
+    if (!subs.length) {
+      this.lastFill = null;
+      return;
+    }
+    const cut = subs.length !== all.length || subs.some((s, i) => s !== all[i]);
+    if (!cut && this.lastFill && this.lastFill.sig === sig) {
       // the stroke half of "fill then stroke the same path": restyle, don't duplicate
       for (const e of this.lastFill.ents) {
         const r = e as Entity & { color?: string; lineweight?: number; linetype?: string };
@@ -673,23 +824,12 @@ export class Interp {
     this.add(made);
   }
 
-  private recordClip(): void {
+  private recordClip(evenOdd = false): void {
     const subs = this.nonEmptySubs();
-    if (!subs.length) return;
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    const grow = (x: number, y: number) => {
-      if (x < x0) x0 = x;
-      if (y < y0) y0 = y;
-      if (x > x1) x1 = x;
-      if (y > y1) y1 = y;
-    };
-    for (const sp of subs) {
-      grow(sp.x0, sp.y0);
-      for (const s of sp.segs) s.k === "L" ? grow(s.x, s.y) : (grow(s.x1, s.y1), grow(s.x2, s.y2), grow(s.x3, s.y3));
-    }
-    const b: [number, number, number, number] = [x0 - this.o.originX, y0 - this.o.originY, x1 - this.o.originX, y1 - this.o.originY];
-    this.clips.push(b);
-    if (this.clips.length > 10_000) this.clips.shift();
+    // `clip` keeps the path, so a loop can clip with the same huge path again and again: charge for its size.
+    for (const sp of subs) this.ops += sp.segs.length >> 2;
+    // A copy, because the path may still grow after `clip`.
+    this.gs.clip = this.clipper.add(this.gs.clip, subs.map((sp) => ({ ...sp, segs: sp.segs.slice() })), evenOdd);
   }
 
   private showText(s: string): void {
@@ -699,7 +839,10 @@ export class Interp {
     const size = Math.hypot(m[0], m[1]);
     const adv = t.length * size * 0.5;
     const rot = Math.atan2(m[1], m[0]);
-    const trimmed = t.trim();
+    const ex = this.pt.x + Math.cos(rot) * adv;
+    const ey = this.pt.y + Math.sin(rot) * adv;
+    const hidden = this.clipper.hides(this.gs.clip, { x0: Math.min(this.pt.x, ex) - size, y0: Math.min(this.pt.y, ey) - size, x1: Math.max(this.pt.x, ex) + size, y1: Math.max(this.pt.y, ey) + size });
+    const trimmed = hidden ? "" : t.trim();
     if (trimmed && size > 1e-6 && this.out.length < this.o.maxEntities) {
       const lead = t.length - t.trimStart().length;
       const at = this.tf(this.pt.x + Math.cos(rot) * lead * size * 0.5, this.pt.y + Math.sin(rot) * lead * size * 0.5);
@@ -826,6 +969,7 @@ export class Interp {
   private setColor(rgb: Rgb, cs: Gs["cs"]): void {
     this.gs.color = rgb;
     this.gs.cs = cs;
+    this.gs.shade = null;
     this.gs.spot = null;
     this.gs.layer = undefined;
   }
@@ -1248,11 +1392,12 @@ export class Interp {
     });
 
     // --- misc no-ops / environment
-    this.op("save", () => this.push(new PsSave(cloneGs(this.gs), this.gstack.length)));
+    this.op("save", () => this.push(new PsSave(cloneGs(this.gs), this.gstack.length, this.markPath())));
     this.op("restore", () => {
       const s = this.pop();
       if (s instanceof PsSave) {
         this.gs = cloneGs(s.gs);
+        this.restorePath(s.path);
         this.gstack.length = Math.min(this.gstack.length, s.depth);
       }
     });
@@ -1272,7 +1417,9 @@ export class Interp {
     });
     this.op("copypage", () => {});
     this.op("erasepage", () => {});
-    this.op("initclip", () => {});
+    this.op("initclip", () => {
+      this.gs.clip = null;
+    });
     this.op("flattenpath", () => {});
     this.op("readline", () => {
       const buf = this.pop();
@@ -1431,14 +1578,20 @@ export class Interp {
 
     // --- graphics state
     this.op("gsave", () => {
-      if (this.gstack.length < 1000) this.gstack.push(cloneGs(this.gs));
+      if (this.gstack.length < 1000) this.gstack.push({ gs: cloneGs(this.gs), path: this.markPath() });
     });
     this.op("grestore", () => {
       const g = this.gstack.pop();
-      if (g) this.gs = g;
+      if (!g) return;
+      this.gs = g.gs;
+      this.restorePath(g.path);
     });
     this.op("grestoreall", () => {
-      if (this.gstack.length) this.gs = this.gstack[0];
+      const g = this.gstack[0];
+      if (g) {
+        this.gs = g.gs;
+        this.restorePath(g.path);
+      }
       this.gstack.length = 0;
     });
     this.op("initgraphics", () => {
@@ -1478,6 +1631,7 @@ export class Interp {
     this.op("setcolorspace", () => {
       const cs = this.pop();
       const n = cs instanceof PsName ? cs.s : cs instanceof PsArr && cs.a[0] instanceof PsName ? cs.a[0].s : "";
+      this.gs.shade = null;
       this.gs.cs = /CMYK/.test(n) ? "cmyk" : /RGB/.test(n) ? "rgb" : /Gray/.test(n) ? "gray" : "other";
       if (this.gs.cs === "cmyk") this.gs.color = [0, 0, 0];
     });
@@ -1530,6 +1684,7 @@ export class Interp {
       const sp = this.gs.spot;
       if (!sp) return;
       const c = sp.comps.map((v) => v * tint);
+      this.gs.shade = null;
       this.gs.color = c.length >= 4 ? cmykToRgb(c[0], c[1], c[2], c[3]) : [1 - tint, 1 - tint, 1 - tint];
       this.gs.cs = "cmyk";
       const nm = sp.name.trim();
@@ -1571,7 +1726,18 @@ export class Interp {
       const d = this.pop();
       if (d instanceof PsDict) this.doImage(d);
     });
-    for (const n of ["snap_to_device", "pgsv", "pgrs", "gx", "nf_dummy"]) this.op(n, () => {});
+    for (const n of ["snap_to_device", "gx", "nf_dummy"]) this.op(n, () => {});
+    // The page's save / restore: a clip set between them must not outlive it.
+    this.op("pgsv", () => {
+      if (this.pageSaves.length < 100) this.pageSaves.push(new PsSave(cloneGs(this.gs), this.gstack.length, this.markPath()));
+    });
+    this.op("pgrs", () => {
+      const s = this.pageSaves.pop();
+      if (!s) return;
+      this.gs = s.gs;
+      this.restorePath(s.path);
+      this.gstack.length = Math.min(this.gstack.length, s.depth);
+    });
     this.op("gx", () => {
       this.pop();
       this.pop();
@@ -1669,20 +1835,39 @@ export class Interp {
     this.op("stroke", () => this.doStroke());
     this.alias("@", "stroke");
     this.op("clip", () => this.recordClip());
-    this.op("eoclip", () => this.recordClip());
+    this.op("eoclip", () => this.recordClip(true));
     this.op("clp", () => {
       this.recordClip();
       this.newPath();
     });
-    this.alias("eclp", "clp");
+    this.op("eclp", () => {
+      this.recordClip(true);
+      this.newPath();
+    });
     this.op("nclp", () => {
       this.recordClip();
       this.newPath();
     });
-    for (const n of ["shfill", "colorimage", "image", "imagemask", "sh_unused"]) this.op(n, () => this.unknown(n));
-    this.op("shfill", () => {
-      this.pop();
-      this.unknown("shfill (gradients are not imported)");
+    for (const n of ["colorimage", "image", "imagemask", "sh_unused"]) this.op(n, () => this.unknown(n));
+    this.op("shfill", () => this.shadingFill(this.pop()));
+    this.op("makepattern", () => {
+      const m = getM(this.popArr());
+      const d = this.pop();
+      if (!(d instanceof PsDict)) throw new PsError("typecheck");
+      const made = new PsDict();
+      made.m = new Map(d.m);
+      made.m.set("__toPage", new PsArr([...mmul(m, this.gs.ctm)]));
+      this.push(made);
+    });
+    this.op("setpattern", () => {
+      const d = this.pop();
+      if (!(d instanceof PsDict)) throw new PsError("typecheck");
+      const sh = d.m.get("Shading");
+      const at = d.m.get("__toPage");
+      const shade = sh instanceof PsDict && at instanceof PsArr ? this.shading(sh, getM(at)) : null;
+      if (!shade) return this.unknown("setpattern (only gradient patterns are imported)");
+      this.setColor(averageColor(shade), "other");
+      this.gs.shade = shade;
     });
     this.op("image", () => {
       this.unknown("image");
@@ -1754,7 +1939,11 @@ export class Interp {
         if (s instanceof PsStr) this.showText(s.s);
       });
     }
-    this.alias("sh", "show");
+    this.op("sh", () => {
+      // The AGM shorthand for `show`; a dictionary can only be a shading.
+      if (this.ostack[this.ostack.length - 1] instanceof PsDict) this.shadingFill(this.pop());
+      else show()();
+    });
     this.alias("xsh", "xshow");
     this.alias("ysh", "yshow");
     this.alias("xysh", "xyshow");

@@ -312,6 +312,8 @@ export interface ParsedDimension {
   /** D-05 leader words. */
   balloon?: NonNullable<DimensionEntity["balloon"]>;
   landing?: number;
+  /** `wrap`: the width the leader's text wraps to. */
+  textWidth?: number;
   spline?: boolean;
 }
 
@@ -350,6 +352,7 @@ function parseDimension(row: string): ParsedDimension | string {
   const driving = take(new RegExp(String.raw`(?:^|\s)driving\s+(${NUM})`));
   const balloon = take(/(?:^|\s)balloon\s+(circle|hexagon|triangle|square)(?=\s|$)/);
   const landing = take(new RegExp(String.raw`(?:^|\s)landing\s+(${NUM})`));
+  const wrap = take(new RegExp(String.raw`(?:^|\s)wrap\s+(${NUM})`));
   const spline = take(/(?:^|\s)spline(?=\s|$)/);
   const pts: { x: number; y: number }[] = [];
   POINT_PAIR_CAPTURE.lastIndex = 0;
@@ -366,6 +369,7 @@ function parseDimension(row: string): ParsedDimension | string {
     pts: kind === "leader" ? pts : pts.slice(0, DIM_POINTS[kind]),
     ...(balloon ? { balloon: balloon[1] as NonNullable<DimensionEntity["balloon"]> } : {}),
     ...(landing ? { landing: Number(landing[1]) } : {}),
+    ...(wrap && Number(wrap[1]) > 0 ? { textWidth: Number(wrap[1]) } : {}),
     ...(spline ? { spline: true } : {}),
     ...(angle ? { angle: toRad(Number(angle[1])) } : {}),
     ...(axis ? { axis: axis[1] as "x" | "y" } : {}),
@@ -391,6 +395,7 @@ function dimensionLine(name: string, e: DimensionEntity): string {
     (e.scale && e.scale !== 1 ? ` scale ${fmt(e.scale)}` : "") +
     (e.balloon ? ` balloon ${e.balloon}` : "") +
     (e.landing !== undefined ? ` landing ${fmt(e.landing)}` : "") +
+    (e.textWidth !== undefined ? ` wrap ${fmt(e.textWidth)}` : "") +
     (e.leaderSpline ? ` spline` : "") +
     (e.driving && e.value !== undefined ? ` driving ${ANGULAR_KINDS.has(e.kind) ? deg(e.value) : fmt(e.value)}` : "")
   );
@@ -739,6 +744,7 @@ function sameGeometry(existing: Entity, parsed: ParsedEntity): boolean {
       near(existing.scale ?? 1, parsed.scale ?? 1) &&
       existing.balloon === parsed.balloon &&
       near(existing.landing, parsed.landing) &&
+      near(existing.textWidth, parsed.textWidth) &&
       !!existing.leaderSpline === !!parsed.spline &&
       existing.driving === parsed.driving &&
       near(existing.driving ? existing.value : undefined, parsed.driving ? parsed.value : undefined)
@@ -876,6 +882,7 @@ export function toEntity(parsed: ParsedEntity, id: EntityId, layer?: string, bul
         ...(parsed.scale !== undefined ? { scale: parsed.scale } : {}),
         ...(parsed.balloon ? { balloon: parsed.balloon } : {}),
         ...(parsed.landing !== undefined ? { landing: parsed.landing } : {}),
+        ...(parsed.textWidth !== undefined ? { textWidth: parsed.textWidth } : {}),
         ...(parsed.spline ? { leaderSpline: true } : {}),
         driving: parsed.driving,
         ...(parsed.value !== undefined ? { value: parsed.value } : {}),

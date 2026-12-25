@@ -1,7 +1,8 @@
 import type { Permission, SignedBundle } from "@sketchor/core";
-import { isNewer } from "../../update/updateService";
+import { isNewer } from "../../update/version";
 import { installBundle, type InstallPrompt, type InstallResult } from "./install";
 import { getInstalled } from "./pluginStore";
+import { t } from "../../i18n";
 
 /**
  * The plugin registry client — the marketplace's read side. The registry is a
@@ -39,9 +40,9 @@ export interface RegistryListing extends RegistryEntry {
 /** Fetches and lightly validates the registry index. */
 export async function fetchRegistry(url: string = DEFAULT_REGISTRY_URL): Promise<RegistryEntry[]> {
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`Registry fetch failed (${res.status})`);
+  if (!res.ok) throw new Error(t("plugins.registryFetch", { status: res.status }));
   const index = (await res.json()) as RegistryIndex;
-  if (!index || !Array.isArray(index.plugins)) throw new Error("Registry index is malformed");
+  if (!index || !Array.isArray(index.plugins)) throw new Error(t("plugins.registryMalformed"));
   return index.plugins.filter((p) => p && typeof p.id === "string" && typeof p.bundle === "string");
 }
 
@@ -67,10 +68,10 @@ export async function installFromRegistry(
   let bundle: SignedBundle;
   try {
     const res = await fetch(bundleUrl);
-    if (!res.ok) return { ok: false, reason: `Bundle download failed (${res.status})` };
+    if (!res.ok) return { ok: false, reason: t("plugins.bundleStatus", { status: res.status }) };
     bundle = (await res.json()) as SignedBundle;
   } catch (err) {
-    return { ok: false, reason: `Bundle download failed: ${err instanceof Error ? err.message : String(err)}` };
+    return { ok: false, reason: t("plugins.bundleFailed", { error: err instanceof Error ? err.message : String(err) }) };
   }
   return installBundle(bundle, prompt, "registry");
 }

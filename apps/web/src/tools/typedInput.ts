@@ -54,6 +54,15 @@ export function parseLength(text: string, unit: DisplayUnit): number | null {
   return value * toMm;
 }
 
+/** Parses a rectangle size: `80x40`, `80;40`, a lone width `80`, or a lone height `x40`. Null if a side is not a length. */
+export function parseSize(text: string, unit: DisplayUnit): { width?: number; height?: number } | null {
+  const sides = text.split(/[x\u00d7;*]/i);
+  if (sides.length > 2) return null;
+  const [w, h] = sides.map((s) => (s.trim() === "" ? undefined : parseLength(s, unit)));
+  if (w === null || h === null || (w === undefined && h === undefined)) return null;
+  return { ...(w !== undefined ? { width: w } : {}), ...(h !== undefined ? { height: h } : {}) };
+}
+
 /** Parses the whole input. Null when it isn't valid (yet) — the box just stays open. */
 export function parseTypedInput(text: string, unit: DisplayUnit): TypedInput | null {
   let s = text.trim();

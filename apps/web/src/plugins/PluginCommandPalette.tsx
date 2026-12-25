@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { listActions, onRegistriesChange, runCommand, runGenerator, type CommandListItem } from "./host/registries";
 import { track } from "../metrics/metrics";
+import { t } from "../i18n";
 
 /**
  * A minimal command palette (Ctrl/Cmd-K) over the plugin contribution
@@ -42,7 +43,7 @@ export function PluginCommandPalette({ open, onClose }: { open: boolean; onClose
   if (!open) return null;
 
   const run = async (item: CommandListItem) => {
-    setStatus(`Running ${item.title}…`);
+    setStatus(t("palette.running", { name: item.title }));
     // Which plugin's command isn't sent — installed plugins can be private.
     track("action", { id: `palette.${item.kind}`, source: "palette" });
     try {
@@ -54,11 +55,11 @@ export function PluginCommandPalette({ open, onClose }: { open: boolean; onClose
         if (added > 0) {
           onClose();
         } else {
-          setStatus(`${item.title}: nothing to generate — select some geometry first.`);
+          setStatus(t("palette.nothing", { name: item.title }));
         }
       }
     } catch (err) {
-      setStatus(`${item.title} failed: ${err instanceof Error ? err.message : String(err)}`);
+      setStatus(t("palette.failed", { name: item.title, error: err instanceof Error ? err.message : String(err) }));
     }
   };
 
@@ -84,7 +85,7 @@ export function PluginCommandPalette({ open, onClose }: { open: boolean; onClose
         <input
           ref={inputRef}
           className="cmdpalette-input"
-          placeholder="Run a plugin command…"
+          placeholder={t("palette.placeholder")}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           data-testid="command-palette-input"
@@ -92,7 +93,7 @@ export function PluginCommandPalette({ open, onClose }: { open: boolean; onClose
         <div className="cmdpalette-list">
           {filtered.length === 0 ? (
             <div className="cmdpalette-empty">
-              {actions.length === 0 ? "No plugin commands available." : "No matches."}
+              {actions.length === 0 ? t("palette.none") : t("palette.noMatch")}
             </div>
           ) : (
             filtered.map((item, i) => (

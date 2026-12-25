@@ -1,4 +1,5 @@
 import { parseShx, parseTtf, registerShxFont, registerTtfFont } from "@sketchor/core";
+import { t } from "../i18n";
 
 /**
  * D-01: fonts the user loaded for text styles - TrueType (`ttf:<family>`) and SHX shape fonts (`shx:<file name>`).
@@ -42,7 +43,7 @@ function useShx(name: string, bytes: Uint8Array): { family: string } | { error: 
 
 /** Reads a .ttf or .shx the user picked, makes it available and remembers it. `font` is the style value to use. */
 export async function addFontFile(file: File): Promise<{ family: string; font: string } | { error: string }> {
-  if (file.size > 32 * 1024 * 1024) return { error: "That font file is larger than 32 MB." };
+  if (file.size > 32 * 1024 * 1024) return { error: t("textstyles.tooLarge") };
   const bytes = new Uint8Array(await file.arrayBuffer());
   const shx = /\.shx$/i.test(file.name);
   const got = shx ? useShx(file.name.replace(/\.shx$/i, "").toLowerCase(), bytes) : use(bytes);

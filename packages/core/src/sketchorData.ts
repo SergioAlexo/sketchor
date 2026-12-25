@@ -1,6 +1,7 @@
 import type { Group } from "./groups";
 import type { Constraint } from "./constraints";
 import type { TableRecord } from "./tables";
+import type { ImageRefs } from "./dxfImages";
 
 /**
  * X-08: the Sketchor-only data a DXF carries so Sketchor -> DXF -> Sketchor
@@ -36,6 +37,11 @@ export interface BlockExtras {
   constraints?: Constraint[];
   /** D-12: a table block's cell data. */
   table?: unknown;
+  /** Which of the document's `pictures` each image of the definition shows. */
+  images?: ImageRefs;
+  /** D-08: annotative flag + scales (and per-scale offsets) of the definition's own objects, by entity id. */
+  annotative?: Record<string, string[]>;
+  annoOffsets?: Record<string, Record<string, { x: number; y: number }>>;
 }
 
 export interface SketchorDocData {
@@ -67,6 +73,9 @@ export interface SketchorDocData {
   sheetSet?: Record<string, string>;
   /** X-08: the boundary entities an associative hatch follows, by hatch id (the writer emits HATCH as non-associative). */
   hatches?: Record<string, string[]>;
+  /** The pictures (data URIs, each once) and which one every image shows, by entity id (`dxfImages.ts`). */
+  pictures?: string[];
+  images?: ImageRefs;
   /** SK-14: the formulas of a curve-from-formulas spline, by entity id. */
   equations?: Record<string, { x: string; y: string; from: string; to: string; samples: number }>;
 }

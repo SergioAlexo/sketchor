@@ -2,7 +2,7 @@ import { translated, type Entity } from "@sketchor/core";
 import { text } from "@sketchor/plugin-sdk";
 import { NEST_LABELS_LAYER } from "./layout";
 import { sheetOffsets, sheetOutlineEntities, type SheetPlacementEntities } from "./trueLayout";
-import type { TrueNestSheet } from "./trueNest";
+import type { TrueNestSheet } from "./trueShape/trueNest";
 
 /**
  * Layer-name presets for the nest DXF export (RN-41). "cam" is the default:

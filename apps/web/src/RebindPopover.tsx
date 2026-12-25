@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { ACTIONS, bindingLabel, comboFromEvent, modifierComboFor, useKeybindings } from "./keybindings";
+import { t } from "./i18n";
+import { coreText } from "./i18n/coreText";
 
 /**
  * A small popover for assigning/changing one action's keyboard shortcut,
@@ -59,9 +61,9 @@ export function RebindPopover({
         onMouseDown={(e) => e.stopPropagation()}
         onContextMenu={(e) => e.preventDefault()}
       >
-        <div className="rebind-popover-title">{action?.label ?? actionId}</div>
+        <div className="rebind-popover-title">{action ? coreText(action.label) : actionId}</div>
         <button className="btn ghost sm" onClick={() => setCapturing(true)}>
-          {capturing ? "Press a key…" : combo ? `Change (${bindingLabel(combo)})` : "Assign a shortcut"}
+          {capturing ? t("shortcuts.pressKey") : combo ? t("shortcuts.changeFrom", { combo: bindingLabel(combo) }) : t("shortcuts.assign")}
         </button>
         {combo && (
           <button
@@ -71,7 +73,7 @@ export function RebindPopover({
               onClose();
             }}
           >
-            Clear
+            {t("common.clear")}
           </button>
         )}
         <button
@@ -81,7 +83,7 @@ export function RebindPopover({
             onClose();
           }}
         >
-          Reset to default
+          {t("shortcuts.resetDefault")}
         </button>
       </div>
     </div>

@@ -1,6 +1,7 @@
 import type { Command, Entity, Point, SplineEntity } from "@sketchor/core";
 import { addSplinePoint, dist, newEntityId, rebuildSpline, removeSplinePoint, splineToControlPoints, splineToPolyline } from "@sketchor/core";
 import type { Pick, Tool, ToolContext } from "./tool";
+import { t } from "../i18n";
 
 /**
  * SPLINEDIT (C-07), the canvas half: with a spline selected (or after
@@ -37,9 +38,8 @@ export class SplineEditTool implements Tool {
   prompt(ctx: ToolContext): string {
     if (this.message) return this.message;
     const splines = selectedSplines(ctx);
-    if (splines.length === 0) return "Spline edit: click a spline (or select splines and type rebuild 8, cv, polyline 0.1)";
-    const noun = splines[0].fitPoints ? "fit point" : "control vertex";
-    return `Spline edit: click the curve to add a ${noun}, Shift-click to remove the nearest - or type rebuild N, cv, polyline [tolerance]`;
+    if (splines.length === 0) return t("splineedit.choose");
+    return t(splines[0].fitPoints ? "splineedit.fit" : "splineedit.cv");
   }
   busy(): boolean {
     return false;
@@ -62,12 +62,12 @@ export class SplineEditTool implements Tool {
       return;
     }
     if (!target) {
-      this.message = "Click a spline to edit it";
+      this.message = t("splineedit.clickOne");
       return;
     }
     const next = p.shiftKey ? removeSplinePoint(target, nearestPointIndex(target, p.world)) : addSplinePoint(target, p.world);
     if (!next) {
-      this.message = p.shiftKey ? "A spline needs at least two points" : "Click on the curve, between its ends";
+      this.message = p.shiftKey ? t("splineedit.minPoints") : t("splineedit.onCurve");
       return;
     }
     ctx.execute(update(next));
@@ -77,7 +77,7 @@ export class SplineEditTool implements Tool {
     const [word, arg] = text.trim().toLowerCase().split(/\s+/);
     const splines = selectedSplines(ctx);
     if (splines.length === 0) {
-      this.message = "Select a spline first";
+      this.message = t("splineedit.selectFirst");
       return word === "rebuild" || word === "cv" || word === "polyline";
     }
     const commands: Command[] = [];
@@ -104,7 +104,7 @@ export class SplineEditTool implements Tool {
       return false;
     }
     if (commands.length > 0) ctx.commit(commands);
-    else this.message = "Nothing to change";
+    else this.message = t("splineedit.nothing");
     return true;
   }
 

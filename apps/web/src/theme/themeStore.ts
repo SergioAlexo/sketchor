@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { ThemeMode, ThemeTokens } from "@sketchor/core";
-import { builtinTheme, defaultTheme, resolveTheme } from "@sketchor/core";
+import { builtinTheme, contrastRatio, defaultTheme, resolveTheme } from "@sketchor/core";
 import { setCanvasTheme } from "../viewport/renderer";
 import { getInstalledTheme } from "./installedThemes";
 
@@ -71,6 +71,8 @@ function applyTheme(tokens: ThemeTokens): void {
   void import("../model3d/modelScene").then(({ setModel3dTheme }) => setModel3dTheme(tokens.model3d));
   if (typeof document === "undefined") return; // no DOM (a non-browser import) — CSS vars are skipped, canvas/3D theming above still applies
   const root = document.documentElement;
+  // What the browser draws itself (scrollbars, dropdowns, checkboxes) follows the window colour, custom themes included.
+  root.style.colorScheme = nativeScheme(tokens.ui.bg);
   root.style.setProperty("--bg", tokens.ui.bg);
   root.style.setProperty("--panel", tokens.ui.panel);
   root.style.setProperty("--border", tokens.ui.border);
@@ -81,6 +83,11 @@ function applyTheme(tokens: ThemeTokens): void {
   root.style.setProperty("--danger", tokens.ui.danger);
   root.style.setProperty("--canvas-bg", tokens.canvas.bg);
   if (tokens.fonts?.mono) root.style.setProperty("--mono", tokens.fonts.mono);
+}
+
+/** The browser's own light or dark widgets, whichever stands on `bg`. */
+export function nativeScheme(bg: string): ThemeMode {
+  return (contrastRatio("#ffffff", bg) ?? 21) >= (contrastRatio("#000000", bg) ?? 0) ? "dark" : "light";
 }
 
 /** What "Follow system" switches between: one theme for each OS appearance (TH-03). Never itself "system". */

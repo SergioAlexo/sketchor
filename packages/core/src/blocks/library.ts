@@ -3,7 +3,7 @@ import type { SketchDocument } from "../document";
 import type { Entity, InsertEntity } from "../entities";
 import { evaluateInsert, getBlock, referencedBlocks } from "./evaluate";
 import { makeInsert } from "./ops";
-import type { BlockDefinition } from "./types";
+import type { BlockDefinition, BlocksHost } from "./types";
 
 /**
  * B-06: the block library. An entry is a definition plus the definitions of
@@ -63,7 +63,7 @@ export function instanceCounts(doc: SketchDocument): Map<string, number> {
 }
 
 /** Definition `name` and the blocks it needs, copied out of the drawing; null when it does not exist. */
-export function libraryEntry(doc: SketchDocument, name: string): LibraryEntry | null {
+export function libraryEntry(doc: BlocksHost, name: string): LibraryEntry | null {
   const def = getBlock(doc, name);
   if (!def) return null;
   const needed = referencedBlocks(doc, def.entities);
@@ -87,7 +87,7 @@ export function blockFromEntities(name: string, entities: readonly Entity[], des
 
 /** A block name safe for the table: letters, digits, `_ - $ .`; spaces become `_`; empty becomes BLOCK. */
 export function sanitizeBlockName(raw: string): string {
-  const s = raw.trim().replace(/\.[A-Za-z0-9]{1,5}$/, "").replace(/\s+/g, "_").replace(/[^\w$.\-]/g, "");
+  const s = raw.trim().replace(/\.(?:sketchor|[A-Za-z0-9]{1,5})$/i, "").replace(/\s+/g, "_").replace(/[^\w$.\-]/g, "");
   return s === "" ? "BLOCK" : s;
 }
 

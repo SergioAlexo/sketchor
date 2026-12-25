@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { computeJobMetrics, cutRowForThickness, type CutTableRow, type PartGeometry } from "./metrics";
-import type { TrueNestResult } from "./trueNest";
+import type { TrueNestResult } from "./trueShape/trueNest";
 import type { StockRow } from "./stock";
 
 function rect(w: number, h: number) {

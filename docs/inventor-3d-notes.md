@@ -1,7 +1,7 @@
 # Inventor 3D: where the investigation stands (2026-12-23)
 
 Today `.ipt/.iam/.idw` show only the saved preview picture (app, and Windows Explorer via
-`native/dxf-thumbnailer/src/mcad.rs`). Not yet tried in Explorer itself.
+`native/file-preview/src/mcad.rs`). Not yet tried in Explorer itself.
 
 ## Found
 

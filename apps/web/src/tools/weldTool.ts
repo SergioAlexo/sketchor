@@ -2,6 +2,7 @@ import type { DimensionEntity, Entity, Point } from "@sketchor/core";
 import { buildWeld, isWeldContent, nextEntityName } from "@sketchor/core";
 import type { ToolId } from "../state/store";
 import { type Pick, type Tool, type ToolContext } from "./tool";
+import { t } from "../i18n";
 
 /**
  * Weld symbol tool (DR-03). The content is typed on the command line -
@@ -18,8 +19,7 @@ export class WeldTool implements Tool {
   private tip: Point | null = null;
 
   prompt(): string {
-    const what = `Weld "${this.content}"`;
-    return this.tip ? `${what}: click where the reference line starts` : `${what}: click the joint (type e.g. "fillet 5 | v | around | MAG" to change it)`;
+    return t(this.tip ? "weld.reference" : "weld.joint", { content: this.content });
   }
 
   busy(): boolean {

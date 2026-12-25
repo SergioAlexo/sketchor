@@ -4,6 +4,8 @@
  * there, the arrows step the view, and a menu lists the named views.
  */
 import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { t, tOr } from "../i18n";
+import { coreText } from "../i18n/coreText";
 import type { ViewPreset } from "./modelScene";
 import { CUBE_FACES, faceMatrix, spotDirection, stepDegrees, stepDirection, toCss, type Vec } from "./viewCubeMath";
 
@@ -84,7 +86,7 @@ export const ViewCube = forwardRef<ViewCubeHandle, Props>(function ViewCube({ di
         <button
           key={a.id}
           className={`viewcube-arrow ${a.id}`}
-          title={`Turn ${a.id} 15° (Shift 90°, Ctrl 5°)`}
+          title={tOr(`viewcube.turn.${a.id}`, `Turn ${a.id} 15° (Shift 90°, Ctrl 5°)`)}
           data-testid={`view-cube-${a.id}`}
           onClick={(e) => {
             const from = direction();
@@ -116,12 +118,12 @@ export const ViewCube = forwardRef<ViewCubeHandle, Props>(function ViewCube({ di
                       key={key}
                       className={`viewcube-spot ${hover === key ? "hover" : ""}`}
                       tabIndex={middle ? 0 : -1}
-                      aria-label={middle ? `${face.label} view` : undefined}
+                      aria-label={middle ? t("viewcube.faceView", { view: coreText(face.label) }) : undefined}
                       data-testid={`view-cube-face-${face.id}${middle ? "" : `:${i},${j}`}`}
                       onPointerEnter={() => setHover(key)}
                       onClick={() => onDirection(dir)}
                     >
-                      {middle ? face.label : null}
+                      {middle ? coreText(face.label) : null}
                     </button>
                   );
                 }),
@@ -130,7 +132,7 @@ export const ViewCube = forwardRef<ViewCubeHandle, Props>(function ViewCube({ di
           ))}
         </div>
       </div>
-      <button className="viewcube-menu-button" title="Named views" data-testid="view-cube-menu" onClick={() => setMenu((v) => !v)}>
+      <button className="viewcube-menu-button" title={t("viewcube.named")} data-testid="view-cube-menu" onClick={() => setMenu((v) => !v)}>
         ▾
       </button>
       {menu && (
@@ -145,7 +147,7 @@ export const ViewCube = forwardRef<ViewCubeHandle, Props>(function ViewCube({ di
                 onNamed(v.preset);
               }}
             >
-              <span>{v.label}</span>
+              <span>{coreText(v.label)}</span>
               <span className="viewcube-key">{v.key}</span>
             </button>
           ))}
@@ -157,7 +159,7 @@ export const ViewCube = forwardRef<ViewCubeHandle, Props>(function ViewCube({ di
               onFit();
             }}
           >
-            <span>Zoom to fit</span>
+            <span>{t("viewcube.zoomToFit")}</span>
             <span className="viewcube-key">F</span>
           </button>
         </div>

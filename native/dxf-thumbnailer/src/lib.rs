@@ -1,7 +1,8 @@
 //! Windows Explorer thumbnail provider for `.dxf` drawings, `.svg` (resvg —
-//! see native/svg-raster), `.eps`/`.ai` (the embedded TIFF preview — see
-//! eps.rs), `.step`/`.iges` 3D models and Inventor/SolidWorks files (their
-//! saved preview — see mcad.rs).
+//! see native/svg-raster), `.eps`/`.ai` (the embedded TIFF preview),
+//! `.step`/`.iges` 3D models, Inventor/SolidWorks files (their saved preview)
+//! and `.stl`/`.3mf`/`.3dm` (saved preview or a software render) — the pictures
+//! that need no Windows API live in native/file-preview.
 //!
 //! Implements an in-process COM server exposing `IThumbnailProvider`
 //! (initialised via `IInitializeWithFile`). Explorer calls `GetThumbnail`;
@@ -14,11 +15,10 @@
 //! Register (admin): regsvr32 dxf_thumbnailer.dll
 //! Unregister:       regsvr32 /u dxf_thumbnailer.dll
 
-pub mod eps;
-pub mod mcad;
 pub mod model;
 pub mod render;
 
+use file_preview::{eps, mcad, Preview};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -95,7 +95,9 @@ impl IThumbnailProvider_Impl for DxfThumb_Impl {
             .borrow()
             .clone()
             .ok_or_else(|| windows::core::Error::from(E_UNEXPECTED))?;
-        let hbmp = thumbnail_for(&path, cx.max(16)).ok_or_else(|| windows::core::Error::from(E_UNEXPECTED))?;
+        // A panic must not reach Explorer: it would take the whole process down.
+        let made = std::panic::catch_unwind(|| thumbnail_for(&path, cx.max(16)));
+        let hbmp = made.ok().flatten().ok_or_else(|| windows::core::Error::from(E_UNEXPECTED))?;
         unsafe {
             *phbmp = hbmp;
             if !pdwalpha.is_null() {
@@ -122,20 +124,33 @@ fn trace(msg: &str) {
     }
 }
 
+fn is_mesh(path: &str) -> bool {
+    file_preview::is_stl(path) || file_preview::is_3mf(path) || file_preview::is_3dm(path)
+}
+
+/// The picture for a file native/file-preview reads, and where it came from:
+/// the one saved in the file, then (STL, 3MF, 3DM) the one Sketchor rendered
+/// for these exact bytes, then the mesh drawn here.
+pub fn picture_for(path: &str, size: u32) -> Option<(&'static str, Preview)> {
+    if let Some(p) = file_preview::embedded(path) {
+        return Some(("saved preview", p));
+    }
+    if !is_mesh(path) {
+        return None;
+    }
+    if let Some(p) = file_preview::read_bounded(path, file_preview::MAX_MESH_FILE).and_then(|b| model::sidecar(&b)) {
+        return Some(("sidecar", p));
+    }
+    file_preview::rendered(path, size).map(|p| ("rendered mesh", p))
+}
+
 /// Renders the thumbnail for a file of any supported kind, or None when
 /// there is nothing to show (Explorer then falls back to the icon).
 fn thumbnail_for(path: &str, size: u32) -> Option<windows::Win32::Graphics::Gdi::HBITMAP> {
     trace(&format!("request {size}px {path}"));
-    if eps::is_eps(path) {
-        let p = eps::preview(path);
-        trace(&format!("  eps preview {}", if p.is_some() { "found" } else { "none" }));
-        let p = p?;
-        return render::bitmap_from_rgba(&p.rgba, p.size, size).ok();
-    }
-    if mcad::is_mcad(path) {
-        let p = mcad::preview(path);
-        trace(&format!("  saved preview {}", if p.is_some() { "found" } else { "none" }));
-        let p = p?;
+    if eps::is_eps(path) || mcad::is_mcad(path) || is_mesh(path) {
+        let (from, p) = picture_for(path, size)?;
+        trace(&format!("  {from} {}px", p.size));
         return render::bitmap_from_rgba(&p.rgba, p.size, size).ok();
     }
     if svg_raster::is_svg(path) {
@@ -366,17 +381,19 @@ fn set_dword(path: &str, name: &str, value: u32) -> Result<(), ()> {
 }
 
 /// Extensions this provider handles. STEP/IGES previews come from the
-/// sidecar cache or the wireframe fallback — see model.rs; EPS/AI from the
-/// file's own TIFF preview — see eps.rs.
-const EXTENSIONS: [&str; 14] = [
+/// sidecar cache or the wireframe fallback — see model.rs; the rest from
+/// native/file-preview or native/svg-raster.
+const EXTENSIONS: [&str; 17] = [
     ".dxf", ".step", ".stp", ".iges", ".igs", ".eps", ".ai", ".svg", ".ipt", ".iam", ".idw", ".sldprt", ".sldasm", ".slddrw",
+    ".stl", ".3mf", ".3dm",
 ];
 /// SV-07: extensions other programs commonly preview (PowerToys, Inkscape for
 /// SVG). These are registered only under `SystemFileAssociations`, which the
 /// shell consults after `<ext>\ShellEx` — so an installed SVG handler keeps
 /// winning and uninstalling Sketchor never deletes its keys.
-/// Inventor and SolidWorks files the same: their own handlers keep winning.
-const SYSASSOC_ONLY: [&str; 7] = [".svg", ".ipt", ".iam", ".idw", ".sldprt", ".sldasm", ".slddrw"];
+/// Inventor, SolidWorks and Rhino files and printing meshes (Windows itself,
+/// F3D and slicers preview those) the same: their own handlers keep winning.
+const SYSASSOC_ONLY: [&str; 10] = [".svg", ".ipt", ".iam", ".idw", ".sldprt", ".sldasm", ".slddrw", ".stl", ".3mf", ".3dm"];
 
 fn register(clsid: &str, dll: &str) -> Result<(), ()> {
     let base = format!("CLSID\\{clsid}");
@@ -420,4 +437,76 @@ fn unregister(clsid: &str) -> Result<(), ()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    //! What Explorer does with this DLL, in this process: class factory, file
+    //! path, bitmap. A mesh that breaks here shows as a bare icon, and a panic
+    //! would take Explorer's process with it.
+    use super::*;
+    use windows::core::HSTRING;
+    use windows::Win32::Graphics::Gdi::{DeleteObject, GetObjectW, BITMAP, HBITMAP};
+
+    /// Side and first pixels' RGB of what Explorer would show for `path`.
+    fn ask(path: &std::path::Path, size: u32) -> Option<(i32, Vec<[u8; 3]>)> {
+        unsafe {
+            let mut raw = std::ptr::null_mut();
+            assert_eq!(DllGetClassObject(&CLSID_DXF_THUMB, &IClassFactory::IID, &mut raw), S_OK);
+            let factory = IClassFactory::from_raw(raw);
+            let provider: IThumbnailProvider = factory.CreateInstance(None).unwrap();
+            let init: IInitializeWithFile = provider.cast().unwrap();
+            init.Initialize(&HSTRING::from(path), 0).unwrap();
+            let (mut bitmap, mut alpha) = (HBITMAP::default(), WTS_ALPHATYPE::default());
+            provider.GetThumbnail(size, &mut bitmap, &mut alpha).ok()?;
+            let mut info = BITMAP::default();
+            GetObjectW(bitmap, std::mem::size_of::<BITMAP>() as i32, Some(&mut info as *mut _ as *mut c_void));
+            let bgra = std::slice::from_raw_parts(info.bmBits as *const u8, (info.bmWidth * info.bmHeight * 4) as usize);
+            let pixels = bgra.chunks_exact(4).map(|p| [p[2], p[1], p[0]]).collect();
+            let _ = DeleteObject(bitmap);
+            Some((info.bmWidth, pixels))
+        }
+    }
+
+    #[test]
+    fn meshes_go_from_file_to_bitmap_and_the_app_preview_wins() {
+        let dir = std::env::temp_dir().join(format!("sketchor-dll-test-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Sketchor/thumbs")).unwrap();
+        // Never this PC's real preview cache or trace log.
+        std::env::set_var("LOCALAPPDATA", &dir);
+        let put = |name: &str, bytes: &[u8]| {
+            let p = dir.join(name);
+            std::fs::write(&p, bytes).unwrap();
+            p
+        };
+        // A horizontal plate: one face, seen from above.
+        let stl = "solid p\nfacet\nouter loop\nvertex 0 0 0\nvertex 9 0 0\nvertex 9 9 0\nvertex 0 9 0\nendloop\nendfacet\nendsolid p\n";
+        let path = put("Plate.STL", stl.as_bytes());
+        let (side, px) = ask(&path, 96).unwrap();
+        let stage = file_preview::image::STAGE;
+        assert_eq!((side, px[0]), (96, stage));
+        let lit = px[48 * 96 + 48];
+        assert!(lit[0] > 150 && lit[2] >= lit[0], "{lit:?}");
+
+        // Bytes no reader understands: Explorer keeps the icon.
+        for name in ["a.stl", "a.3mf", "a.3dm", "a.step", "a.ipt", "a.eps", "a.svg"] {
+            assert!(ask(&put(name, &[0x80; 700]), 64).is_none(), "{name}");
+            assert!(ask(&put(name, b""), 64).is_none(), "{name}");
+        }
+        assert!(ask(&dir.join("missing.stl"), 64).is_none());
+
+        // A 3dm without a saved picture shows what the app rendered for the same bytes; so does an STL.
+        let rhino = put("part.3dm", b"3D Geometry File Format       70");
+        assert!(ask(&rhino, 32).is_none());
+        for p in [&rhino, &path] {
+            let key = model::sha256_hex(&std::fs::read(p).unwrap());
+            let out = std::fs::File::create(dir.join(format!("Sketchor/thumbs/{key}.png"))).unwrap();
+            let mut e = png::Encoder::new(out, 32, 32);
+            e.set_color(png::ColorType::Rgb);
+            e.write_header().unwrap().write_image_data(&[10, 200, 30].repeat(32 * 32)).unwrap();
+            assert_eq!(ask(p, 32).unwrap().1[500], [10, 200, 30]);
+        }
+        assert_eq!(DllCanUnloadNow(), S_OK);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

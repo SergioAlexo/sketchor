@@ -4,7 +4,7 @@ import { circle, polyline } from "@sketchor/plugin-sdk";
 import { CAM_INNER_LAYER, CAM_OUTER_LAYER, CAM_SHEET_LAYER, sheetDxfEntities, sheetDxfFileName, stackedSheetsDxfEntities } from "./dxfPreset";
 import { NEST_LABELS_LAYER } from "./layout";
 import type { SheetPlacementEntities } from "./trueLayout";
-import type { TrueNestSheet } from "./trueNest";
+import type { TrueNestSheet } from "./trueShape/trueNest";
 
 /**
  * The CAM preset decides which contour a shop's machine cuts as an outside

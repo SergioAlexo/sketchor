@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { partOf } from "./measure";
 import type { Model3D, ModelNode } from "./types";
 import { useViewer } from "./viewerStore";
+import { t } from "../i18n";
 
 /**
  * The model tab's right-hand panel: the assembly structure, in the slot
@@ -72,7 +73,7 @@ export function StructurePanel({ model }: { model: Model3D }) {
   const walk = (node: ModelNode, depth: number, key: string, isRoot: boolean) => {
     let childDepth = depth;
     if (!isRoot || node.children.length > 0) {
-      rows.push({ key, depth, label: node.name || "Assembly", part: null, parts: partsUnder(node) });
+      rows.push({ key, depth, label: node.name || t("structure.assembly"), part: null, parts: partsUnder(node) });
       childDepth = depth + 1;
       if (collapsed.has(key) && !q) return;
     }
@@ -88,15 +89,15 @@ export function StructurePanel({ model }: { model: Model3D }) {
   return (
     <aside className="layerpanel" data-testid="structure-panel">
       <div className="layerpanel-header">
-        <span>Structure</span>
-        <button className="btn ghost sm" onClick={showAll} disabled={hidden.size === 0} title="Show every hidden part" data-testid="structure-show-all">
-          Show all{hidden.size > 0 ? ` (${hidden.size})` : ""}
+        <span>{t("structure.heading")}</span>
+        <button className="btn ghost sm" onClick={showAll} disabled={hidden.size === 0} title={t("structure.showAllTitle")} data-testid="structure-show-all">
+          {t("model.showAll", { hidden: hidden.size > 0 ? ` (${hidden.size})` : "" })}
         </button>
       </div>
       <input
         className="filexplorer-search"
         type="search"
-        placeholder="Filter parts…"
+        placeholder={t("structure.filter")}
         value={filter}
         data-testid="structure-filter"
         onChange={(e) => setFilter(e.target.value)}
@@ -140,11 +141,11 @@ export function StructurePanel({ model }: { model: Model3D }) {
               }}
               onDoubleClick={() => requestFrame(r.part!)}
               onPointerEnter={() => setHover({ kind: "part", index: r.part! })}
-              title="Click to select · double-click to frame"
+              title={t("structure.rowTitle")}
             >
               <button
                 className="model-parts-eye"
-                title={hidden.has(r.part) ? "Show" : "Hide"}
+                title={hidden.has(r.part) ? t("common.show") : t("common.hide")}
                 onClick={(e) => {
                   e.stopPropagation();
                   toggleHidden(r.part!);
@@ -175,7 +176,7 @@ export function StructurePanel({ model }: { model: Model3D }) {
               setMenu(null);
             }}
           >
-            Isolate{menu.parts.length > 1 ? ` (${menu.parts.length} parts)` : ""}
+            {menu.parts.length > 1 ? t("structure.isolateParts", { count: menu.parts.length }) : t("model.isolate")}
           </button>
           <button
             data-testid="structure-menu-hide"
@@ -184,7 +185,7 @@ export function StructurePanel({ model }: { model: Model3D }) {
               setMenu(null);
             }}
           >
-            Hide
+            {t("common.hide")}
           </button>
           <button
             data-testid="structure-menu-zoom"
@@ -193,7 +194,7 @@ export function StructurePanel({ model }: { model: Model3D }) {
               setMenu(null);
             }}
           >
-            Zoom to
+            {t("structure.zoomTo")}
           </button>
           <button
             data-testid="structure-menu-show-all"
@@ -203,12 +204,12 @@ export function StructurePanel({ model }: { model: Model3D }) {
               setMenu(null);
             }}
           >
-            Show all
+            {t("structure.showAll")}
           </button>
         </div>
       )}
       <div className="structure-footer">
-        {model.parts.length} parts · {model.faces.area.length} faces · {model.edgeTable.length.length} edges
+        {t("structure.footer", { parts: model.parts.length, faces: model.faces.area.length, edges: model.edgeTable.length.length })}
       </div>
     </aside>
   );

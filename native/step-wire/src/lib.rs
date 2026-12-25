@@ -790,6 +790,16 @@ pub fn thin(segments: &[Segment], max: usize) -> Vec<Segment> {
     segments.iter().step_by(stride).copied().collect()
 }
 
+/// The whole path from a STEP file's text to an upright isometric wireframe of
+/// about `max` lines. Empty when it has no edges.
+pub fn iso_wireframe(text: &str, max: usize) -> Vec<Line2> {
+    let mut segments = parse(text);
+    if is_y_up(text) {
+        y_up_to_z_up(&mut segments);
+    }
+    project_iso(&thin(&segments, max))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

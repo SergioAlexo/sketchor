@@ -22,9 +22,11 @@
  * `autoUpdate` turns the whole thing off.
  */
 
+import { isNewer } from "./version";
 import { isAndroidApp } from "../android/androidBridge";
 import { create } from "zustand";
 import { reportError, track } from "../metrics/metrics";
+import { t } from "../i18n";
 
 declare const __APP_VERSION__: string;
 
@@ -140,20 +142,8 @@ export async function openExternal(url: string): Promise<void> {
     console.error("Failed to open", url, err);
     reportError(err, "open_external");
     const { useApp } = await import("../state/store");
-    useApp.getState().setSaveNotice({ kind: "error", message: `Couldn't open ${url}`, at: Date.now() });
+    useApp.getState().setSaveNotice({ kind: "error", message: t("update.cantOpen", { url }), at: Date.now() });
   }
-}
-
-/** Compares dotted numeric versions. Returns true when `latest` > `current`. */
-export function isNewer(latest: string, current: string): boolean {
-  const norm = (v: string) => v.replace(/^v/, "").split(/[.+-]/).map((n) => parseInt(n, 10) || 0);
-  const a = norm(latest);
-  const b = norm(current);
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const d = (a[i] ?? 0) - (b[i] ?? 0);
-    if (d !== 0) return d > 0;
-  }
-  return false;
 }
 
 interface GithubRelease {
@@ -210,7 +200,7 @@ async function checkViaPlugin(): Promise<TauriUpdate | null | undefined> {
 /** Asks the public Releases API. Returns null when there's nothing newer. */
 async function checkViaGithub(): Promise<{ version: string; notes: string | null; url: string } | null> {
   const res = await fetch(LATEST_RELEASE_API, { headers: { Accept: "application/vnd.github+json" } });
-  if (!res.ok) throw new Error(`GitHub returned ${res.status}`);
+  if (!res.ok) throw new Error(t("update.githubStatus", { status: res.status }));
   const release: GithubRelease = await res.json();
   const tag = release.tag_name;
   if (!tag || !isNewer(tag, currentVersion())) return null;
@@ -269,7 +259,7 @@ export async function checkForUpdates({ silent = false } = {}): Promise<void> {
   } catch (err) {
     set({
       phase: "error",
-      message: err instanceof Error ? err.message : "Update check failed",
+      message: err instanceof Error ? err.message : t("update.errorCheck"),
       lastCheckedAt: Date.now(),
     });
   }
@@ -287,7 +277,7 @@ async function downloadPending(): Promise<boolean> {
     set({ phase: "downloaded" });
     return true;
   } catch (err) {
-    set({ phase: "error", message: err instanceof Error ? err.message : "Download failed" });
+    set({ phase: "error", message: err instanceof Error ? err.message : t("update.errorDownload") });
     track("update", { outcome: "download_failed" });
     return false;
   }
@@ -306,7 +296,7 @@ export async function installPending(): Promise<void> {
     const { relaunch } = await import("@tauri-apps/plugin-process");
     await relaunch();
   } catch (err) {
-    set({ phase: "error", message: err instanceof Error ? err.message : "Install failed" });
+    set({ phase: "error", message: err instanceof Error ? err.message : t("update.errorInstall") });
     track("update", { outcome: "install_failed" });
   }
 }

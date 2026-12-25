@@ -48,8 +48,8 @@
 
 ; Same, but only when that extension has no marker yet: .eps/.ai normally belong
 ; to Illustrator/Acrobat, .svg may belong to PowerToys/Inkscape, and the
-; Inventor/SolidWorks ones to those programs, whose
-; handler we must not overwrite. $3 is scratch.
+; Inventor/SolidWorks ones to those programs, .stl/.3mf to Windows itself or a
+; slicer and .3dm to Rhino, whose handler we must not overwrite. $3 is scratch.
 !macro WRITE_THUMB_MARKER_IF_MISSING EXT
   ClearErrors
   ReadRegStr $3 HKLM "Software\Classes\${EXT}\ShellEx\${SHELLEX_THUMB}" ""
@@ -57,6 +57,37 @@
     !insertmacro WRITE_THUMB_MARKER "${EXT}"
   ${EndIf}
   ClearErrors
+!macroend
+
+; Tauri's installer makes Sketchor the default program for every associated
+; extension, whatever "role" says, and saves the previous one as
+; "<class>_backup". For formats that usually belong to another program (a
+; slicer, Rhino, a browser, Illustrator) give the default back and stay
+; in "Open with". A PC with no program for the format keeps Sketchor. $3 is scratch.
+!macro YIELD_DEFAULT EXT FILECLASS
+  WriteRegStr SHELL_CONTEXT "Software\Classes\${EXT}\OpenWithProgids" "${FILECLASS}" ""
+  ReadRegStr $3 SHELL_CONTEXT "Software\Classes\${EXT}" "${FILECLASS}_backup"
+  ${If} $3 == ""
+    ; Nothing of this user's was replaced, but ours would hide a machine-wide default.
+    ReadRegStr $3 HKLM "Software\Classes\${EXT}" ""
+    ${If} $3 != ""
+    ${AndIf} $3 != "${FILECLASS}"
+      DeleteRegValue SHELL_CONTEXT "Software\Classes\${EXT}" ""
+    ${EndIf}
+  ${ElseIf} $3 != "${FILECLASS}"
+    WriteRegStr SHELL_CONTEXT "Software\Classes\${EXT}" "" "$3"
+  ${EndIf}
+  ClearErrors
+!macroend
+
+; The file classes are the "name"s of fileAssociations in tauri.conf.json (checked by formats.test.ts).
+!macro YIELD_DEFAULTS
+  !insertmacro YIELD_DEFAULT ".stl" "STL Mesh"
+  !insertmacro YIELD_DEFAULT ".3mf" "3MF Model"
+  !insertmacro YIELD_DEFAULT ".3dm" "Rhino Model"
+  !insertmacro YIELD_DEFAULT ".svg" "SVG Drawing"
+  !insertmacro YIELD_DEFAULT ".eps" "EPS Drawing"
+  !insertmacro YIELD_DEFAULT ".ai" "Illustrator Drawing"
 !macroend
 
 !macro NSIS_HOOK_PREINSTALL
@@ -69,6 +100,7 @@
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
+  !insertmacro YIELD_DEFAULTS
   DetailPrint "Registering Sketchor Explorer thumbnail handler..."
   ${If} ${RunningX64}
     ${DisableX64FSRedirection}
@@ -106,6 +138,9 @@
         !insertmacro WRITE_THUMB_MARKER_IF_MISSING ".sldprt"
         !insertmacro WRITE_THUMB_MARKER_IF_MISSING ".sldasm"
         !insertmacro WRITE_THUMB_MARKER_IF_MISSING ".slddrw"
+        !insertmacro WRITE_THUMB_MARKER_IF_MISSING ".stl"
+        !insertmacro WRITE_THUMB_MARKER_IF_MISSING ".3mf"
+        !insertmacro WRITE_THUMB_MARKER_IF_MISSING ".3dm"
         FileClose $2
         ExecShellWait "runas" "regedit.exe" '/s "$TEMP\sketchor-explorer-previews.reg"' SW_HIDE
         Delete "$TEMP\sketchor-explorer-previews.reg"

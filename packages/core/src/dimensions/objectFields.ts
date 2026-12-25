@@ -1,19 +1,19 @@
 import { entityArea, entityLength } from "../curveMeasure";
 import { newEntityId, type DimensionEntity, type Entity, type EntityId } from "../entities";
 import "../kinds/builtin";
-import { activeDimHost, setTextResolver } from "./context";
+import { activeDimHost, itemNumberIn, setTextResolver, type DimHost } from "./context";
 import { kindBounds } from "../kinds/registry";
 import { buildLeader } from "./leaderOps";
 
 /**
  * DR-02: fields in a text that read a drawn object - `{{obj:<id>.area}}`,
- * `.length`, `.radius`, `.name` - in leader, TEXT and MTEXT content. They are
+ * `.length`, `.radius`, `.name`, `.item` (a block's parts list number) - in leader, TEXT and MTEXT content. They are
  * expanded each time the text is shown or exported, so the label follows the
  * geometry. Values are in mm (mm² for areas), or in the unit named after a
  * colon (`.area:m`, `.length:in`), two decimals.
  */
 
-const FIELD = /\{\{obj:([^{}.]+)\.(area|length|radius|name)(?::(mm|cm|m|in|ft))?\}\}/g;
+const FIELD = /\{\{obj:([^{}.]+)\.(area|length|radius|name|item)(?::(mm|cm|m|in|ft))?\}\}/g;
 
 export type FieldUnit = "mm" | "cm" | "m" | "in" | "ft";
 
@@ -26,11 +26,12 @@ export function fieldUnitFor(insUnits: number | undefined): FieldUnit {
 
 const format = (n: number): string => String(Math.round(n * 100) / 100);
 
-export function expandObjectFields(text: string, lookup: (id: EntityId) => Entity | undefined): string {
+export function expandObjectFields(text: string, lookup: (id: EntityId) => Entity | undefined, host: DimHost | null = activeDimHost()): string {
   return text.replace(FIELD, (_, id: string, what: string, unit: FieldUnit | undefined) => {
     const e = lookup(id);
     if (!e) return "?";
     if (what === "name") return (e as { name?: string }).name ?? "?";
+    if (what === "item") return itemNumberIn(host, id) ?? "?";
     const mm = MM_PER_UNIT[unit ?? "mm"];
     if (what === "radius") return e.type === "circle" || e.type === "arc" ? format(e.radius / mm) : "?";
     const value = what === "area" ? entityArea(e) : entityLength(e);
@@ -39,9 +40,9 @@ export function expandObjectFields(text: string, lookup: (id: EntityId) => Entit
 }
 
 /** The leader with its object fields filled in; anything else comes back unchanged. */
-export function withObjectFields(e: DimensionEntity, lookup: (id: EntityId) => Entity | undefined): DimensionEntity {
+export function withObjectFields(e: DimensionEntity, host: DimHost): DimensionEntity {
   if (e.kind !== "leader" || !e.textOverride?.includes("{{obj:")) return e;
-  return { ...e, textOverride: expandObjectFields(e.textOverride, lookup) };
+  return { ...e, textOverride: expandObjectFields(e.textOverride, (id) => host.get(id), host) };
 }
 
 /**

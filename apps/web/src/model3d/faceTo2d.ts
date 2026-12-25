@@ -1,4 +1,4 @@
-import { flatFaceOutline, projectView, type Entity, type ProjectableEdge, type V3 } from "@sketchor/core";
+import { flatFaceOutline, HIDDEN_LAYER, projectView, threeViews, VISIBLE_LAYER, type Entity, type ProjectableEdge, type ProjectionAngle, type ProjectMesh, type V3 } from "@sketchor/core";
 import { EDGE_ARC, EDGE_CIRCLE, EDGE_LINE, NO_FACE, read3 } from "./topology";
 import type { Model3D } from "./types";
 
@@ -60,17 +60,22 @@ export function outlineOfFace(model: Model3D, face: number): FaceOutline | { err
   return { entities: r.entities, name: `${part} - face ${face + 1}` };
 }
 
-/**
- * F-07, step two: the whole model (minus hidden parts) seen along `dir` (from
- * the model toward the viewer), hidden lines removed. `up` is the screen-up
- * direction in model space.
- */
-export function outlineOfView(model: Model3D, hidden: ReadonlySet<number>, dir: V3, up: V3, label: string): FaceOutline | { error: string } {
+/** What to draw: one view (`dir` from the model toward the viewer, `up` on paper), or front, top and right together. */
+export type ViewRequest = { kind: "view"; dir: V3; up: V3; label: string } | { kind: "three"; angle: ProjectionAngle };
+
+export interface ModelDrawing {
+  visible: Entity[];
+  hidden: Entity[];
+  /** Tab title. */
+  name: string;
+}
+
+/** The parts that are not hidden, as the pure projection wants them. Cylinder seams are left out, as on screen. */
+function shownGeometry(model: Model3D, hidden: ReadonlySet<number>): { mesh: ProjectMesh; edges: ProjectableEdge[] } {
   const t = model.edgeTable;
   const edges: ProjectableEdge[] = [];
   for (let i = 0; i < t.length.length; i++) {
-    if (hidden.has(t.part[i])) continue;
-    edges.push(...edgeChains(model, i));
+    if (!hidden.has(t.part[i]) && !t.seam?.[i]) edges.push(...edgeChains(model, i));
   }
   let indices: ArrayLike<number> = model.indices;
   let faceOfTriangle: ArrayLike<number> = model.faceOfTriangle;
@@ -86,13 +91,19 @@ export function outlineOfView(model: Model3D, hidden: ReadonlySet<number>, dir: 
     indices = keep;
     faceOfTriangle = faces;
   }
-  const r = projectView(
-    { positions: model.positions, indices, normals: model.normals, faceOfTriangle, facePlanar: model.faces.planar },
-    edges,
-    dir,
-    { up },
-  );
+  return { mesh: { positions: model.positions, indices, normals: model.normals, faceOfTriangle, facePlanar: model.faces.planar }, edges };
+}
+
+/** F-07 / DR-04: the model (minus hidden parts) as a drawing, seen and unseen lines apart. */
+export function drawModel(model: Model3D, hidden: ReadonlySet<number>, req: ViewRequest): ModelDrawing | { error: string } {
+  const { mesh, edges } = shownGeometry(model, hidden);
+  const nothing = { error: "Nothing to project - every part is hidden or the model is empty." };
+  if (req.kind === "three") {
+    const r = threeViews(mesh, edges, { angle: req.angle });
+    return r ? { visible: r.visible, hidden: r.hidden, name: `${model.name} - 3 views` } : nothing;
+  }
+  const r = projectView(mesh, edges, req.dir, { up: req.up, layer: VISIBLE_LAYER, hiddenLayer: HIDDEN_LAYER });
   if (!r) return { error: "That view direction is degenerate." };
-  if (r.entities.length === 0) return { error: "Nothing to project - every part is hidden or the model is empty." };
-  return { entities: r.entities, name: `${model.name} - ${label} view` };
+  if (r.entities.length === 0) return nothing;
+  return { visible: r.entities, hidden: r.hidden, name: `${model.name} - ${req.label} view` };
 }

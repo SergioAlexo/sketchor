@@ -8,8 +8,8 @@ import { SketchDocument } from "./document";
 import { parseDxf } from "./dxf";
 import { entitiesToDxf2018 } from "./dxfw";
 import type { CircleEntity, Entity } from "./entities";
-import { gridCells, type PatternSpec } from "./pattern";
-import { createPatternCommands, mirrorAxisLine, patternOf, patternRecords, updatePatternCommands } from "./patternRecord";
+import { gridCells, pathPatternCopyCount, type PatternSpec } from "./pattern";
+import { createPatternCommands, mirrorAxisLine, pathArrayCommands, patternOf, patternRecords, updatePatternCommands } from "./patternRecord";
 
 const source: Entity = { id: "c", type: "circle", center: { x: 0, y: 0 }, radius: 5 };
 const grid = (columns: number, columnSpacing = 20, rows = 1): PatternSpec => ({ kind: "rectangular", columns, rows, columnSpacing, rowSpacing: 30 });
@@ -94,7 +94,7 @@ describe("editable path arrays", () => {
   const setup = () => {
     const doc = new SketchDocument();
     const bus = new CommandBus(doc);
-    bus.execute({ type: "add-entity", entity: source });
+    bus.execute({ type: "add-entity", entity: { ...source, center: { x: 0, y: -20 } } as Entity });
     const path: Entity = { id: "p", type: "line", a: { x: 0, y: 0 }, b: { x: 100, y: 0 } };
     bus.execute({ type: "add-entity", entity: path });
     const spec = { kind: "path", path: "p", mode: "count", count: 3, spacing: 0, align: false } as const;
@@ -179,5 +179,46 @@ describe("a grid that follows a line", () => {
     expect(ends()).toEqual(["-20,0", "-40,0"]);
     bus.undo();
     expect(ends()).toEqual(["0,20", "0,40"]);
+  });
+});
+
+describe("pathArrayCommands", () => {
+  const setup = () => {
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    bus.execute({ type: "add-entity", entity: source });
+    bus.execute({ type: "add-entity", entity: { id: "p", type: "line", a: { x: 0, y: 0 }, b: { x: 100, y: 0 } } });
+    return { doc, bus };
+  };
+  const spec = { path: "p", mode: "count", count: 3, spacing: 0, align: true, replaceSource: true } as const;
+
+  it("linked: records the array and never deletes the originals", () => {
+    const { doc, bus } = setup();
+    bus.execute({ type: "batch", commands: pathArrayCommands(doc, ["c"], spec, true) });
+    expect(doc.get("c")).toBeDefined();
+    expect(patternRecords(doc)).toHaveLength(1);
+    expect(patternRecords(doc)[0].spec).not.toHaveProperty("replaceSource");
+  });
+  it("not linked: plain copies, originals replaced when asked", () => {
+    const { doc, bus } = setup();
+    bus.execute({ type: "batch", commands: pathArrayCommands(doc, ["c"], spec, false) });
+    expect(doc.get("c")).toBeUndefined();
+    expect(patternRecords(doc)).toHaveLength(0);
+    expect(doc.all().filter((e) => e.type === "circle")).toHaveLength(3);
+  });
+
+  it("never stacks a copy on an original that already stands on the path", () => {
+    // Two identical outlines on one spot are cut twice.
+    const kept = { ...spec, replaceSource: false };
+    for (const linked of [true, false]) {
+      const { doc, bus } = setup();
+      const circles = () => doc.all().flatMap((e) => (e.type === "circle" ? [e.center.x] : [])).sort((a, b) => a - b);
+      expect(pathPatternCopyCount(doc, kept, [source])).toBe(2);
+      bus.execute({ type: "batch", commands: pathArrayCommands(doc, ["c"], kept, linked) });
+      expect(circles()).toEqual([0, 50, 100]);
+      if (!linked) continue;
+      bus.execute({ type: "batch", commands: updatePatternCommands(doc, "P1", { ...kept, kind: "path", count: 5 }) });
+      expect(circles()).toEqual([0, 25, 50, 75, 100]);
+    }
   });
 });

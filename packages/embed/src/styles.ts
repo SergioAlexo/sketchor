@@ -123,7 +123,7 @@ button:focus-visible, a.btn:focus-visible { outline: 2px solid var(--sketchor-ac
 .measure .v { font-weight: 650; text-align: right; white-space: nowrap; }
 :host([data-full]) .hint { display: block; }
 
-/* E-06: layer toggles, for a drawing with more than one layer, in full view only. */
+/* E-06: show/hide list in full view only: a drawing's layers or a model's parts, when there is more than one. */
 .layers { position: absolute; left: 12px; top: 52px; display: none; max-width: min(300px, calc(100% - 24px)); }
 :host([data-full][data-layers]) .layers { display: grid; gap: 6px; justify-items: start; }
 .layers-btn { display: inline-flex; height: 30px; padding: 0 12px; border-radius: 999px; font-weight: 600; }

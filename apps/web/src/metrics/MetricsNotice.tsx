@@ -1,4 +1,5 @@
 import { dismissMetricsNotice, isMetricsConfigured, setMetricsEnabled, useMetrics } from "./metrics";
+import { t } from "../i18n";
 
 /**
  * The one-time strip under the toolbar that makes opt-out statistics fair:
@@ -12,14 +13,13 @@ export function MetricsNotice() {
   return (
     <div className="metrics-notice" data-testid="metrics-notice">
       <span className="metrics-notice-text">
-        Sketchor sends anonymous usage statistics — which features get used, the app version and OS. Never your
-        drawings, file names or anything that identifies you. You can change this any time in the update popover.
+        {t("metrics.notice")}
       </span>
       <button className="update-later" data-testid="metrics-notice-off" onClick={() => setMetricsEnabled(false)}>
-        Turn off
+        {t("metrics.off")}
       </button>
       <button className="update-primary" data-testid="metrics-notice-ok" onClick={dismissMetricsNotice}>
-        OK
+        {t("common.ok")}
       </button>
     </div>
   );

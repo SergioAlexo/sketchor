@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { DimensionEntity } from "@sketchor/core";
 import { activateConfiguration, captureConfiguration, configurations, matchesConfiguration, evaluateValue, paramEnv, PARAMS_TABLE, resolveParams, validateParam } from "@sketchor/core";
 import { bus, doc, useApp } from "../state/store";
+import { t } from "../i18n";
 
 /**
  * The Variables panel (T-45): named parameters (`width = 100`, `half = width/2`)
@@ -33,7 +34,7 @@ function ParamRow({ name, expression, comment }: { name: string; expression: str
         aria-invalid={!!(error ?? resolved?.error)}
       />
       <span className="variable-value">{resolved?.value !== undefined ? String(Math.round(resolved.value * 1e6) / 1e6) : "!"}</span>
-      <button className="btn ghost sm" title="Delete variable" onClick={() => bus.execute({ type: "delete-param", name })}>
+      <button className="btn ghost sm" title={t("variables.delete")} onClick={() => bus.execute({ type: "delete-param", name })}>
         ✕
       </button>
     </div>
@@ -59,10 +60,10 @@ function DimensionExpression({ dim }: { dim: DimensionEntity }) {
   };
   return (
     <div className="variable-row" data-testid="dim-expression">
-      <span className="variable-name">value =</span>
+      <span className="variable-name">{t("variables.value")}</span>
       <input
         className="propspanel-input"
-        placeholder={angular ? "e.g. 90 or ang" : "e.g. width / 2 + 5"}
+        placeholder={angular ? t("variables.exampleAngle") : t("variables.exampleLength")}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onBlur={commit}
@@ -94,7 +95,7 @@ function Configurations() {
   return (
     <>
       <div className="constraint-listhead">
-        <span>Configurations — saved sets of these values</span>
+        <span>{t("variables.configurations")}</span>
       </div>
       {rows.map((row) => (
         <div className="variable-row" key={row.name} data-testid={`configuration-${row.name}`}>
@@ -103,20 +104,20 @@ function Configurations() {
             {row.name}
           </span>
           <button className="btn ghost sm" data-testid="configuration-use" onClick={() => use(row.name)}>
-            Use
+            {t("variables.use")}
           </button>
-          <button className="btn ghost sm" title="Overwrite with the current values" onClick={() => save(row.name)}>
-            Update
+          <button className="btn ghost sm" title={t("variables.updateTitle")} onClick={() => save(row.name)}>
+            {t("variables.update")}
           </button>
-          <button className="btn ghost sm" title="Delete configuration" onClick={() => bus.execute({ type: "delete-table-record", table: "configurations", name: row.name })}>
+          <button className="btn ghost sm" title={t("variables.deleteConfiguration")} onClick={() => bus.execute({ type: "delete-table-record", table: "configurations", name: row.name })}>
             ✕
           </button>
         </div>
       ))}
       <div className="variable-row">
-        <input className="propspanel-input" placeholder="configuration name" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && save(name)} data-testid="configuration-name" />
+        <input className="propspanel-input" placeholder={t("variables.configurationName")} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && save(name)} data-testid="configuration-name" />
         <button className="btn sm" onClick={() => save(name)} data-testid="configuration-save">
-          Save current
+          {t("variables.saveCurrent")}
         </button>
       </div>
       {error && <div className="constraint-listhead">{error}</div>}
@@ -150,29 +151,29 @@ export function VariablesPanel({ onClose }: { onClose: () => void }) {
   return (
     <aside className="propspanel" data-testid="variables-panel">
       <div className="layerpanel-header">
-        <span>Variables</span>
-        <button className="btn ghost sm" onClick={onClose} title="Close">
+        <span>{t("variables.heading")}</span>
+        <button className="btn ghost sm" onClick={onClose} title={t("common.close")}>
           ✕
         </button>
       </div>
       <div className="constraint-listhead">
-        <span>{records.length} defined — mm and radians; units: mm cm m in ft deg rad</span>
+        <span>{t("variables.defined", { count: records.length })}</span>
       </div>
       {records.map((r) => (
         <ParamRow key={`${r.name}:${String(r.expression)}`} name={r.name} expression={String(r.expression ?? "")} comment={typeof r.comment === "string" ? r.comment : undefined} />
       ))}
       <div className="variable-row">
-        <input className="propspanel-input" placeholder="name" value={name} onChange={(e) => setName(e.target.value)} data-testid="variable-new-name" />
+        <input className="propspanel-input" placeholder={t("variables.name")} value={name} onChange={(e) => setName(e.target.value)} data-testid="variable-new-name" />
         <input
           className="propspanel-input"
-          placeholder="expression"
+          placeholder={t("variables.expression")}
           value={expr}
           onChange={(e) => setExpr(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && add()}
           data-testid="variable-new-expr"
         />
         <button className="btn sm" onClick={add} data-testid="variable-add">
-          Add
+          {t("common.add")}
         </button>
       </div>
       {error && <div className="constraint-listhead">{error}</div>}
@@ -180,7 +181,7 @@ export function VariablesPanel({ onClose }: { onClose: () => void }) {
       {dim && (
         <>
           <div className="constraint-listhead">
-            <span>Selected dimension</span>
+            <span>{t("variables.selectedDimension")}</span>
           </div>
           <DimensionExpression key={`${dim.id}:${dim.expression ?? ""}`} dim={dim} />
         </>

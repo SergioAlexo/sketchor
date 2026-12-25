@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { attributeValue, editableAttributes, withAttributeValues } from "@sketchor/core";
 import { bus, doc, useApp } from "../state/store";
 import { AttributeInput } from "./AttributeInput";
+import { t } from "../i18n";
 
 /** ATTEDIT (B-05): one field per editable tag of the chosen insert; OK applies them as a single undoable update. */
 export function AttEditDialog() {
@@ -25,8 +26,8 @@ export function AttEditDialog() {
   };
   return (
     <div className="fill-panel" data-testid="attedit-dialog" style={{ minWidth: 320, top: "30%" }}>
-      <strong>Attributes of {insert.block}</strong>
-      {defs.length === 0 && <div className="straighten-hint">This block has no editable attributes.</div>}
+      <strong>{t("attedit.heading", { block: insert.block })}</strong>
+      {defs.length === 0 && <div className="straighten-hint">{t("attedit.none")}</div>}
       {defs.map((a) => (
         <div className="fill-row" key={a.tag}>
           <label style={{ flex: 1 }}>
@@ -44,8 +45,8 @@ export function AttEditDialog() {
         </div>
       ))}
       <div className="fill-row">
-        <button className="btn" data-testid="attedit-ok" onClick={apply}>OK</button>
-        <button className="btn ghost" data-testid="attedit-cancel" onClick={() => close(null)}>Cancel</button>
+        <button className="btn" data-testid="attedit-ok" onClick={apply}>{t("common.ok")}</button>
+        <button className="btn ghost" data-testid="attedit-cancel" onClick={() => close(null)}>{t("common.cancel")}</button>
       </div>
     </div>
   );

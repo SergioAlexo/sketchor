@@ -1,12 +1,14 @@
 import { pickerAccept } from "../../android/androidBridge";
+import { NEST_LANGUAGE_NAMES, NEST_LOCALES, scriptJson } from "./nestI18n";
 
 /**
  * The "Sheet Nesting" panel (a ~380px docked, sandboxed iframe). It holds no
  * job logic: the plugin sends a `view` (the job, per-field status, parts with
  * lengths already formatted in the display unit, which options the chosen
  * engine does not support) and the panel renders it and posts small patches
- * back. All user-visible strings live in the `T` table at the top of the
- * script so translations can be added later.
+ * back. Every user-visible string comes from `nestI18n/` (RN-52): add it to
+ * `en.ts` and the other languages, never as a literal here. Text the plugin
+ * sends in English goes through `tm()`.
  *
  * Nesting engine based on the Sheet Nesting Calculator by Oleksandr Borenko.
  */
@@ -110,49 +112,64 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
       // Single quotes too: almost every attribute below is written value='...', so a name with an apostrophe would otherwise end it.
       const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-      // All user-visible strings in one table so translations can be added later.
-      const T = {
-        material: "Material", materials: { al5052: "Aluminium 5052", al6061: "Aluminium 6061", ss: "Stainless steel", cs: "Carbon steel", plastic: "Plastic", plywood: "Plywood", stone: "Stone", quartz: "Quartz" },
-        sheet: "Sheet", standard: "Standard sheet", stock: "Stock on hand", addSize: "+ size", removeSize: "Remove size", addRow: "+ Add row", buyExtra: "Also buy extra sheets of the standard size",
-        thickness: "Thickness", gauge: "Gauge...", machine: "Machine", machines: { laser: "Laser", waterjet: "Waterjet", router: "CNC router", other: "Other" },
-        engine: "Engine", raster: "Raster (fast)", trueShape: "True shape (exact)",
-        engineHint: "Raster: default - fast, handles any quantity. True shape: pick for few large parts with tight kerf, or when you need exact clearance or mirroring.",
-        cutting: "Cutting parameters", estimate: "Estimates - set your machine's values.", kerf: "Kerf", web: "Web (gap)", margin: "Edge margin", clamp: "Clamp strip", bedW: "Bed width", bedH: "Bed height", speeds: "Cutting speeds", speedsHint: "For the cutting-time estimate and the G-code feed. Leave blank to use the built-in laser estimate shown in grey.", feed: "Feed rate (per min)", rapid: "Rapid (per min)", pierce: "Pierce time (s)",
-        accuracy: "Accuracy", acc: { fast: "Fast", normal: "Normal", precise: "Precise" }, time: "Optimise for", times: { 0: "First result", 10000: "10 s", 30000: "30 s", 120000: "2 min" },
-        units: "Display units", unitNames: { in: "Inches (fractions)", indec: "Inches (decimal)", ftin: "Feet-inches", mm: "mm", cm: "cm", m: "m" },
-        trueOpts: "True shape options", gravity: "Gravity", minHole: "Min hole size", tabCount: "Tabs per contour", prio: { high: "High priority", normal: "Normal", low: "Low priority" }, due: "Due", prioHint: "High-priority and earlier-due parts are nested first, so they land on the first sheets - and are the last left out when the stock runs out.", commonLine: "Common-line cutting", commonHint: "Parts are nested one kerf apart (the web gap is ignored) and an edge two parts share is cut once - less cutting, fewer pierces. Works best with the True shape engine and parts with straight edges. In manual nesting, keep parts one kerf apart for their edges to be shared.", leadIn: "Lead-in", leadIns: { line: "Straight", arc: "Arc (tangent)" }, tabWidth: "Tab width", gcodeOpts: "G-code", post: "Post-processor", postEdit: "Edit...", postDelete: "Delete", postEditOwn: "Edit post-processor", postEditCopy: "New post-processor (a copy you can change)", postName: "Name", postOn: "Beam on", postOff: "Beam off", postEnd: "Program end", postHeader: "Header lines (one per line)", postDwell: "Pierce dwell", postComments: "Comments", postSave: "Save", postSaveCopy: "Save as my post-processor", postCancel: "Cancel", search: "Search", searches: { quick: "Quick", normal: "Normal", thorough: "Thorough" },
-        grav: { "bottom-left": "Bottom-left", "bottom-right": "Bottom-right", "top-left": "Top-left", "top-right": "Top-right" },
-        parts: "Parts", addSelection: "+ Add selection", addFiles: "+ Add files", noParts: "No parts yet - select closed shapes and click Add selection, or add DXF/DWG files.",
-        qty: "Qty", rot: { none: "No rotation", flip: "0 / 180", r90: "Every 90", r45: "Every 45", r30: "Every 30", r15: "Every 15", r10: "Every 10", free: "Any angle" },
-        holes: "holes", mirror: "Mirror", inHoles: "In holes", fileUnit: "File units", fileUnits: { "": "As in file", 1: "inch", 4: "mm", 5: "cm", 6: "m", 2: "foot" },
-        calculate: "Calculate", stop: "Stop", clear: "Clear", check: "Check nest", saveJob: "Save job", openJob: "Open job",
-        fillIn: "Fill in the orange fields", ready: "Ready to calculate", gone: "Drawing no longer found", bedWarn: "The sheet is larger than the machine bed.",
-        results: "Results", kpi: { sheets: "Sheets", sheetsUsed: "Sheets used", toBuy: "To purchase", util: "Utilisation", placed: "Parts placed", cut: "Cut length", pierce: "Pierces", time: "Cut time (est.)" },
-        stockUsage: "Stock usage", offcuts: "Usable offcuts", saveOffcuts: "Save offcuts as stock", notPlaced: "Not placed", dxf: "DXF", allZip: "All as ZIP", gcode: "G-code", toolpath: "Toolpath", toolpathTip: "Open the cut order, pierces and rapids for this sheet in a new tab",
-        manual: "Manual", groupsMode: "Multi-material (list / CSV)", bomHint: "Load a CSV or paste the parts list here: Part, Qty, Material, Thickness (optional: Rotation, Priority, Due, Sheet)...", loadCsv: "Load CSV...", addDrawings: "Add drawings...", chooseFolder: "Choose folder", makeGroups: "Groups from the list",
-        csvHint: "One group per material + thickness, each nested on its own sheets with its own kerf - one Calculate covers every thickness. Part names are looked up as DXF files in the folder, then in the added drawings.",
-        noFolder: "No drawing folder chosen and no drawings added - part numbers are looked up as DXF files.", added: "added drawing(s)", noGroups: "No groups yet - load a CSV (or paste a parts list) and click Groups from the list.", group: "Group", of: "of",
-        kerfGroup: "Kerf", kerfFrom: { group: "this group's own", machine: "from the machine file", job: "the job's kerf" },
-        credit: "Nesting engine based on the Sheet Nesting Calculator by Oleksandr Borenko",
-        tabs: { sheets: "Sheets", tubes: "Tubes", bars: "Bars", offcuts: "Offcuts", machines: "Machines" },
-        useOffcuts: "Cut from matching offcuts first", useOffcutsHint: "Offcuts in the library of this material and thickness are used before a fresh sheet - largest first. Manage them on the Offcuts tab.", offcutsAvail: "in the library", offcutsUsed: "Offcuts used from the library", newOffcuts: "New usable offcuts", updateLib: "Update offcut library", updateLibHint: "Takes the offcuts this nest used out of the library, adds its new offcuts, and takes the stock-on-hand sheets it used off the stock list. Do this once the sheets are cut.", libUpdated: "Offcut library updated.",
-        libHint: "Offcuts kept from earlier jobs, by material and thickness. Sheet Nesting cuts from the matching ones first when the job ticks Cut from matching offcuts first; after cutting, Update offcut library in the results takes the used ones out and adds the new ones.", libEmpty: "No offcuts yet - nest a job and click Update offcut library in the results, or add one here.", libAdd: "Add offcut", libMatch: "matches this job", libHdr: ["Size", "Material", "Thick.", "Qty", "From"],
-        dropHere: "Drop DXF / DWG files here - each file is one part",
-        machineFile: "Machine file", noMachineFile: "None - use the values below", manageMachines: "Machines...",
-      };
-      const TT = {
-        unit: "Units", units: { in: "inches", ft: "feet", mm: "mm", m: "m" }, kerf: "Kerf (blade / beam)", trim: "End trim (squaring cut)", tail: "Tail (unusable drop)",
-        stock: "Stock lengths", stockHdr: ["Length", "Qty on hand", "Cost / bar"], addStock: "+ length", cuts: "Lengths to cut", cutsHdr: ["Label", "Length", "Qty"], cutsHdrTube: ["Label", "Length", "Qty", "&ang;1", "&ang;2", "Extra", "Holes"], angHint: "Mitre angle at each end, degrees from square (0 = square cut). + = long point on the bottom face: 45 and 45 is a frame piece, 45 and -45 a parallelogram. Length = long point to long point.", across: "Mitres across", acrossOpts: { b: "Height", a: "Width" }, turn: "Turn pieces so mitres share a cut", turnHint: "Lets the plan turn a piece end for end or roll it upside down (180 degrees about the tube axis) so neighbouring mitres share one cut - a frame piece nests against the next one with no wedge of waste.", sawCut: "Saw time per cut (s)", sawLoad: "Load per bar (s)", draw: "Draw on canvas", print: "Print report", drawHint: "Open the bars to scale in a new tab", turned: "* turned (see the cut list)", manualHint: "Arrange by hand: drag a piece along its bar to reorder it, onto another bar to move it, or into the To cut tray to take it off. Click a piece to turn it. A bar that gets too long turns red.", manualOn: "Arranged by hand", replan: "Re-plan automatically", update: "Update", toCut: "To cut", toCutEmpty: "Every piece is on a bar - drag one here to take it off.", extra: "More than ordered", addBar: "+ bar", split: "Split one off", removeBar: "Remove bar", endForEnd: "Turn end for end", upsideDown: "Upside down", toTray: "To tray", selected: "Selected", over: "too long by", addCut: "+ row",
-        calc: "Calculate", buy: "Get these bars", cutList: "Cut list", notPlaced: "Not placed", remnant: "drop", paste: "Paste list...", pasteHint: "One per line: length, qty, label (tab or comma separated)",
-        tube: "Tube / profile", shape: "Shape", shapes: { round: "Round tube / pipe", square: "Square tube", rect: "Rectangular tube", angle: "Angle", channel: "Channel", flat: "Flat bar" }, a: { round: "Outside diameter", other: "Width" }, b: "Height", wall: "Wall", material: "Material",
-        machine: "Tube laser", feed: "Feed (per min)", pierce: "Pierce (s)", index: "Index / rotate per cut (s)", load: "Bar load (s)", unload: "Part unload (s)", ppc: "Pierces per cut", fromFile: "from machine file", none: "None - enter values",
-        mHint: "One file per machine in the shop. The cut table gives feed, pierce and kerf per material and thickness; the motion values make the time match the machine (acceleration, corner stops, small holes, head lift, sheet loading).",
-        mNew: "+ Laser / waterjet", mNewTube: "+ Tube laser", mPreset: "+ Add Amada",
-        mPresetHint: "Amada fiber lasers: bed travel, motion and a cut table (feed, pierce, kerf, assist gas) for mild steel, stainless and aluminium, 1-25 mm. Typical starting values, not Amada's data - added as an editable copy, so check it against your machine's cutting conditions. Select it as the Machine file on the Sheets tab: each group's kerf and cut time then come from its thickness.", mCopy: "Duplicate", mDelete: "Delete", mImport: "Import...", mExport: "Export file", mNone: "No machine files yet.",
-        mName: "Name", mType: "Type", mTypes: { laser: "Laser", waterjet: "Waterjet", router: "CNC router", other: "Other", tube: "Tube laser" }, mUnits: "Units", mBedW: "Bed width", mBedH: "Bed length",
-        mRapid: "Rapid (per min)", mCutAcc: "Cut accel. (per s²)", mRapAcc: "Rapid accel. (per s²)", mLift: "Head up+down / pierce (s)", mCorner: "Corner stop above (°)", mSmall: "Small hole below", mSmallPct: "Small hole feed %", mLoad: "Load + unload / sheet (min)",
-        mRows: "Cut table", mRowsHdr: ["Material", "Thick.", "Feed/min", "Pierce s", "Kerf", "Note"], mAddRow: "+ row",
-      };
+      // RN-52: every language's strings (nestI18n/). T, TT and S are the current one's tables; setLang switches them.
+      const LOCALES = ${scriptJson(NEST_LOCALES)};
+      const LANG_NAMES = ${scriptJson(NEST_LANGUAGE_NAMES)};
+      let langPick = ""; // the user's choice; "" follows the browser / system
+      let lang = "en", T = LOCALES.en.t, TT = LOCALES.en.tt, S = LOCALES.en.s;
+      function autoLang() {
+        const list = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || "en"];
+        for (const l of list) { const c = String(l).toLowerCase().split("-")[0]; if (LOCALES[c]) return c; }
+        return "en";
+      }
+      function setLang(pick) {
+        langPick = LOCALES[pick] ? pick : "";
+        lang = langPick || autoLang();
+        T = LOCALES[lang].t; TT = LOCALES[lang].tt; S = LOCALES[lang].s;
+        document.documentElement.lang = lang;
+      }
+      setLang("");
+      /** Fills {name} placeholders. The result is plain text: escape it before it goes into HTML. */
+      const tf = (text, vars) => text.replace(/\{(\w+)\}/g, (all, k) => (vars[k] == null ? all : String(vars[k])));
+      // Messages arrive from the plugin in finished English; each English pattern in msg becomes a regex that picks its values out.
+      const MATCHERS = Object.keys(LOCALES.en.msg).map((key) => {
+        const names = [];
+        let size = 0;
+        const src = LOCALES.en.msg[key].split(/(\{\w+\}|\[s\])/).map((part) => {
+          if (part === "[s]") return "s?";
+          const m = /^\{(\w+)\}$/.exec(part);
+          if (m) { names.push(m[1]); return /^n\d*$/.test(m[1]) ? "(\\d[\\d.,]*)" : "([\\s\\S]+?)"; }
+          size += part.length;
+          return part.replace(/[$.*+?^{}()|[\]\\]/g, "\\$&");
+        }).join("");
+        return { key, names, size, re: new RegExp("^" + src + "$") };
+      }).sort((a, b) => b.size - a.size);
+      function tmWhole(text) {
+        for (const m of MATCHERS) {
+          const hit = m.re.exec(text);
+          if (!hit) continue;
+          const vars = {};
+          m.names.forEach((n, i) => { vars[n] = n === "reason" || n === "material" ? tm(hit[i + 1]) : hit[i + 1]; });
+          return tf(LOCALES[lang].msg[m.key], vars);
+        }
+        return null;
+      }
+      /** Translates a message from the plugin: whole, else line by line, else each "name: reason" of a list. Unknown text stays as it is. */
+      function tm(msg) {
+        const text = String(msg == null ? "" : msg);
+        if (lang === "en" || !text) return text;
+        const whole = tmWhole(text);
+        if (whole !== null) return whole;
+        for (const sep of ["\n", "; "]) if (text.indexOf(sep) >= 0) return text.split(sep).map(tm).join(sep);
+        for (let i = text.indexOf(": "); i >= 0; i = text.indexOf(": ", i + 1)) {
+          const tail = tmWhole(text.slice(i + 2));
+          if (tail !== null) return text.slice(0, i + 2) + tail;
+        }
+        return text;
+      }
+      function langRow() {
+        return "<div class='credit'><label>" + S.language + " <select data-id='language' data-lang='1' style='width:auto'>" + optionsHtml(Object.assign({ "": S.languageAuto }, LANG_NAMES), langPick, [""].concat(Object.keys(LANG_NAMES))) + "</select></label></div>";
+      }
       const ROT_KEYS = ["none", "flip", "r90", "r45", "r30", "r15", "r10", "free"];
 
       let V = null; // last view from the plugin
@@ -172,15 +189,6 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
         return u ? u.reason : "";
       }
       const isRaster = () => V && V.job.engine === "raster";
-      const RASTER_ONLY_NA = {
-        gravity: "Raster nesting always fills from the sheet's start edge; gravity is a True shape option.",
-        minHole: "Raster nesting fills every hole large enough automatically; the minimum hole size is a True shape option.",
-        search: "Raster nesting uses the optimisation time above; Search level is a True shape option.",
-        mirror: "The raster engine does not mirror parts; use True shape.",
-        inHoles: "Raster nesting fills holes automatically.",
-        accuracy: "Accuracy applies to the raster engine only (True shape is exact).",
-        time: "True shape uses its Search level instead of a time budget.",
-      };
       function lenField(id, label, f, st, extraAttr) {
         const units = ["in", "mm", "cm", "m", "ft"].map((u) => "<option" + (f.u === u ? " selected" : "") + ">" + u + "</option>").join("");
         return "<label class='fld'><span class='t'>" + esc(label) + "</span><span class='lf'>" +
@@ -209,19 +217,19 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
 
       function jobCard() {
         const j = V.job, st = V.status;
-        let h = "<div class='card'><h4>Job</h4>";
+        let h = "<div class='card'><h4>" + S.job + "</h4>";
         if (j.mode === "manual") {
         h += "<label class='fld'><span class='t'>" + T.material + "</span><select data-id='material' data-set='material'>" + optionsHtml(T.materials, j.material, V.materials) + "</select></label>";
         h += "<div class='seg'><button data-act='source' data-v='standard' class='" + (j.sheetSource === "standard" ? "on" : "") + "'>" + T.standard + "</button><button data-act='source' data-v='stock' class='" + (j.sheetSource === "stock" ? "on" : "") + "'>" + T.stock + "</button></div>";
         const sheetSel = V.sheetOptions.map((s, i) => "<option value='" + i + "'" + (Math.abs(s.w - j.sheet.w) < 1e-6 && Math.abs(s.h - j.sheet.h) < 1e-6 ? " selected" : "") + ">" + esc(s.label) + (s.custom ? " *" : "") + "</option>").join("");
         const curCustom = V.sheetOptions.some((s) => s.custom && Math.abs(s.w - j.sheet.w) < 1e-6 && Math.abs(s.h - j.sheet.h) < 1e-6);
-        h += "<label class='fld'><span class='t'>" + (j.sheetSource === "stock" ? "Standard size (for buying extra)" : T.sheet) + "</span><span class='lf'><select data-id='sheet' data-sheet='1'>" + sheetSel + "</select>" +
-          "<button class='ghost sm' data-act='custom-toggle' title='Add a custom sheet size'>" + T.addSize + "</button>" + (curCustom ? "<button class='ghost sm' data-act='custom-remove' title='" + T.removeSize + "'>&#10005;</button>" : "") + "</span></label>";
+        h += "<label class='fld'><span class='t'>" + (j.sheetSource === "stock" ? S.standardForExtra : T.sheet) + "</span><span class='lf'><select data-id='sheet' data-sheet='1'>" + sheetSel + "</select>" +
+          "<button class='ghost sm' data-act='custom-toggle' title='" + esc(S.addSizeTip) + "'>" + T.addSize + "</button>" + (curCustom ? "<button class='ghost sm' data-act='custom-remove' title='" + T.removeSize + "'>&#10005;</button>" : "") + "</span></label>";
         if (customOpen) {
-          h += "<div class='row tight' style='margin-bottom:6px'><input data-id='cw' placeholder='W' style='flex:1'><input data-id='ch' placeholder='H' style='flex:1'><span class='muted'>" + esc(V.bareUnit) + "</span><button class='sm' data-act='custom-add'>Add</button></div>";
+          h += "<div class='row tight' style='margin-bottom:6px'><input data-id='cw' placeholder='" + S.w + "' style='flex:1'><input data-id='ch' placeholder='" + S.h + "' style='flex:1'><span class='muted'>" + esc(V.bareUnit) + "</span><button class='sm' data-act='custom-add'>" + S.add + "</button></div>";
         }
         if (j.sheetSource === "stock") {
-          h += "<div class='muted' style='font-size:10px'>Name / W / H (" + esc(V.bareUnit) + ") / Qty</div>";
+          h += "<div class='muted' style='font-size:10px'>" + esc(tf(S.stockCols, { unit: V.bareUnit })) + "</div>";
           h += V.stockRows.map((r, i) => "<div class='stockrow' data-row='" + i + "'><input data-id='sn" + i + "' data-stock='name' value='" + esc(r.name) + "'><input data-id='sw" + i + "' data-stock='w' value='" + esc(r.w) + "'><input data-id='sh" + i + "' data-stock='h' value='" + esc(r.h) + "'><input data-id='sq" + i + "' data-stock='qty' value='" + esc(r.qty) + "' placeholder='&infin;'><button class='icon' data-act='stock-del' data-i='" + i + "'>&#10005;</button></div>").join("");
           h += "<div class='row'><button class='ghost sm' data-act='stock-add'>" + T.addRow + "</button><label style='margin:0'><input type='checkbox' data-set='buyExtra'" + (j.buyExtra ? " checked" : "") + ">" + T.buyExtra + "</label></div>";
         }
@@ -242,14 +250,14 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
         const sheetProfiles = (V.profiles || []).filter((p) => p.type !== "tube");
         h += "<label class='fld'><span class='t'>" + T.machineFile + "</span><span class='lf'><select data-id='profileId' data-set='profileId' style='flex:1;min-width:0'><option value=''>" + T.noMachineFile + "</option>" +
           sheetProfiles.map((p) => "<option value='" + esc(p.id) + "'" + (p.id === V.profileId ? " selected" : "") + ">" + esc(p.name) + "</option>").join("") + "</select><button class='ghost sm' data-act='tab' data-v='machines'>" + T.manageMachines + "</button></span></label>";
-        h += (V.engineHint && V.engineHint.length ? V.engineHint : [T.engineHint]).map((l, i) => "<div class='muted' style='font-size:10px" + (i > 0 ? ";color:var(--sk-warn,#e0a030)" : "") + "'>" + esc(l) + "</div>").join("");
+        h += (V.engineHint && V.engineHint.length ? V.engineHint : [T.engineHint]).map((l, i) => "<div class='muted' style='font-size:10px" + (i > 0 ? ";color:var(--sk-warn,#e0a030)" : "") + "'>" + esc(tm(l)) + "</div>").join("");
         return h + "</div>";
       }
 
       function cuttingCard() {
         const j = V.job, st = V.status, p = j.params, ras = isRaster();
         let h = "<details class='card' data-cutting='1'" + (cuttingOpen || postDraft ? " open" : "") + "><summary>" + T.cutting + "</summary><div class='muted' style='font-size:10px;margin-bottom:4px'>" + T.estimate + "</div><div class='grid2'>";
-        h += lenField("kerf", j.machine === "router" ? "Bit diameter (kerf)" : T.kerf, p.kerf, st.kerf);
+        h += lenField("kerf", j.machine === "router" ? S.bitKerf : T.kerf, p.kerf, st.kerf);
         h += lenField("web", T.web, p.web, st.web);
         h += lenField("margin", T.margin, p.margin, st.margin);
         if (j.machine === "laser") h += lenField("clamp", T.clamp, p.clamp, st.clamp);
@@ -257,25 +265,25 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
         h += lenField("bedH", T.bedH, p.bedH, st.bedH);
         const fromFile = !!(V.profileId && V.speedAuto && V.speedAuto.profile);
         const sa = V.speedAuto || {};
-        h += "</div><h4 style='margin-top:6px'>" + T.speeds + "</h4><div class='muted' style='font-size:10px;margin-bottom:4px" + (fromFile ? ";opacity:1;color:#4f9d69" : "") + "'>" + esc(fromFile ? sa.profile : sa.none ? sa.none : T.speedsHint) + "</div><div class='grid2'>";
+        h += "</div><h4 style='margin-top:6px'>" + T.speeds + "</h4><div class='muted' style='font-size:10px;margin-bottom:4px" + (fromFile ? ";opacity:1;color:#4f9d69" : "") + "'>" + esc(fromFile ? tm(sa.profile) : sa.none ? tm(sa.none) : T.speedsHint) + "</div><div class='grid2'>";
         const dis = fromFile ? " disabled" : "";
         h += fromFile ? speedField("feed", T.feed, { v: "", u: (p.feed || {}).u || V.bareUnit || "in" }, sa.feedMm).replace(/<input /, "<input disabled ").replace(/<select /, "<select disabled ") : speedField("feed", T.feed, p.feed, sa.feedMm || 0);
         h += fromFile ? speedField("rapid", T.rapid, { v: "", u: (p.rapid || {}).u || V.bareUnit || "in" }, sa.rapidMm).replace(/<input /, "<input disabled ").replace(/<select /, "<select disabled ") : speedField("rapid", T.rapid, p.rapid, sa.rapidMm || 0);
         h += "<label class='fld'><span class='t'>" + T.pierce + "</span><input data-id='pierce' data-pierce='1' value='" + (fromFile ? "" : esc(p.pierce || "")) + "' placeholder='" + esc(sa.pierce || "") + "'" + dis + "></label>";
         h += "</div><div class='grid2'>";
-        h += "<label class='fld' title='" + esc(ras ? "" : RASTER_ONLY_NA.accuracy) + "'><span class='t'>" + T.accuracy + "</span><select data-id='accuracy' data-set='accuracy'" + (ras ? "" : " disabled") + ">" + optionsHtml(T.acc, j.accuracy) + "</select></label>";
-        h += "<label class='fld' title='" + esc(ras ? "" : RASTER_ONLY_NA.time) + "'><span class='t'>" + T.time + "</span><select data-id='timeMs' data-set='timeMs'" + (ras ? "" : " disabled") + ">" + optionsHtml(T.times, j.timeMs, [0, 10000, 30000, 120000]) + "</select></label>";
+        h += "<label class='fld' title='" + esc(ras ? "" : S.naAccuracy) + "'><span class='t'>" + T.accuracy + "</span><select data-id='accuracy' data-set='accuracy'" + (ras ? "" : " disabled") + ">" + optionsHtml(T.acc, j.accuracy) + "</select></label>";
+        h += "<label class='fld' title='" + esc(ras ? "" : S.naTime) + "'><span class='t'>" + T.time + "</span><select data-id='timeMs' data-set='timeMs'" + (ras ? "" : " disabled") + ">" + optionsHtml(T.times, j.timeMs, [0, 10000, 30000, 120000]) + "</select></label>";
         h += "<label class='fld'><span class='t'>" + T.units + "</span><select data-id='outputUnit' data-set='outputUnit'>" + optionsHtml(T.unitNames, j.outputUnit) + "</select></label></div>";
         h += "<h4 style='margin-top:6px'>" + T.trueOpts + "</h4><div class='grid2'>";
-        h += "<label class='fld' title='" + esc(ras ? RASTER_ONLY_NA.gravity : "") + "'><span class='t'>" + T.gravity + "</span><select data-id='gravity' data-set='gravity'" + (ras ? " disabled" : "") + ">" + optionsHtml(T.grav, j.gravity) + "</select></label>";
-        h += "<label class='fld' title='" + esc(ras ? RASTER_ONLY_NA.search : "") + "'><span class='t'>" + T.search + "</span><select data-id='searchLevel' data-set='searchLevel'" + (ras ? " disabled" : "") + ">" + optionsHtml(T.searches, j.searchLevel) + "</select></label>";
-        h += "<label class='fld' title='" + esc(ras ? RASTER_ONLY_NA.minHole : "") + "'><span class='t'>" + T.minHole + "</span><input data-id='minHole' data-minhole='1' value='" + esc(j.minHoleArea > 0 ? Math.round(Math.sqrt(j.minHoleArea) * 100) / 100 : "") + "' placeholder='mm'" + (ras ? " disabled" : "") + "></label></div>";
+        h += "<label class='fld' title='" + esc(ras ? S.naGravity : "") + "'><span class='t'>" + T.gravity + "</span><select data-id='gravity' data-set='gravity'" + (ras ? " disabled" : "") + ">" + optionsHtml(T.grav, j.gravity) + "</select></label>";
+        h += "<label class='fld' title='" + esc(ras ? S.naSearch : "") + "'><span class='t'>" + T.search + "</span><select data-id='searchLevel' data-set='searchLevel'" + (ras ? " disabled" : "") + ">" + optionsHtml(T.searches, j.searchLevel) + "</select></label>";
+        h += "<label class='fld' title='" + esc(ras ? S.naMinHole : "") + "'><span class='t'>" + T.minHole + "</span><input data-id='minHole' data-minhole='1' value='" + esc(j.minHoleArea > 0 ? Math.round(Math.sqrt(j.minHoleArea) * 100) / 100 : "") + "' placeholder='mm'" + (ras ? " disabled" : "") + "></label></div>";
         h += "<h4 style='margin-top:6px'>" + T.gcodeOpts + "</h4><div class='grid2'>";
         const ownPost = (V.posts || []).some((p) => p.id === V.postId && p.custom);
         h += "<label class='fld' style='grid-column:1/-1'><span class='t'>" + T.post + "</span><span class='lf'><select data-id='postId' data-set='postId' style='flex:1;min-width:0'>" + (V.posts || []).map((p) => "<option value='" + esc(p.id) + "'" + (p.id === V.postId ? " selected" : "") + ">" + esc(p.name) + "</option>").join("") + "</select>" +
           "<button class='ghost sm' data-act='post-edit'>" + T.postEdit + "</button>" + (ownPost ? "<button class='ghost sm' data-act='post-delete'>" + T.postDelete + "</button>" : "") + "</span></label>";
         if (postDraft) h += "</div>" + postEditor() + "<div class='grid2'>";
-        h += "<label class='fld' title='Arc: a quarter circle that joins the edge tangentially - no dwell mark where the cut meets the part. Falls back to straight where it does not fit (small holes) and on contours with tabs.'><span class='t'>" + T.leadIn + "</span><select data-id='leadIn' data-set='leadIn'>" + optionsHtml(T.leadIns, j.leadIn || "line") + "</select></label>";
+        h += "<label class='fld' title='" + esc(S.leadInHint) + "'><span class='t'>" + T.leadIn + "</span><select data-id='leadIn' data-set='leadIn'>" + optionsHtml(T.leadIns, j.leadIn || "line") + "</select></label>";
         h += "<label class='fld' style='grid-column:1/-1' title='" + esc(T.commonHint) + "'><input type='checkbox' data-set='commonLine'" + (j.commonLine ? " checked" : "") + ">" + T.commonLine + "</label>";
         h += "<label class='fld'><span class='t'>" + T.tabCount + "</span><input data-id='tabCount' data-tabs='tabCount' value='" + esc(j.tabCount || "") + "' placeholder='0'></label>";
         h += "<label class='fld'><span class='t'>" + T.tabWidth + "</span><input data-id='tabWidth' data-tabs='tabWidth' value='" + esc(j.tabWidth || "") + "' placeholder='3 mm'></label></div>";
@@ -290,7 +298,7 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
         let h = "<div class='card' style='margin:6px 0'><h4>" + (own ? T.postEditOwn : T.postEditCopy) + "</h4><div class='grid2'>";
         h += "<label class='fld' style='grid-column:1/-1'><span class='t'>" + T.postName + "</span><input data-id='pe-name' data-pe='name' value='" + esc(d.name) + "'></label>";
         h += field("on", T.postOn) + field("off", T.postOff);
-        h += "<label class='fld'><span class='t'>" + T.postDwell + "</span><select data-pe='dwellUnit'>" + opt("dwellUnit", "s", "G4 P seconds") + opt("dwellUnit", "ms", "G4 P milliseconds") + "</select></label>";
+        h += "<label class='fld'><span class='t'>" + T.postDwell + "</span><select data-pe='dwellUnit'>" + opt("dwellUnit", "s", S.dwellS) + opt("dwellUnit", "ms", S.dwellMs) + "</select></label>";
         h += "<label class='fld'><span class='t'>" + T.postComments + "</span><select data-pe='comments'>" + opt("comments", "paren", "(comment)") + opt("comments", "semicolon", "; comment") + "</select></label>";
         h += "<label class='fld' style='grid-column:1/-1'><span class='t'>" + T.postHeader + "</span><textarea data-id='pe-header' data-pe='header' rows='3' style='width:100%;resize:vertical;background:var(--sk-bg,#1e1f22);color:inherit;border:1px solid var(--sk-border,#3a3d42);border-radius:4px'>" + esc(d.header) + "</textarea></label>";
         h += field("end", T.postEnd) + "</div>";
@@ -301,12 +309,12 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
         const j = V.job;
         let h = "<div class='card' data-drop='parts'><h4>" + T.parts + "</h4><div class='row' style='margin-bottom:6px'><button data-act='add-selection'>" + T.addSelection + "</button><button class='ghost' data-act='add-files'>" + T.addFiles + "</button><span class='muted' id='sel-hint'></span></div>";
         h += "<div class='drop'>" + T.dropHere + "</div>";
-        if (V.missing > 0) h += "<div class='msg warn'>" + V.missing + " part(s): " + T.gone + "</div>";
+        if (V.missing > 0) h += "<div class='msg warn'>" + esc(tf(S.partsGone, { n: V.missing, what: T.gone })) + "</div>";
         if (V.parts.length === 0) h += "<div class='muted'>" + T.noParts + "</div>";
         h += V.parts.map((p) => {
           if (p.missing) return "<div class='part gone'><div class='thumb'></div><div><div class='pname'>" + esc(p.name) + "</div><div class='pwarn'>" + T.gone + "</div></div><button class='icon' data-act='remove' data-k='" + esc(p.key) + "'>&#10005;</button></div>";
           const k = esc(p.key);
-          const rots = ROT_KEYS.map((c) => "<option value='" + c + "'" + (p.rotation === c ? " selected" : "") + (c === "flip" && reason("flip") ? " title='" + esc(reason("flip")) + "'" : "") + ">" + T.rot[c] + "</option>").join("");
+          const rots = ROT_KEYS.map((c) => "<option value='" + c + "'" + (p.rotation === c ? " selected" : "") + (c === "flip" && reason("flip") ? " title='" + esc(tm(reason("flip"))) + "'" : "") + ">" + T.rot[c] + "</option>").join("");
           let extra = "";
           if (!isRaster()) {
             extra = "<label title='" + T.mirror + "' style='margin:0'><input type='checkbox' data-part='" + k + "' data-pset='mirror'" + (p.mirror ? " checked" : "") + ">" + T.mirror + "</label> <label title='" + T.inHoles + "' style='margin:0'><input type='checkbox' data-part='" + k + "' data-pset='allowInHoles'" + (p.allowInHoles ? " checked" : "") + ">" + T.inHoles + "</label>";
@@ -320,20 +328,19 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
             unit = "<select data-fileunit='" + esc(p.file.key) + "' title='" + T.fileUnit + "' style='margin-left:3px'>" + optionsHtml(T.fileUnits, cur, ["", "1", "4", "5", "6", "2"]) + "</select>";
           }
           return "<div class='part'><div class='thumb'>" + thumb(p.thumb) + "</div><div style='min-width:0'><div class='pname' title='" + esc(p.name) + "'>" + esc(p.name) + "</div><div class='pdim'>" + esc(p.size) + " &middot; " + p.holes + " " + T.holes + "</div>" +
-            (p.notes || []).map((n) => "<div class='pdim'>" + esc(n) + "</div>").join("") + (p.warns || []).map((n) => "<div class='pwarn'>&#9888; " + esc(n) + "</div>").join("") + "</div>" +
-            "<button class='icon' data-act='remove' data-k='" + k + "' title='Remove'>&#10005;</button>" +
+            (p.notes || []).map((n) => "<div class='pdim'>" + esc(tm(n)) + "</div>").join("") + (p.warns || []).map((n) => "<div class='pwarn'>&#9888; " + esc(tm(n)) + "</div>").join("") + "</div>" +
+            "<button class='icon' data-act='remove' data-k='" + k + "' title='" + S.remove + "'>&#10005;</button>" +
             "<div class='pctl'><input type='number' min='0' step='1' value='" + p.qty + "' data-id='q" + k + "' data-part='" + k + "' data-pset='qty' title='" + T.qty + "'><select data-part='" + k + "' data-pset='rotation'>" + rots + "</select></div>" +
             (extra || unit ? "<div style='grid-column:2/4' class='row tight'>" + extra + unit + "</div>" : "") + "</div>";
         }).join("");
         return h + "</div>";
       }
 
-      const ITEM_TEXT = { nofolder: "choose a folder or add drawings", missing: "no file found", failed: "file unusable", loading: "reading...", ok: "ok" };
       function bomCard() {
-        let h = "<div class='card'><h4>Parts list</h4><div class='muted' style='font-size:10px;margin-bottom:4px'>" + esc(T.csvHint) + "</div><textarea data-id='bom' data-bom='1' rows='5' placeholder='" + esc(T.bomHint) + "' style='width:100%;resize:vertical;background:var(--sk-bg,#1e1f22);color:inherit;border:1px solid var(--sk-border,#3a3d42);border-radius:4px;font:11px monospace;padding:4px'>" + esc(V.bomText) + "</textarea>";
+        let h = "<div class='card'><h4>" + S.partsList + "</h4><div class='muted' style='font-size:10px;margin-bottom:4px'>" + esc(T.csvHint) + "</div><textarea data-id='bom' data-bom='1' rows='5' placeholder='" + esc(T.bomHint) + "' style='width:100%;resize:vertical;background:var(--sk-bg,#1e1f22);color:inherit;border:1px solid var(--sk-border,#3a3d42);border-radius:4px;font:11px monospace;padding:4px'>" + esc(V.bomText) + "</textarea>";
         h += "<div class='row' style='margin:6px 0;flex-wrap:wrap'><button class='ghost sm' data-act='load-csv'>" + T.loadCsv + "</button><button class='ghost sm' data-act='add-drawings'>" + T.addDrawings + "</button><button class='ghost sm' data-act='pick-folder'>" + T.chooseFolder + "</button><button data-act='make-groups'>" + T.makeGroups + "</button></div>";
         const src = [];
-        if (V.folder) src.push(esc(V.folder.name) + " - " + V.folder.count + " files" + (V.folder.truncated ? " (list truncated)" : ""));
+        if (V.folder) src.push(esc(tf(S.folderFiles, { name: V.folder.name, n: V.folder.count })) + (V.folder.truncated ? S.listCut : ""));
         if (V.addedDrawings) src.push(V.addedDrawings + " " + T.added);
         h += "<div class='pdim'>" + (src.length ? src.join(" &middot; ") : T.noFolder) + "</div></div>";
         return h;
@@ -341,20 +348,20 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
       function groupsCard() {
         if (!V.groups.length) return "<div class='card'><div class='muted'>" + T.noGroups + "</div></div>";
         return V.groups.map((g, gi) => {
-          const sheetSel = g.sheetOptions.map((s, i) => "<option value='" + i + "'" + (Math.abs(s.w - g.sheet.w) < 1e-6 && Math.abs(s.h - g.sheet.h) < 1e-6 ? " selected" : "") + ">" + esc(s.label) + "</option>").join("");
+          const sheetSel = g.sheetOptions.map((s, i) => "<option value='" + i + "'" + (Math.abs(s.w - g.sheet.w) < 1e-6 && Math.abs(s.h - g.sheet.h) < 1e-6 ? " selected" : "") + ">" + esc(tm(s.label)) + "</option>").join("");
           const gid = esc(g.id);
           let h = "<div class='card'><h4>" + T.group + " " + (gi + 1) + " " + T.of + " " + V.groups.length + "</h4><div class='grid2'>";
           h += "<label class='fld'><span class='t'>" + T.material + "</span><select data-gid='" + gid + "' data-gset='material'>" + optionsHtml(T.materials, g.material, V.materials) + "</select></label>";
           h += "<label class='fld'><span class='t'>" + T.thickness + "</span><span class='lf'><input data-id='gt" + gi + "' data-gid='" + gid + "' data-gthk='1' value='" + esc(g.thickness) + "' style='flex:1;min-width:0'><select data-gid='" + gid + "' data-gset='thicknessUnit' style='width:52px'><option value='in'" + (g.thicknessUnit === "in" ? " selected" : "") + ">in</option><option value='mm'" + (g.thicknessUnit === "mm" ? " selected" : "") + ">mm</option></select></span></label>";
           h += "<label class='fld'><span class='t'>" + T.sheet + "</span><select data-gid='" + gid + "' data-gsheet='1'>" + sheetSel + "</select></label>";
-          h += "<label class='fld'><span class='t'>Rotation</span><select data-gid='" + gid + "' data-gset='rotation'>" + optionsHtml(T.rot, g.rotation, ROT_KEYS) + "</select></label>";
-          h += "<label class='fld'><span class='t'>" + T.kerfGroup + " (" + esc(g.kerfUnit) + ")</span><input data-id='gk" + gi + "' data-gid='" + gid + "' data-gkerf='1' value='" + esc(g.kerf) + "' placeholder='" + esc(g.kerfAuto) + "' title='Blank = " + esc(T.kerfFrom[g.kerfFrom === "group" ? "job" : g.kerfFrom]) + "'></label>";
-          h += "<div class='pdim' style='grid-column:1/-1'>" + esc(g.label) + " &middot; kerf " + esc(g.kerfAuto) + " (" + esc(T.kerfFrom[g.kerfFrom]) + ")" + (g.machineHint ? "<br>" + esc(g.machineHint) : "") + "</div></div>";
+          h += "<label class='fld'><span class='t'>" + S.rotation + "</span><select data-gid='" + gid + "' data-gset='rotation'>" + optionsHtml(T.rot, g.rotation, ROT_KEYS) + "</select></label>";
+          h += "<label class='fld'><span class='t'>" + T.kerfGroup + " (" + esc(g.kerfUnit) + ")</span><input data-id='gk" + gi + "' data-gid='" + gid + "' data-gkerf='1' value='" + esc(g.kerf) + "' placeholder='" + esc(g.kerfAuto) + "' title='" + esc(tf(S.blankMeans, { what: T.kerfFrom[g.kerfFrom === "group" ? "job" : g.kerfFrom] })) + "'></label>";
+          h += "<div class='pdim' style='grid-column:1/-1'>" + esc(g.label) + " &middot; " + esc(tf(S.groupKerf, { kerf: g.kerfAuto, from: T.kerfFrom[g.kerfFrom] })) + (g.machineHint ? "<br>" + esc(tm(g.machineHint)) : "") + "</div></div>";
           h += g.items.map((it) => {
             const bad = it.state === "missing" || it.state === "failed" || it.state === "nofolder";
-            return "<div class='scard' style='" + (bad ? "color:var(--sk-danger,#f0616d)" : "") + "'><div style='min-width:0'><div class='pname' title='" + esc(it.file || it.num) + "'>" + esc(it.num) + "</div><div class='pdim' style='" + (bad ? "color:inherit" : "") + "'>" +
-              esc(ITEM_TEXT[it.state] || it.state) + (it.state === "ok" && it.file ? " - " + esc(it.file) + (it.per > 1 ? " (" + it.per + " per file, " + it.need + " files)" : "") : "") + (it.error ? ": " + esc(it.error) : "") +
-              (it.rotation || it.priority || it.due ? " &middot; " + [it.rotation ? esc(T.rot[it.rotation] || it.rotation) : "", it.priority ? esc(it.priority) + " priority" : "", it.due ? "due " + esc(it.due) : ""].filter(Boolean).join(", ") : "") + "</div></div>" +
+            return "<div class='scard' style='" + (bad ? "color:var(--sk-danger,#f0616d)" : "") + "'><div style='min-width:0'><div class='pname' title='" + esc(tm(it.file) || it.num) + "'>" + esc(it.num) + "</div><div class='pdim' style='" + (bad ? "color:inherit" : "") + "'>" +
+              esc(S.items[it.state] || it.state) + (it.state === "ok" && it.file ? " - " + esc(tm(it.file)) + (it.per > 1 ? " " + esc(tf(S.perFile, { n: it.per, n2: it.need })) : "") : "") + (it.error ? ": " + esc(tm(it.error)) : "") +
+              (it.rotation || it.priority || it.due ? " &middot; " + [it.rotation ? esc(T.rot[it.rotation] || it.rotation) : "", it.priority ? esc(S.itemPrio[it.priority] || it.priority) : "", it.due ? esc(tf(S.itemDue, { date: it.due })) : ""].filter(Boolean).join(", ") : "") + "</div></div>" +
               "<div class='row tight'><input type='number' min='1' step='1' value='" + it.qty + "' data-id='iq" + gi + esc(it.num) + "' data-gid='" + gid + "' data-inum='" + esc(it.num) + "' style='width:54px;margin:0' title='" + T.qty + "'><button class='icon' data-act='item-remove' data-g='" + gid + "' data-n='" + esc(it.num) + "'>&#10005;</button></div></div>";
           }).join("");
           return h + "</div>";
@@ -368,21 +375,21 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
         h += "<button class='ghost' data-act='clear'>" + T.clear + "</button></div>";
         h += "<div class='msg " + (V.canCalculate || run ? "ok" : "warn") + "' style='margin-top:0'>" + (run ? esc(progressText()) : (V.canCalculate ? T.ready : T.fillIn + (V.statusList.length ? ": " + esc(V.statusList.join(", ")) : ""))) + "</div>";
         h += "<div class='row tight' style='margin-bottom:6px'><button class='ghost sm' data-act='check'>" + T.check + "</button><button class='ghost sm' data-act='save-job'>" + T.saveJob + "</button><button class='ghost sm' data-act='open-job'>" + T.openJob + "</button></div>";
-        if (message) h += "<div class='msg err'>" + esc(message) + "</div>";
+        if (message) h += "<div class='msg err'>" + esc(tm(message)) + "</div>";
         return h;
       }
       function progressText() {
-        if (!progress) return "Starting...";
+        if (!progress) return S.starting;
         const p = progress;
-        return (p.runs > 1 ? "Group " + p.run + " of " + p.runs + (p.label ? " (" + p.label + ")" : "") + " - " : "") + "best so far: " + (p.sheets != null ? p.sheets + " sheet(s)" : "...") + (p.unplaced ? ", " + p.unplaced + " not placed" : "") + " - " + (p.ms / 1000).toFixed(1) + " s";
+        return (p.runs > 1 ? tf(S.progGroup, { n: p.run, n2: p.runs }) + (p.label ? " (" + p.label + ")" : "") + " - " : "") + tf(S.best, { what: (p.sheets != null ? tf(S.sheetCount, { n: p.sheets }) : "...") + (p.unplaced ? ", " + tf(S.notPlacedCount, { n: p.unplaced }) : "") }) + " - " + (p.ms / 1000).toFixed(1) + " s";
       }
 
       // NF-08: job name / notes for the printed report, and the autosave folder (kept here so a re-render does not clear them).
       let jobName = "", jobNotes = "", printFolder = null;
       function reportCard() {
-        const fl = printFolder && printFolder.supported !== false ? (printFolder.folder ? (printFolder.enabled ? "Copies are filed in: " : "Folder (paused): ") + esc(printFolder.folder) : "No autosave folder chosen.") : "";
-        return "<div class='row' style='margin-top:8px'><input data-id='jobname' data-jobname='1' placeholder='Job name (report title)' value='" + esc(jobName) + "'></div><textarea data-id='jobnotes' data-jobnotes='1' rows='2' placeholder='Notes for the report'>" + esc(jobNotes) + "</textarea>" +
-          (printFolder && printFolder.supported !== false ? "<div class='row' style='margin-top:4px'><button class='ghost sm' data-act='pick-print-folder'>Autosave folder...</button><span class='pdim'>" + fl + "</span></div>" : "");
+        const fl = printFolder && printFolder.supported !== false ? (printFolder.folder ? esc(tf(printFolder.enabled ? S.copiesTo : S.copiesPaused, { folder: printFolder.folder })) : S.noCopies) : "";
+        return "<div class='row' style='margin-top:8px'><input data-id='jobname' data-jobname='1' placeholder='" + S.jobName + "' value='" + esc(jobName) + "'></div><textarea data-id='jobnotes' data-jobnotes='1' rows='2' placeholder='" + S.jobNotes + "'>" + esc(jobNotes) + "</textarea>" +
+          (printFolder && printFolder.supported !== false ? "<div class='row' style='margin-top:4px'><button class='ghost sm' data-act='pick-print-folder'>" + S.pickAutosave + "</button><span class='pdim'>" + fl + "</span></div>" : "");
       }
 
       function resultCard() {
@@ -393,36 +400,36 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
             .map((x) => "<div class='kpi'><b>" + esc(x[0]) + "</b><span>" + x[1] + "</span></div>").join("") + "</div>";
         if (R.unplaced.length && !M) h += "<div class='msg err'>" + T.notPlaced + ": " + R.unplaced.map((u) => esc(u.name) + " &times;" + u.count).join(", ") + "</div>";
         h += manualCard();
-        if (R.stopped) h += "<div class='msg warn'>Stopped early - showing the best layout found so far.</div>";
-        (R.notes || []).forEach((n) => (h += "<div class='msg warn'>" + esc(n) + "</div>"));
+        if (R.stopped) h += "<div class='msg warn'>" + S.stopped + "</div>";
+        (R.notes || []).forEach((n) => (h += "<div class='msg warn'>" + esc(tm(n)) + "</div>"));
         if ((R.offcutsUsed || []).length) h += "<div class='msg ok'>" + T.offcutsUsed + ": " + R.offcutsUsed.map((o) => esc(o.size) + (o.n > 1 ? " &times;" + o.n : "")).join(", ") + "</div>";
         if ((R.remnants || []).length || (R.offcutsUsed || []).length) h += "<div class='row' style='margin-top:6px'><span class='muted' style='flex:1'>" + ((R.remnants || []).length ? T.newOffcuts + ": " + R.remnants.map((r) => esc(r.size)).join(", ") : "") + "</span><button class='ghost sm' data-act='save-remnants' title='" + esc(T.updateLibHint) + "'>" + T.updateLib + "</button></div>";
         if (R.libraryUpdated) h += "<div class='msg ok'>" + T.libUpdated + "</div>";
-        h += "<h4 style='margin-top:6px'>" + T.stockUsage + "</h4><table><tr><th>Size</th><th>Used</th>" + (k.showPurchase ? "<th>Buy</th>" : "") + "<th>In stock</th></tr>" +
+        h += "<h4 style='margin-top:6px'>" + T.stockUsage + "</h4><table><tr><th>" + S.stockCols4.size + "</th><th>" + S.stockCols4.used + "</th>" + (k.showPurchase ? "<th>" + S.stockCols4.buy + "</th>" : "") + "<th>" + S.stockCols4.inStock + "</th></tr>" +
           R.stock.map((s) => "<tr><td>" + esc(s.size) + "</td><td>" + s.used + "</td>" + (k.showPurchase ? "<td>" + s.purchased + "</td>" : "") + "<td>" + (s.available == null ? "&infin;" : s.available) + "</td></tr>").join("") + "</table>";
-        h += "<h4 style='margin-top:8px'>Sheets</h4>" + R.cards.map((c) =>
-          "<div class='scard'><div><b>" + esc(c.title) + "</b>" + (c.count > 1 ? "<span class='qtyb' title='Identical sheets - cut this layout " + c.count + " times'>CUT &times;" + c.count + "</span>" : "") + (c.group ? " <span class='muted'>" + esc(c.group) + "</span>" : "") + "<div class='pdim'>" + esc(c.size) + " &middot; " + c.parts + " parts &middot; " + Math.round(c.utilisation * 100) + "%</div></div>" +
+        h += "<h4 style='margin-top:8px'>" + S.sheets + "</h4>" + R.cards.map((c) =>
+          "<div class='scard'><div><b>" + esc(tm(c.title)) + "</b>" + (c.count > 1 ? "<span class='qtyb' title='" + esc(tf(S.identicalTip, { n: c.count })) + "'>" + S.cutTimes + " &times;" + c.count + "</span>" : "") + (c.group ? " <span class='muted'>" + esc(c.group) + "</span>" : "") + "<div class='pdim'>" + esc(c.size) + " &middot; " + esc(tf(S.partCount, { n: c.parts })) + " &middot; " + Math.round(c.utilisation * 100) + "%</div></div>" +
           "<button class='ghost sm' data-act='dxf' data-i='" + c.index + "'>" + T.dxf + "</button></div>").join("");
-        h += "<div class='row' style='margin-top:8px'><button class='ghost sm' data-act='dxf-all'>" + T.allZip + "</button><select id='gsheet' style='width:auto;margin:0'>" + R.sheetLabels.map((l, i) => "<option value='" + i + "'>" + esc(l) + "</option>").join("") + "</select><button class='ghost sm' data-act='toolpath' title='" + esc(T.toolpathTip) + "'>" + T.toolpath + "</button><button class='ghost sm' data-act='gcode'>" + T.gcode + "</button><button class='ghost sm' data-act='print'>Print report</button></div>" + reportCard();
+        h += "<div class='row' style='margin-top:8px'><button class='ghost sm' data-act='dxf-all'>" + T.allZip + "</button><select id='gsheet' style='width:auto;margin:0'>" + R.sheetLabels.map((l, i) => "<option value='" + i + "'>" + esc(tm(l)) + "</option>").join("") + "</select><button class='ghost sm' data-act='toolpath' title='" + esc(T.toolpathTip) + "'>" + T.toolpath + "</button><button class='ghost sm' data-act='gcode'>" + T.gcode + "</button><button class='ghost sm' data-act='print'>" + S.printReport + "</button></div>" + reportCard();
         return h + "</div>";
       }
 
       /** Manual nesting on the layout tab: how to move / turn parts, what is flagged, what is still to nest. */
       function manualCard() {
-        let h = "<div class='card' style='margin:6px 0'><h4>Manual nesting</h4><div class='muted' style='font-size:10px;margin-bottom:4px'>On the nest layout tab, click a part to pick up the whole part and drag it - it snaps to the other parts and the sheet edge. Turn it with its round handle (45&deg; steps; hold Ctrl for any angle) or with these buttons. Parts that did not fit wait in the To nest tray below the sheets.</div>";
-        h += "<div class='row tight rotrow'><span class='muted'>Rotate selected</span><button class='ghost sm' data-act='rot' data-deg='90' title='90&deg; anticlockwise'>&#8634; 90&deg;</button><button class='ghost sm' data-act='rot' data-deg='-90' title='90&deg; clockwise'>&#8635; 90&deg;</button><button class='ghost sm' data-act='rot' data-deg='45'>&#8634; 45&deg;</button><button class='ghost sm' data-act='rot' data-deg='-45'>&#8635; 45&deg;</button><input data-id='rotdeg' style='width:52px;margin:0' placeholder='deg'><button class='ghost sm' data-act='rot-free' title='Turn by the angle typed (anticlockwise; negative = clockwise)'>Turn</button></div>";
+        let h = "<div class='card' style='margin:6px 0'><h4>" + S.manualTitle + "</h4><div class='muted' style='font-size:10px;margin-bottom:4px'>" + esc(S.manualHint) + "</div>";
+        h += "<div class='row tight rotrow'><span class='muted'>" + S.rotateSel + "</span><button class='ghost sm' data-act='rot' data-deg='90' title='" + S.ccw90 + "'>&#8634; 90&deg;</button><button class='ghost sm' data-act='rot' data-deg='-90' title='" + S.cw90 + "'>&#8635; 90&deg;</button><button class='ghost sm' data-act='rot' data-deg='45'>&#8634; 45&deg;</button><button class='ghost sm' data-act='rot' data-deg='-45'>&#8635; 45&deg;</button><input data-id='rotdeg' style='width:52px;margin:0' placeholder='" + S.deg + "'><button class='ghost sm' data-act='rot-free' title='" + esc(S.turnTip) + "'>" + S.turn + "</button></div>";
         if (!M) return h + "</div>";
         if (M.red || M.orange) {
-          h += "<div class='msg " + (M.red ? "err" : "warn") + "'>" + (M.red ? M.red + " part(s) flagged red - overlapping or off the sheet" : "") + (M.red && M.orange ? "; " : "") + (M.orange ? M.orange + " flagged orange - margin, clamp strip or web gap" : "") + "<ul class='mlist'>" +
-            M.issues.map((i) => "<li class='" + (i.tone === "error" ? "err" : "warn") + "'>" + esc(i.label) + "</li>").join("") + (M.more ? "<li>+" + M.more + " more</li>" : "") + "</ul></div>";
+          h += "<div class='msg " + (M.red ? "err" : "warn") + "'>" + (M.red ? esc(tf(S.red, { n: M.red })) : "") + (M.red && M.orange ? "; " : "") + (M.orange ? esc(tf(S.orange, { n: M.orange })) : "") + "<ul class='mlist'>" +
+            M.issues.map((i) => "<li class='" + (i.tone === "error" ? "err" : "warn") + "'>" + esc(tm(i.label)) + "</li>").join("") + (M.more ? "<li>" + esc(tf(S.more, { n: M.more })) + "</li>" : "") + "</ul></div>";
         } else {
-          h += "<div class='msg ok'>No overlaps - every part on a sheet fits." + (M.moved ? " " + M.moved + " part(s) placed by hand." : "") + "</div>";
+          h += "<div class='msg ok'>" + S.noOverlaps + (M.moved ? " " + esc(tf(S.byHand, { n: M.moved })) : "") + "</div>";
         }
         if (M.toNest.length) {
-          h += "<div class='msg warn'><b>Still to nest</b>" + M.toNest.map((t) => "<div class='row tight' style='margin-top:3px'><span style='flex:1'>" + esc(t.name) + " &times;" + t.n + (t.waiting ? " <span class='muted'>(" + t.waiting + " in the tray)</span>" : "") + "</span>" +
-            (t.waiting < t.n ? "<button class='ghost sm' data-act='tray-add' data-k='" + esc(t.key) + "' data-n='" + (t.n - t.waiting) + "' title='Draw the missing part(s) in the To nest tray so you can drag them onto a sheet'>Put " + (t.n - t.waiting) + " in tray</button>" : "") + "</div>").join("") + "</div>";
+          h += "<div class='msg warn'><b>" + S.stillToNest + "</b>" + M.toNest.map((t) => "<div class='row tight' style='margin-top:3px'><span style='flex:1'>" + esc(t.name) + " &times;" + t.n + (t.waiting ? " <span class='muted'>" + esc(tf(S.inTray, { n: t.waiting })) + "</span>" : "") + "</span>" +
+            (t.waiting < t.n ? "<button class='ghost sm' data-act='tray-add' data-k='" + esc(t.key) + "' data-n='" + (t.n - t.waiting) + "' title='" + esc(S.putInTrayTip) + "'>" + esc(tf(S.putInTray, { n: t.n - t.waiting })) + "</button>" : "") + "</div>").join("") + "</div>";
         }
-        if (M.extra.length) h += "<div class='msg warn'>More than ordered: " + M.extra.map((t) => esc(t.name) + " +" + t.n).join(", ") + "</div>";
+        if (M.extra.length) h += "<div class='msg warn'>" + S.moreThanOrdered + ": " + M.extra.map((t) => esc(t.name) + " +" + t.n).join(", ") + "</div>";
         return h + "</div>";
       }
 
@@ -454,10 +461,10 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
         const cols = tube ? "36px 1fr 34px 30px 30px 42px 30px 16px" : "54px 1fr 54px 18px";
         h += "<h4 style='margin-top:8px'>" + TT.cuts + "</h4><div class='rows hdr' style='grid-template-columns:" + cols + "'>" + (tube ? TT.cutsHdrTube : TT.cutsHdr).map((x) => "<span>" + x + "</span>").join("") + "<span></span></div>";
         h += D.cuts.map((r, i) => "<div class='rows' style='grid-template-columns:" + cols + "'>" + inp("data-ck='" + k + "' data-cc='" + i + ":label' data-id='" + k + "c" + i + "a'", r.label) + inp("data-ck='" + k + "' data-cc='" + i + ":length' data-id='" + k + "c" + i + "l'", r.length) + inp("data-ck='" + k + "' data-cc='" + i + ":qty' data-id='" + k + "c" + i + "q'", r.qty) +
-          (tube ? inp("data-ck='" + k + "' data-cc='" + i + ":a1' data-id='" + k + "c" + i + "a1' placeholder='0' title='" + esc(TT.angHint) + "'", r.a1 || "") + inp("data-ck='" + k + "' data-cc='" + i + ":a2' data-id='" + k + "c" + i + "a2' placeholder='0' title='" + esc(TT.angHint) + "'", r.a2 || "") + inp("data-ck='" + k + "' data-cc='" + i + ":extraCut' data-id='" + k + "c" + i + "e' title='Extra cut length per piece (holes, slots, copes)'", r.extraCut || "") + inp("data-ck='" + k + "' data-cc='" + i + ":extraPierces' data-id='" + k + "c" + i + "p' title='Extra pierces per piece (one per hole)'", r.extraPierces || "") : "") +
+          (tube ? inp("data-ck='" + k + "' data-cc='" + i + ":a1' data-id='" + k + "c" + i + "a1' placeholder='0' title='" + esc(TT.angHint) + "'", r.a1 || "") + inp("data-ck='" + k + "' data-cc='" + i + ":a2' data-id='" + k + "c" + i + "a2' placeholder='0' title='" + esc(TT.angHint) + "'", r.a2 || "") + inp("data-ck='" + k + "' data-cc='" + i + ":extraCut' data-id='" + k + "c" + i + "e' title='" + esc(S.extraCutTip) + "'", r.extraCut || "") + inp("data-ck='" + k + "' data-cc='" + i + ":extraPierces' data-id='" + k + "c" + i + "p' title='" + esc(S.extraPierceTip) + "'", r.extraPierces || "") : "") +
           "<button class='icon' data-act='c-del' data-ck='" + k + "' data-list='cuts' data-i='" + i + "'>&#10005;</button></div>").join("");
         h += "<div class='row'><button class='ghost sm' data-act='c-add' data-ck='" + k + "' data-list='cuts'>" + TT.addCut + "</button><button class='ghost sm' data-act='c-paste' data-ck='" + k + "'>" + TT.paste + "</button></div>";
-        if (pasteOpen[k]) h += "<textarea data-id='" + k + "-paste' data-paste='" + k + "' rows='4' placeholder='" + esc(TT.pasteHint) + "' style='width:100%;margin-top:4px;background:var(--sk-bg,#1e1f22);color:inherit;border:1px solid var(--sk-border,#3a3d42);border-radius:4px;font:11px monospace'></textarea><button class='sm' data-act='c-paste-apply' data-ck='" + k + "'>Add lines</button>";
+        if (pasteOpen[k]) h += "<textarea data-id='" + k + "-paste' data-paste='" + k + "' rows='4' placeholder='" + esc(TT.pasteHint) + "' style='width:100%;margin-top:4px;background:var(--sk-bg,#1e1f22);color:inherit;border:1px solid var(--sk-border,#3a3d42);border-radius:4px;font:11px monospace'></textarea><button class='sm' data-act='c-paste-apply' data-ck='" + k + "'>" + S.addLines + "</button>";
         return h;
       }
       const BAR_COLORS = ["#4f7cff", "#3f8f5c", "#e0912f", "#a35bd6", "#d6536d", "#2aa3b5", "#8a8f3a", "#c26a3a"];
@@ -478,7 +485,7 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
           const ci = Math.max(0, labels.indexOf(p.label)) % BAR_COLORS.length;
           const l1 = d.depth > 0 ? p.l1 : p.l0, r1 = d.depth > 0 ? p.r1 : p.r0;
           const isSel = sel && sel.k === kind && sel.pat === pat && sel.pi === pi;
-          g += "<polygon data-ck='" + kind + "' data-pat='" + pat + "' data-pi='" + pi + "'" + (isSel ? " class='sel'" : "") + " points='" + X(p.l0) + "," + yb + " " + X(p.r0) + "," + yb + " " + X(r1) + "," + yt + " " + X(l1) + "," + yt + "' fill='" + BAR_COLORS[ci] + "' fill-opacity='.8' stroke='#fff' stroke-width='1'><title>" + esc(p.label + (p.turned ? " - turned " + p.turned : "")) + "</title></polygon>";
+          g += "<polygon data-ck='" + kind + "' data-pat='" + pat + "' data-pi='" + pi + "'" + (isSel ? " class='sel'" : "") + " points='" + X(p.l0) + "," + yb + " " + X(p.r0) + "," + yb + " " + X(r1) + "," + yt + " " + X(l1) + "," + yt + "' fill='" + BAR_COLORS[ci] + "' fill-opacity='.8' stroke='#fff' stroke-width='1'><title>" + esc(p.turned ? tf(S.turnedBy, { label: p.label, how: tm(p.turned) }) : p.label) + "</title></polygon>";
           const w = (Math.min(p.r0, r1) - Math.max(p.l0, l1)) * sx;
           const t = p.label + (p.turned ? "*" : "");
           if (w > t.length * 13 + 4) g += "<text x='" + (((p.l0 + p.r0 + l1 + r1) / 4) * sx).toFixed(1) + "' y='" + (2 + H / 2 + 8) + "' text-anchor='middle' font-size='24' font-weight='600' fill='#fff' pointer-events='none'>" + esc(t) + "</text>";
@@ -491,7 +498,7 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
       function selTools(res, kind) {
         if (!sel || sel.k !== kind || !res.bars[sel.pat] || !res.bars[sel.pat].draw.pieces[sel.pi]) return "";
         const p = res.bars[sel.pat].draw.pieces[sel.pi];
-        return "<div class='seltools'><span class='muted'>" + TT.selected + ": <b>" + esc(p.label) + "</b>" + (p.turned ? " (" + esc(p.turned) + ")" : "") + "</span><button class='ghost sm' data-act='piece-flip' data-ck='" + kind + "'>" + TT.endForEnd + "</button><button class='ghost sm' data-act='piece-upside' data-ck='" + kind + "'>" + TT.upsideDown + "</button><button class='ghost sm' data-act='piece-tray' data-ck='" + kind + "'>" + TT.toTray + "</button></div>";
+        return "<div class='seltools'><span class='muted'>" + TT.selected + ": <b>" + esc(p.label) + "</b>" + (p.turned ? " (" + esc(tm(p.turned)) + ")" : "") + "</span><button class='ghost sm' data-act='piece-flip' data-ck='" + kind + "'>" + TT.endForEnd + "</button><button class='ghost sm' data-act='piece-upside' data-ck='" + kind + "'>" + TT.upsideDown + "</button><button class='ghost sm' data-act='piece-tray' data-ck='" + kind + "'>" + TT.toTray + "</button></div>";
       }
       const resOf = (k) => (k === "tube" ? tubeRes : barRes);
       /** The hand layout of a calculator, started from the last result's patterns the first time it is edited. */
@@ -581,30 +588,30 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
       function calcResult(res, kind) {
         if (!res) return "";
         let h = "<div class='card'><h4>" + T.results + "</h4>";
-        if (res.error) return h + "<div class='msg err'>" + esc(res.error) + "</div></div>";
-        h += "<div class='kpis'>" + res.summary.map((x) => "<div class='kpi'><b>" + esc(x[1]) + "</b><span>" + esc(x[0]) + "</span></div>").join("") + "</div>";
-        (res.warnings || []).forEach((w) => (h += "<div class='msg warn'>" + esc(w) + "</div>"));
+        if (res.error) return h + "<div class='msg err'>" + esc(tm(res.error)) + "</div></div>";
+        h += "<div class='kpis'>" + res.summary.map((x) => "<div class='kpi'><b>" + esc(x[1]) + "</b><span>" + esc(tm(x[0])) + "</span></div>").join("") + "</div>";
+        (res.warnings || []).forEach((w) => (h += "<div class='msg warn'>" + esc(tm(w)) + "</div>"));
         if (res.unplaced.length && !res.manual) h += "<div class='msg err'>" + TT.notPlaced + ": " + res.unplaced.map(esc).join(", ") + "</div>";
         const hasCost = res.buy.some((b) => b.cost);
-        h += "<h4 style='margin-top:6px'>" + TT.buy + "</h4><table><tr><th>Length</th><th>Bars</th>" + (hasCost ? "<th>Cost</th>" : "") + "</tr>" + res.buy.map((b) => "<tr><td>" + esc(b.length) + "</td><td><b>" + b.count + "</b></td>" + (hasCost ? "<td>" + esc(b.cost) + "</td>" : "") + "</tr>").join("") + "</table>";
+        h += "<h4 style='margin-top:6px'>" + TT.buy + "</h4><table><tr><th>" + S.length + "</th><th>" + S.bars + "</th>" + (hasCost ? "<th>" + S.cost + "</th>" : "") + "</tr>" + res.buy.map((b) => "<tr><td>" + esc(b.length) + "</td><td><b>" + b.count + "</b></td>" + (hasCost ? "<td>" + esc(b.cost) + "</td>" : "") + "</tr>").join("") + "</table>";
         const labels = res.labels || [];
         h += "<h4 style='margin-top:8px'>" + TT.cutList + (res.manual ? " <span class='qtyb' style='background:#e0912f'>" + TT.manualOn + "</span>" : "") + "</h4><div class='muted' style='font-size:10px'>" + TT.manualHint + "</div>";
-        h += "<div class='tray' data-tray='" + kind + "' data-ck='" + kind + "'><b style='font-size:11px'>" + TT.toCut + "</b> " + ((res.toCut || []).length ? res.toCut.map((t) => "<span class='chip' data-ck='" + kind + "' data-tray-label='" + esc(t.label) + "' data-tray-len='" + t.length + "' style='background:" + BAR_COLORS[Math.max(0, labels.indexOf(t.label)) % BAR_COLORS.length] + "' title='Drag onto a bar'>" + esc(t.text) + " &times;" + t.count + "</span>").join("") : "<span class='muted' style='font-size:10px'>" + TT.toCutEmpty + "</span>") + "</div>";
+        h += "<div class='tray' data-tray='" + kind + "' data-ck='" + kind + "'><b style='font-size:11px'>" + TT.toCut + "</b> " + ((res.toCut || []).length ? res.toCut.map((t) => "<span class='chip' data-ck='" + kind + "' data-tray-label='" + esc(t.label) + "' data-tray-len='" + t.length + "' style='background:" + BAR_COLORS[Math.max(0, labels.indexOf(t.label)) % BAR_COLORS.length] + "' title='" + S.dragToBar + "'>" + esc(t.text) + " &times;" + t.count + "</span>").join("") : "<span class='muted' style='font-size:10px'>" + TT.toCutEmpty + "</span>") + "</div>";
         h += selTools(res, kind);
-        h += res.bars.map((b, i) => "<div class='barline" + (b.over ? " over" : "") + "'><div class='row tight'><b style='flex:1'>" + (i + 1) + ". " + esc(b.stock) + (b.over ? " - " + TT.over + " " + esc(b.over) : "") + "</b>" + (b.count > 1 ? "<span class='qtyb' title='Cut " + b.count + " bars this way'>CUT &times;" + b.count + "</span><button class='icon' data-act='bar-split' data-ck='" + kind + "' data-pat='" + i + "' title='" + TT.split + " - edit one of these bars on its own'>&#9986;</button>" : "") + "<button class='icon' data-act='bar-remove' data-ck='" + kind + "' data-pat='" + i + "' title='" + TT.removeBar + " (its pieces go to the tray)'>&#10005;</button></div>" + (b.time ? "<span class='muted'>" + esc(b.time) + " each</span>" : "") + barSvg(b.draw, labels, i, kind) + "<div>" + esc(b.cuts) + "</div><div class='pdim'>" + TT.remnant + " " + esc(b.remnant) + "</div></div>").join("");
+        h += res.bars.map((b, i) => "<div class='barline" + (b.over ? " over" : "") + "'><div class='row tight'><b style='flex:1'>" + (i + 1) + ". " + esc(b.stock) + (b.over ? " - " + TT.over + " " + esc(b.over) : "") + "</b>" + (b.count > 1 ? "<span class='qtyb' title='" + esc(tf(S.cutBarsTip, { n: b.count })) + "'>" + S.cutTimes + " &times;" + b.count + "</span><button class='icon' data-act='bar-split' data-ck='" + kind + "' data-pat='" + i + "' title='" + esc(S.splitTip) + "'>&#9986;</button>" : "") + "<button class='icon' data-act='bar-remove' data-ck='" + kind + "' data-pat='" + i + "' title='" + esc(S.removeBarTip) + "'>&#10005;</button></div>" + (b.time ? "<span class='muted'>" + esc(tf(S.each, { time: b.time })) + "</span>" : "") + barSvg(b.draw, labels, i, kind) + "<div>" + esc(String(b.cuts).replace(/end for end, upside down|end for end|upside down/g, tm)) + "</div><div class='pdim'>" + TT.remnant + " " + esc(b.remnant) + "</div></div>").join("");
         h += "<div class='row tight' style='margin-top:4px'><select data-id='addbar-" + kind + "' style='width:auto;margin:0'>" + (res.stockMm || []).map((st) => "<option value='" + st.length + "'>" + esc(st.text) + "</option>").join("") + "</select><button class='ghost sm' data-act='bar-add' data-ck='" + kind + "'>" + TT.addBar + "</button></div>";
         if ((res.extra || []).length) h += "<div class='msg warn'>" + TT.extra + ": " + res.extra.map(esc).join(", ") + "</div>";
         if (res.bars.some((b) => b.draw && b.draw.pieces.some((p) => p.turned))) h += "<div class='pdim'>" + TT.turned + "</div>";
-        h += "<div class='row' style='margin-top:8px'><input data-id='calcjob' data-calcjob='1' placeholder='Job name (report title)' value='" + esc(calcJobName) + "' style='flex:1'><button class='ghost sm' data-act='calc-draw' data-ck='" + kind + "' title='" + esc(TT.drawHint) + "'>" + TT.draw + "</button><button class='ghost sm' data-act='calc-print' data-ck='" + kind + "'>" + TT.print + "</button></div>";
+        h += "<div class='row' style='margin-top:8px'><input data-id='calcjob' data-calcjob='1' placeholder='" + S.jobName + "' value='" + esc(calcJobName) + "' style='flex:1'><button class='ghost sm' data-act='calc-draw' data-ck='" + kind + "' title='" + esc(TT.drawHint) + "'>" + TT.draw + "</button><button class='ghost sm' data-act='calc-print' data-ck='" + kind + "'>" + TT.print + "</button></div>";
         return h + "</div>";
       }
       /** Calculate; once pieces were arranged by hand, Update (keeps the layout, picks up edited settings) and Re-plan (discards it). */
       function calcButtons(k) {
         if (!draftOf(k).manual) return "<div class='row' style='margin-top:8px'><button class='go' data-act='calc' data-ck='" + k + "' style='flex:1'>" + TT.calc + "</button></div>";
-        return "<div class='row' style='margin-top:8px'><button class='go' data-act='calc-update' data-ck='" + k + "' style='flex:1' title='Recalculate with your layout (e.g. after changing kerf or the feed)'>" + TT.update + "</button><button class='warn' data-act='calc' data-ck='" + k + "' title='Throw away the hand layout and plan the bars again'>" + TT.replan + "</button></div>";
+        return "<div class='row' style='margin-top:8px'><button class='go' data-act='calc-update' data-ck='" + k + "' style='flex:1' title='" + esc(S.updateTip) + "'>" + TT.update + "</button><button class='warn' data-act='calc' data-ck='" + k + "' title='" + esc(S.replanTip) + "'>" + TT.replan + "</button></div>";
       }
       function barsView() {
-        return "<div class='card'><h4>" + T.tabs.bars + "</h4><div class='muted' style='font-size:10px;margin-bottom:6px'>Saw or any straight cut: how many bars to buy for a list of lengths, and what to cut from each.</div>" + calcCommon("bar") +
+        return "<div class='card'><h4>" + T.tabs.bars + "</h4><div class='muted' style='font-size:10px;margin-bottom:6px'>" + S.barsHint + "</div>" + calcCommon("bar") +
           "<div class='grid2' style='margin-top:6px'><label class='fld'><span class='t'>" + TT.sawCut + "</span>" + inp("data-ck='bar' data-cf='cutSec' data-id='bar-cutsec' placeholder='-'", BI.cutSec || "") + "</label><label class='fld'><span class='t'>" + TT.sawLoad + "</span>" + inp("data-ck='bar' data-cf='loadSec' data-id='bar-loadsec' placeholder='0'", BI.loadSec || "") + "</label></div>" +
           calcButtons("bar") + "</div>" + calcResult(barRes, "bar");
       }
@@ -635,15 +642,15 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
       function offcutsView() {
         const lib = V.library || [];
         let h = "<div class='card'><h4>" + T.tabs.offcuts + "</h4><div class='muted' style='font-size:10px;margin-bottom:6px'>" + T.libHint + "</div>";
-        h += "<div class='rows hdr' style='grid-template-columns:52px 52px 36px 1fr 52px'><span>W (" + esc(V.bareUnit) + ")</span><span>H</span><span>Qty</span><span>Material</span><span>Thick.</span></div>";
+        h += "<div class='rows hdr' style='grid-template-columns:52px 52px 36px 1fr 52px'><span>" + S.w + " (" + esc(V.bareUnit) + ")</span><span>" + S.h + "</span><span>" + T.libHdr[3] + "</span><span>" + T.libHdr[1] + "</span><span>" + T.libHdr[2] + "</span></div>";
         h += "<div class='rows' style='grid-template-columns:52px 52px 36px 1fr 52px'><input data-id='lib-w' data-libnew='w'><input data-id='lib-h' data-libnew='h'><input data-id='lib-q' data-libnew='qty' placeholder='1'><select data-libnew='material'>" + optionsHtml(T.materials, V.job.material, V.materials) + "</select><input data-id='lib-t' data-libnew='thickness' value='" + esc(V.job.thickness && V.job.thickness.v ? V.job.thickness.v + (V.job.thickness.u && V.job.thickness.u !== V.bareUnit ? " " + V.job.thickness.u : "") : "") + "'></div>";
         h += "<button class='sm' data-act='lib-add'>" + T.libAdd + "</button></div>";
         h += "<div class='card'>";
         if (!lib.length) h += "<div class='muted'>" + T.libEmpty + "</div>";
         else {
-          h += "<table><tr>" + T.libHdr.map((x) => "<th>" + x + "</th>").join("") + "<th></th></tr>" + lib.map((r) => "<tr" + (r.match ? " style='background:rgba(79,157,105,.15)' title='" + T.libMatch + "'" : "") + "><td><b>" + esc(r.size) + "</b></td><td>" + esc(r.material) + "</td><td>" + esc(r.thickness) + "</td><td><input type='number' min='0' step='1' value='" + r.qty + "' data-id='libq" + esc(r.id) + "' data-libq='" + esc(r.id) + "' style='width:44px;margin:0;padding:2px'></td><td class='pdim'>" + esc(r.from) + (r.date ? "<br>" + esc(r.date) : "") + "</td><td><button class='icon' data-act='lib-del' data-id='" + esc(r.id) + "'>&#10005;</button></td></tr>").join("") + "</table>";
+          h += "<table><tr>" + T.libHdr.map((x) => "<th>" + x + "</th>").join("") + "<th></th></tr>" + lib.map((r) => "<tr" + (r.match ? " style='background:rgba(79,157,105,.15)' title='" + T.libMatch + "'" : "") + "><td><b>" + esc(r.size) + "</b></td><td>" + esc(tm(r.material)) + "</td><td>" + esc(r.thickness) + "</td><td><input type='number' min='0' step='1' value='" + r.qty + "' data-id='libq" + esc(r.id) + "' data-libq='" + esc(r.id) + "' style='width:44px;margin:0;padding:2px'></td><td class='pdim'>" + esc(r.from) + (r.date ? "<br>" + esc(r.date) : "") + "</td><td><button class='icon' data-act='lib-del' data-id='" + esc(r.id) + "'>&#10005;</button></td></tr>").join("") + "</table>";
           const m = lib.filter((r) => r.match).reduce((n, r) => n + r.qty, 0);
-          h += "<div class='pdim' style='margin-top:4px'>" + m + " " + T.libMatch + (V.job.useRemnants ? "" : " - tick " + T.useOffcuts + " on the Sheets tab to use them") + "</div>";
+          h += "<div class='pdim' style='margin-top:4px'>" + m + " " + T.libMatch + (V.job.useRemnants ? "" : " - " + esc(tf(S.tickOffcuts, { option: T.useOffcuts }))) + "</div>";
         }
         return h + "</div>";
       }
@@ -658,7 +665,7 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
           h += "<div class='muted' style='font-size:10px;margin-bottom:6px'>" + TT.mPresetHint + "</div>";
         }
         if (!list.length) h += "<div class='muted'>" + TT.mNone + "</div>";
-        h += list.map((p) => "<div class='scard'><div><b>" + esc(p.name) + "</b> <span class='muted'>" + esc(TT.mTypes[p.type] || p.type) + " &middot; " + p.rows.length + " cut rows</span></div><button class='ghost sm' data-act='m-edit' data-mid='" + esc(p.id) + "'>" + (editId === p.id ? "Editing" : "Edit") + "</button></div>").join("");
+        h += list.map((p) => "<div class='scard'><div><b>" + esc(p.name) + "</b> <span class='muted'>" + esc(TT.mTypes[p.type] || p.type) + " &middot; " + esc(tf(S.cutRows, { n: p.rows.length })) + "</span></div><button class='ghost sm' data-act='m-edit' data-mid='" + esc(p.id) + "'>" + (editId === p.id ? S.editing : S.edit) + "</button></div>").join("");
         h += "</div>";
         if (MD) h += machineEditor();
         return h;
@@ -669,15 +676,15 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
         let h = "<div class='card'><h4>" + esc(d.name) + "</h4><div class='grid2'>";
         h += f("name", TT.mName, true);
         h += "<label class='fld'><span class='t'>" + TT.mType + "</span><select data-m='type' data-mstruct='1'>" + optionsHtml(TT.mTypes, d.type) + "</select></label>";
-        h += "<label class='fld'><span class='t'>" + TT.mUnits + "</span><select data-m='units' data-mstruct='1'><option value='in'" + (u === "in" ? " selected" : "") + ">inches</option><option value='mm'" + (u === "mm" ? " selected" : "") + ">mm</option></select></label>";
+        h += "<label class='fld'><span class='t'>" + TT.mUnits + "</span><select data-m='units' data-mstruct='1'><option value='in'" + (u === "in" ? " selected" : "") + ">" + S.inches + "</option><option value='mm'" + (u === "mm" ? " selected" : "") + ">" + TT.units.mm + "</option></select></label>";
         if (d.type !== "tube") h += f("bedW", TT.mBedW + " (" + u + ")") + f("bedH", TT.mBedH + " (" + u + ")");
         h += f("rapid", TT.mRapid + " (" + u + ")") + f("cutAccel", TT.mCutAcc + " (" + u + ")") + f("rapidAccel", TT.mRapAcc + " (" + u + ")") + f("headLift", TT.mLift) + f("cornerAngle", TT.mCorner);
-        h += f("smallHole", TT.mSmall + " (" + u + ")") + f("smallHoleFeedPct", TT.mSmallPct) + f("sheetLoadMin", d.type === "tube" ? "Bar load (min)" : TT.mLoad) + "</div>";
+        h += f("smallHole", TT.mSmall + " (" + u + ")") + f("smallHoleFeedPct", TT.mSmallPct) + f("sheetLoadMin", d.type === "tube" ? S.barLoad : TT.mLoad) + "</div>";
         const cols = "70px 46px 54px 42px 44px 1fr 16px";
         h += "<h4 style='margin-top:6px'>" + TT.mRows + " (" + u + ")</h4><div class='rows hdr' style='grid-template-columns:" + cols + "'>" + TT.mRowsHdr.map((x) => "<span>" + x + "</span>").join("") + "<span></span></div>";
         h += d.rows.map((r, i) => "<div class='rows' style='grid-template-columns:" + cols + "'><select data-mr='" + i + ":material'>" + optionsHtml(T.materials, r.material, V.materials) + "</select>" +
           ["thickness", "feed", "pierce", "kerf", "note"].map((k) => inp("data-mr='" + i + ":" + k + "' data-id='mr" + i + k + "'", r[k] == null ? "" : r[k])).join("") + "<button class='icon' data-act='m-row-del' data-i='" + i + "'>&#10005;</button></div>").join("");
-        h += "<div class='row' style='margin-top:6px'><button class='ghost sm' data-act='m-row-add'>" + TT.mAddRow + "</button><span style='flex:1'></span><button class='ghost sm' data-act='m-copy'>" + TT.mCopy + "</button><button class='ghost sm' data-act='m-export'>" + TT.mExport + "</button><button class='sm warn' data-act='m-delete'>" + (delArm === d.id ? "Click again to delete" : TT.mDelete) + "</button></div>";
+        h += "<div class='row' style='margin-top:6px'><button class='ghost sm' data-act='m-row-add'>" + TT.mAddRow + "</button><span style='flex:1'></span><button class='ghost sm' data-act='m-copy'>" + TT.mCopy + "</button><button class='ghost sm' data-act='m-export'>" + TT.mExport + "</button><button class='sm warn' data-act='m-delete'>" + (delArm === d.id ? S.deleteAgain : TT.mDelete) + "</button></div>";
         return h + "</div>";
       }
       const NUM_FIELDS = ["bedW", "bedH", "rapid", "cutAccel", "rapidAccel", "headLift", "cornerAngle", "smallHole", "smallHoleFeedPct", "sheetLoadMin"];
@@ -708,19 +715,19 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
 
       let focusState = null;
       function render() {
-        if (!V) { $("app").innerHTML = "<div class='muted'>Loading...</div>"; return; }
+        if (!V) { $("app").innerHTML = "<div class='muted'>" + S.loading + "</div>"; return; }
         const a = document.activeElement;
         focusState = a && a.dataset && a.dataset.id ? { id: a.dataset.id, s: a.selectionStart, e: a.selectionEnd } : null;
-        V.statusList = Object.keys(V.status).filter((k) => V.status[k] !== "ok").map((k) => ({ thickness: "thickness", kerf: "kerf", web: "web", margin: "margin", clamp: "clamp", bedW: "bed width", bedH: "bed height", parts: V.partsProblem || "parts", sheet: "sheet" }[k] || k));
+        V.statusList = Object.keys(V.status).filter((k) => V.status[k] !== "ok").map((k) => ((k === "parts" && tm(V.partsProblem)) || S.status[k] || k));
         const modeBar = "<div class='seg'><button data-act='mode' data-v='manual' class='" + (V.job.mode === "manual" ? "on" : "") + "'>" + T.manual + "</button><button data-act='mode' data-v='groups' class='" + (V.job.mode === "groups" ? "on" : "") + "'>" + T.groupsMode + "</button></div>";
         const body = V.job.mode === "groups" ? bomCard() + groupsCard() : partsCard();
         if (!BI) BI = clone(V.barInput);
         if (!TI) TI = clone(V.tubeInput);
-        if (tab === "bars") $("app").innerHTML = tabsBar() + barsView();
-        else if (tab === "tubes") $("app").innerHTML = tabsBar() + tubesView();
-        else if (tab === "machines") $("app").innerHTML = tabsBar() + machinesView();
-        else if (tab === "offcuts") $("app").innerHTML = tabsBar() + offcutsView();
-        else $("app").innerHTML = tabsBar() + modeBar + jobCard() + cuttingCard() + body + actionsCard() + resultCard() + "<div class='credit'>" + T.credit + "</div>";
+        if (tab === "bars") $("app").innerHTML = tabsBar() + barsView() + langRow();
+        else if (tab === "tubes") $("app").innerHTML = tabsBar() + tubesView() + langRow();
+        else if (tab === "machines") $("app").innerHTML = tabsBar() + machinesView() + langRow();
+        else if (tab === "offcuts") $("app").innerHTML = tabsBar() + offcutsView() + langRow();
+        else $("app").innerHTML = tabsBar() + modeBar + jobCard() + cuttingCard() + body + actionsCard() + resultCard() + "<div class='credit'>" + T.credit + "</div>" + langRow();
         const cut = document.querySelector("[data-cutting]");
         if (cut) cut.addEventListener("toggle", () => { cuttingOpen = cut.open; });
         if (focusState) {
@@ -770,6 +777,7 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
       });
       document.addEventListener("change", (e) => {
         const t = e.target, d = t.dataset;
+        if (d.lang) { setLang(t.value); post({ type: "set-language", language: langPick }); render(); return; }
         if (d.ck && t.tagName === "SELECT") { draftOf(d.ck)[d.cf] = t.value; if (d.rerender || d.cf === "unit") render(); return; }
         if (d.ck && t.type === "checkbox") { draftOf(d.ck)[d.cf] = t.checked; return; }
         if (d.m && MD && t.tagName === "SELECT") { MD[d.m] = t.value; saveMachine(true); render(); return; }
@@ -863,7 +871,7 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
         else if (a === "pick-print-folder") post({ type: "pick-print-folder" });
         else if (a === "print") post({ type: "print", jobName, notes: jobNotes });
         else if (a === "rot") post({ type: "rotate-selected", deg: Number(b.dataset.deg) });
-        else if (a === "rot-free") { const v = Number((document.querySelector("[data-id=rotdeg]") || {}).value); if (v) post({ type: "rotate-selected", deg: v }); else { message = "Type an angle in degrees first (e.g. 30, or -15 for clockwise)."; render(); } }
+        else if (a === "rot-free") { const v = Number((document.querySelector("[data-id=rotdeg]") || {}).value); if (v) post({ type: "rotate-selected", deg: v }); else { message = S.typeAngle; render(); } }
         else if (a === "tray-add") post({ type: "tray-add", key: b.dataset.k, count: Number(b.dataset.n) || 1 });
       });
 
@@ -895,7 +903,7 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
         if (tab !== "sheets" || !V || V.job.mode !== "manual") return;
         const all = Array.from(e.dataTransfer.files || []);
         const files = all.filter((f) => PART_FILE.test(f.name));
-        if (files.length < all.length) { message = (all.length - files.length) + " file(s) skipped - drop DXF or DWG drawings."; render(); }
+        if (files.length < all.length) { message = tf(S.skippedFiles, { n: all.length - files.length }); render(); }
         const out = await readFiles(files);
         if (out.length) post({ type: "add-files", files: out });
       });
@@ -916,6 +924,7 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
         if (!m) return;
         if (m.type === "view") {
           V = m;
+          if (typeof m.language === "string" && m.language !== langPick) setLang(m.language);
           if (!V.running) progress = null;
           // Keep the machine being edited in step with what was saved (a deleted one closes) unless an edit is still pending.
           if (MD && !mSaveTimer) { const p = (V.profiles || []).find((x) => x.id === MD.id); MD = p ? clone(p) : null; if (!p) editId = null; }
@@ -934,7 +943,7 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
         if (m.type === "cleared") { R = null; M = null; message = null; render(); return; }
         if (m.type === "post-saved") { postDraft = null; message = null; render(); return; }
         if (m.type === "error") { message = m.message; render(); return; }
-        if (m.type === "selection-hint") { const el = $("sel-hint"); if (el) el.textContent = m.count ? m.count + " shape(s) selected" + (m.openCount ? ", " + m.openCount + " open" : "") : ""; return; }
+        if (m.type === "selection-hint") { const el = $("sel-hint"); if (el) el.textContent = m.count ? tf(m.openCount ? S.selectedOpen : S.selected, { n: m.count, n2: m.openCount }) : ""; return; }
       });
       post({ type: "ready" });
     </script>

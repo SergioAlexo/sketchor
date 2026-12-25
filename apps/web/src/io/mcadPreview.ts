@@ -1,5 +1,6 @@
 import { mcadPreview, newEntityId, type ImageEntity } from "@sketchor/core";
 import { importEpsResult, openIntoSession } from "../state/store";
+import { t } from "../i18n";
 
 export const isMcadFile = (name: string): boolean => /\.(sldprt|sldasm|slddrw|ipt|iam|idw)$/i.test(name);
 
@@ -19,7 +20,7 @@ export function openPreviewTab(name: string, bytes: Uint8Array): void {
   const entities: ImageEntity[] =
     preview && url ? [{ id: newEntityId(), type: "image", insert: { x: 0, y: 0 }, width: preview.width, height: preview.height, rotation: 0, dataUrl: url }] : [];
   const note = entities.length
-    ? "Only the preview picture saved in this file is shown; Sketchor cannot read its geometry yet. It is not to scale."
-    : "This file has no saved preview picture, and Sketchor cannot read its geometry yet.";
+    ? t("import.mcadPreviewOnly")
+    : t("import.mcadNoPreview");
   openIntoSession(name, () => importEpsResult(entities, [note]));
 }

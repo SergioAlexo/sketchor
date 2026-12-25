@@ -1,31 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { openNextStock, shrinkLastSheet, type StockRow } from "./stock";
+import { shrinkLastSheet, type StockRow } from "./stock";
 
 function row(name: string, width: number, height: number, qty: number | null): StockRow {
   return { size: { name, width, height }, qty };
 }
-
-describe("openNextStock", () => {
-  it("opens the first row with quantity remaining", () => {
-    const stock = [row("small", 100, 100, 2), row("big", 200, 200, 5)];
-    expect(openNextStock(stock, [0, 0])?.index).toBe(0);
-    expect(openNextStock(stock, [2, 0])?.index).toBe(1);
-  });
-
-  it("treats null quantity as unlimited", () => {
-    const stock = [row("endless", 100, 100, null)];
-    expect(openNextStock(stock, [1000])?.index).toBe(0);
-  });
-
-  it("returns null once every row is exhausted", () => {
-    const stock = [row("a", 100, 100, 1), row("b", 200, 200, 1)];
-    expect(openNextStock(stock, [1, 1])).toBeNull();
-  });
-
-  it("returns null for an empty stock list", () => {
-    expect(openNextStock([], [])).toBeNull();
-  });
-});
 
 describe("shrinkLastSheet", () => {
   it("picks the smallest available row the bounds fit inside", () => {

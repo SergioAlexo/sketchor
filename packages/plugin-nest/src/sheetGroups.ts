@@ -3,7 +3,7 @@ import { add, line, text, type Command } from "@sketchor/plugin-sdk";
 import { NEST_HOLES_LAYER, NEST_LABELS_LAYER, NEST_PARTS_LAYER, NEST_SHEET_LAYER, newGroupId } from "./layout";
 import { clampStripRect } from "./sheetNesting";
 import { sheetOutlineEntities, type SheetPlacementEntities } from "./trueLayout";
-import type { TrueNestPlacement, TrueNestSheet } from "./trueNest";
+import type { TrueNestPlacement, TrueNestSheet } from "./trueShape/trueNest";
 
 /**
  * Identical-sheet grouping and the side-by-side canvas result (RN-40 = NF-07).

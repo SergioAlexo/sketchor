@@ -1,4 +1,5 @@
 import { closeTab, getSessions, newTab, switchToSession, useApp } from "../state/store";
+import { t } from "../i18n";
 
 /**
  * A tab per open drawing, shown above the canvas. Undo/redo, selection,
@@ -22,20 +23,20 @@ export function TabStrip() {
           title={s.name}
         >
           <span className="tab-name">{s.name}</span>
-          {s.dirty && <span className="tab-dirty" title="Unsaved changes" />}
+          {s.dirty && <span className="tab-dirty" title={t("tabs.unsaved")} />}
           <button
             className="tab-close"
             onClick={(e) => {
               e.stopPropagation();
               closeTab(s.id);
             }}
-            title="Close tab"
+            title={t("tabs.close")}
           >
             ✕
           </button>
         </div>
       ))}
-      <button className="tab-new" onClick={() => newTab()} title="New drawing">
+      <button className="tab-new" onClick={() => newTab()} title={t("tabs.new")}>
         +
       </button>
     </div>

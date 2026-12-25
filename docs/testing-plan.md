@@ -348,7 +348,7 @@ when that group is "entered"; an ungrouped entity returns itself;
 `updateService.ts` and the `.tsx` components need jsdom plus
 `localStorage`/`fetch`/File System Access API mocks, and `store.ts` is a
 module-level singleton with a session proxy that is awkward to reset between
-tests. There is genuinely test-worthy pure logic buried in there —
-`measurementText`, `computeStraightenTransform`, `uniqueOverlayLayerName`,
-`isNewer` (semver compare), `hiddenLayerSet` — but the right move is to extract
-those into a pure module first rather than stand up jsdom for them.
+tests. The pure logic that used to be buried there was extracted on 2026-12-24
+and is tested: `state/measurement.ts`, `straighten.ts`, `layerSets.ts`,
+`importUnits.ts`, plugin panel message attribution, and the version comparison
+used by the updater. What is left is glue.

@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Hatch rendering cost (H-10)</title>
+<!--
+  Repeatable measurement of what pattern hatches cost to draw, through the renderer the app and the embed share.
+  Run `npx vite` in packages/embed and open /bench-hatch.html (dev only, not shipped). Each row is one drawing at one
+  zoom on a 1920x1080 canvas: "first" includes generating the fill and building its paths, "frame" is the median of
+  the following frames while panning. Reading a pixel back after every frame makes the canvas really finish it.
+-->
+<style>
+  body { font: 13px ui-monospace, monospace; background: #111; color: #ddd; }
+  td, th { padding: 2px 10px; text-align: right; }
+  td:first-child { text-align: left; }
+  canvas { width: 480px; border: 1px solid #333; }
+</style>
+<table id="t"><tr><th>drawing, zoom</th><th>hatches</th><th>strokes+dots</th><th>first ms</th><th>frame ms</th><th>worst ms</th><th>tinted</th></tr></table>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script type="module">
+  import "../core/src/kinds/builtin.ts";
+  import "../core/src/hatch/library/index.ts";
+  import { hatchFill } from "../core/src/hatch/fillLines.ts";
+  import { loopFromPoints } from "../core/src/hatch/loops.ts";
+  import { beginHatchFrame, drawEntities, hatchesTinted } from "../core/src/render2d/index.ts";
+
+  const rect = (x, y, w, h) => loopFromPoints([{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }]);
+  const hatch = (id, loops, name, scale = 1) => ({ id, type: "hatch", loops, style: "normal", color: "#4aa3ff", paint: { kind: "pattern", name, scale, angle: 0 } });
+  const grid = (cols, rows, size, name) => {
+    const out = [];
+    for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) out.push(hatch(`${name}${i}-${j}`, [rect(i * size, j * size, size * 0.9, size * 0.9)], name));
+    return out;
+  };
+  /** Size is the drawing's; `px` is pixels per mm, chosen so the lines are just wide enough apart not to become a tint. */
+  const cases = [
+    ["1000 sections, ANSI31", grid(40, 25, 50, "ANSI31"), 2000, 1250],
+    ["1000 sections, ANSI33 (dashes)", grid(40, 25, 50, "ANSI33"), 2000, 1250],
+    ["500 x 1 m2, ANSI31", grid(25, 20, 1000, "ANSI31"), 25000, 20000],
+    ["one 60 x 40 m area, ANSI31", [hatch("big", [rect(0, 0, 60000, 40000)], "ANSI31")], 60000, 40000],
+    ["one 8 x 8 m area, ANSI33 (dashes)", [hatch("dash", [rect(0, 0, 8000, 8000)], "ANSI33")], 8000, 8000],
+    ["one 2 x 2 m area, AR-SAND (dots)", [hatch("sand", [rect(0, 0, 2000, 2000)], "AR-SAND", 1)], 2000, 2000],
+  ];
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width, H = canvas.height;
+  const env = { ink: "#ffffff", bg: "#111111" };
+  const median = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
+  const rows = [];
+  await new Promise((r) => setTimeout(r, 500));
+  for (const [name, entities, w, h] of cases) {
+    const fit = Math.min(W / w, H / h);
+    let count = 0;
+    for (const e of entities) { const f = hatchFill(e); count += f.segments.length / 4 + f.dots.length / 2; }
+    // Fresh records, so "first" generates again.
+    const fresh = entities.map((e) => ({ ...e }));
+    let first = null;
+    for (const [zoom, scale] of [["whole", fit], ["1 px/mm", 1], ["10 px/mm", 10]]) {
+      const times = [];
+      let tinted = false;
+      for (let i = 0; i < 31; i++) {
+        const view = { scale, ox: W / 2 - (w / 2) * scale + i * 3, oy: H / 2 + (h / 2) * scale + i * 2 };
+        const t0 = performance.now();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.fillStyle = env.bg;
+        ctx.fillRect(0, 0, W, H);
+        beginHatchFrame();
+        drawEntities(ctx, fresh, view, { width: W, height: H, env });
+        tinted = hatchesTinted();
+        ctx.getImageData(0, 0, 1, 1);
+        times.push(performance.now() - t0);
+      }
+      const row = { name, zoom, hatches: entities.length, strokes: Math.round(count), first: times[0], frame: median(times.slice(1)), worst: Math.max(...times.slice(1)), tinted };
+      rows.push(row);
+      const tr = document.getElementById("t").insertRow();
+      for (const v of [`${name}, ${zoom}`, row.hatches, row.strokes.toLocaleString("en-US"), row.first.toFixed(1), row.frame.toFixed(1), row.worst.toFixed(1), tinted ? "yes" : ""]) tr.insertCell().textContent = v;
+      await new Promise((r) => setTimeout(r, 30));
+    }
+  }
+  const gl = document.createElement("canvas").getContext("webgl");
+  const dbg = gl?.getExtension("WEBGL_debug_renderer_info");
+  window.__bench = { gpu: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : "?", rows };
+</script>

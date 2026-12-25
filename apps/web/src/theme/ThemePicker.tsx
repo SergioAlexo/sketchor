@@ -1,8 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BUILTIN_THEMES, DEFAULT_DARK, DEFAULT_LIGHT, resolveTheme, type ThemeTokens } from "@sketchor/core";
 import { listInstalledThemes, onThemesChange } from "./installedThemes";
 import { ThemeEditor } from "./ThemeEditor";
 import { useTheme, type ThemeSetting } from "./themeStore";
+import { t } from "../i18n";
+import { LanguagePicker } from "../i18n/LanguagePicker";
+import { useKeepOnScreen } from "../keepOnScreen";
 
 /**
  * TH-03: the theme picker. A grid of cards, each a miniature of the app drawn
@@ -83,6 +86,8 @@ export function ThemePicker({ onClose }: { onClose: () => void }) {
   const setPair = useTheme((s) => s.setPair);
   const preview = useTheme((s) => s.preview);
   const [editing, setEditing] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useKeepOnScreen(box);
 
   // However the picker closes, a hover preview must not stay applied.
   useEffect(() => () => useTheme.getState().preview(null), []);
@@ -95,7 +100,7 @@ export function ThemePicker({ onClose }: { onClose: () => void }) {
   if (editing) return <ThemeEditor onClose={onClose} />;
 
   return (
-    <div className="theme-picker" data-testid="theme-menu" onMouseLeave={() => preview(null)}>
+    <div ref={box} className="theme-picker" data-testid="theme-menu" onMouseLeave={() => preview(null)}>
       <div className="theme-grid">
         {entries.map((e) => (
           <button
@@ -109,7 +114,7 @@ export function ThemePicker({ onClose }: { onClose: () => void }) {
           >
             <Mini tokens={e.tokens} />
             <span className="theme-card-title">{e.title}</span>
-            {e.custom && <span className="theme-card-tag">Unsigned theme</span>}
+            {e.custom && <span className="theme-card-tag">{t("theme.unsigned")}</span>}
           </button>
         ))}
         <button
@@ -128,16 +133,16 @@ export function ThemePicker({ onClose }: { onClose: () => void }) {
               <Mini tokens={tokensOf(entries, pair.light)} />
             </span>
           </span>
-          <span className="theme-card-title">Follow system</span>
+          <span className="theme-card-title">{t("theme.system")}</span>
         </button>
       </div>
       <button className="btn ghost theme-customize" data-testid="theme-customize" onClick={() => setEditing(true)}>
-        Customize current theme…
+        {t("theme.customize")}
       </button>
       <div className="theme-pair" data-testid="theme-pair">
         {(["dark", "light"] as const).map((mode) => (
           <label key={mode}>
-            System {mode}
+            {t(mode === "dark" ? "theme.systemDark" : "theme.systemLight")}
             <select
               data-testid={`theme-pair-${mode}`}
               value={pair[mode]}
@@ -154,6 +159,7 @@ export function ThemePicker({ onClose }: { onClose: () => void }) {
           </label>
         ))}
       </div>
+      <LanguagePicker />
     </div>
   );
 }

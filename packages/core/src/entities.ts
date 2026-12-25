@@ -531,6 +531,11 @@ export interface InsertEntity extends AnnotativeFields, DrawOrdered {
   array?: InsertArray;
   /** Parameter values of a dynamic block (Phase 6). */
   params?: Record<string, number | string>;
+  /**
+   * D-08, never stored: set by `annotatedFor` on the copy it draws, so annotative objects *inside* the
+   * definition are evaluated at that view's scale. `fromAnnotated` drops it again.
+   */
+  annoView?: { scale: string; allVisible?: boolean };
 }
 
 /**
@@ -655,6 +660,11 @@ export interface DimensionEntity extends AnnotativeFields, DrawOrdered {
   balloon?: "circle" | "hexagon" | "triangle" | "square";
   /** D-05: horizontal landing length (mm); absent = twice the arrow size, 0 = none. */
   landing?: number;
+  /**
+   * D-05: leader text wraps to this width (mm); absent = one line per typed line. A size like the text
+   * height: `scale` (and so annotative scaling) multiplies it, the style's own scale does not.
+   */
+  textWidth?: number;
 }
 
 /**

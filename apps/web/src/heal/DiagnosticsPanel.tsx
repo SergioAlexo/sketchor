@@ -1,5 +1,7 @@
 import { issueEntityIds, issueLabel } from "@sketchor/core";
 import { fixAllHeal, fixOneHeal, rescanHeal, useApp } from "../state/store";
+import { t } from "../i18n";
+import { coreText } from "../i18n/coreText";
 
 /**
  * Lists unjointed-line findings (near-coincident endpoints, dangling ends,
@@ -16,18 +18,20 @@ export function DiagnosticsPanel({ onClose }: { onClose: () => void }) {
 
   const fixableCount = issues.filter((i) => i.kind !== "dangling").length;
 
+  const [before, after] = t("heal.none").split("{button}");
+
   return (
     <aside className="diagpanel" data-testid="diagnostics-panel">
       <div className="diagpanel-header">
-        <span>Diagnostics</span>
-        <button className="btn ghost" onClick={onClose} title="Hide panel">
+        <span>{t("heal.diagnostics")}</span>
+        <button className="btn ghost" onClick={onClose} title={t("common.hidePanel")}>
           ✕
         </button>
       </div>
 
       <div className="diagpanel-options">
         <label>
-          Linear ε
+          {t("heal.linear")}
           <input
             type="number"
             min="0"
@@ -37,7 +41,7 @@ export function DiagnosticsPanel({ onClose }: { onClose: () => void }) {
           />
         </label>
         <label>
-          Angular ε°
+          {t("heal.angular")}
           <input
             type="number"
             min="0"
@@ -52,17 +56,17 @@ export function DiagnosticsPanel({ onClose }: { onClose: () => void }) {
             checked={options.crossLayer}
             onChange={(e) => setOptions({ crossLayer: e.target.checked })}
           />
-          Cross-layer
+          {t("heal.crossLayer")}
         </label>
         <label className="diagpanel-checkbox">
           <input type="checkbox" checked={joinCollinear} onChange={(e) => setJoinCollinear(e.target.checked)} />
-          Join collinear
+          {t("heal.joinCollinear")}
         </label>
       </div>
 
       <div className="diagpanel-actions">
         <button className="btn ghost" onClick={rescanHeal} data-testid="diag-rescan">
-          Re-scan
+          {t("heal.rescan")}
         </button>
         <button
           className="btn primary"
@@ -70,14 +74,16 @@ export function DiagnosticsPanel({ onClose }: { onClose: () => void }) {
           disabled={fixableCount === 0}
           data-testid="diag-fix-all"
         >
-          Fix all ({fixableCount})
+          {t("validate.fixAll", { count: fixableCount })}
         </button>
       </div>
 
       <div className="diagpanel-list">
         {issues.length === 0 ? (
           <div className="diagpanel-empty">
-            No findings. Click <strong>Re-scan</strong> after editing the drawing.
+            {before}
+            <strong>{t("heal.rescan")}</strong>
+            {after}
           </div>
         ) : (
           issues.map((issue) => (
@@ -85,10 +91,10 @@ export function DiagnosticsPanel({ onClose }: { onClose: () => void }) {
               <button
                 className="diag-row-main"
                 onClick={() => setFocus({ ...issue.location })}
-                title="Frame this finding"
+                title={t("heal.frame")}
               >
-                <span className="diag-row-label">{issueLabel(issue)}</span>
-                <span className="diag-row-entities">{issueEntityIds(issue).length} entities</span>
+                <span className="diag-row-label">{coreText(issueLabel(issue))}</span>
+                <span className="diag-row-entities">{t("heal.entities", { count: issueEntityIds(issue).length })}</span>
               </button>
               {issue.kind !== "dangling" && (
                 <button
@@ -96,7 +102,7 @@ export function DiagnosticsPanel({ onClose }: { onClose: () => void }) {
                   onClick={() => fixOneHeal(issue.id)}
                   data-testid="diag-fix-one"
                 >
-                  Fix
+                  {t("validate.fix")}
                 </button>
               )}
             </div>

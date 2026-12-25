@@ -1,5 +1,6 @@
 import { useApp } from "../state/store";
 import { factorFromMm } from "../units";
+import { t } from "../i18n";
 
 /**
  * Floating toolbar for the Text and Dimension tools: the one shared knob is the
@@ -16,7 +17,7 @@ export function TextPanel() {
   return (
     <div className="fill-panel" data-testid="text-panel">
       <div className="fill-row">
-        <span className="straighten-label">{tool === "dim" ? "Label size" : "Text size"}</span>
+        <span className="straighten-label">{tool === "dim" ? t("textpanel.labelSize") : t("textpanel.textSize")}</span>
         <input
           type="number"
           min="0.1"
@@ -31,8 +32,8 @@ export function TextPanel() {
       <div className="fill-row">
         <span className="straighten-hint">
           {tool === "dim"
-            ? "Click two points to dimension them."
-            : "Click on the canvas and type. Double-click text to edit."}
+            ? t("textpanel.dimHint")
+            : t("textpanel.textHint")}
         </span>
       </div>
     </div>

@@ -188,7 +188,11 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
   const dynExport = planDynamicExport(opts.blocks ?? [], entities);
   const blockDefs = new Map([...(opts.blocks ?? []), ...dynExport.blocks].map((d) => [d.name, d] as const));
   const host = { getRecord: (_t: string, name: string) => blockDefs.get(name), tablesRevision: 0 };
-  const flatForBounds = blockDefs.size === 0 ? entities : entities.flatMap((e) => (e.type === "insert" ? evaluateInsert(host, e) : [e]));
+  // D-08: annotative contents are sized for the insert's view, which the shared symbol (stored paper sizes, dimensions already exploded) cannot show: such an insert is drawn in place, from the definitions as given.
+  const rawDefs = new Map((optsIn.blocks ?? []).map((d) => [d.name, d] as const));
+  const rawHost = { getRecord: (_t: string, name: string) => rawDefs.get(name), tablesRevision: 0 };
+  const inPlace = (e: Extract<Entity, { type: "insert" }>): Entity[] => strokeTexts(explodeDimensions(evaluateInsert(rawHost, e)));
+  const flatForBounds = blockDefs.size === 0 ? entities : entities.flatMap((e) => (e.type === "insert" ? (e.annoView ? inPlace(e) : evaluateInsert(host, e)) : [e]));
   const pad = opts.frame ? 0 : padding;
   const b = opts.frame ?? boundsOf(flatForBounds) ?? { minX: 0, minY: 0, maxX: 100, maxY: 100 };
   const minX = b.minX - pad;
@@ -279,6 +283,10 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
   const usedBlocks = new Set<string>();
   // Draws one entity (in the coordinate frame `toSvg` maps to) into `body`; shared by the layer groups and the block symbols.
   const emitEntity = (e: Entity, toSvg: (p: Point) => Point, body: string[], useSymbols: boolean): void => {
+    if (e.type === "insert" && e.annoView) {
+      for (const part of inPlace(e)) emitEntity(part, toSvg, body, useSymbols);
+      return;
+    }
     if (e.type === "insert") {
       const def = blockDefs.get(dynExport.stateOf(e)?.name ?? e.block);
       if (!def) return;

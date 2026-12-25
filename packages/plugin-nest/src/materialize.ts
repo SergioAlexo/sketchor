@@ -4,9 +4,8 @@ import type { Point } from "./types";
 /**
  * Where one nested instance of a part sits: a rigid mirror (optional) then
  * rotation then translation, all about the world origin — callers normalize
- * a part's original geometry to its own local origin first (as
- * `plugin-nest/geometry.ts`'s `normalize()` already does for the bbox
- * engine), the same convention {@link materializeInstance} assumes.
+ * a part's original geometry to its own local origin first (see
+ * `geometry.ts`'s `normalize()`), the same convention {@link materializeInstance} assumes.
  */
 export interface InstanceTransform {
   rotationDeg: number;

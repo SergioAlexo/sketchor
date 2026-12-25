@@ -12,11 +12,14 @@ import {
   hiddenByLayersAttr,
   parseFitPadding,
   DEFAULT_FIT_PADDING,
+  pickLayout,
 } from "./load";
 import type { Stage } from "./viewer";
 import type { Motion2D, Stage2D } from "./viewer2d";
 import type { Measurement } from "./three/measure";
 import type { LayerInfo } from "./measure2d";
+import type { Drawing2D } from "./parse2d";
+import type { PartRow } from "./partList";
 
 type ViewerModule = typeof import("./viewer");
 let viewerModule: Promise<ViewerModule> | null = null;
@@ -72,12 +75,13 @@ type State = "empty" | "loading" | "idle" | "playing" | "paused" | "error";
  * `y` | `z`), `max-size` (MB), `loading` (`lazy` | `eager`), `label`,
  * `cache` (`on` | `off` — parsed models kept in IndexedDB, E-03), `fit-padding`
  * (margin, `0.15` or `15%`), `layers` (drawings: `Outline,Holes` shows only
- * those, `-Notes` hides one).
+ * those, `-Notes` hides one), `layout` (drawings: a paper-space sheet by name
+ * or number, `model` = model space).
  * Methods: `play()`, `pause()`, `reset()`, `fit()`, `load(src)`.
  * Events: `load`, `error`, `play`, `pause`.
  */
 export class SketchorView extends HTMLElement {
-  static observedAttributes = ["src", "background", "full-url", "label", "up", "format", "theme", "fit-padding", "layers"];
+  static observedAttributes = ["src", "background", "full-url", "label", "up", "format", "theme", "fit-padding", "layers", "layout"];
 
   private root: ShadowRoot;
   private canvas: HTMLCanvasElement;
@@ -95,6 +99,9 @@ export class SketchorView extends HTMLElement {
   private palette: EmbedPalette = defaultPalette("dark");
   /** The current drawing's layer names (E-02 `layers` is matched against them). */
   private layerNames: string[] = [];
+  /** The rows of a 3D model's parts list; its checkboxes hold indices into this. */
+  private partRows: PartRow[] = [];
+  private drawing: Drawing2D | null = null;
   private themeToken = 0;
   private darkQuery = typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)") : null;
   private onSchemeChange = () => void this.applyTheme();
@@ -118,7 +125,7 @@ export class SketchorView extends HTMLElement {
       const open = this.$(".layers").classList.toggle("open");
       this.$(".layers-btn").setAttribute("aria-expanded", String(open));
     });
-    this.$(".layer-list").addEventListener("change", () => this.applyLayerToggles());
+    this.$(".layer-list").addEventListener("change", () => this.applyToggles());
     this.addEventListener("keydown", (e) => {
       // Keys typed on the controls inside (a layer checkbox, a button) are theirs, not the preview's.
       if (e.composedPath()[0] !== this) return;
@@ -171,6 +178,7 @@ export class SketchorView extends HTMLElement {
     this.abort?.abort();
     this.stage?.dispose();
     this.stage = null;
+    this.drawing = null;
     this.setState("empty");
     this.removeAttribute("data-ready");
   }
@@ -181,7 +189,8 @@ export class SketchorView extends HTMLElement {
     if (name === "full-url") this.updateLinks();
     if (name === "theme" && this.connected) void this.applyTheme();
     if (name === "fit-padding") this.stage?.setFitPadding(this.fitPadding());
-    if (name === "layers") this.resetLayerToggles();
+    if (name === "layers") this.resetToggles();
+    if (name === "layout") this.changeLayout();
     if ((name === "src" || name === "background" || name === "up" || name === "format") && this.connected && this.state !== "empty") void this.startLoad();
   }
 
@@ -337,38 +346,70 @@ export class SketchorView extends HTMLElement {
     box.classList.add("on");
   }
 
-  /**
-   * E-06: the full view's layer list, for a drawing with more than one layer.
-   * Built with textContent only — layer names come from the file.
-   */
+  /** E-02: the sheet the `layout` attribute asks for (null = model space); says so in the console when there is no such sheet. */
+  private wantedLayout(d: Drawing2D): string | null {
+    const attr = this.getAttribute("layout");
+    const used = new Set(d.sheets?.entities.flatMap((e) => (e.type === "viewport" ? [] : [(e as { space?: string }).space])));
+    const sheets = (d.sheets?.layouts ?? []).map((l) => ({ name: l.name, hasContent: used.has(l.name) }));
+    const { layout, found } = pickLayout(attr, sheets, d.entities.length === 0);
+    if (!found) console.warn(`<sketchor-view> layout "${attr}": ${sheets.length ? `this drawing has ${sheets.map((s) => `"${s.name}"`).join(", ")}` : "this drawing has no layouts"}`);
+    return layout;
+  }
+
+  /** `layout` changed on a drawing that is already up. */
+  private changeLayout(): void {
+    const stage = this.stage;
+    if (stage?.kind !== "2d" || !this.drawing) return;
+    stage.setLayout(this.wantedLayout(this.drawing));
+    this.showMeasure(null);
+    void loadViewer2d().then((m) => {
+      if (this.stage === stage) this.buildLayerList(m.layerList(stage.shownEntities()));
+    });
+  }
+
   private buildLayerList(layers: LayerInfo[]): void {
+    this.layerNames = layers.map((l) => l.name);
+    this.partRows = [];
+    this.buildToggles("Layers", layers.map((l) => ({ value: l.name, label: l.name, color: l.color, count: l.count })));
+  }
+
+  private buildPartList(rows: PartRow[]): void {
+    this.layerNames = [];
+    this.partRows = rows;
+    this.buildToggles("Parts", rows.map((r, i) => ({ value: String(i), label: r.label, color: r.color, count: r.parts.length > 1 ? r.parts.length : null })));
+  }
+
+  /**
+   * E-06: the full view's show/hide list: a drawing's layers or a model's
+   * parts, when there is more than one. Built with textContent only — the
+   * names come from the file.
+   */
+  private buildToggles(title: string, rows: { value: string; label: string; color: string | null; count: number | null }[]): void {
     const list = this.$(".layer-list");
     list.replaceChildren();
+    list.setAttribute("aria-label", title);
     this.$(".layers").classList.remove("open");
     this.$(".layers-btn").setAttribute("aria-expanded", "false");
-    this.layerNames = layers.map((l) => l.name);
-    if (layers.length < 2) {
+    if (rows.length < 2) {
       this.removeAttribute("data-layers");
-      if (this.stage?.kind === "2d") this.stage.setHiddenLayers(hiddenByLayersAttr(this.getAttribute("layers"), this.layerNames));
+      this.resetToggles();
       return;
     }
-    const hiddenByAttr = new Set(hiddenByLayersAttr(this.getAttribute("layers"), this.layerNames));
-    for (const l of layers) {
+    for (const r of rows) {
       const row = document.createElement("label");
       const box = document.createElement("input");
       box.type = "checkbox";
-      box.checked = !hiddenByAttr.has(l.name);
-      box.value = l.name;
+      box.value = r.value;
       const sw = document.createElement("span");
       sw.className = "sw";
-      if (l.color) sw.style.background = l.color;
+      if (r.color) sw.style.background = r.color;
       const name = document.createElement("span");
       name.className = "ln";
-      name.textContent = l.name;
-      name.title = l.name;
+      name.textContent = r.label;
+      name.title = r.label;
       const n = document.createElement("span");
       n.className = "lc";
-      n.textContent = l.count.toLocaleString("en-US");
+      n.textContent = r.count === null ? "" : r.count.toLocaleString("en-US");
       row.append(box, sw, name, n);
       list.append(row);
     }
@@ -379,25 +420,27 @@ export class SketchorView extends HTMLElement {
     all.addEventListener("click", (e) => {
       e.stopPropagation();
       for (const b of this.root.querySelectorAll<HTMLInputElement>(".layer-list input")) b.checked = true;
-      this.applyLayerToggles();
+      this.applyToggles();
     });
     list.append(all);
     this.setAttribute("data-layers", "");
-    this.applyLayerToggles();
+    this.resetToggles();
   }
 
   /** Reads the checkboxes into the stage and the button's count. */
-  private applyLayerToggles(): void {
+  private applyToggles(): void {
     const boxes = [...this.root.querySelectorAll<HTMLInputElement>(".layer-list input")];
     const hidden = boxes.filter((b) => !b.checked).map((b) => b.value);
     const btn = this.$(".layers-btn");
-    btn.textContent = hidden.length ? `Layers ${boxes.length - hidden.length}/${boxes.length}` : `Layers (${boxes.length})`;
+    const title = this.stage?.kind === "3d" ? "Parts" : "Layers";
+    btn.textContent = hidden.length ? `${title} ${boxes.length - hidden.length}/${boxes.length}` : `${title} (${boxes.length})`;
     this.$(".layer-list").classList.toggle("some-off", hidden.length > 0);
     if (this.stage?.kind === "2d") this.stage.setHiddenLayers(hidden);
+    else this.stage?.setHiddenParts(hidden.flatMap((i) => this.partRows[Number(i)]?.parts ?? []));
   }
 
-  /** Back to what the page asked for: every layer, or the `layers` attribute's choice (E-02). */
-  private resetLayerToggles(): void {
+  /** Back to what the page asked for: every part, every layer, or the `layers` attribute's choice (E-02). */
+  private resetToggles(): void {
     const hidden = new Set(hiddenByLayersAttr(this.getAttribute("layers"), this.layerNames));
     const boxes = this.root.querySelectorAll<HTMLInputElement>(".layer-list input");
     if (boxes.length === 0) {
@@ -405,7 +448,7 @@ export class SketchorView extends HTMLElement {
       return;
     }
     for (const b of boxes) b.checked = !hidden.has(b.value);
-    this.applyLayerToggles();
+    this.applyToggles();
   }
 
   /** E-02 `fit-padding`, or the default margin. */
@@ -480,13 +523,15 @@ export class SketchorView extends HTMLElement {
         stage.onMeasure = (m) => this.showMeasure(m);
         this.showMeasure(null);
         this.resize();
-        stage.setDrawing(drawing);
-        this.buildLayerList(viewer2d.layerList(drawing.entities));
+        this.drawing = drawing;
+        stage.setDrawing(drawing, this.wantedLayout(drawing));
+        const shown = stage.shownEntities();
+        this.buildLayerList(viewer2d.layerList(shown));
         stage.setVisible(this.seen && !document.hidden);
         stage.renderOnce();
         this.setState("idle");
         this.setAttribute("data-ready", "");
-        this.dispatchEvent(new CustomEvent("load", { detail: { name, kind: "2d", entities: drawing.entities.length, warnings: drawing.warnings } }));
+        this.dispatchEvent(new CustomEvent("load", { detail: { name, kind: "2d", entities: shown.length, warnings: drawing.warnings, layout: stage.currentLayout(), layouts: drawing.sheets?.layouts.map((l) => l.name) ?? [] } }));
         if (this.hasAttribute("autoplay") && !this.reducedMotion) this.play();
         return;
       }
@@ -512,7 +557,7 @@ export class SketchorView extends HTMLElement {
         this.freshCanvas();
       }
       this.setAttribute("data-kind", "3d");
-      this.buildLayerList([]);
+      this.drawing = null;
       this.$(".hint").textContent = HINT_3D;
       this.applyStageColors();
       this.stage = new viewer.Stage(this.canvas, {
@@ -526,6 +571,7 @@ export class SketchorView extends HTMLElement {
       this.showMeasure(null);
       this.resize();
       this.stage.setModel(model);
+      this.buildPartList(viewer.partRows(model));
       this.stage.setVisible(this.seen && !document.hidden);
       this.stage.renderOnce();
       this.setState("idle");
@@ -575,8 +621,8 @@ export class SketchorView extends HTMLElement {
     this.$(".full").innerHTML = ICON_EXPAND;
     this.$(".full").setAttribute("aria-label", "Full view");
     this.stage?.setInteractive(false);
-    // The inline preview is the drawing as the page asked for (all layers, or its `layers` attribute), whatever was switched off in full view.
-    this.resetLayerToggles();
+    // The inline preview is the file as the page asked for (all parts or layers, or its `layers` attribute), whatever was switched off in full view.
+    this.resetToggles();
     this.$(".layers").classList.remove("open");
     this.$(".layers-btn").setAttribute("aria-expanded", "false");
     this.stage?.fit();

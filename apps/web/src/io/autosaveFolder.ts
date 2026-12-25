@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 /**
  * The folder a printed sheet is also saved into, remembered between
  * sessions.
@@ -188,12 +189,12 @@ async function availableReportName(dir: DirectoryHandle, fileName: string): Prom
 async function saveToFolder(key: string, fileName: string, data: string | Uint8Array, unique: boolean): Promise<SaveOutcome> {
   try {
     const dir = await get<DirectoryHandle>(key);
-    if (!dir) return { ok: false, reason: "no-folder", message: "No folder chosen yet" };
+    if (!dir) return { ok: false, reason: "no-folder", message: t("print.noFolder") };
     const mode = { mode: "readwrite" as const };
     let state: PermissionState = (await dir.queryPermission?.(mode)) ?? "granted";
     if (state === "prompt") state = (await dir.requestPermission?.(mode)) ?? "denied";
     if (state !== "granted") {
-      return { ok: false, reason: "denied", message: `Access to “${dir.name}” was declined` };
+      return { ok: false, reason: "denied", message: t("print.folderDenied", { folder: dir.name }) };
     }
     const name = unique ? await availableReportName(dir, fileName) : fileName;
     const file = await dir.getFileHandle(name, { create: true });
@@ -206,7 +207,7 @@ async function saveToFolder(key: string, fileName: string, data: string | Uint8A
     return { ok: true, folder: dir.name, file: name };
   } catch (err) {
     // A folder that has been renamed, unmounted or revoked lands here.
-    return { ok: false, reason: "failed", message: err instanceof Error ? err.message : "Could not write the file" };
+    return { ok: false, reason: "failed", message: err instanceof Error ? err.message : t("print.writeFailed") };
   }
 }
 

@@ -1,4 +1,5 @@
 import { isLayoutTemplateBundle, loadLayoutTemplateBundle, type LayoutTemplate, type LayoutTemplateBundle } from "@sketchor/core";
+import { t } from "../i18n";
 
 /**
  * L-09: installed sheet-template packs (layout-template plugin bundles), keyed by plugin id in localStorage - the
@@ -43,9 +44,9 @@ export function installTemplatePack(text: string): InstallTemplatePackResult {
   try {
     parsed = JSON.parse(text);
   } catch {
-    return { ok: false, reason: "That file isn't valid JSON." };
+    return { ok: false, reason: t("common.badJson") };
   }
-  if (!isLayoutTemplateBundle(parsed)) return { ok: false, reason: "That isn't a Sketchor sheet-template pack ({manifest, templates})." };
+  if (!isLayoutTemplateBundle(parsed)) return { ok: false, reason: t("layouts.notATemplatePack") };
   const r = loadLayoutTemplateBundle(parsed);
   if (!r.ok) return { ok: false, reason: r.errors.join("; ") };
   const packs = readPacks();

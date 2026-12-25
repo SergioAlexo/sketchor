@@ -11,7 +11,7 @@ import type { SketchDocument } from "./document";
 import type { Point } from "./geometry";
 import { mirrored } from "./mirror";
 import { newEntityId, type Entity, type EntityId } from "./entities";
-import { pathPatternPlacements, patternPlacements, type PathPattern, type PatternSpec } from "./pattern";
+import { pathPatternCommands, pathPatternPlacements, patternPlacements, type PathPattern, type PatternSpec } from "./pattern";
 import type { TableRecord } from "./tables";
 
 export const PATTERNS_TABLE = "patterns";
@@ -71,7 +71,7 @@ function mirrorPlacements(doc: SketchDocument, sources: Entity[], spec: MirrorSp
   return sources.map((source, i) => ({ key: `m:${i}`, entity: mirrored(source, a, b) }));
 }
 
-function placementsOf(doc: SketchDocument, sources: Entity[], spec: ArraySpec): { key: string; entity: Entity }[] {
+function placementsOf(doc: SketchDocument, sources: Entity[], spec: ArraySpec): { key: string; entity: Entity; onSource?: boolean }[] {
   if (spec.kind === "path") return pathPatternPlacements(doc, sources, spec);
   if (spec.kind === "mirror") return mirrorPlacements(doc, sources, spec);
   if (spec.kind === "rectangular" && spec.direction) {
@@ -101,7 +101,7 @@ export function createPatternCommands(doc: SketchDocument, ids: readonly EntityI
   const guide = guideOf(spec);
   const sources = sourcesOf(doc, ids.filter((id) => id !== guide));
   if (sources.length === 0) return [];
-  const placed = placementsOf(doc, sources, spec);
+  const placed = placementsOf(doc, sources, spec).filter((p) => !p.onSource);
   if (placed.length === 0) return [];
   const copies = placed.map((p) => ({ ...p.entity, id: newEntityId(), name: undefined }) as Entity);
   const record: ArrayRecord = {
@@ -116,6 +116,17 @@ export function createPatternCommands(doc: SketchDocument, ids: readonly EntityI
     { type: "put-table-record", table: PATTERNS_TABLE, record },
     ...(constrained ? constraintsFor(sources, copies, spec) : []),
   ];
+}
+
+/**
+ * T-35: an array along a path, as its tool and the Pattern panel both make it.
+ * `linked` records it (SK-09) and so always keeps the originals; otherwise the
+ * copies are plain entities and `replaceSource` may delete the originals.
+ */
+export function pathArrayCommands(doc: SketchDocument, ids: readonly EntityId[], spec: PathPattern, linked: boolean): Command[] {
+  if (!linked) return pathPatternCommands(doc, [...ids], spec);
+  const { replaceSource: _dropped, ...path } = spec;
+  return createPatternCommands(doc, ids, { kind: "path", ...path });
 }
 
 /** A copy as its placement says, keeping what makes it itself (id, name, layer). */
@@ -140,6 +151,7 @@ export function updatePatternCommands(doc: SketchDocument, name: string, spec: A
   const fresh: Command[] = [];
   for (const p of placed) {
     const id = known.get(p.key);
+    if (!id && p.onSource) continue;
     const old = id ? doc.get(id) : undefined;
     if (id && !old) {
       copies.push({ key: p.key, id });

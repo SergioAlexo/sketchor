@@ -3,7 +3,7 @@ name = "dxf-thumbnailer"
 version = "0.1.0"
 license = "AGPL-3.0-or-later"
 edition = "2021"
-description = "Windows Explorer thumbnail provider for DXF/SVG/EPS drawings and STEP/IGES models (Sketchor)"
+description = "Windows Explorer thumbnail provider for DXF/SVG/EPS drawings and STEP/IGES/STL/3MF/3DM models (Sketchor)"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -19,9 +19,8 @@ step-wire = { path = "../step-wire" }
 # for every model it renders; the DLL hashes the file and decodes that PNG.
 sha2 = "0.10"
 png = "0.17"
-# Inventor / SolidWorks saved previews (mcad.rs): OLE2 container and DEFLATE.
-cfb = "0.10"
-miniz_oxide = "0.8"
+# EPS/AI, Inventor/SolidWorks, STL, 3MF and 3DM pictures. See native/file-preview.
+file-preview = { path = "../file-preview" }
 # SV-07: SVG thumbnails (resvg; Windows has none of its own). See native/svg-raster.
 svg-raster = { path = "../svg-raster", default-features = false }
 
@@ -52,3 +51,7 @@ features = [
 opt-level = "z"
 lto = true
 strip = true
+
+# The mesh renderer is the one hot loop: small everywhere else, fast there.
+[profile.release.package.file-preview]
+opt-level = 3

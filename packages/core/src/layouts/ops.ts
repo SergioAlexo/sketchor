@@ -23,7 +23,8 @@ export function planRenameLayout(doc: SketchDocument, from: string, to: string):
 export function planDeleteLayout(doc: SketchDocument, name: string): Command[] | null {
   if (!doc.hasRecord(LAYOUTS_TABLE, name)) return null;
   const ids = layoutEntities(doc, name).map((e) => e.id);
-  return [...(ids.length ? [{ type: "delete-entities", ids } as Command] : []), { type: "delete-table-record", table: LAYOUTS_TABLE, name }];
+  const foreign = doc.records("foreign").filter((r) => r.space === name).map((r) => ({ type: "delete-table-record", table: "foreign", name: r.name }) as Command);
+  return [...(ids.length ? [{ type: "delete-entities", ids } as Command] : []), ...foreign, { type: "delete-table-record", table: LAYOUTS_TABLE, name }];
 }
 
 /** `names` is the new order; layouts it omits keep their relative order after it. */

@@ -8,12 +8,14 @@ import type { Model3D } from "../model3d/types";
 import {
   displayUnitToDxfCode,
   dxfCodeToDisplayUnit,
-  formatArea,
-  formatLength,
   loadDisplayUnit,
   saveDisplayUnit,
   type DisplayUnit,
 } from "../units";
+import { svgImportUnits, svgReport, reinterpretFactor, type ImportUnits } from "./importUnits";
+import { freeUntitledName, hiddenLayers, isPickable, lockedLayers, sameLayers, uniqueLayerName, type Layer } from "./layerSets";
+import type { MeasureResult } from "./measurement";
+import { straightenTransform, type StraightenAxis, type StraightenPivot, type StraightenPlan } from "./straighten";
 import { getSpaceState, inActiveSpace } from "../layouts/layoutState";
 import { formatOf, magnitudeBucket, reportError, track } from "../metrics/metrics";
 import {
@@ -25,10 +27,7 @@ import {
   DEFAULT_HEAL_OPTIONS,
   DEFAULT_LAYER,
   SketchDocument,
-  centroidOfEntities,
-  arcSweep,
   diffToCommands,
-  dist,
   dxfToSvg,
   fixAllDuplicates,
   fixAllIssues,
@@ -39,46 +38,45 @@ import {
   layerList,
   layerOf,
   layerRecordWith,
-  mid,
   newGroupId,
   PALETTE,
   parseCode,
-  MM_PER_INSUNIT,
   parseDxf,
   parseSvgText,
   createPatternCommands,
+  pathArrayCommands,
   explodePatternCommands,
   updatePatternCommands,
-  polylineLength,
-  entityLength,
   setSplineShowCvs,
-  polylineSegments,
-  reduceToHalfTurn,
   scanForCrossings,
   scanForDuplicates,
   scanForIssues,
   toCode,
   transformed,
   wholeGroupSelected,
-  type ClosedRegion,
   type Command,
   type CrossingIssue,
   type DuplicateIssue,
   type DuplicateOptions,
   type DxfImportReport,
   type DxfParseResult,
-  type DxfUnitSource,
   type Entity,
   type EntityId,
   type GroupId,
   type HealIssue,
   type HealOptions,
   type ParseIssue,
-  type SvgUnits,
-  type ArraySpec, type PatternSpec,
+  type ArraySpec, type PathPattern, type PatternSpec,
   type Point,
   syncDocPatterns,
 } from "@sketchor/core";
+import { t } from "../i18n";
+
+// The pure parts live in their own modules (tested without a store); the store stays the one place to import them from.
+export { isPickable, type Layer } from "./layerSets";
+export { entityMeasurement, measurementText, type MeasureResult } from "./measurement";
+export type { ImportUnits } from "./importUnits";
+export type { StraightenAxis, StraightenPivot } from "./straighten";
 
 /**
  * Multi-document sessions ("tabs"). Each open drawing gets its own
@@ -254,21 +252,6 @@ export function ungroupSelection(): boolean {
   return true;
 }
 
-/**
- * The unit a DXF/DWG import was read in, shown on the import banner. A
- * guessed unit (`inferred` / `none`) comes with buttons that re-read the
- * geometry in another unit — see {@link reinterpretImportUnits}.
- */
-export interface ImportUnits {
-  /** `$INSUNITS` code the coordinates were read in (0 = left as-is). */
-  code: number;
-  source: DxfUnitSource | "user" | "svg-assumed";
-  /** mm per raw file unit when that isn't an `$INSUNITS` code — an SVG read at 96 dpi. Overrides `code` when re-reading. */
-  fileUnitMm?: number;
-  /** Set for an overlay import: only that layer is re-read. */
-  layer?: string;
-}
-
 /** `$INSUNITS` code of the active tab's display unit — what a file with no unit hint is read in, so its numbers show up exactly as written. */
 function currentUnitCode(): number {
   return displayUnitToDxfCode(useApp.getState().displayUnit);
@@ -309,7 +292,7 @@ export function reinterpretImportUnits(to: DisplayUnit): void {
   const { importUnits } = useApp.getState();
   if (!importUnits) return;
   const toCode = displayUnitToDxfCode(to);
-  const factor = (MM_PER_INSUNIT[toCode] ?? 1) / (importUnits.fileUnitMm ?? MM_PER_INSUNIT[importUnits.code] ?? 1);
+  const factor = reinterpretFactor(importUnits, toCode);
   if (factor !== 1) {
     const targets = doc.all().filter((e) => importUnits.layer === undefined || layerOf(e) === importUnits.layer);
     const origin = { x: 0, y: 0 };
@@ -328,15 +311,6 @@ export function reinterpretImportUnits(to: DisplayUnit): void {
   useApp.getState().requestFit();
 }
 
-/** Layer name for {@link overlayEntities}: `base` if free, else `base (2)`, `base (3)`, ... */
-function uniqueOverlayLayerName(base: string): string {
-  const used = new Set(useApp.getState().layers.map((l) => l.name));
-  if (!used.has(base)) return base;
-  let i = 2;
-  while (used.has(`${base} (${i})`)) i += 1;
-  return `${base} (${i})`;
-}
-
 /**
  * Adds entities to the current drawing on their own new layer, without
  * replacing anything — used to overlay a second file (e.g. another
@@ -347,7 +321,7 @@ function uniqueOverlayLayerName(base: string): string {
  * document, so the document keeps whatever unit it already had.
  */
 export function overlayEntities(entities: Entity[], label: string, blocks: BlockDefinition[] = []): { count: number; layer: string } {
-  const layer = uniqueOverlayLayerName(label);
+  const layer = uniqueLayerName(label, useApp.getState().layers.map((l) => l.name));
   const tagged = entities.map((e) => ({ ...e, layer }));
   applyImportedEntities(tagged, false, blocks);
   useApp.getState().setActiveLayer(layer);
@@ -361,24 +335,6 @@ export function overlayDxfText(text: string, label: string): { count: number; wa
   const added = overlayEntities(entities, label);
   useApp.getState().setImportUnits({ code: insUnits, source: unitSource, layer: added.layer });
   return { ...added, warnings };
-}
-
-/** Import report for an SVG: what was read, in the DXF report's shape (an SVG has nothing to skip that we can count). */
-function svgReport(entities: Entity[]): DxfImportReport {
-  const counts = new Map<string, number>();
-  for (const e of entities) counts.set(e.type.toUpperCase(), (counts.get(e.type.toUpperCase()) ?? 0) + 1);
-  return { parsed: [...counts].map(([type, count]) => ({ type, count })), skipped: [] };
-}
-
-/** The banner's unit record for a parsed SVG. A size the file never stated (96 dpi assumed) is amber and re-readable, like a DXF with no $INSUNITS. */
-function svgImportUnits(units: SvgUnits, layer?: string): ImportUnits {
-  const assumed = units.source === "assumed";
-  return {
-    code: assumed ? 4 : (units.insUnits ?? 4),
-    source: assumed ? "svg-assumed" : "insunits",
-    ...(assumed ? { fileUnitMm: units.mmPerUserUnit } : {}),
-    ...(layer !== undefined ? { layer } : {}),
-  };
 }
 
 /**
@@ -567,66 +523,10 @@ export const TOOL_HINTS: Record<ToolId, string> = {
   stretch: "Drag a crossing box around the ends to move (two corners), then click a base point and a destination - endpoints inside the box move, the rest stay",
 };
 
-export type StraightenAxis = "horizontal" | "vertical";
-export type StraightenPivot = "center" | "edge-mid" | "edge-start";
-
-/**
- * The pivot the straighten tool rotates the whole selection about,
- * matching the pivot-mode toggle from the spec (selection center by
- * default, or a point on the reference edge itself).
- */
-function straightenPivotPoint(mode: StraightenPivot, selectionEntities: Entity[], edge: { a: Point; b: Point }): Point {
-  switch (mode) {
-    case "edge-mid":
-      return mid(edge.a, edge.b);
-    case "edge-start":
-      return edge.a;
-    case "center":
-    default:
-      return centroidOfEntities(selectionEntities);
-  }
-}
-
-/**
- * The straighten tool's reference edge as a plain `{a, b}` segment — either a
- * whole line, or one straight (non-bulged) segment of a polyline, picked by
- * {@link referenceEdgeSegment} when the user clicked it. Null for anything
- * that isn't a valid straight edge (a curved polyline segment, an out-of-range
- * segment index after the polyline was edited, or any other entity type).
- */
-function referenceEdgeSegmentPoints(ref: Entity, segment: number | null): { a: Point; b: Point } | null {
-  if (ref.type === "line") return { a: ref.a, b: ref.b };
-  if (ref.type === "polyline") {
-    const segs = polylineSegments(ref);
-    const s = segs[segment ?? 0];
-    if (!s || s.bulge !== 0) return null;
-    return { a: s.a, b: s.b };
-  }
-  return null;
-}
-
-/**
- * The rigid rotation the straighten tool would apply right now: one pivot,
- * one angle, for the whole selection — the smallest turn that lands the
- * reference edge on the chosen axis. Null when there's no valid reference
- * edge picked yet. Shared by the live dashed preview and the commit below.
- */
-export function computeStraightenTransform(): { ids: EntityId[]; pivot: Point; rotation: number } | null {
-  const { referenceEdgeId, referenceEdgeSegment, selection, straightenAxis, straightenPivot } = useApp.getState();
-  if (!referenceEdgeId || !selection.includes(referenceEdgeId)) return null;
-  const ref = doc.get(referenceEdgeId);
-  if (!ref) return null;
-  const edge = referenceEdgeSegmentPoints(ref, referenceEdgeSegment);
-  if (!edge) return null;
-
-  const selectionEntities = selection.map((id) => doc.get(id)).filter((e): e is Entity => !!e);
-  if (selectionEntities.length === 0) return null;
-
-  const currentAngle = Math.atan2(edge.b.y - edge.a.y, edge.b.x - edge.a.x);
-  const target = straightenAxis === "horizontal" ? 0 : Math.PI / 2;
-  const rotation = reduceToHalfTurn(target - currentAngle);
-  const pivot = straightenPivotPoint(straightenPivot, selectionEntities, edge);
-  return { ids: selection, pivot, rotation };
+/** {@link straightenTransform} for the active drawing's selection and picked reference edge. */
+export function computeStraightenTransform(): StraightenPlan | null {
+  const s = useApp.getState();
+  return straightenTransform((id) => doc.get(id), { selection: s.selection, edgeId: s.referenceEdgeId, segment: s.referenceEdgeSegment, axis: s.straightenAxis, pivot: s.straightenPivot });
 }
 
 /**
@@ -694,6 +594,17 @@ export function applyPattern(spec: PatternSpec): number {
   return added.length;
 }
 
+/** T-35: arrays the selection along a path, from the Pattern panel. Returns how many entities were added. */
+export function applyPathArray(spec: PathPattern, linked: boolean): number {
+  const { selection } = useApp.getState();
+  const commands = pathArrayCommands(doc, selection, spec, linked);
+  if (commands.length === 0) return 0;
+  bus.execute({ type: "batch", commands });
+  const added = commands.flatMap((c) => (c.type === "add-entity" ? [c.entity.id] : []));
+  useApp.getState().setSelection([...selection.filter((id) => !!doc.get(id)), ...added]);
+  return added.length;
+}
+
 /** SK-09: gives a recorded array new parameters, as one undo step. */
 export function updatePattern(name: string, spec: ArraySpec): void {
   const commands = updatePatternCommands(doc, name, spec);
@@ -728,87 +639,6 @@ export function fixAllDuplicatesAction(): void {
   rescanDuplicates();
 }
 
-/**
- * A live or frozen result from the measure tool. `distance` is the original
- * two-point mode (now also carrying delta X/Y); the rest cover clicking an
- * entity or a closed area directly instead of picking two points.
- */
-export type MeasureResult =
-  | { kind: "distance"; a: Point; b: Point }
-  | { kind: "length"; ids: EntityId[]; total: number }
-  | { kind: "radius"; id: EntityId; center: Point; radius: number; arcLength?: number }
-  | { kind: "area"; region: ClosedRegion };
-
-function wrapDeg(deg: number): number {
-  let d = deg % 360;
-  if (d <= -180) d += 360;
-  if (d > 180) d -= 360;
-  return d;
-}
-
-/** Plain-text rendering of a measurement (status bar readout, and what Ctrl+C copies). `referenceAngleDeg` is the measure tool's Ctrl-clicked reference edge, if any. */
-export function measurementText(m: MeasureResult, unit: DisplayUnit, referenceAngleDeg: number | null = null): string {
-  switch (m.kind) {
-    case "distance": {
-      const d = dist(m.a, m.b);
-      const dx = Math.abs(m.b.x - m.a.x);
-      const dy = Math.abs(m.b.y - m.a.y);
-      const angle = (Math.atan2(m.b.y - m.a.y, m.b.x - m.a.x) * 180) / Math.PI;
-      const angleText = referenceAngleDeg === null ? "" : `  ∠ edge ${wrapDeg(angle - referenceAngleDeg).toFixed(2)}°`;
-      return `distance ${formatLength(d, unit)}  (Δx ${formatLength(dx, unit)}, Δy ${formatLength(dy, unit)})${angleText}`;
-    }
-    case "length":
-      return m.ids.length > 1
-        ? `total length ${formatLength(m.total, unit)} (${m.ids.length} entities)`
-        : `length ${formatLength(m.total, unit)}`;
-    case "radius":
-      return (
-        `radius ${formatLength(m.radius, unit)}  diameter ${formatLength(m.radius * 2, unit)}` +
-        (m.arcLength !== undefined ? `  arc length ${formatLength(m.arcLength, unit)}` : "")
-      );
-    case "area": {
-      let perimeter = 0;
-      const pts = m.region.points;
-      for (let i = 0; i < pts.length; i++) perimeter += dist(pts[i], pts[(i + 1) % pts.length]);
-      return `area ${formatArea(m.region.area, unit)}  perimeter ${formatLength(perimeter, unit)}`;
-    }
-  }
-}
-
-/**
- * The natural dimension of a single entity — length for a line/polyline,
- * radius/diameter(+arc length) for a circle/arc — same shape the measure
- * tool's Alt-click ("whole entity") gesture produces. Null for entity types
- * with no natural length (text, image, point, dimension). Powers the select
- * tool's click-to-copy readout: selecting one line or circle/arc shows its
- * size without switching to the measure tool at all.
- */
-export function entityMeasurement(entity: Entity): MeasureResult | null {
-  switch (entity.type) {
-    case "line":
-      return { kind: "length", ids: [entity.id], total: dist(entity.a, entity.b) };
-    case "polyline":
-      return { kind: "length", ids: [entity.id], total: polylineLength(entity) };
-    case "circle":
-      return { kind: "radius", id: entity.id, center: entity.center, radius: entity.radius };
-    case "arc":
-      return {
-        kind: "radius",
-        id: entity.id,
-        center: entity.center,
-        radius: entity.radius,
-        arcLength: entity.radius * arcSweep(entity.startAngle, entity.endAngle, entity.ccw),
-      };
-    case "ellipse":
-    case "spline": {
-      const total = entityLength(entity);
-      return total === null ? null : { kind: "length", ids: [entity.id], total };
-    }
-    default:
-      return null;
-  }
-}
-
 /** Direction (degrees) of the measure/straighten tool's Ctrl/click-picked reference edge, or null if none/not a line. */
 export function referenceEdgeAngleDeg(): number | null {
   const id = useApp.getState().referenceEdgeId;
@@ -816,32 +646,14 @@ export function referenceEdgeAngleDeg(): number | null {
   return edge?.type === "line" ? (Math.atan2(edge.b.y - edge.a.y, edge.b.x - edge.a.x) * 180) / Math.PI : null;
 }
 
-/** A named drawing layer with visibility and lock toggles. */
-export interface Layer {
-  name: string;
-  visible: boolean;
-  /**
-   * A locked layer is visible but untouchable: it can't be picked, boxed,
-   * lassoed or edited, and it draws dimmed. This is how you trace over an
-   * imported background without dragging it by accident.
-   */
-  locked?: boolean;
-}
-
 /** Names of layers currently hidden — consulted by the renderer/hit-test. */
 export function hiddenLayerSet(): Set<string> {
-  return new Set(useApp.getState().layers.filter((l) => !l.visible).map((l) => l.name));
+  return hiddenLayers(useApp.getState().layers);
 }
 
 /** Names of layers currently locked — consulted by every selection path. */
 export function lockedLayerSet(): Set<string> {
-  return new Set(useApp.getState().layers.filter((l) => l.locked).map((l) => l.name));
-}
-
-/** True when `entity` is on a layer that is hidden or locked, i.e. not selectable. */
-export function isPickable(entity: Entity, hidden: Set<string>, locked: Set<string>): boolean {
-  const layer = layerOf(entity);
-  return !hidden.has(layer) && !locked.has(layer);
+  return lockedLayers(useApp.getState().layers);
 }
 
 /** Every entity a click, box, lasso or fence is allowed to select right now. */
@@ -1371,12 +1183,7 @@ function syncFromBus(): void {
 // entities moved onto or off it (undoing a layer delete). Re-set only on a real
 // change, so subscribers to `layers` are not woken on every edit.
 function refreshLayers(): void {
-  const next = layerList(doc);
-  const prev = useApp.getState().layers;
-  const same =
-    next.length === prev.length &&
-    next.every((l, i) => l.name === prev[i].name && l.visible === prev[i].visible && !!l.locked === !!prev[i].locked);
-  if (!same) useApp.getState().syncLayersFromDoc();
+  if (!sameLayers(layerList(doc), useApp.getState().layers)) useApp.getState().syncLayersFromDoc();
 }
 
 let unbindBus: (() => void) | null = null;
@@ -1384,7 +1191,7 @@ let unbindBus: (() => void) | null = null;
 function rebindBus(): void {
   unbindBus?.();
   bus.onBlocked = () =>
-    useApp.getState().setSaveNotice({ kind: "error", message: "View-only mode is on — unlock editing (🔒 in the toolbar) to change the drawing", at: Date.now() });
+    useApp.getState().setSaveNotice({ kind: "error", message: t("notice.viewOnly"), at: Date.now() });
   useApp.setState({ editLocked: bus.locked });
   syncDocPatterns(doc);
   unbindBus = bus.onChange(() => {
@@ -1412,10 +1219,7 @@ function isSessionBlank(s: DocSession): boolean {
 }
 
 function nextUntitledName(): string {
-  const used = new Set(sessions.filter((s) => !s.named).map((s) => s.name));
-  let i = 1;
-  while (used.has(`Untitled-${i}`)) i += 1;
-  return `Untitled-${i}`;
+  return freeUntitledName(sessions.filter((s) => !s.named).map((s) => s.name));
 }
 
 /** All open tabs, in order. Re-read this after `sessionsVersion` changes. */
@@ -1518,7 +1322,7 @@ export function closeTab(id: string): void {
   const idx = sessions.findIndex((s) => s.id === id);
   if (idx === -1) return;
   if (sessions[idx].dirty) {
-    const ok = window.confirm(`"${sessions[idx].name}" has unsaved changes. Close anyway?`);
+    const ok = window.confirm(t("tabs.confirmClose", { name: sessions[idx].name }));
     if (!ok) return;
   }
   if (sessions[idx].blockEdit) restoreBlockOriginal(sessions[idx]);
@@ -1759,9 +1563,9 @@ export function beginBlockEdit(name: string, contextInsert?: string): string | n
     return null;
   }
   const def = getBlock(parent.doc, name);
-  if (!def) return `No block named '${name}'`;
+  if (!def) return t("blockedit.noBlock", { name });
   const scratch = blockEditDocument(parent.doc, name);
-  if (!scratch) return `No block named '${name}'`;
+  if (!scratch) return t("blockedit.noBlock", { name });
   const s: DocSession = {
     id: newSessionId(),
     name: `Block: ${name}`,
@@ -1813,7 +1617,7 @@ export function toggleBlockEditContext(): boolean {
 export function saveBlockEdit(): string | null {
   const editor = activeSession();
   const be = editor.blockEdit;
-  if (!be) return "Not editing a block";
+  if (!be) return t("blockedit.notEditing");
   const parent = sessions.find((x) => x.id === be.parentId);
   const finish = () => {
     be.unbind();
@@ -1833,7 +1637,7 @@ export function saveBlockEdit(): string | null {
   const saved = getBlock(parent.doc, be.name);
   if (!saved || saved === be.original) {
     liveSyncBlock(editor); // refused (e.g. a cycle): keep the live state and stay in the editor
-    return "The block could not be saved (it would contain itself)";
+    return t("blockedit.selfContained");
   }
   parent.dirty = true;
   finish();

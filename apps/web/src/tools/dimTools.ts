@@ -20,6 +20,7 @@ import {
 } from "@sketchor/core";
 import type { ToolId } from "../state/store";
 import { type Pick, type Tool, type ToolContext } from "./tool";
+import { t } from "../i18n";
 
 /**
  * Dimension tools (D-02c). One state machine, parameterised by mode:
@@ -120,28 +121,28 @@ export class DimTool implements Tool {
     const s = this.st;
     switch (s.s) {
       case "first":
-        if (this.note) return `${this.note} - click the next object`;
+        if (this.note) return t("dim.withNote", { note: this.note });
         switch (this.mode) {
-          case "smart": return "Dimension: click a line, circle, arc or point (click a second line for the angle between them)";
-          case "linear": case "aligned": return "Dimension: click the first point, or a line to dimension its length";
-          case "angular": return "Angle: click the first line (or the vertex for a three-point angle)";
-          case "radial": case "diametric": case "jogged": case "arclength": return "Click a circle or arc";
-          case "ordinate": return "Ordinate (from 0,0): click the feature point";
-          case "centermark": return "Centre mark: click a circle or arc (Alt-click for the extended cross)";
-          case "centerline": return "Centreline: click the first line";
-          case "baseline": case "continue": return "Click the linear dimension to continue from";
-          case "qdim": return "Quick dimension: click objects, Enter when done";
+          case "smart": return t("dim.smart");
+          case "linear": case "aligned": return t("dim.linear");
+          case "angular": return t("dim.angular");
+          case "radial": case "diametric": case "jogged": case "arclength": return t("dim.round");
+          case "ordinate": return t("dim.ordinate");
+          case "centermark": return t("dim.centermark");
+          case "centerline": return t("dim.centerline");
+          case "baseline": case "continue": return t("dim.chainFirst");
+          case "qdim": return t("dim.quick");
         }
         break;
-      case "cl2": return "Click the second line";
-      case "line": return "Click to place the dimension line (click another line for the angle between them)";
-      case "lines": case "round": case "pt3": return "Click to place the dimension";
-      case "pt2": return "Click the second point";
-      case "ang3": return s.pts.length === 1 ? "Click the first point of the angle" : s.pts.length === 2 ? "Click the second point of the angle" : "Click to place the angle arc";
-      case "ordinate": return "Click the end of the leader";
-      case "chain": return `${this.mode === "baseline" ? "Baseline" : "Continue"}: click the next point - Esc to finish`;
-      case "qsel": return `Quick dimension: ${s.ents.length} object(s) - click more, Enter to place`;
-      case "qplace": return `Click to place the chain (${s.mode}) - B baseline, C continued, O ordinate`;
+      case "cl2": return t("dim.secondLine");
+      case "line": return t("dim.placeLine");
+      case "lines": case "round": case "pt3": return t("dim.place");
+      case "pt2": return t("dim.secondPoint");
+      case "ang3": return s.pts.length === 1 ? t("dim.angleFirst") : s.pts.length === 2 ? t("dim.angleSecond") : t("dim.anglePlace");
+      case "ordinate": return t("dim.leaderEnd");
+      case "chain": return this.mode === "baseline" ? t("dim.baselineNext") : t("dim.continueNext");
+      case "qsel": return t("dim.quickMore", { count: s.ents.length });
+      case "qplace": return t("dim.quickPlace", { mode: t(`dim.quickMode.${s.mode}`) });
     }
     return "";
   }
