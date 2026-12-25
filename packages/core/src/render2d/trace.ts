@@ -5,6 +5,7 @@ import { insertContents } from "../kinds/insert";
 import { kindTessellate } from "../kinds/registry";
 import { builtinLinetype, effectiveLtscale, screenDashPattern } from "../linetypes";
 import { drawEntity, drawFillHatch, type DrawEnv } from "./entity";
+import { entityOpacity } from "../transparency";
 import { worldToScreen, type View } from "./view";
 
 /**
@@ -100,7 +101,10 @@ export function drawEntityTraced(
       else ctx.lineTo(s.x, s.y);
     });
   }
+  const alpha = ctx.globalAlpha;
+  ctx.globalAlpha = alpha * entityOpacity(e);
   ctx.stroke();
+  ctx.globalAlpha = alpha;
   ctx.setLineDash([]);
   // Arrow heads and the value come up as the lines finish.
   if (e.type === "dimension" && f > 0.6) faded((f - 0.6) / 0.4);

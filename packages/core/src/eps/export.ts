@@ -1,5 +1,5 @@
 import { shownText } from "../dimensions/context";
-import { explodeDimensions } from "../dimensions/explode";
+import { entityOpacity, explodeDimensionsKeepingTransparency } from "../transparency";
 import { inDrawOrder, layerRuns } from "../drawOrder";
 /**
  * F-02 / SV-08 — EPS writer. DSC-conformant (`%!PS-Adobe-3.0 EPSF-3.0`,
@@ -19,7 +19,7 @@ import { inDrawOrder, layerRuns } from "../drawOrder";
  * preview ({@link entitiesToEpsFile}, off by default) for old DTP software.
  */
 import type { Entity, HatchEntity, ImageEntity, PolylineEntity } from "../entities";
-import { layerOf } from "../entities";
+import { layerOf, ownColor } from "../entities";
 import type { Point } from "../geometry";
 import { arcSweep, bulgeToArc } from "../geometry";
 import { kindTessellate } from "../kinds/registry";
@@ -212,7 +212,7 @@ function extent(entities: Entity[]): { minX: number; minY: number; maxX: number;
 
 /** The EPS text for `entities` (inserts must already be flattened — see `flattenInserts`). */
 export function entitiesToEps(entitiesIn: Entity[], opts: EpsExportOptions = {}): string {
-  const entities = withLoadedFontLettering(explodeDimensions(inDrawOrder(entitiesIn)), opts.textStyles);
+  const entities = withLoadedFontLettering(explodeDimensionsKeepingTransparency(inDrawOrder(entitiesIn)), opts.textStyles);
   const ext = extent(entities) ?? { minX: 0, minY: 0, maxX: 10, maxY: 10 };
   const margin = opts.margin ?? 0;
   const ox = ext.minX - margin;
@@ -328,6 +328,13 @@ export function entitiesToEps(entitiesIn: Entity[], opts: EpsExportOptions = {})
     P("grestore");
   };
 
+  /** SV-03: a transparent entity in the colour it has on white paper. */
+  const onWhite = (e: Entity): Entity => {
+    const o = entityOpacity(e);
+    if (o === 1 || e.type === "hatch" || e.type === "image") return e;
+    return { ...e, color: blendWithWhite(ownColor(e) ?? "#000000", 1 - o), ...("fill" in e && e.fill ? { fill: blendWithWhite(e.fill, 1 - o) } : {}) } as Entity;
+  };
+
   const image = (e: ImageEntity) => {
     const [c, s] = [Math.cos(e.rotation), Math.sin(e.rotation)];
     const src = embeddableImage(e.dataUrl);
@@ -354,7 +361,7 @@ export function entitiesToEps(entitiesIn: Entity[], opts: EpsExportOptions = {})
       // No transparency in PostScript: on white paper.
       const px = im.rgba.slice();
       for (let i = 0; i < px.length; i += 4) {
-        const a = px[i + 3]! / 255;
+        const a = (px[i + 3]! / 255) * entityOpacity(e);
         for (let k = 0; k < 3; k++) px[i + k] = Math.round(px[i + k]! * a + 255 * (1 - a));
         px[i + 3] = 255;
       }
@@ -373,7 +380,7 @@ export function entitiesToEps(entitiesIn: Entity[], opts: EpsExportOptions = {})
 
   for (const { layer, entities: list } of layerRuns(entities)) {
     P(`%%Sketchor layer: ${layer.replace(/[\r\n]/g, " ")}`);
-    for (const e of list) {
+    for (const e of list.map(onWhite)) {
       if (e.type === "hatch") {
         hatch(e);
         continue;

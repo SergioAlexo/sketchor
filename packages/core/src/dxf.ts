@@ -1,3 +1,4 @@
+import { BYBLOCK_TRANSPARENCY, transparencyFromGroup } from "./transparency";
 import { shownText } from "./dimensions/context";
 import { attributeFromDxf } from "./blocks/evaluate";
 import { parseDxfHatch } from "./hatch/hatchDxf";
@@ -39,6 +40,7 @@ import { tableBlock, tableBody, tableOf, type TableSpec } from "./blocks/table";
 import { scaleTable, tableFromDxf } from "./blocks/dxfTable";
 import { layoutDimension } from "./dimensions/layout";
 import { DEFAULT_DIM_STYLE, dimStyleOf, type DimStyle } from "./dimensions/style";
+import { appsWithXdata, externalReferences, hasHeights, listNames, transparentLayers } from "./dxfLosses";
 import { collectForeignObjects, type ForeignRecord } from "./foreign";
 import { planDynamicImport, type DynamicImportPlan } from "./blocks/dynamicImport";
 import { span } from "./profile";
@@ -467,6 +469,33 @@ function rawLinetypeScale(raw: RawEntity): number | undefined {
     }
   }
   return undefined;
+}
+
+/** SV-03: group 440 inside `AcDbEntity`; BYBLOCK (-1) only counts inside a block definition. */
+function rawTransparency(raw: RawEntity, byBlock: boolean): number | undefined {
+  let inEntity = !raw.pairs.some((p) => p.code === 100);
+  for (const p of raw.pairs) {
+    if (p.code === 100) inEntity = p.value.trim() === "AcDbEntity";
+    else if (p.code === 440 && inEntity) {
+      const t = transparencyFromGroup(parseInt(p.value, 10) || 0);
+      return t === BYBLOCK_TRANSPARENCY && !byBlock ? undefined : t;
+    }
+  }
+  return undefined;
+}
+
+/** An entity's own colour, linetype, linetype scale, lineweight and transparency. */
+function applyOwnStyle(target: Entity, raw: RawEntity, byBlock: boolean): void {
+  const color = rawColor(raw) ?? (byBlock && num(raw, 62, 256) === 0 ? BYBLOCK : undefined);
+  if (color) target.color = color;
+  const linetype = rawLinetype(raw) ?? (byBlock && str(raw, 6, "").toUpperCase() === BYBLOCK ? BYBLOCK : undefined);
+  if (linetype) target.linetype = linetype;
+  const lineweight = rawLineweight(raw);
+  if (lineweight !== undefined) target.lineweight = lineweight;
+  const linetypeScale = rawLinetypeScale(raw);
+  if (linetypeScale !== undefined) target.linetypeScale = linetypeScale;
+  const transparency = rawTransparency(raw, byBlock);
+  if (transparency !== undefined) target.transparency = transparency;
 }
 
 function line(a: Point, b: Point, layer?: string): Entity {
@@ -1518,15 +1547,7 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
       // After the id is settled: hatch sources, groups and the draw-order table look entities up by handle.
       if (handle && ctx.handleToId && ctx.depth === 0) ctx.handleToId.set(handle.toUpperCase(), target.id);
       if (boundaryHandles) ctx.hatchSources?.set(target.id, boundaryHandles);
-      const byBlock = !!ctx.definition && ctx.depth === 0;
-      const color = rawColor(raw) ?? (byBlock && num(raw, 62, 256) === 0 ? BYBLOCK : undefined);
-      if (color) entities[entities.length - 1].color = color;
-      const linetype = rawLinetype(raw) ?? (byBlock && str(raw, 6, "").toUpperCase() === BYBLOCK ? BYBLOCK : undefined);
-      if (linetype) entities[entities.length - 1].linetype = linetype;
-      const lineweight = rawLineweight(raw);
-      if (lineweight !== undefined) entities[entities.length - 1].lineweight = lineweight;
-      const linetypeScale = rawLinetypeScale(raw);
-      if (linetypeScale !== undefined) entities[entities.length - 1].linetypeScale = linetypeScale;
+      applyOwnStyle(target, raw, !!ctx.definition && ctx.depth === 0);
       if (target.type === "dimension" && raw.pairs.some((p) => p.code === 1001 && p.value.trim().toUpperCase() === "ACAD")) ctx.dstyle?.set(target.id, raw.pairs);
       if (raw.type === "MULTILEADER" && target.type === "dimension") ctx.mleaders?.set(target.id, raw);
       if (calloutParts?.length) ctx.callouts?.set(target.id, calloutParts.map((e) => e.id));
@@ -1535,7 +1556,7 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
   }
 
   // Second pass for legacy POLYLINE/VERTEX sequences.
-  stitchLegacyPolylines(raws, entities, ctx.insertLayer);
+  stitchLegacyPolylines(raws, entities, ctx.insertLayer, !!ctx.definition && ctx.depth === 0);
 
   return entities;
 }
@@ -1822,6 +1843,19 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
   const saneBlocks = blockDefs.map((d) => (d.entities.every((e) => saneNumbers(e)) ? d : { ...d, entities: usable(d.entities) }));
   if (unusable) warnings.push(`${unusable} damaged ${unusable === 1 ? "shape" : "shapes"} with impossible coordinates skipped`);
 
+  // What is left behind without a shape going missing (dxfLosses.ts).
+  const omitted: string[] = [];
+  const foreignObjects = keepForeignObjects(allPairs, omitted);
+  if (omitted.length > 0) warnings.push(`data another program keeps in the file was left out: ${listNames(omitted)}`);
+  const unread = new Set<RawEntity>([...foreignRaws, ...paper.foreign.flatMap((f) => f.raws)]);
+  const drawn = [...allRaws, ...[...blocks.values()].flatMap((b) => b.body)].filter((r) => !unread.has(r) && (SUPPORTED_TYPES.has(r.type) || r.type === "POLYLINE"));
+  const apps = appsWithXdata(drawn);
+  if (apps.length > 0) warnings.push(`data other programs attached to shapes is not kept: ${listNames(apps)}`);
+  const faded = transparentLayers(collectSectionRecords(allPairs, "TABLES"));
+  if (faded.length > 0) warnings.push(`see-through layers are shown opaque: ${listNames(faded)}`);
+  if (hasHeights([...drawn, ...allRaws.filter((r) => r.type === "VERTEX")])) warnings.push("the drawing has heights (Z) - it is shown flat, and saving it writes every height as zero");
+  for (const x of externalReferences(collectSectionRecords(allPairs, "BLOCKS"))) warnings.push(`an external reference is not loaded: '${x.name}' (${x.path})`);
+
   return {
     entities: sortByDrawOrderTable(sane, handleToId, sortents),
     blocks: saneBlocks,
@@ -1836,7 +1870,7 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     foreign: [
       ...keepForeign(foreignRaws, allPairs, insUnits, foreignBody),
       ...paper.foreign.flatMap((f, i) => keepForeign(f.raws, allPairs, f.units, foreignBody, `foreign-p${i + 1}`).map((r) => ({ ...r, space: f.space }))),
-      ...keepForeignObjects(allPairs),
+      ...foreignObjects,
     ],
     groups: sketchor.groups,
     constraints: sketchor.data?.constraints ?? [],
@@ -1890,8 +1924,8 @@ function saneNumbers(value: unknown, depth = 0): boolean {
 }
 
 /** X-09: other applications' root-dictionary data (XRECORD / DICTIONARY trees) as `foreign` records with `objects`. */
-function keepForeignObjects(pairs: Pair[]): ForeignRecord[] {
-  return collectForeignObjects(collectSectionRecords(pairs, "OBJECTS"), [SKETCHOR_DICT_KEY]).map((objects, i) => ({
+function keepForeignObjects(pairs: Pair[], omitted: string[]): ForeignRecord[] {
+  return collectForeignObjects(collectSectionRecords(pairs, "OBJECTS"), [SKETCHOR_DICT_KEY], omitted).map((objects, i) => ({
     name: `foreign-obj-${i + 1}`,
     type: "OBJECTS",
     layer: "0",
@@ -2277,13 +2311,16 @@ function dedupe(list: string[]): string[] {
   return [...new Set(list)];
 }
 
-function stitchLegacyPolylines(raws: RawEntity[], entities: Entity[], insertLayer?: string): void {
+function stitchLegacyPolylines(raws: RawEntity[], entities: Entity[], insertLayer?: string, byBlock = false): void {
   let verts: Vertex[] | null = null;
+  let head: RawEntity | null = null;
   let closed = false;
   let layer = "0";
   const flush = () => {
     if (verts && verts.length > 1) {
+      const from = entities.length;
       emitPolylineWithBulges(verts, closed && verts.length > 2, entities, layer);
+      if (head) for (const e of entities.slice(from)) applyOwnStyle(e, head, byBlock);
     }
     verts = null;
     closed = false;
@@ -2292,6 +2329,7 @@ function stitchLegacyPolylines(raws: RawEntity[], entities: Entity[], insertLaye
     if (raw.type === "POLYLINE") {
       flush();
       verts = [];
+      head = raw;
       closed = (num(raw, 70) & 1) === 1;
       const own = str(raw, 8, "0") || "0";
       layer = own === "0" && insertLayer ? insertLayer : own;

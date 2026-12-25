@@ -164,6 +164,9 @@ function imageXObject(src: EmbeddableImage): { dict: string; data: string; mask?
 /** The four-bezier approximation of a circle; 0.5523 is the classic magic constant. */
 const KAPPA = 0.5522847498;
 
+/** The graphics-state resource for an opacity. */
+const opacityName = (o: string): string => `Op${o.replace(".", "_")}`;
+
 export class PdfBuilder {
   /** Size of the page being drawn (each page may have its own, see {@link addPage}). */
   get width(): number {
@@ -178,6 +181,7 @@ export class PdfBuilder {
   private readonly pages: string[] = [];
   private current: string[] = [];
   /** Gradient dictionaries (`/Sh1 << … >>`), shared by every page's resources. */
+  private readonly opacities = new Set<string>();
   private readonly shadings: string[] = [];
   /** Pictures by their data URI, so one shown many times is stored once; null = unreadable. */
   private readonly images = new Map<string, { name: string; turn: string; object: ReturnType<typeof imageXObject> } | null>();
@@ -214,6 +218,17 @@ export class PdfBuilder {
     const y = this.ty(center.y);
     const f = (v: number) => String(+v.toFixed(9));
     this.current.push(`${f(cos)} ${f(sin)} ${f(-sin)} ${f(cos)} ${f(x - x * cos + y * sin)} ${f(y - x * sin - y * cos)} cm`);
+  }
+
+  /** Everything drawn until {@link endOpacity} is this opaque (0…1). */
+  beginOpacity(opacity: number): void {
+    const o = num(Math.min(1, Math.max(0, opacity)));
+    this.opacities.add(o);
+    this.current.push(`q\n/${opacityName(o)} gs`);
+  }
+
+  endOpacity(): void {
+    this.current.push("Q");
   }
 
   endClip(): void {
@@ -412,7 +427,7 @@ export class PdfBuilder {
     pages.forEach((content, i) => {
       objects.push(
         `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(sizes[i].width)} ${num(sizes[i].height)}] ` +
-          `/Resources << /Font << /F1 3 0 R /F2 4 0 R >>${this.shadings.length > 0 ? ` /Shading << ${this.shadings.join(" ")} >>` : ""}${named.length > 0 ? ` /XObject << ${named.join(" ")} >>` : ""} >> /Contents ${6 + i * 2} 0 R >>`,
+          `/Resources << /Font << /F1 3 0 R /F2 4 0 R >>${this.shadings.length > 0 ? ` /Shading << ${this.shadings.join(" ")} >>` : ""}${this.opacities.size > 0 ? ` /ExtGState << ${[...this.opacities].map((o) => `/${opacityName(o)} << /Type /ExtGState /CA ${o} /ca ${o} >>`).join(" ")} >>` : ""}${named.length > 0 ? ` /XObject << ${named.join(" ")} >>` : ""} >> /Contents ${6 + i * 2} 0 R >>`,
       );
       objects.push(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
     });

@@ -1,7 +1,7 @@
 import { embeddableImage, imageSize } from "./image/codec";
 import { placeRaster } from "./image/place";
 import { shownText } from "./dimensions/context";
-import { explodeDimensions } from "./dimensions/explode";
+import { entityOpacity, explodeDimensionsKeepingTransparency } from "./transparency";
 import { inDrawOrder, layerRuns } from "./drawOrder";
 import { activeDimHost, styleOnlyHost } from "./dimensions/context";
 import { hatchArt } from "./hatch/render";
@@ -17,7 +17,7 @@ import { builtinLinetype, effectiveLtscale } from "./linetypes";
 import { kindTessellate } from "./kinds/registry";
 import { bezierPieces, tessellateNurbs } from "./nurbs";
 import type { Declarations, StyleRule } from "./svgStyle";
-import { INHERITED_PROPS, STYLE_PROPS, fontFamilyStyle, isBlack, nearestLinetype, paintColor, parseDashArray, parseDeclarations, parseFontSize, parseStyleSheet, parseUserLength } from "./svgStyle";
+import { INHERITED_PROPS, STYLE_PROPS, fontFamilyStyle, isBlack, nearestLinetype, paintColor, parseDashArray, importantDeclarations, parseOpacity, parseDeclarations, parseFontSize, parseStyleSheet, parseUserLength } from "./svgStyle";
 import type { BlockDefinition } from "./blocks/types";
 import { attributeTexts, evaluateInsert, insertMatrix } from "./blocks/evaluate";
 import { planDynamicExport } from "./blocks/dynamicExport";
@@ -175,10 +175,10 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
   // D-01: a text whose style names a loaded TrueType font is cut along its real letter outlines, a loaded SHX font along its strokes.
   const laserText = (e: TextEntity): Entity[] => textAsGeometry(e, e.style ? optsIn.textStyles?.find((s) => s.name === e.style)?.font : undefined) ?? [e];
   const strokeTexts = (es: Entity[]): Entity[] => (optsIn.mode === "laser" ? es.flatMap((e) => (e.type === "text" ? laserText(e) : [e])) : es);
-  const entities = strokeTexts(explodeDimensions(inDrawOrder(entitiesIn)));
+  const entities = strokeTexts(explodeDimensionsKeepingTransparency(inDrawOrder(entitiesIn)));
   const blockHost = styleOnlyHost(activeDimHost());
   const opts: SvgExportOptions = optsIn.blocks?.some((d) => d.entities.some((e) => e.type === "dimension" || e.type === "mtext" || (optsIn.mode === "laser" && e.type === "text")))
-    ? { ...optsIn, blocks: optsIn.blocks.map((d) => ({ ...d, entities: strokeTexts(explodeDimensions(d.entities, blockHost)) })) }
+    ? { ...optsIn, blocks: optsIn.blocks.map((d) => ({ ...d, entities: strokeTexts(explodeDimensionsKeepingTransparency(d.entities, blockHost)) })) }
     : optsIn;
   const padding = opts.padding ?? 5;
   const laser = opts.mode === "laser";
@@ -193,7 +193,7 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
   // D-08: annotative contents are sized for the insert's view, which the shared symbol (stored paper sizes, dimensions already exploded) cannot show: such an insert is drawn in place, from the definitions as given.
   const rawDefs = new Map((optsIn.blocks ?? []).map((d) => [d.name, d] as const));
   const rawHost = { getRecord: (_t: string, name: string) => rawDefs.get(name), tablesRevision: 0 };
-  const inPlace = (e: Extract<Entity, { type: "insert" }>): Entity[] => strokeTexts(explodeDimensions(evaluateInsert(rawHost, e)));
+  const inPlace = (e: Extract<Entity, { type: "insert" }>): Entity[] => strokeTexts(explodeDimensionsKeepingTransparency(evaluateInsert(rawHost, e)));
   const flatForBounds = blockDefs.size === 0 ? entities : entities.flatMap((e) => (e.type === "insert" ? (e.annoView ? inPlace(e) : evaluateInsert(host, e)) : [e]));
   const pad = opts.frame ? 0 : padding;
   const b = opts.frame ?? boundsOf(flatForBounds) ?? { minX: 0, minY: 0, maxX: 100, maxY: 100 };
@@ -286,6 +286,12 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
   const usedBlocks = new Set<string>();
   // Draws one entity (in the coordinate frame `toSvg` maps to) into `body`; shared by the layer groups and the block symbols.
   const emitEntity = (e: Entity, toSvg: (p: Point) => Point, body: string[], useSymbols: boolean): void => {
+    const from = body.length;
+    emitOpaque(e, toSvg, body, useSymbols);
+    const opacity = laser || e.type === "hatch" ? 1 : entityOpacity(e); // a hatch writes its own
+    if (opacity < 1) for (let i = from; i < body.length; i++) body[i] = body[i].replace(/^<[a-z]+/, (tag) => `${tag} opacity="${fmt(opacity)}"`);
+  };
+  const emitOpaque = (e: Entity, toSvg: (p: Point) => Point, body: string[], useSymbols: boolean): void => {
     if (e.type === "insert" && e.annoView) {
       for (const part of inPlace(e)) emitEntity(part, toSvg, body, useSymbols);
       return;
@@ -961,14 +967,18 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
       const a = el.getAttribute(p);
       if (a !== null && a.trim()) decl[p] = a.trim();
     }
+    const important: Declarations = {};
     for (const r of rules) {
       try {
-        if (el.matches(r.selector)) Object.assign(decl, r.decls);
+        if (!el.matches(r.selector)) continue;
+        Object.assign(decl, r.decls);
+        Object.assign(important, r.important);
       } catch {
         /* a selector this engine can't parse never matches */
       }
     }
-    Object.assign(decl, parseDeclarations(el.getAttribute("style") ?? ""));
+    const own = el.getAttribute("style") ?? "";
+    Object.assign(decl, parseDeclarations(own), important, importantDeclarations(own));
     const out: Declarations = {};
     for (const p of INHERITED_PROPS) {
       const v = decl[p];
@@ -976,7 +986,9 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
       else if (parent[p] !== undefined) out[p] = parent[p];
     }
     if (decl.display) out.display = decl.display;
-    if (decl.opacity) out.opacity = decl.opacity;
+    // Not inherited in CSS, but a group's opacity fades what is in it: carried down as the product.
+    const opacity = parseOpacity(decl.opacity) * parseOpacity(parent.opacity);
+    if (opacity < 1) out.opacity = String(opacity);
     return out;
   };
 
@@ -1113,8 +1125,14 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
     const scale = matScale(m);
     const width = parseUserLength(st["stroke-width"]);
     const dash = parseDashArray(st["stroke-dasharray"]);
+    // SV-03: one transparency per entity - the group's, times the stroke's (the fill's for text and for a shape without a stroke).
+    const strokeOpacity = parseOpacity(st["stroke-opacity"]);
+    const fillOpacity = parseOpacity(st["fill-opacity"]);
     for (let i = from; i < entities.length; i++) {
       const e = entities[i];
+      const own = e.type === "image" ? 1 : e.type === "text" || typeof stroke !== "string" ? (typeof fill === "string" || e.type === "text" ? fillOpacity : strokeOpacity) : strokeOpacity;
+      const faded = Math.round((1 - parseOpacity(st.opacity) * own) * 1000) / 1000;
+      if (faded > 0) e.transparency = faded;
       if (e.type === "image" || e.type === "text") continue;
       const rec = e as Entity & { color?: string; fill?: string; linetype?: string; lineweight?: number };
       if (typeof stroke === "string") {
@@ -1181,7 +1199,7 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
       const vis = cs.visibility;
       const strokeNone = cs.stroke !== undefined && paintColor(cs.stroke, cs.color) === null;
       const fillNone = cs.fill !== undefined && paintColor(cs.fill, cs.color) === null;
-      if (leaf && (vis === "hidden" || vis === "collapse" || (strokeNone && fillNone))) {
+      if (leaf && (vis === "hidden" || vis === "collapse" || (strokeNone && fillNone) || cs.opacity === "0")) {
         hiddenCount++;
         continue;
       }

@@ -996,7 +996,6 @@ export function diffToCommands(doc: SketchDocument, parsed: ParsedEntity[], para
           if (existing.sources) updated.sources = existing.sources;
           if (existing.boundaryLost) updated.boundaryLost = existing.boundaryLost;
           if (existing.backgroundColor !== undefined) updated.backgroundColor = existing.backgroundColor;
-          if (existing.transparency !== undefined) updated.transparency = existing.transparency;
         }
         // Sketch code has no word for colour, fill, linetype, lineweight,
         // construction, or a line's infinite flag — carry all of them over
@@ -1008,6 +1007,7 @@ export function diffToCommands(doc: SketchDocument, parsed: ParsedEntity[], para
         if (existing.linetype !== undefined) updated.linetype = existing.linetype;
         if (existing.lineweight !== undefined) updated.lineweight = existing.lineweight;
         if (existing.linetypeScale !== undefined) updated.linetypeScale = existing.linetypeScale;
+        if (existing.transparency !== undefined) updated.transparency = existing.transparency;
         if (existing.construction !== undefined) updated.construction = existing.construction;
         if (existing.drawOrder !== undefined) updated.drawOrder = existing.drawOrder;
         // D-08: the annotative flag and its scale list have no code word.

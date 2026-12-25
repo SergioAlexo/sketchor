@@ -170,3 +170,4 @@ export * from "./profile";
 export * from "./dimensions/objectFields";
 export * from "./virtualSharp";
 export * from "./assistant/index";
+export * from "./transparency";

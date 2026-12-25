@@ -2026,7 +2026,7 @@
   "props.solidColor": "Color sólido",
   "props.gradient": "Degradado",
   "props.colorN": "Color {n}",
-  "props.transparency": "Transparencia",
+  "props.transparencyPct": "Transparencia, %",
   "props.background": "Fondo",
   "props.origin": "Origen",
   "props.islands": "Islas",
@@ -2617,5 +2617,10 @@
     "one": "{count} relleno de patrón dibujado con el color anterior",
     "other": "{count} rellenos de patrón dibujados con el color anterior"
   },
-  "core.a-multi-column-text-names-a-column-the-file-does-not-have-its-other-columns-were-kept": "un texto en columnas nombra una columna que el archivo no tiene: se conservaron las demás"
+  "core.a-multi-column-text-names-a-column-the-file-does-not-have-its-other-columns-were-kept": "un texto en columnas nombra una columna que el archivo no tiene: se conservaron las demás",
+  "corev.dxfAppObjects": "se omitieron los datos que otro programa guarda en el archivo: {list}",
+  "corev.dxfAppXdata": "no se conservan los datos que otros programas adjuntaron a las formas: {list}",
+  "corev.dxfFadedLayers": "las capas translúcidas se muestran opacas: {list}",
+  "core.the-drawing-has-heights-Z-it-is-shown-flat-and-saving-it-writes-every-height-as-zero": "el dibujo tiene alturas (Z): se muestra plano y al guardarlo todas las alturas se escriben como cero",
+  "corev.dxfXref": "no se carga una referencia externa: '{name}' ({path})"
 }

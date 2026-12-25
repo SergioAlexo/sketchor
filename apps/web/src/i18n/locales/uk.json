@@ -2151,7 +2151,7 @@
   "props.solidColor": "Суцільний колір",
   "props.gradient": "Градієнт",
   "props.colorN": "Колір {n}",
-  "props.transparency": "Прозорість",
+  "props.transparencyPct": "Прозорість, %",
   "props.background": "Тло",
   "props.origin": "Початок",
   "props.islands": "Острівці",
@@ -2788,5 +2788,10 @@
     "many": "{count} заливок візерунком показано попереднім кольором",
     "other": "{count} заливки візерунком показано попереднім кольором"
   },
-  "core.a-multi-column-text-names-a-column-the-file-does-not-have-its-other-columns-were-kept": "багатоколонковий текст посилається на колонку, якої немає у файлі, - решту колонок збережено"
+  "core.a-multi-column-text-names-a-column-the-file-does-not-have-its-other-columns-were-kept": "багатоколонковий текст посилається на колонку, якої немає у файлі, - решту колонок збережено",
+  "corev.dxfAppObjects": "дані, які інша програма зберігає у файлі, пропущено: {list}",
+  "corev.dxfAppXdata": "дані, які інші програми додали до фігур, не зберігаються: {list}",
+  "corev.dxfFadedLayers": "напівпрозорі шари показано непрозорими: {list}",
+  "core.the-drawing-has-heights-Z-it-is-shown-flat-and-saving-it-writes-every-height-as-zero": "креслення має висоти (Z): його показано пласким, а під час збереження всі висоти стають нульовими",
+  "corev.dxfXref": "зовнішнє посилання не завантажено: '{name}' ({path})"
 }

@@ -9,6 +9,8 @@ export type EntityId = string;
 /** H-08: paint order, lower first; absent = 0. A negative number sends an entity behind ordinary geometry (see drawOrder.ts). */
 export interface DrawOrdered {
   drawOrder?: number;
+  /** SV-03: 0 = opaque (absent) … 1 = invisible; -1 = BYBLOCK inside a block definition (see transparency.ts). */
+  transparency?: number;
 }
 
 export interface LineEntity extends DrawOrdered {

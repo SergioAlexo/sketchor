@@ -1936,7 +1936,7 @@
   "props.solidColor": "Solid colour",
   "props.gradient": "Gradient",
   "props.colorN": "Colour {n}",
-  "props.transparency": "Transparency",
+  "props.transparencyPct": "Transparency, %",
   "props.background": "Background",
   "props.origin": "Origin",
   "props.islands": "Islands",
@@ -2523,5 +2523,10 @@
     "one": "{count} pattern fill drawn in the previous colour",
     "other": "{count} pattern fills drawn in the previous colour"
   },
-  "core.a-multi-column-text-names-a-column-the-file-does-not-have-its-other-columns-were-kept": "a multi-column text names a column the file does not have - its other columns were kept"
+  "core.a-multi-column-text-names-a-column-the-file-does-not-have-its-other-columns-were-kept": "a multi-column text names a column the file does not have - its other columns were kept",
+  "corev.dxfAppObjects": "data another program keeps in the file was left out: {list}",
+  "corev.dxfAppXdata": "data other programs attached to shapes is not kept: {list}",
+  "corev.dxfFadedLayers": "see-through layers are shown opaque: {list}",
+  "core.the-drawing-has-heights-Z-it-is-shown-flat-and-saving-it-writes-every-height-as-zero": "the drawing has heights (Z) - it is shown flat, and saving it writes every height as zero",
+  "corev.dxfXref": "an external reference is not loaded: '{name}' ({path})"
 }

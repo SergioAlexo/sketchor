@@ -1,9 +1,10 @@
+import { explodeDimensionsKeepingTransparency } from "../transparency";
 import { customPropertiesHeader, documentCustomProperties } from "../dxfCustomProps";
 import { foreignClassText, foreignEntityText, foreignFactor, foreignObjectsText, type ForeignObjects, type ForeignRecord } from "../foreign";
 import { drawOrderOf, inDrawOrder } from "../drawOrder";
 import { sortentsText } from "../dxfDrawOrder";
 import { usedClassesText } from "./classes";
-import { explodeDimension, explodeDimensions } from "../dimensions/explode";
+import { explodeDimension } from "../dimensions/explode";
 import { dimStyleFor, layoutOf } from "../dimensions/resolve";
 import { dimensionRecordText, hasDimensionRecord } from "../dimensions/dxfDim";
 import { dimStyleToDxf } from "../dimensions/dxfVars";
@@ -486,7 +487,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
         const at = layout.text ? layout.text.at : e.defPoints[e.defPoints.length - 1];
         dimInfo.set(e.id, { block, style: e.style || "Standard", textAt: { x: at.x * unit, y: at.y * unit }, measure: layout.measure * (lengthy ? unit : 1) });
       } else {
-        out.push(...explodeDimensions([e]));
+        out.push(...explodeDimensionsKeepingTransparency([e]));
         continue;
       }
       dimPlace.set(e.id, { unit, scale: e.scale && e.scale > 0 ? e.scale : 1 });
@@ -528,7 +529,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
   const blockHost = styleOnlyHost(dimHost);
   const inUnits = (d: BlockDefinition, unit: number) => (unit !== 1 ? scaleBlockDefinition(d, unit) : d);
   const blockDefs = [
-    ...[...(options.blocks ?? []), ...dynExport.blocks].map((d) => inUnits(d.entities.some((e) => e.type === "dimension") ? { ...d, entities: explodeDimensions(d.entities, blockHost) } : d, scale)),
+    ...[...(options.blocks ?? []), ...dynExport.blocks].map((d) => inUnits(d.entities.some((e) => e.type === "dimension") ? { ...d, entities: explodeDimensionsKeepingTransparency(d.entities, blockHost) } : d, scale)),
     ...dimBlocks.map((d) => inUnits(d.def, d.unit)),
   ];
   const defByName = new Map(blockDefs.map((d) => [d.name, d]));
@@ -763,8 +764,8 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
   const dimsData: Record<string, Partial<DimensionEntity>> = {};
   for (const e of [...entitiesIn, ...(options.layouts ?? []).flatMap((l) => l.entities)]) {
     if (e.type !== "dimension" || !(dimInfo.has(e.id) || leaderInfo.has(e.id) || tolStyle.has(e.id))) continue;
-    const { id, type, name, layer, color, fill, linetype, lineweight, construction, space, ...rest } = e as DimensionEntity & { space?: string };
-    void space; void id; void type; void name; void layer; void color; void fill; void linetype; void lineweight; void construction;
+    const { id, type, name, layer, color, fill, linetype, lineweight, construction, transparency, space, ...rest } = e as DimensionEntity & { space?: string };
+    void space; void id; void type; void name; void layer; void color; void fill; void linetype; void lineweight; void construction; void transparency;
     // A leader always carries its scale: the reader multiplies it by the file-unit conversion, which the exact record must undo.
     dimsData[e.id] = leaderInfo.has(e.id) ? { ...rest, scale: rest.scale ?? 1 } : rest;
   }
@@ -786,8 +787,8 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
     for (const l of options.layouts ?? []) {
       for (const e of l.entities) {
         if (e.type !== "viewport") continue;
-        const { id, type, name, layer, color, fill, linetype, lineweight, construction, ...rest } = e;
-        void id; void type; void name; void layer; void color; void fill; void linetype; void lineweight; void construction;
+        const { id, type, name, layer, color, fill, linetype, lineweight, construction, transparency, ...rest } = e;
+        void id; void type; void name; void layer; void color; void fill; void linetype; void lineweight; void construction; void transparency;
         vps[e.id] = rest;
       }
     }

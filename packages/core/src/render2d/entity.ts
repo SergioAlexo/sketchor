@@ -14,6 +14,7 @@ import { canvasFontFamily, resolveTextLook } from "../textStyle";
 import { GREEK_TEXT_PX } from "./cull";
 import { drawHatchEntity } from "./hatch";
 import { traceStroke } from "./strokeBatch";
+import { entityOpacity } from "../transparency";
 import { turnCanvas, worldToScreen, type View } from "./view";
 
 /**
@@ -80,6 +81,18 @@ export function drawEntity(
     ctx.restore();
     return;
   }
+  const opacity = entity.type === "hatch" ? 1 : entityOpacity(entity); // a hatch applies its own
+  if (opacity < 1) {
+    ctx.save();
+    ctx.globalAlpha *= opacity;
+    drawOpaque(ctx, view, entity, color, lineWidth, env, linetypeName, ltscale);
+    ctx.restore();
+    return;
+  }
+  drawOpaque(ctx, view, entity, color, lineWidth, env, linetypeName, ltscale);
+}
+
+function drawOpaque(ctx: CanvasRenderingContext2D, view: View, entity: Entity, color: string, lineWidth: number, env: DrawEnv, linetypeName: string | undefined, ltscale: number): void {
   ctx.strokeStyle = color;
   ctx.lineWidth = lineWidth;
 
@@ -319,7 +332,7 @@ export function drawFillHatch(ctx: CanvasRenderingContext2D, view: View, entity:
   const span = maxX - minX + (maxY - minY);
   const gap = 7;
   ctx.strokeStyle = fill;
-  ctx.globalAlpha = 0.32;
+  ctx.globalAlpha = 0.32 * entityOpacity(entity);
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let d = -span; d <= span; d += gap) {

@@ -1,3 +1,4 @@
+import { transparencyGroup } from "../transparency";
 import { shownText } from "../dimensions/context";
 import type { HatchEntity, ArcEntity, CircleEntity, EllipseEntity, Entity, SplineEntity, ImageEntity, LineEntity, PointEntity, PolylineEntity, TextEntity, MTextEntity } from "../entities";
 import { BYBLOCK, UNSET_HATCH_COLOR, imageCorners, layerOf } from "../entities";
@@ -64,12 +65,12 @@ function linetypeGroups(e: Entity): string {
 }
 
 /**
- * `5`/`330`/`100 AcDbEntity` + layer + colour + linetype/lineweight — the
+ * `5`/`330`/`100 AcDbEntity` + layer + colour + linetype/lineweight + transparency (440) — the
  * common head every AC1032 entity record opens with, before its
  * subclass-specific groups.
  */
 export function entityHead(handle: string, owner: string, e: Entity): string {
-  return `5\n${handle}\n330\n${owner}\n100\nAcDbEntity\n8\n${layerOf(e)}\n${colorGroups(e)}${linetypeGroups(e)}`;
+  return `5\n${handle}\n330\n${owner}\n100\nAcDbEntity\n8\n${layerOf(e)}\n${colorGroups(e)}${linetypeGroups(e)}${transparencyGroup(e)}`;
 }
 
 export function lineEntity2018(e: LineEntity, handle: string, owner: string): string {
