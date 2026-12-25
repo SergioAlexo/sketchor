@@ -1,4 +1,4 @@
-import type { Entity, Point } from "@sketchor/core";
+import type { Entity, Point, SplineEntity } from "@sketchor/core";
 import {
   arcFrom3Points,
   arcFromCenterStartEnd,
@@ -16,7 +16,8 @@ import {
   isoRadiusThrough,
   type IsoPlane,
   clampedUniformKnots,
-  interpolateNurbs,
+  fitSpline,
+  type SplineFitOptions,
   newEntityId,
   nextEntityName,
   rectFrom3Points,
@@ -1080,14 +1081,16 @@ export function splineFromPicks(
   points: Point[],
   mode: SplineMode,
   closed: boolean,
-): { degree: number; controlPoints: Point[]; knots: number[]; fitPoints?: Point[]; closed: boolean } | null {
+  fit: SplineFitOptions = {},
+): Omit<SplineEntity, "id" | "type"> | null {
   const pts = points.filter((p, i) => i === 0 || dist(p, points[i - 1]) > 0);
   const useClosed = closed && pts.length >= 3;
   const run = useClosed ? [...pts, pts[0]] : pts;
   if (run.length < 2) return null;
   if (mode === "fit") {
-    const fitted = interpolateNurbs(run, 3);
-    return fitted ? { degree: fitted.degree, controlPoints: fitted.controlPoints, knots: fitted.knots, fitPoints: run, closed: useClosed } : null;
+    // A closed curve has no ends to give a direction.
+    const fitted = fitSpline(run, useClosed ? { tolerance: fit.tolerance } : fit);
+    return fitted && { ...fitted, closed: useClosed };
   }
   const degree = Math.min(3, run.length - 1);
   return { degree, controlPoints: run, knots: clampedUniformKnots(run.length, degree), closed: useClosed };
@@ -1097,32 +1100,61 @@ export function splineFromPicks(
  * Spline tool (SPL). Click points; Enter or a double-click finishes, C closes,
  * Backspace drops the last point, Tab switches between fit points (the curve
  * passes through them) and control vertices (they pull the curve).
+ *
+ * C-06, fit points only: a number typed before the first point is the fit
+ * tolerance (the curve may miss the points by that much, and is smoother for
+ * it; 0 = exact). T sets the direction at an end with the next click: the
+ * start's after one point; later the end's, which finishes the curve, or with
+ * another T the start's.
  */
 export class SplineTool implements Tool {
   readonly id = "spline" as const;
   private points: Point[] = [];
   private mode: SplineMode = "fit";
+  /** Remembered fit tolerance, mm. */
+  tolerance = 0;
+  private start: Point | null = null;
+  /** The end whose direction the next click gives. */
+  private asking: "start" | "end" | null = null;
 
   prompt(): string {
     const modes = t("spline.modes");
-    if (this.points.length === 0) return t(this.mode === "fit" ? "spline.firstFit" : "spline.firstCv", { modes });
+    if (this.asking) return t(this.asking === "start" ? "spline.startTangent" : "spline.endTangent");
+    if (this.points.length === 0) return this.mode === "fit" ? t("spline.firstFit", { modes, tolerance: this.tolerance }) : t("spline.firstCv", { modes });
     return t(this.mode === "fit" ? "spline.nextFit" : "spline.nextCv", { modes });
   }
   busy(): boolean {
     return this.points.length > 0;
   }
   anchor(): Point | null {
-    return this.points[this.points.length - 1] ?? null;
+    return (this.asking === "start" ? this.points[0] : this.points[this.points.length - 1]) ?? null;
   }
   cancel(): void {
     this.points = [];
+    this.start = null;
+    this.asking = null;
   }
-  pick(_ctx: ToolContext, p: Pick): void {
+  typed(ctx: ToolContext, text: string): boolean {
+    if (this.points.length > 0 || this.mode !== "fit") return false;
+    const v = parseLength(text, ctx.displayUnit());
+    if (v === null || v < 0) return false;
+    this.tolerance = v;
+    return true;
+  }
+  pick(ctx: ToolContext, p: Pick): void {
     const last = this.anchor();
     if (last && dist(last, p.point) === 0) return; // repeat click on the point just placed (double-click finishes)
+    if (this.asking && last) {
+      const direction = { x: p.point.x - last.x, y: p.point.y - last.y };
+      if (this.asking === "end") return this.finish(ctx, false, direction);
+      this.start = direction;
+      this.asking = null;
+      return;
+    }
     this.points.push(p.point);
   }
   doubleClick(ctx: ToolContext): boolean {
+    if (this.asking) return true; // the second click of a hurried direction pick
     this.finish(ctx, false);
     return true;
   }
@@ -1130,6 +1162,7 @@ export class SplineTool implements Tool {
     if (e.ctrlKey || e.metaKey || e.altKey) return false;
     if (e.key === "Tab") {
       this.mode = this.mode === "fit" ? "cv" : "fit"; // the clicks stay: the same points read as the other kind
+      this.asking = null;
       ctx.redraw();
       return true;
     }
@@ -1142,8 +1175,16 @@ export class SplineTool implements Tool {
       this.finish(ctx, true);
       return true;
     }
+    if (e.key.toLowerCase() === "t" && !e.shiftKey && this.mode === "fit") {
+      const order = this.points.length > 1 ? ([null, "end", "start"] as const) : ([null, "start"] as const);
+      this.asking = order[(order.findIndex((a) => a === this.asking) + 1) % order.length];
+      ctx.redraw();
+      return true;
+    }
     if (e.key === "Backspace") {
-      this.points.pop();
+      if (this.asking) this.asking = null;
+      else this.points.pop();
+      if (this.points.length === 0) this.start = null;
       ctx.redraw();
       return true;
     }
@@ -1151,16 +1192,23 @@ export class SplineTool implements Tool {
   }
   preview(_ctx: ToolContext, cursor: Point | null): Entity[] {
     const pts = [...this.points];
+    const from = this.anchor();
+    if (this.asking && from && cursor && dist(from, cursor) > 0) {
+      const direction = { x: cursor.x - from.x, y: cursor.y - from.y };
+      const data = splineFromPicks(pts, this.mode, false, this.asking === "start" ? { tolerance: this.tolerance, start: direction } : { tolerance: this.tolerance, start: this.start, end: direction });
+      const leg: Entity = { id: PREVIEW + "-tangent", type: "line", a: from, b: cursor, construction: true };
+      return data ? [{ id: PREVIEW, type: "spline", ...data }, leg] : [leg];
+    }
     if (cursor && (pts.length === 0 || dist(pts[pts.length - 1], cursor) > 0)) pts.push(cursor);
-    const data = splineFromPicks(pts, this.mode, false);
+    const data = splineFromPicks(pts, this.mode, false, { tolerance: this.tolerance, start: this.start });
     if (!data) return [];
     const out: Entity[] = [{ id: PREVIEW, type: "spline", ...data }];
     if (this.mode === "cv" && pts.length >= 2) out.push({ id: PREVIEW + "-hull", type: "polyline", points: pts, closed: false, construction: true });
     return out;
   }
 
-  private finish(ctx: ToolContext, closed: boolean): void {
-    const data = splineFromPicks(this.points, this.mode, closed);
+  private finish(ctx: ToolContext, closed: boolean, end: Point | null = null): void {
+    const data = splineFromPicks(this.points, this.mode, closed, { tolerance: this.tolerance, start: this.start, end });
     if (data) {
       ctx.execute({
         type: "add-entity",
