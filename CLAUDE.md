@@ -36,6 +36,16 @@ Named parameters are `param name = expression` lines
 (`sketchParams.ts`; code with no `param` line leaves them alone);
 `constraint`/`dim` keywords are still reserved.
 
+## Assistant (`packages/core/src/assistant/`, `apps/web/src/assistant/`)
+
+The model's tools (`tools.ts`) act on a scratch copy; the outcome is one `Proposal` (`proposal.ts`), always rebuilt by
+replaying *all* its commands as one batch, so preview and Accept solve alike. `acceptProposal` replays it on the current
+document and refuses unless the diff equals the previewed one. A scratch `CommandBus` claims the active block/dim/linetype
+slots: wrap such work in `withActiveDocument`. No tool may reach outside the document, and a `dataUrl` from the model is
+refused (the canvas would fetch it). Wire history is append-only (the API binds thinking blocks to it); a turn that does not
+finish is rolled back whole (`turn.ts`, `conversations.ts`). The API key lives only in `apiKey.ts` (closure, optionally
+localStorage): never put it in a store, IndexedDB (plugin workers share the origin), an error or metrics.
+
 ## Entity kinds (`packages/core/src/kinds/`)
 
 Every entity `type` is one registered `EntityKind` (Z-01). Generic code — bounds,

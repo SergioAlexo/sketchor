@@ -285,7 +285,7 @@ function renderTimed(
     ctx.setLineDash([]);
   }
 
-  if (ui.proposal) drawProposal(ctx, view, ui.proposal, ui.mspaceViewport ? null : layoutName, annoView, ltscale);
+  if (ui.proposal) drawProposal(ctx, view, ui.proposal, ui.mspaceViewport ? null : layoutName, annoView);
 
   // SK-07: faint dashes from the cut legs to the virtual sharp.
   for (const ext of virtualSharpExtensions(doc)) {
@@ -358,13 +358,14 @@ function renderTimed(
  * The assistant's proposal: new geometry, geometry as it would become, and geometry that would go, each with its own
  * colour and dash. Drawn against the proposal's own document, because its blocks and styles may exist only there.
  */
-function drawProposal(ctx: CanvasRenderingContext2D, view: View, { diff, result }: Proposal, space: string | null, annoView: AnnotationView | null, ltscale: number): void {
+function drawProposal(ctx: CanvasRenderingContext2D, view: View, { diff, result }: Proposal, space: string | null, annoView: AnnotationView | null): void {
   const draw = (entities: readonly Entity[], style: { color: string; dash: readonly number[] }) => {
     for (const stored of entities) {
       const e = (spaceOf(stored) ?? null) === space ? shownIn(stored, annoView) : null;
       if (!e) continue;
-      ctx.setLineDash([...style.dash]);
-      drawEntity(ctx, view, e, style.color, 2, "CONTINUOUS", ltscale);
+      // What would go is still drawn underneath; painted out first, or its own colour fills the gaps between the dots.
+      if (style === PROPOSAL_STYLE.removed) drawEntityCore(ctx, view, e, COLORS.bg, 3, { ...ENV, dash: [] });
+      drawEntityCore(ctx, view, e, style.color, 2, { ...ENV, dash: style.dash });
     }
   };
   ctx.save();

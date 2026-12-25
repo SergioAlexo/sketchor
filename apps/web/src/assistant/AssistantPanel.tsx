@@ -27,7 +27,10 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
   const model = MODELS.find((m) => m.id === modelId) ?? MODELS[0];
   const end = useRef<HTMLDivElement>(null);
 
-  useEffect(() => end.current?.scrollIntoView({ block: "nearest" }), [entries, running, proposal]);
+  useEffect(() => {
+    // Braces matter: newer browsers return a promise here, which React would take for a clean-up function.
+    end.current?.scrollIntoView({ block: "nearest" });
+  }, [entries, running, proposal]);
 
   const pickModel = (id: string) => {
     setModelId(id);

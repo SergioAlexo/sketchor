@@ -103,6 +103,18 @@ describe("tracing", () => {
     expect(t.ctx.globalAlpha).toBe(1);
   });
 
+  it("AI-01: a preview's dash replaces every outline's own linetype and does not leak out", () => {
+    const dashes = (e: Entity) => {
+      const r = recorder();
+      drawEntity(r.ctx, view, e, "#fff", 2, { ...env, dash: [7, 4] });
+      return r.calls.filter((c) => c.op === "setLineDash").map((c) => c.args[0]);
+    };
+    expect(dashes(line("l", 0, 100, { linetype: "CENTER" }))).toEqual([[7, 4], []]);
+    expect(dashes({ id: "c", type: "circle", center: { x: 0, y: 0 }, radius: 10 })).toEqual([[7, 4], []]);
+    const dim = { id: "d", type: "dimension", kind: "linear", defPoints: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 5, y: 5 }] } as unknown as Entity;
+    expect(dashes(dim)).toEqual([[7, 4], []]);
+  });
+
   it("keeps the dash pattern while the line runs", () => {
     const r = recorder();
     drawEntityTraced(r.ctx, view, line("l", 0, 100, { linetype: "DASHED" }), "#fff", 1.5, env, 0.5);

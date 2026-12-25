@@ -538,7 +538,7 @@ export function Viewport() {
         .flatMap((h) => h.marks),
       groupHandle: groupBounds && groupPivot ? { bounds: groupBounds, pivot: groupPivot } : null,
       gripPreview: overlay?.gripPreview ?? [],
-      proposal: useAssistantUi.getState().open ? useAssistantUi.getState().proposals[state.activeSessionId] : undefined,
+      proposal: useAssistantUi.getState().proposals[state.activeSessionId],
       profileEnds: state.showConnectivityHint ? profileEnds(doc.all().filter(inActiveSpace), doc.constraints()).filter((end) => end.status !== "tied") : null,
       closedRegions: state.showClosedRegions ? closedRegionsRef.current.map((r) => r.points) : [],
       fmtLength: (n: number) => formatLength(n, state.displayUnit),
@@ -1002,7 +1002,7 @@ export function Viewport() {
   const showClosedRegions = useApp((s) => s.showClosedRegions);
   const showSplineCvs = useApp((s) => s.showSplineCvs);
   const spaceState = useSpaceState();
-  const proposals = useAssistantUi((s) => (s.open ? s.proposals : null));
+  const proposals = useAssistantUi((s) => s.proposals);
 
   // Closed-loop detection only needs to rerun when the document changes, not
   // on every redraw (pan/zoom/selection) — cached here. Computed regardless

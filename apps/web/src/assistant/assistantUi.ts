@@ -3,7 +3,7 @@ import type { Proposal } from "@sketchor/core";
 
 /**
  * The little the rest of the app knows about the assistant: whether its panel is open, and the proposal each tab is
- * waiting on (drawn dashed by the canvas while the panel is open). Everything else - the conversation, the API client
+ * waiting on (drawn dashed by the canvas, also while the panel is closed: on a phone it covers the drawing). Everything else - the conversation, the API client
  * and the key - loads with the panel.
  */
 export interface AssistantUi {
