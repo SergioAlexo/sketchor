@@ -2,6 +2,7 @@ import type { HatchEntity } from "../entities";
 import { gradientSpec } from "../hatch/gradient";
 import { hatchFillForDisplay } from "../hatch/fillLines";
 import { hatchPolygons, paintedPolygons } from "../hatch/loops";
+import { DOT_RASTER_MIN, drawDotImage } from "./dotRaster";
 import { worldToScreen, type View } from "./view";
 
 /**
@@ -13,6 +14,8 @@ import { worldToScreen, type View } from "./view";
 
 /** Closer than this many screen pixels and the lines read as a tint. */
 const TINT_BELOW_PX = 2.5;
+/** Side of a pattern dot in screen pixels. */
+const DOT_PX = 1.5;
 
 function regionPath(ctx: CanvasRenderingContext2D, view: View, h: HatchEntity): void {
   ctx.beginPath();
@@ -124,12 +127,12 @@ export function drawHatchEntity(ctx: CanvasRenderingContext2D, view: View, h: Ha
         ctx.restore();
       }
       const d = fill.dots;
-      if (d.length > 0) {
+      if (d.length > 0 && !(d.length / 2 >= DOT_RASTER_MIN && drawDotImage(ctx, d, view, DOT_PX, color))) {
         ctx.fillStyle = color;
         ctx.beginPath();
         for (let i = 0; i < d.length; i += 2) {
           const q = worldToScreen(view, { x: d[i], y: d[i + 1] });
-          ctx.rect(q.x - 0.75, q.y - 0.75, 1.5, 1.5);
+          ctx.rect(q.x - DOT_PX / 2, q.y - DOT_PX / 2, DOT_PX, DOT_PX);
         }
         ctx.fill();
       }

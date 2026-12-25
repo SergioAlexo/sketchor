@@ -1,8 +1,7 @@
 import { shownText } from "../dimensions/context";
 import type { Entity, TextEntity } from "../entities";
-import { entityPoints, polylineSegments, textWidth } from "../entities";
-import { bulgeToArc, type Point } from "../geometry";
-import { kindTessellate } from "../kinds/registry";
+import { entityPoints, textWidth } from "../entities";
+import type { Point } from "../geometry";
 import { insertContents } from "../kinds/insert";
 import { builtinLinetype, effectiveLtscale, screenDashPattern } from "../linetypes";
 import { layoutMText } from "../mtext/layout";
@@ -14,6 +13,7 @@ import type { TableRecord } from "../tables";
 import { canvasFontFamily, resolveTextLook } from "../textStyle";
 import { GREEK_TEXT_PX } from "./cull";
 import { drawHatchEntity } from "./hatch";
+import { traceStroke } from "./strokeBatch";
 import { worldToScreen, type View } from "./view";
 
 /**
@@ -250,25 +250,16 @@ export function drawEntity(
     entity.type === "line" && entity.infinite ? [6, 4] : screenDashPattern(builtinLinetype(linetypeName).pattern, effectiveLtscale(ltscale, entity), view.scale),
   );
   ctx.beginPath();
-  if (entity.type === "line") {
-    let a = worldToScreen(view, entity.a);
-    let b = worldToScreen(view, entity.b);
-    if (entity.infinite) {
-      // Extend far past any screen the canvas could be; the browser clips the rest.
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const l = Math.hypot(dx, dy) || 1;
-      const reach = 1e5;
-      const ux = (dx / l) * reach;
-      const uy = (dy / l) * reach;
-      a = { x: a.x - ux, y: a.y - uy };
-      b = { x: b.x + ux, y: b.y + uy };
-    }
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-  } else if (entity.type === "circle") {
-    const c = worldToScreen(view, entity.center);
-    ctx.arc(c.x, c.y, entity.radius * view.scale, 0, Math.PI * 2);
+  if (entity.type === "line" && entity.infinite) {
+    // Extend far past any screen the canvas could be; the browser clips the rest.
+    const a = worldToScreen(view, entity.a);
+    const b = worldToScreen(view, entity.b);
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const l = Math.hypot(dx, dy) || 1;
+    const reach = 1e5;
+    ctx.moveTo(a.x - (dx / l) * reach, a.y - (dy / l) * reach);
+    ctx.lineTo(b.x + (dx / l) * reach, b.y + (dy / l) * reach);
   } else if (entity.type === "point") {
     // Fixed screen size regardless of zoom, like a CAD PDMODE marker.
     const p = worldToScreen(view, entity.p);
@@ -276,31 +267,8 @@ export function drawEntity(
     ctx.lineTo(p.x + 5, p.y);
     ctx.moveTo(p.x, p.y - 5);
     ctx.lineTo(p.x, p.y + 5);
-  } else if (entity.type === "arc") {
-    // World angles increase CCW in a Y-up plane; screen Y is flipped, so
-    // angles negate and the sweep direction flips (canvas's own
-    // "counterclockwise" flag already matches our ccw once negated).
-    const c = worldToScreen(view, entity.center);
-    ctx.arc(c.x, c.y, entity.radius * view.scale, -entity.startAngle, -entity.endAngle, entity.ccw);
-  } else if (entity.type !== "polyline") {
-    // A kind outside the built-in seven (kinds/registry.ts): its tessellation to a tenth of a pixel (half a pixel shows as corners on a big ellipse).
-    for (const run of kindTessellate(entity, 0.1 / view.scale)) tracePath(ctx, view, run);
   } else {
-    // One continuous stroke through every vertex; a bulged segment draws as
-    // its real arc rather than the straight chord.
-    polylineSegments(entity).forEach((seg, i) => {
-      const a = worldToScreen(view, seg.a);
-      if (i === 0) ctx.moveTo(a.x, a.y);
-      const bulgeArc = bulgeToArc(seg.a, seg.b, seg.bulge);
-      if (!bulgeArc) {
-        const b = worldToScreen(view, seg.b);
-        ctx.lineTo(b.x, b.y);
-        return;
-      }
-      const c = worldToScreen(view, bulgeArc.center);
-      ctx.arc(c.x, c.y, bulgeArc.radius * view.scale, -bulgeArc.startAngle, -bulgeArc.endAngle, bulgeArc.ccw);
-    });
-    if (entity.closed) ctx.closePath();
+    traceStroke(ctx, view, entity);
   }
   ctx.stroke();
   ctx.setLineDash([]);

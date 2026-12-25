@@ -7,6 +7,8 @@ import { kindBounds } from "../kinds/registry";
 import { classifyForView, viewWorldRect } from "./cull";
 import { drawEntity, drawFillHatch, type DrawEnv } from "./entity";
 import { beginHatchFrame } from "./hatch";
+import { effectiveLtscale } from "../linetypes";
+import { isPlainStroke, plainStrokeBounds, StrokeBatcher } from "./strokeBatch";
 import { worldToScreen, type View } from "./view";
 
 export interface DrawEntitiesOptions {
@@ -41,6 +43,7 @@ export function drawEntities(ctx: CanvasRenderingContext2D, entities: readonly E
   const lw = opts.lineWidth ?? 1.5;
   const ltscale = opts.ltscale ?? 1;
   const specks = new Map<string, Point[]>();
+  const batch = new StrokeBatcher(ctx, view, opts.width, opts.height);
   const list = inDrawOrder(entities);
   for (const e of list) {
     if (opts.hiddenLayers?.has(layerOf(e))) continue;
@@ -53,9 +56,18 @@ export function drawEntities(ctx: CanvasRenderingContext2D, entities: readonly E
       else specks.set(color, [vis.at]);
       continue;
     }
-    if (e.fill) drawFillHatch(ctx, view, e, opts.monochrome ?? e.fill);
-    drawEntity(ctx, view, e, color, lw, opts.env, opts.linetypeOf ? opts.linetypeOf(e) : e.linetype, ltscale);
+    const linetype = opts.linetypeOf ? opts.linetypeOf(e) : e.linetype;
+    const bounds = isPlainStroke(e) && !e.fill ? plainStrokeBounds(e) : null;
+    if (bounds) {
+      batch.stroke(e, bounds.minX, bounds.minY, bounds.maxX, bounds.maxY, { color, lineWidth: lw, linetype, ltscale: effectiveLtscale(ltscale, e), alpha: 1 });
+      continue;
+    }
+    batch.other(e.type === "line" ? null : kindBounds(e), () => {
+      if (e.fill) drawFillHatch(ctx, view, e, opts.monochrome ?? e.fill);
+      drawEntity(ctx, view, e, color, lw, opts.env, linetype, ltscale);
+    });
   }
+  batch.flush();
   for (const [color, pts] of specks) {
     ctx.fillStyle = color;
     ctx.beginPath();

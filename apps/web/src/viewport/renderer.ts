@@ -9,6 +9,12 @@ import {
   layerOf,
   resolveColor,
   resolveLinetype,
+  displayListOf,
+  effectiveLtscale,
+  isPlainStroke,
+  plainStrokeBounds,
+  SPECK_PX,
+  StrokeBatcher,
   transformed,
   translated,
   inDrawOrder,
@@ -196,49 +202,68 @@ function renderTimed(
     }
   }
   // L-01/L-02: each space draws only its own entities (paper entities never show in model space and vice versa).
-  const everything = doc.all().filter((e) => (spaceOf(e) ?? null) === layoutName);
+  // H-08: lower drawOrder first (stable), so a hatch can sit behind its boundary.
+  // D-08: model space draws annotative objects at the current annotation scale (unsupported ones too unless ANNOALLVISIBLE is off).
+  const list = displayListOf(doc, layoutName, layoutName === null ? modelView : null);
   // Entities wholly off-screen are skipped; the margin covers arrowheads, text and line widths that bounds don't.
   const onScreen = viewWorldRect(paperV, width, height, 40);
   /** Sub-pixel entities, one batch per colour/alpha, drawn as single pixels after the loop. */
   const specks = new Map<string, Point[]>();
-  // H-08: lower drawOrder first (stable), so a hatch can sit behind its boundary.
-  const drawList = inDrawOrder(everything);
-  for (const entity of drawList) {
-    if (ui.hiddenLayers.has(layerOf(entity))) continue;
-    const locked = ui.lockedLayers.has(layerOf(entity));
+  const speck = (alpha: number, color: string, x: number, y: number): void => {
+    const key = `${alpha}|${color}`;
+    const points = specks.get(key);
+    if (points) points.push({ x, y });
+    else specks.set(key, [{ x, y }]);
+  };
+  const batch = new StrokeBatcher(ctx, paperV, width, height);
+  const { source, shown: drawn, layer, bounds: box } = list;
+  const noDof = !ui.dofStates || ui.dofStates.size === 0;
+  for (let i = 0; i < source.length; i++) {
+    const entity = source[i];
     const selected = ui.selection.has(entity.id);
     const isReference = entity.id === ui.referenceEdgeId;
     const isHovered = !selected && !isReference && entity.id === ui.hoverId;
-    // D-08: model space draws annotative objects at the current annotation scale (unsupported ones too unless ANNOALLVISIBLE is off).
-    const scaledEntity = layoutName === null ? shownIn(entity, modelView) : entity;
-    if (!scaledEntity) continue;
-    const shown =
-      selected && ui.moveOffset
-        ? translated(scaledEntity, ui.moveOffset.dx, ui.moveOffset.dy)
-        : scaledEntity;
-    const vis = classifyForView(shown, onScreen, paperV.scale);
-    if (vis.vis === "offscreen") continue;
+    const special = selected || isReference || isHovered;
+    const minX = box[i * 4], minY = box[i * 4 + 1], maxX = box[i * 4 + 2], maxY = box[i * 4 + 3];
+    const known = minX === minX && !special; // not NaN
+    if (known && (maxX < onScreen.minX || minX > onScreen.maxX || maxY < onScreen.minY || minY > onScreen.maxY)) continue;
+    if (ui.hiddenLayers.has(layer[i])) continue;
+    // A locked layer is background, not geometry you are working on.
+    const alpha = ui.lockedLayers.has(layer[i]) ? 0.45 : 1;
     const color = isReference
       ? COLORS.reference
       : selected
         ? COLORS.selected
         : isHovered
           ? COLORS.hover
-          : dofColour(ui, entity.id) ?? (resolveColor(doc, shown) ?? COLORS.entity);
-    if (vis.vis === "speck" && !selected && !isReference && !isHovered) {
-      const key = `${locked ? 0.45 : 1}|${color}`;
-      const list = specks.get(key);
-      if (list) list.push(vis.at);
-      else specks.set(key, [vis.at]);
-      continue;
+          : ((noDof ? null : dofColour(ui, entity.id)) ?? list.color[i] ?? COLORS.entity);
+    const linetype = list.linetype[i];
+    const shown = selected && ui.moveOffset ? translated(drawn[i], ui.moveOffset.dx, ui.moveOffset.dy) : drawn[i];
+    if (known) {
+      if (Math.max(maxX - minX, maxY - minY) * paperV.scale < SPECK_PX) {
+        speck(alpha, color, (minX + maxX) / 2, (minY + maxY) / 2);
+        continue;
+      }
+      if (!shown.fill) {
+        batch.stroke(shown, minX, minY, maxX, maxY, { color, lineWidth: 1.5, linetype, ltscale: list.ltscale[i], alpha });
+        continue;
+      }
+    } else {
+      const vis = classifyForView(shown, onScreen, paperV.scale);
+      if (vis.vis === "offscreen") continue;
+      if (vis.vis === "speck" && !special) {
+        speck(alpha, color, vis.at.x, vis.at.y);
+        continue;
+      }
     }
-    // A locked layer is background, not geometry you are working on.
-    if (locked) ctx.globalAlpha = 0.45;
-    if (shown.fill) drawHatch(ctx, paperV, shown, shown.fill);
-    drawEntity(ctx, paperV, shown, color, selected || isReference || isHovered ? 2 : 1.5, resolveLinetype(doc, entity), ltscale);
-    if (selected) drawHandles(ctx, paperV, shown);
-    ctx.globalAlpha = 1;
+    batch.other(shown.type === "line" && shown.infinite ? null : kindBounds(shown), () => {
+      ctx.globalAlpha = alpha;
+      if (shown.fill) drawHatch(ctx, paperV, shown, shown.fill);
+      drawEntity(ctx, paperV, shown, color, special ? 2 : 1.5, linetype, ltscale);
+      if (selected) drawHandles(ctx, paperV, shown);
+    });
   }
+  batch.flush();
 
   for (const [key, points] of specks) {
     const bar = key.indexOf("|");
@@ -371,23 +396,33 @@ function drawViewportContents(ctx: CanvasRenderingContext2D, paper: View, doc: S
   const minY = (mv.oy - (a.y + vp.height * paper.scale)) / mv.scale;
   // L-05: annotative objects take the window's own annotation scale; unsupported ones are hidden (unless ANNOALLVISIBLE is on).
   const annoScale = viewportAnnotationScale(vp);
+  const batch = new StrokeBatcher(ctx, mv, ctx.canvas.width, ctx.canvas.height);
   for (const raw of inDrawOrder(doc.all())) {
     if (spaceOf(raw)) continue;
     const layer = layerOf(raw);
     if (ui.hiddenLayers.has(layer) || !viewportShowsLayer(vp, layer)) continue;
     const e = annotatedFor(raw, annoScale, { allVisible: doc.settings.annoAllVisible === true });
     if (!e) continue;
-    const bb = kindBounds(e);
+    const plain = isPlainStroke(e);
+    const bb = plain ? plainStrokeBounds(e) : kindBounds(e);
     if (bb && (bb.maxX < minX || bb.minX > maxX || bb.maxY < minY || bb.minY > maxY)) continue;
     const over = vp.layerOverrides?.[layer];
     const selected = active && ui.selection.has(raw.id);
     const color = selected ? COLORS.selected : (over?.color ?? resolveColor(doc, e) ?? COLORS.entity);
-    if (ui.lockedLayers.has(layer)) ctx.globalAlpha = 0.45;
-    if (e.fill) drawHatch(ctx, mv, e, e.fill);
-    drawEntity(ctx, mv, e, color, selected ? 2 : 1.25, over?.linetype ?? resolveLinetype(doc, e), ltscale);
-    if (selected) drawHandles(ctx, mv, e);
-    ctx.globalAlpha = 1;
+    const alpha = ui.lockedLayers.has(layer) ? 0.45 : 1;
+    const linetype = over?.linetype ?? resolveLinetype(doc, e);
+    if (plain && bb && !e.fill && !selected) {
+      batch.stroke(e, bb.minX, bb.minY, bb.maxX, bb.maxY, { color, lineWidth: 1.25, linetype, ltscale: effectiveLtscale(ltscale, e), alpha });
+      continue;
+    }
+    batch.other(e.type === "line" && e.infinite ? null : bb, () => {
+      ctx.globalAlpha = alpha;
+      if (e.fill) drawHatch(ctx, mv, e, e.fill);
+      drawEntity(ctx, mv, e, color, selected ? 2 : 1.25, linetype, ltscale);
+      if (selected) drawHandles(ctx, mv, e);
+    });
   }
+  batch.flush();
   ctx.restore();
   if (active) {
     // The entered window gets a heavy border; the rest of the sheet is dimmed by the caller's frame drawing.

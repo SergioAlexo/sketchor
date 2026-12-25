@@ -8,8 +8,11 @@ import "../kinds/builtin";
 
 export * from "./view";
 export * from "./cull";
+export * from "./dotRaster";
 export * from "./hatch";
 export * from "./entity";
+export * from "./strokeBatch";
+export * from "./displayList";
 export * from "./scene";
 export * from "./sheet";
 export * from "./trace";
