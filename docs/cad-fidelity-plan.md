@@ -8,6 +8,8 @@ Written 2026-09-28 against `main` @ `8bafb82` (v0.28.0). Intended to be executed
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-24 | D-03 | A dimension's differences from its style are listed in Properties; each can be reset, or all saved to the style (which changes every dimension using it). Checked in a browser. |
+| 2026-12-24 | C-05 | The isometric circle modes already existed; the top plane was checked in a browser. |
 | 2026-12-24 | F-06, F-07 | Rhino curves and points can be picked, measured and projected; SubD objects show as a refined control net marked approximate (tested with a fake module only, no real Rhino export). View to 2D can place the views on a sheet with title block and scale. |
 | 2026-12-24 | E-05, E-09 | Layers of a floating drawing sit at slightly different depths (off under reduced motion). oEmbed also takes DXF, SVG, EPS, AI and PDF links. WordPress `[sketchor]` shortcode in `packages/embed/wordpress/` - never run in WordPress yet. |
 | 2026-12-24 | S-08, site | Worker-pool tests; a crashed worker no longer makes that file unopenable until reload. `apps/site` checked: `npm ci`, bundle and build pass. |
