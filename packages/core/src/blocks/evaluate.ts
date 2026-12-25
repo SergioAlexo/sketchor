@@ -2,6 +2,7 @@ import type { Entity, EntityId, InsertEntity, PolylineEntity } from "../entities
 import type { Point } from "../geometry";
 import { kindTessellate, kindTransform, type Affine } from "../kinds/registry";
 import { contentForView } from "../annotative/annotative";
+import { inDrawOrder } from "../drawOrder";
 import { dynamicSpecOf, insertBody, paramValuesKey, resolveParamValues } from "./dynamic";
 import { expandFields, fieldRevision } from "./fields";
 import { MAX_BLOCK_DEPTH, type AttributeDef, type BlockDefinition, type BlocksHost } from "./types";
@@ -189,7 +190,7 @@ function expandBody(host: BlocksHost, name: string, stack: readonly string[], in
     if (hit) return hit;
   }
   const out: Entity[] = [];
-  for (const raw of insertBody(def, insert ?? {})) {
+  for (const raw of inDrawOrder(insertBody(def, insert ?? {}))) {
     // D-08: annotative contents at the scale of the view the insert is drawn in.
     const e = view ? contentForView(raw, view) : raw;
     if (!e) continue;

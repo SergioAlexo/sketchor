@@ -3,7 +3,7 @@ import { attributeFromDxf } from "./blocks/evaluate";
 import { parseDxfHatch } from "./hatch/hatchDxf";
 import { hatchArt } from "./hatch/render";
 import type { DimensionEntity, Entity, InsertEntity, SplineEntity, ViewportEntity } from "./entities";
-import { newLayout, normalizeLayout, paperKeyFor, type LayoutRecord } from "./layouts/types";
+import { newLayout, normalizeLayout, paperKeyFor, spaceOf, type LayoutRecord } from "./layouts/types";
 import type { AttributeDef, BlockDefinition } from "./blocks/types";
 import { blockWouldCycle, insertMatrix } from "./blocks/evaluate";
 import { invertAffine } from "./blocks/refedit";
@@ -1044,6 +1044,8 @@ interface ConvertContext {
   insertLayer?: string;
   /** HATCH sources (330 handles) to resolve once every entity has its handle: hatch entity id -> handles. */
   hatchSources?: Map<string, string[]>;
+  /** H-08: entity handle -> sort handle, for block bodies (the spaces are sorted once their entities are final). */
+  sortents?: ReadonlyMap<string, string>;
   /** Top-level entity handle (group 5) -> entity id, for the hatch sources above. */
   handleToId?: Map<string, string>;
   /** X-08: ids already restored from SKETCHOR XDATA in this scope; absent = don't restore ids (inserts being expanded). */
@@ -1553,6 +1555,8 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
   // B-26: AutoCAD dynamic blocks. The plan only needs the tables and objects to say which `*U` states are live; the specs are finished once the definitions (and their entity ids) exist.
   const dynPlan = keep ? planDynamicImport(collectSectionRecords(allPairs, "TABLES"), collectSectionRecords(allPairs, "OBJECTS"), MM_PER_INSUNIT[insUnits] || 1) : undefined;
   const bodyHandles = new Map<string, string>();
+  // H-08: DRAWORDER as other programs (and the AC1032 writer) keep it.
+  const sortents = readSortents(collectSectionRecords(allPairs, "OBJECTS"));
   const dstyle = new Map<string, RawEntity["pairs"]>();
   const mleaders = new Map<string, RawEntity>();
   const tables = new Map<string, TableSpec>();
@@ -1572,7 +1576,7 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     const good = drawn.filter((e) => saneNumbers(e));
     return good.length > 0 ? { basePoint: { x: def.base.x * u, y: def.base.y * u }, entities: good } : undefined;
   };
-  const blockDefs = keep ? buildBlockDefinitions(blocks, { tables, tableStyles, blocks, warnings, depth: 0, stack: new Set(), keep, handleToId: bodyHandles, dynImport: dynPlan }, insUnits, allPairs, foreignBody) : [];
+  const blockDefs = keep ? buildBlockDefinitions(blocks, { tables, tableStyles, blocks, warnings, depth: 0, stack: new Set(), keep, handleToId: bodyHandles, sortents, dynImport: dynPlan }, insUnits, allPairs, foreignBody) : [];
   for (const [name, spec] of tables) blockDefs.push(tableBlock(name, scaleTable(spec, MM_PER_INSUNIT[insUnits] || 1)));
   if (dynPlan) {
     for (const [name, spec] of dynPlan.specs(bodyHandles)) {
@@ -1696,9 +1700,6 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     }
   }
 
-  // H-08: another program's DRAWORDER.
-  const sortents = readSortents(collectSectionRecords(allPairs, "OBJECTS"));
-
   // A damaged file must not put a shape with no real position in the drawing: it breaks zoom-to-fit and every export.
   let unusable = 0;
   const usable = (list: Entity[]): Entity[] => {
@@ -1733,7 +1734,8 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     ...(sketchor.data?.configurations ? { configurations: sketchor.data.configurations } : {}),
     ...(sketchor.data?.patterns ? { patterns: sketchor.data.patterns } : {}),
     layouts: paper.layouts,
-    paperEntities: sortByDrawOrderTable(sanePaper, handleToId, sortents),
+    // Each sheet has its own order.
+    paperEntities: [...new Set(sanePaper.map((e) => spaceOf(e)))].flatMap((sheet) => sortByDrawOrderTable(sanePaper.filter((e) => spaceOf(e) === sheet), handleToId, sortents)),
     ...(sketchor.data?.sheetSet ? { sheetSet: sketchor.data.sheetSet } : !sketchor.data ? foreignSheetSet(allPairs) : {}),
     ...(sketchor.data?.annotation ? { annotation: sketchor.data.annotation } : {}),
   };
@@ -2045,9 +2047,12 @@ function buildBlockDefinitions(blocks: Map<string, BlockDef>, ctx: ConvertContex
     const body = raw.body.filter((r) => r.type !== "ATTDEF");
     const unknown: RawEntity[] = [];
     const hatchSources = new Map<string, string[]>();
+    const handles = new Map<string, string>();
     // Ids inside a definition are local to it; its constraints, dynamic actions and annotative flags name them.
-    const entities = convertRecords(body, { ...ctx, stack: new Set([name]), depth: 0, foreign: unknown, usedIds: new Set(), hatchSources }).map((e) => (k === 1 ? e : scaleImported(e, k)));
-    if (ctx.handleToId) linkHatchSources(entities, hatchSources, ctx.handleToId);
+    const read = convertRecords(body, { ...ctx, stack: new Set([name]), depth: 0, foreign: unknown, usedIds: new Set(), hatchSources, handleToId: handles }).map((e) => (k === 1 ? e : scaleImported(e, k)));
+    linkHatchSources(read, hatchSources, handles);
+    const entities = sortByDrawOrderTable(read, handles, ctx.sortents ?? new Map());
+    for (const [h, id] of handles) ctx.handleToId?.set(h, id);
     const foreign = keepForeign(unknown, pairs, insUnits, bodyOf);
     defs.set(name, {
       name,

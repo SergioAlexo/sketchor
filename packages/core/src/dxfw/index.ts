@@ -1,6 +1,8 @@
 import { customPropertiesHeader, documentCustomProperties } from "../dxfCustomProps";
 import { foreignClassText, foreignEntityText, foreignFactor, foreignObjectsText, type ForeignObjects, type ForeignRecord } from "../foreign";
-import { inDrawOrder } from "../drawOrder";
+import { drawOrderOf, inDrawOrder } from "../drawOrder";
+import { sortentsText } from "../dxfDrawOrder";
+import { usedClassesText } from "./classes";
 import { explodeDimension, explodeDimensions } from "../dimensions/explode";
 import { dimStyleFor, layoutOf } from "../dimensions/resolve";
 import { dimensionRecordText, hasDimensionRecord } from "../dimensions/dxfDim";
@@ -184,8 +186,10 @@ function layerEntry(h: string, owner: string, name: string, rec?: LayerRecord): 
   );
 }
 
-function blockRecordEntry(h: string, owner: string, name: string): string {
-  return symbolRecordHead("BLOCK_RECORD", h, owner, "AcDbBlockTableRecord") + `2\n${name}\n`;
+/** `xdict`: the record's extension dictionary, when something (H-08's draw order) hangs from it. */
+function blockRecordEntry(h: string, owner: string, name: string, xdict?: string): string {
+  const head = symbolRecordHead("BLOCK_RECORD", h, owner, "AcDbBlockTableRecord");
+  return (xdict ? head.replace(`5\n${h}\n`, `5\n${h}\n102\n{ACAD_XDICTIONARY\n360\n${xdict}\n102\n}\n`) : head) + `2\n${name}\n`;
 }
 
 function header(insUnits: number, bounds: { minX: number; minY: number; maxX: number; maxY: number }, seed: string, dimStyle = "Standard", extra = ""): string {
@@ -206,7 +210,8 @@ function header(insUnits: number, bounds: { minX: number; minY: number; maxX: nu
   );
 }
 
-function tablesSection(plan: Plan, layers: string[], blockDefs: readonly BlockDefinition[], textStyles: readonly TextStyle[] = [], dimStyles: readonly { name: string; vars: [number, number | string][] }[] = [], layoutPlans: readonly LayoutWritePlan[] = [], scale = 1, layerRecords?: readonly LayerRecord[]): string {
+function tablesSection(plan: Plan, layers: string[], blockDefs: readonly BlockDefinition[], textStyles: readonly TextStyle[] = [], dimStyles: readonly { name: string; vars: [number, number | string][] }[] = [], layoutPlans: readonly LayoutWritePlan[] = [], scale = 1, layerRecords?: readonly LayerRecord[], xdicts: ReadonlyMap<string, string> = new Map()): string {
+  const blockRecord = (h: string, name: string) => blockRecordEntry(h, plan.h.blockRecordTable, name, xdicts.get(h));
   const { h, layerHandles, linetypeHandles } = plan;
   const layerEntries = layers.map((name) => layerEntry(layerHandles.get(name)!, h.layerTable, name, layerRecords?.find((r) => r.name === name)));
   const ltypeEntries = [...linetypeHandles].map(([name, handle]) => ltypeEntry(handle, h.ltypeTable, name, scale));
@@ -231,10 +236,10 @@ function tablesSection(plan: Plan, layers: string[], blockDefs: readonly BlockDe
       ...dimStyles.filter((d) => d.name !== "Standard").map((d) => dimstyleEntry(plan.alloc.alloc(), h.dimstyleTable, d.name, d.vars)),
     ], `100\nAcDbDimStyleTable\n71\n${dimStyles.length}\n`) +
     table("BLOCK_RECORD", h.blockRecordTable, [
-      blockRecordEntry(h.modelSpaceBlockRecord, h.blockRecordTable, "*Model_Space"),
-      blockRecordEntry(h.paperSpaceBlockRecord, h.blockRecordTable, "*Paper_Space"),
-      ...layoutPlans.filter((l) => l.index > 0).map((l) => blockRecordEntry(l.record, h.blockRecordTable, l.blockName)),
-      ...blockDefs.map((d) => blockRecordEntry(plan.blocks.get(d.name)!.record, h.blockRecordTable, d.name)),
+      blockRecord(h.modelSpaceBlockRecord, "*Model_Space"),
+      blockRecord(h.paperSpaceBlockRecord, "*Paper_Space"),
+      ...layoutPlans.filter((l) => l.index > 0).map((l) => blockRecord(l.record, l.blockName)),
+      ...blockDefs.map((d) => blockRecord(plan.blocks.get(d.name)!.record, d.name)),
     ]) +
     `0\nENDSEC\n`
   );
@@ -291,7 +296,7 @@ function groupObjects(plan: Plan, groups: readonly Group[], flat: (g: Group) => 
   return { dict, objects };
 }
 
-function objectsSection(plan: Plan, groupsPart: { dict: string; objects: string }, data: SketchorDocData | null, mleader: { dict: string; text: string } | null = null, layoutPlans: readonly LayoutWritePlan[] = [], inchUnits = false, foreignObjects: readonly ForeignObjects[] = []): string {
+function objectsSection(plan: Plan, groupsPart: { dict: string; objects: string }, data: SketchorDocData | null, mleader: { dict: string; text: string } | null = null, layoutPlans: readonly LayoutWritePlan[] = [], inchUnits = false, foreignObjects: readonly ForeignObjects[] = [], more = ""): string {
   const { h } = plan;
   const taken = new Set(["ACAD_GROUP", "ACAD_LAYOUT", "ACAD_MLEADERSTYLE", SKETCHOR_DICT_KEY]);
   const kept = foreignObjects
@@ -327,6 +332,7 @@ function objectsSection(plan: Plan, groupsPart: { dict: string; objects: string 
       : layoutObject(h.layout1Layout, h.layoutDict, "Layout1", h.paperSpaceBlockRecord, 1)) +
     groupsPart.objects +
     (mleader?.text ?? "") +
+    more +
     xrecord +
     kept.map((k) => k.text).join("") +
     `0\nENDSEC\n`
@@ -602,6 +608,8 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
     ],
     (e) => e.type !== "insert" || defByName.has(e.block),
   );
+  /** What each space and block holds, in file order, with its draw order. */
+  const written = new Map<string, [handle: string, order: number][]>();
   const blockRecords = new Set([...plan.blocks.values()].map((b) => b.record));
   const write = (e: Entity, owner: string): string => {
     const h = next();
@@ -610,6 +618,9 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
     if (!inBlock) handleOf.set(e.id, h);
     const key = `${owner}|${e.id}`;
     scopedHandles.set(key, h);
+    const drawn = written.get(owner);
+    if (drawn) drawn.push([h, drawOrderOf(e)]);
+    else written.set(owner, [[h, drawOrderOf(e)]]);
     let text: string;
     if (e.type === "hatch") {
       text = hatchEntity2018(e, h, owner, hatchTies.sources.get(key));
@@ -767,13 +778,22 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
         ),
       }
     : null;
-  const objects = objectsSection(plan, groupsPart, Object.keys(docData).length > 1 ? docData : null, mleader, layoutPlans, paperInch, foreignObjects);
+  // H-08: a space or block somebody arranged (any draw order but the default) gets a SORTENTSTABLE.
+  const xdicts = new Map<string, string>();
+  let sortents = "";
+  for (const [owner, list] of written) {
+    if (!list.some(([, order]) => order !== 0)) continue;
+    const dict = next();
+    xdicts.set(owner, dict);
+    sortents += sortentsText(dict, next(), owner, list.map(([h]) => h));
+  }
+  const objects = objectsSection(plan, groupsPart, Object.keys(docData).length > 1 ? docData : null, mleader, layoutPlans, paperInch, foreignObjects, sortents);
 
   // Tables allocate handles for their extra records, so build them before $HANDSEED is read.
-  const tablesText = tablesSection(plan, layers, blockDefs, options.textStyles, dimStyleVars, layoutPlans, scale, options.layerRecords);
+  const tablesText = tablesSection(plan, layers, blockDefs, options.textStyles, dimStyleVars, layoutPlans, scale, options.layerRecords, xdicts);
   return (
     header(insUnits, bounds, plan.alloc.seed(), options.currentDimStyle || "Standard", customPropertiesHeader(documentCustomProperties(options.params, options.sheetSet))) +
-    `0\nSECTION\n2\nCLASSES\n${[...new Map(allForeign.filter((f) => f.cls).map((f) => [f.type.toUpperCase(), f] as const)).values()].map(foreignClassText).join("")}0\nENDSEC\n` +
+    `0\nSECTION\n2\nCLASSES\n${[...new Map(allForeign.filter((f) => f.cls).map((f) => [f.type.toUpperCase(), f] as const)).values()].map(foreignClassText).join("")}${usedClassesText([tablesText, objects, entitiesTextAll, userBlocks, ...layoutBodies], new Set(allForeign.filter((f) => f.cls).map((f) => f.type.toUpperCase())))}0\nENDSEC\n` +
     tablesText +
     blocksSection(plan, resolve(userBlocks), layoutPlans, layoutBodies.map(resolve)) +
     `0\nSECTION\n2\nENTITIES\n${entitiesTextAll}0\nENDSEC\n` +

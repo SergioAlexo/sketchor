@@ -1,6 +1,7 @@
 import { attributeToDxf } from "../blocks/evaluate";
 import { insertAttribRecords, attribFlags } from "../blocks/attributes";
 import type { BlockDefinition } from "../blocks/types";
+import { inDrawOrder } from "../drawOrder";
 import type { Entity, InsertEntity } from "../entities";
 import { layerOf } from "../entities";
 import { entityHead } from "./entities";
@@ -86,7 +87,8 @@ export function blockDefinitions2018(
   return defs
     .map((d) => {
       const h = handles.get(d.name)!;
-      const body = d.entities.map((e) => write(e, h.record)).join("") + foreignOf(d, h.record);
+      // H-08: file order is paint order.
+      const body = inDrawOrder(d.entities).map((e) => write(e, h.record)).join("") + foreignOf(d, h.record);
       const attdefs = d.attributeDefs.map((a) => attdef2018(a, alloc(), h.record)).join("");
       return (
         `0\nBLOCK\n5\n${h.begin}\n330\n${h.record}\n100\nAcDbEntity\n8\n0\n100\nAcDbBlockBegin\n` +
