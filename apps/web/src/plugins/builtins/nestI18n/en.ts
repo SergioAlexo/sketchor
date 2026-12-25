@@ -143,7 +143,7 @@ export const EN = {
     added: "added: {name}",
     // Result cards and layout flags.
     sheetOne: "Sheet {n}", sheetRange: "Sheets {list}", sheetOf: "Sheet {n}/{n2} \u2013 {rest}",
-    overlaps: "#{n} overlaps #{n2}", offSheet: "#{n} off the sheet", inMargin: "#{n} in the edge margin", onClamp: "#{n} on the clamp strip", inGap: "#{n} closer than the web gap", reshaped: "#{n} shape was edited",
+    overlaps: "#{n} overlaps #{n2}", offSheet: "#{n} off the sheet", inMargin: "#{n} in the edge margin", onClamp: "#{n} on the clamp strip", inGap: "#{n} closer than the web gap", reshaped: "#{n} shape was edited", extraShape: "added by hand - will not be cut",
     turnedEnd: "end for end", turnedUp: "upside down", turnedBoth: "end for end, upside down",
     // Materials in the offcut library.
     matSs: "Stainless", matCs: "Carbon steel", matPlastic: "Plastic", matPlywood: "Plywood", matStone: "Stone", matQuartz: "Quartz",

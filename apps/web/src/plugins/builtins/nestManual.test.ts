@@ -81,6 +81,35 @@ describe("readManualNest", () => {
     expect(r.placements[0]!.outerEntities[0]).toMatchObject({ points: poly(10, 10, 20) });
   });
 
+  it("a hole made larger is a change, and the part is measured again on every copy of its sheet", () => {
+    const { instances, doc, ordered } = scene();
+    const hole = (r: number): Entity => ({ id: "ch", type: "circle", layer: "Nest Parts", center: { x: 20, y: 20 }, radius: r }) as Entity;
+    const c = instances[2]!;
+    instances[2] = { ...c, placement: { ...c.placement, holeEntities: [hole(2)] } };
+    doc.set("ch", translated(hole(2), 300, 0));
+    expect(readManualNest(instances, sheets, doc, { gap: 0, ordered }).changed).toBe(false);
+    doc.set("ch", translated(hole(6), 300, 0));
+    const measured = { outer: poly(310, 10, 20), holes: [], area: 287, cutLength: 118, pierceCount: 2 };
+    const r = readManualNest(instances, sheets, doc, { gap: 0, ordered, measure: () => measured });
+    expect(r).toMatchObject({ changed: true, moved: 0, reshaped: 1 });
+    expect(r.issues.map((i) => i.kind)).toEqual(["reshaped"]);
+    const copies = r.placements.filter((p) => p.number === 3);
+    expect(copies.map((p) => [p.area, p.cut])).toEqual([[287, { cutLength: 118, pierceCount: 2 }], [287, { cutLength: 118, pierceCount: 2 }]]);
+    expect(copies[0]!.holeEntities[0]).toMatchObject({ radius: 6 });
+  });
+
+  it("a shape nobody nested is flagged on a sheet, not beside it, and notes are not shapes", () => {
+    const { instances, doc, ordered } = scene();
+    const drawn = new Set(doc.keys());
+    doc.set("x", sq("x", 80, 80, 5));
+    doc.set("off", sq("off", 200, 80, 5));
+    doc.set("note", { id: "note", type: "text", layer: "0", at: { x: 80, y: 60 }, text: "check", height: 3 } as unknown as Entity);
+    const r = readManualNest(instances, sheets, doc, { gap: 0, ordered, drawn });
+    expect(r.extra).toBe(1);
+    expect(r.changed).toBe(false);
+    expect(r.issues.map((i) => i.instanceId)).toEqual(["+x"]);
+  });
+
   it("flags two parts that overlap red, and not parts snapped edge to edge", () => {
     const { instances, doc, ordered } = scene();
     doc.set("b0", sq("b0", 30, 10, 20)); // touches a along x = 30

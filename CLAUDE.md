@@ -286,7 +286,9 @@ preview becomes an image entity; PDF-based `.ai` → a message, no crash).
 `apps/web/src/io/epsImport.ts` reads files in **ranges** (`RangeReader`; Rust
 `read_file_range`) — never `arrayBuffer()` a whole EPS: Photoshop ones reach
 260 MB. Real customer files are never copied into the repo; tests use inline
-synthetic fixtures (`eps.test.ts`). `export.ts` writes EPS (`entitiesToEps`, and `entitiesToEpsFile` with an optional DOS header + TIFF preview): geometry is translated to the lower-left corner and `%%SketchorOrigin x y mm` carries the offset so the importer restores absolute positions — `export.test.ts` pins the 0.001 mm round trip; keep it green when touching either side.
+synthetic fixtures (`eps.test.ts`). `export.ts` writes EPS (`entitiesToEps`, and `entitiesToEpsFile` with an optional DOS header + TIFF preview): geometry is translated to the lower-left corner and `%%SketchorOrigin x y mm` carries the offset so the importer restores absolute positions — `export.test.ts` pins the 0.001 mm round trip; keep it green when touching either side. It also writes hatch lines, gradients (`shfill`) and pictures.
+
+**Pictures and embedded fonts (shared by EPS and PDF).** `packages/core/src/image/` decodes and re-encodes raster data (JPEG bytes pass through, everything else becomes a compressed PNG; `place.ts` turns a matrix into an image entity) under one pixel budget per file. `type1.ts`, `cff.ts` and `ttf.ts` read embedded fonts; `eps/glyphs.ts` turns glyph outlines into entities. EPS text in an embedded font becomes outlines, else stays TEXT; PDF text becomes outlines *only* when it has no Unicode mapping. Font and PDF fixtures are built by `testFonts.ts` and `pdf/testPdf.ts` - never commit a real font.
 
 ## PDF import (`packages/core/src/pdf/`, plan F-08)
 
@@ -298,15 +300,16 @@ hybrid `/XRefStm`, object streams, filters Flate/LZW/ASCIIHex/ASCII85/RunLength
 with PNG/TIFF predictors, page tree with inheritance, and a **linear rebuild
 scan** when the xref is wrong or missing), `inflate.ts` (own *synchronous*
 DEFLATE, output-capped — `DecompressionStream` is async-only), `font.ts`
-(ToUnicode CMaps, `/Differences`, `/Widths`/`/W` advances; no glyph outlines),
+(ToUnicode CMaps, `/Differences`, `/Widths`/`/W` advances; `GlyphDrawer` = outlines as a fallback),
 `interp.ts` (content-stream interpreter). Painting goes through `eps/paint.ts`
 exactly like the EPS importer (polyline / exact cubic spline / circle / solid
 hatch; B = one entity carrying fill + stroke; black stays automatic). Form
 XObjects recurse (depth + cycle guard); optional-content groups (`/OC … BDC`,
 `/OCProperties /OFF`) name the layer and hidden ones are skipped; text becomes
-one TEXT entity per `Tj`/`TJ` (composite fonts without ToUnicode are skipped
-with a warning). Not imported (counted in `warnings`): raster images,
-shadings, pattern fills, clip *effects* (cropping clips are reported only).
+one TEXT entity per `Tj`/`TJ` (composite fonts without ToUnicode fall back
+to glyph outlines when the font is embedded, else a warning). Pictures become image
+entities; tiling patterns become the nearest hatch line families (`tiling.ts`) or an
+average colour. Not imported (counted in `warnings`): JPX/CCITT/JBIG2 pictures.
 Encrypted files return `error` ("password-protected…") — never decrypted. It
 never throws: failures come back as `result.error` (also in `warnings`).
 Hostile input terminates: op budget (20 M), entity cap, q-depth 256, Form depth
@@ -529,7 +532,7 @@ Chromium only (`showDirectoryPicker`); the controls are simply absent
 where the API isn't there, and printing behaves as before.
 
 **The PDF is written here, not by the OS dialog** (`packages/core/src/pdf.ts`,
-`entitiesPdf.ts`): a hand-rolled PDF 1.4 writer — paths, solid fills and the
+`entitiesPdf.ts`): a hand-rolled PDF 1.4 writer — paths, solid fills, JPEG/PNG pictures (`PdfBuilder.image`) and the
 base-14 Helvetica, no dependency — because `window.print()` can only reach a
 PDF through the dialog, where the user picks the folder every time, which is
 the whole thing autosave exists to avoid. `PdfBuilder` takes page points with
@@ -552,6 +555,10 @@ lettering is light (`DEFAULT_ANNOTATION_COLOR`) because the workspace is
 dark, and the panel lets the user change it — as it does each drop's colour,
 which defaults to the Okabe–Ito set (distinct for colour-blind readers and
 in grayscale).
+
+**Sheet Nesting reads its layout tab back.** `readManualNest` (`plugins/builtins/nestManual.ts`) compares the layout
+tab with the nest on every edit; report, sheet DXFs, G-code and toolpaths all go through `currentNest()`, never the raw
+`lastNest`. The plugin has one highlight set (`showMarks`): flags on the layout tab, job parts (tone `info`) elsewhere.
 
 ## Tools (`apps/web/src/tools/`)
 
