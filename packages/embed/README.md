@@ -66,7 +66,7 @@ CORS, since the frame fetches it from the Sketchor site's origin.
 | `src` | URL of the file (cross-origin hosts must send CORS headers) | — |
 | `format` | force a format (`glb`, `stl`, …) instead of sniffing | sniffed |
 | `autoplay` | start moving when loaded (ignored under reduced motion) | off |
-| `motion` | 3D: `turntable`, `none`. 2D: `float` (slow drift + lean toward the pointer), `draw` (every line runs along its length, then the drawing floats), `none`; `turntable` floats | `turntable` / `float` |
+| `motion` | 3D: `turntable`, `none`. 2D: `float` (slow drift + lean toward the pointer; the drawing's layers sit at slightly different depths, except with reduced motion), `draw` (every line runs along its length, then the drawing floats), `none`; `turntable` floats | `turntable` / `float` |
 | `background` | any CSS colour, or `transparent` | Sketchor stage grey |
 | `controls` | `minimal` (play + full view), `none` | `minimal` |
 | `full-url` | `auto` (Sketchor web app `?open=`), `none`, or a URL | `auto` |

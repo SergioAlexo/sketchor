@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DRAW_SECONDS, easeInOut, floatPose, FLOAT_ROTATE, FLOAT_TRANSLATE, FLOAT_ZOOM, tiltTransform, traceProgress, traceWindow } from "./motion2d";
+import { DRAW_SECONDS, easeInOut, floatPose, FLOAT_ROTATE, FLOAT_TRANSLATE, FLOAT_ZOOM, PARALLAX_SHIFT, parallaxPlanes, planeShift, tiltTransform, traceProgress, traceWindow } from "./motion2d";
 
 describe("floatPose", () => {
   it("is exactly the fitted view at zero intensity", () => {
@@ -87,6 +87,54 @@ describe("draw", () => {
     expect(easeInOut(1)).toBe(1);
     expect(easeInOut(0.5)).toBe(0.5);
     expect(easeInOut(-1)).toBe(0);
+  });
+});
+
+/**
+ * Splitting a drawing into sliding planes must not change the drawing: a
+ * hatch that covers a line in the file still covers it, and at rest the
+ * planes lie exactly on each other.
+ */
+describe("parallax", () => {
+  const seq = (text: string) => [...text].map((c) => ({ layer: c.toLowerCase(), opaque: c !== c.toLowerCase() }));
+  const planes = (text: string, max?: number) => Object.fromEntries(parallaxPlanes(seq(text), max));
+
+  it("one layer, or none, is one depth", () => {
+    expect(planes("aaa")).toEqual({ a: 0 });
+    expect(planes("")).toEqual({});
+  });
+  it("later layers are nearer, and plain lines part even when their layers take turns", () => {
+    expect(planes("aabbcc")).toEqual({ a: 0, b: 1, c: 2 });
+    expect(planes("abab")).toEqual({ a: 0, b: 1 });
+  });
+  it("layers that take turns stay together when one covers the other, also through a third", () => {
+    expect(planes("aBa")).toEqual({ a: 0, b: 0 });
+    expect(planes("aaBB")).toEqual({ a: 0, b: 1 });
+    expect(planes("aBcab")).toEqual({ a: 0, b: 0, c: 0 });
+  });
+  it("keeps every cover in place: painted plane by plane, nothing passes over or under an opaque entity", () => {
+    let seed = 7;
+    const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    for (let run = 0; run < 300; run++) {
+      const items = Array.from({ length: 1 + rnd(14) }, () => ({ layer: "abcdefg"[rnd(7)], opaque: rnd(4) === 0 }));
+      const plane = parallaxPlanes(items);
+      expect(Math.max(...plane.values())).toBeLessThan(4);
+      for (let i = 0; i < items.length; i++)
+        for (let j = i + 1; j < items.length; j++)
+          if (items[i].opaque || items[j].opaque) expect(plane.get(items[i].layer)!).toBeLessThanOrEqual(plane.get(items[j].layer)!);
+    }
+  });
+  it("the back stays, the front slides furthest, never past the stated amount, and nothing moves at rest", () => {
+    const rest = floatPose(0, 0);
+    for (const i of [0, 1, 2]) expect(planeShift(i, 3, rest, { x: 0, y: 0 }, 1)).toEqual({ x: 0, y: 0 });
+    for (let t = 0; t < 60; t += 0.5) {
+      const p = floatPose(t, 1);
+      expect(planeShift(0, 3, p, { x: 1, y: 1 }, 1)).toEqual({ x: 0, y: 0 });
+      const s = planeShift(2, 3, p, { x: 1, y: -1 }, 1);
+      expect(Math.max(Math.abs(s.x), Math.abs(s.y))).toBeLessThanOrEqual(PARALLAX_SHIFT + 1e-12);
+      expect(planeShift(1, 3, p, { x: 1, y: -1 }, 1).x).toBeCloseTo(s.x / 2, 12);
+    }
+    expect(planeShift(2, 3, floatPose(9, 1), { x: 1, y: 1 }, 0)).toEqual({ x: 0, y: 0 });
   });
 });
 
