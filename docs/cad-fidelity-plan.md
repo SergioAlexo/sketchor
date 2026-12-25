@@ -8,6 +8,10 @@ Written 2026-09-28 against `main` @ `8bafb82` (v0.28.0). Intended to be executed
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-24 | F-01, F-02 | EPS export writes pattern-hatch lines, gradients (real shadings) and pictures. EPS import turns text in embedded Type 1, Type 42 and CFF fonts into outlines (else it stays TEXT) and keeps pictures compressed. Not opened in an outside viewer or tried on real files. |
+| 2026-12-24 | F-08 | PDF import reads pictures (JPEG and Flate), tiling patterns (hatch or average colour) and text without a Unicode map (as outlines). JPX, CCITT and JBIG2 pictures are skipped with a warning. |
+| 2026-12-24 | L-06, SV-03 | Pictures in PDF output (in colour even with a monochrome plot style; WebP and GIF print as an empty frame). SVG pictures are placed as a browser shows them. |
+| 2026-12-24 | NF-08, NF-06 | The nest report, sheet DXFs and G-code follow edits made on the layout tab; the drift was real. Shapes added by hand on a sheet are flagged, not cut. Parts already in the job are outlined in green (not yet seen on screen). |
 | 2026-12-24 | H-09, H-08 | Hatches keep their source objects, seed points and background colour through DXF; draw order is written as SORTENTSTABLE for the model, sheets and blocks. |
 | 2026-12-24 | D-05, X-04, L-07 | A callout with block content opens as leader + block and saves as one MULTILEADER. Colour-book names, BYBLOCK and by-layer fills survive DXF (names are kept per colour, so two names for one RGB become the first). A twisted viewport warns and keeps its twist on save; it is still drawn unturned. |
 | 2026-12-24 | X-02, X-12 | Structure, round-trip and golden tests of the AC1032 writer run in vitest without Python. Scorecard: 22 drawings, 0 auditor errors, all identical on re-import. Not opened in AutoCAD. |
