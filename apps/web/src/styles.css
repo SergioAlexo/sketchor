@@ -3540,6 +3540,10 @@ kbd.shortcut-key-fixed {
   font-variant-numeric: tabular-nums;
 }
 
+.propspanel-input[aria-invalid="true"], .propspanel-input[aria-invalid="true"]:focus {
+  border-color: var(--danger, #e5484d);
+}
+
 .propspanel-input:focus {
   outline: none;
   border-color: var(--accent);

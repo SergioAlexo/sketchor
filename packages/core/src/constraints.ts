@@ -62,7 +62,7 @@ type ConstraintKind =
   /** `point` lies somewhere on `entityId` (a line, circle or arc). */
   | { id: ConstraintId; type: "point-on-curve"; point: PointRef; entityId: EntityId; segment?: number /* a polyline's leg: vertex `segment` to the next, extended */ }
   /** K-01: a text or block insert is turned to `value` radians (CCW) — placement of a block as an angle. */
-  | { id: ConstraintId; type: "rotation"; entityId: EntityId; value: number }
+  | { id: ConstraintId; type: "rotation"; entityId: EntityId; value: number; expression?: string }
   /** SK-08: the members keep their shape and their places relative to each other; together they only move and turn. */
   | { id: ConstraintId; type: "rigid"; entityIds: EntityId[] };
 
