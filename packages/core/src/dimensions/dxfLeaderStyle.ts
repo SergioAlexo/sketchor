@@ -2,7 +2,7 @@ import { hexToRgb, aciToHex } from "../aci";
 import { pair } from "../dxfw/write";
 import { unescapeDxfText } from "../dxfText";
 import type { TableRecord } from "../tables";
-import { arrowBlockName, arrowKindOf } from "./dxfVars";
+import { leaderArrowBlock, arrowKindOf } from "./dxfVars";
 import { dimStyleOf } from "./style";
 
 /**
@@ -179,7 +179,7 @@ export function mleaderStyleObjects(
     const length = (code: number, v: number | undefined, fallback: number) => pair(code, (typeof v === "number" && v >= 0 && Number.isFinite(v) ? v : fallback) * scale);
     const keptWeight = Number(props.get(WEIGHT));
     const weight = st.lineWeight >= 0 ? Math.round(st.lineWeight * 100) : keptWeight < 0 ? keptWeight : -2;
-    const arrow = blockHandle(arrowBlockName(st.leaderArrow || st.arrow));
+    const arrow = blockHandle(leaderArrowBlock(st));
     const font = textStyleHandle(st.textStyle);
     objects +=
       `0\nMLEADERSTYLE\n5\n${handle}\n102\n{ACAD_REACTORS\n330\n${dict}\n102\n}\n330\n${dict}\n100\nAcDbMLeaderStyle\n` +

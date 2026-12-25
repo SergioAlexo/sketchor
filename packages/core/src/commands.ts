@@ -7,6 +7,7 @@ import { solveSketch, type SolveOptions, type SolveResult } from "./solver/solve
 import type { Point } from "./geometry";
 import type { SketchDocument } from "./document";
 import { setActiveBlocks } from "./blocks/context";
+import "./dimensions/arrowBlock";
 import { setActiveDimHost } from "./dimensions/context";
 import { setActiveLinetypes } from "./linetypes";
 import { planDefineBlock, planDeleteBlock, planExplode, planRenameBlock, planUpdateBlock } from "./blocks/ops";

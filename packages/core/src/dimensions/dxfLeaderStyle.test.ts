@@ -135,7 +135,7 @@ describe("writing", () => {
     expect([45, 44, 42, 43, 46, 143, 142].map(num)).toEqual([4, 3, 1, 5, 7, 2, 1]);
     expect([90, 40, 174, 175, 178, 297, 273, 92, 91, 93, 94].map(num)).toEqual([3, 0.5, 6, 0, 6, 1, 10, 35, RED, BYLAYER, BYLAYER]);
     const handleNamed = (type: string, name: string) => new RegExp(`0\\n${type}\\n5\\n([0-9A-F]+)\\n(?:(?!\\n0\\n)[\\s\\S])*?\\n2\\n${name}\\n`).exec(text)![1];
-    expect(st[341]).toBe(handleNamed("BLOCK_RECORD", "_Dot"));
+    expect(st[341]).toBe(handleNamed("BLOCK_RECORD", "_DOT"));
     expect(st[342]).toBe(handleNamed("STYLE", "Notes"));
     expect(text.split("0\nMULTILEADER\n")[1]).toContain(`301\n}\n340\n${st.handle}\n`);
     expect(text).not.toMatch(/AcDbDimStyleTableRecord\n2\nCallout\n/); // leaders only: no DIMSTYLE

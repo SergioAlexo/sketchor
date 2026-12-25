@@ -1,5 +1,5 @@
 import type { Point } from "../geometry";
-import type { ArrowKind } from "./style";
+import type { ArrowKind, DimStyle } from "./style";
 
 /**
  * Arrow heads as geometry. `tip` is the point the arrow touches (an extension
@@ -20,8 +20,34 @@ function ring(c: Point, r: number, n = 20): Point[] {
   return out;
 }
 
+/** A dimension style as the layout draws it: what its text style and arrow block come to in the drawing (`resolve.ts` looks them up). */
+export interface DrawnDimStyle extends DimStyle {
+  /** Width factor of the text style. */
+  textAspect?: number;
+  /** The arrow block at one unit: tip at the origin, body towards -X. */
+  arrowHead?: ArrowShape;
+}
+
+export type ArrowEnd = 1 | 2 | "leader";
+
+/** The arrow of one end - 1 / 2 are the dimension line's, "leader" the radial, ordinate and leader ones; "block" = the style's own block. */
+export function arrowAt(st: DrawnDimStyle, which: ArrowEnd): ArrowKind | "block" {
+  return (which === 1 ? st.arrow1 : which === 2 ? st.arrow2 : st.leaderArrow) || (st.arrowHead ? "block" : st.arrow);
+}
+
+/** The head of one end, `scale` = the dimension's overall scale. */
+export function styleArrow(st: DrawnDimStyle, which: ArrowEnd, tip: Point, dir: Point, scale: number): ArrowShape {
+  const kind = arrowAt(st, which);
+  const size = st.arrowSize * scale;
+  if (kind !== "block") return arrowShape(kind, tip, dir, size, st.arrowAngle);
+  if (!(size > 0)) return { lines: [], fills: [] };
+  // The block's -X runs along the body, turned but never mirrored.
+  const place = (p: Point): Point => ({ x: tip.x - (dir.x * p.x - dir.y * p.y) * size, y: tip.y - (dir.y * p.x + dir.x * p.y) * size });
+  return { lines: st.arrowHead!.lines.map((l) => l.map(place)), fills: st.arrowHead!.fills.map((l) => l.map(place)) };
+}
+
 /** True for kinds that sit across the dimension line and so want it extended past the tip (DIMDLE). */
-export function isStrokeArrow(kind: ArrowKind): boolean {
+export function isStrokeArrow(kind: ArrowKind | "block"): boolean {
   return kind === "tick" || kind === "oblique";
 }
 

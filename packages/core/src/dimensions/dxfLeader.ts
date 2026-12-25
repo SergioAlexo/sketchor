@@ -3,7 +3,7 @@ import { colorFromRaw, colorToRaw } from "./dxfLeaderStyle";
 import type { DimensionEntity, InsertEntity } from "../entities";
 import type { Point } from "../geometry";
 import { pair } from "../dxfw/write";
-import { dimStyleFor, layoutOf } from "./resolve";
+import { dimStyleFor, drawnDimStyle, layoutOf } from "./resolve";
 import { leaderPlainText, leaderSide, leaderWrapWidth } from "./leader";
 import type { DimHost } from "./context";
 
@@ -47,7 +47,7 @@ export function hasLeaderRecord(e: DimensionEntity): boolean {
 
 /** Measures what the writer needs from the *unscaled* entity and its style; `scale` is the output unit factor. */
 export function leaderDxfInfo(e: DimensionEntity, host: DimHost | null, scale: number): LeaderDxfInfo {
-  const st = dimStyleFor(e, host);
+  const st = drawnDimStyle(dimStyleFor(e, host), host);
   const k = (e.scale && e.scale > 0 ? e.scale : 1) * (st.scale > 0 ? st.scale : 1);
   const lay = layoutOf(e, host);
   const arrow = st.arrowSize * k;

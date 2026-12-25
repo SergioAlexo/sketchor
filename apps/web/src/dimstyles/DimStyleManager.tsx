@@ -6,11 +6,14 @@ import {
   DIM_STYLE_TABS,
   diffDimStyles,
   dimStyleOf,
-  layoutDimension,
-  decodeDxfBytes,
-  importStylesCommand,
+  canvasFontFamily,
+  dimRunColor,
+  dimTextFillBox,
+  drawnDimStyle,
+  importStylesFromFile,
+  layoutInStyle,
+  stylesFromFile,
   newStyleCommand,
-  parseDxf,
   presetCommand,
   styleUsage,
   withoutChildField,
@@ -26,6 +29,7 @@ import { bus, doc, useApp } from "../state/store";
 import { DimOverrides } from "./DimOverrides";
 import { useDimStyleUi } from "./dimStyleUi";
 import { useEscape } from "../useEscape";
+import { pickerAccept } from "../android/androidBridge";
 import { t } from "../i18n";
 import { coreText } from "../i18n/coreText";
 
@@ -66,21 +70,27 @@ const SAMPLES: DimensionEntity[] = [
   dim("ordinate", [[0, 60], [50, 66], [50, 76]], { axis: "x" }),
 ];
 
-function Preview({ style }: { style: ReturnType<typeof dimStyleOf> }) {
+function Preview({ style, revision }: { style: ReturnType<typeof dimStyleOf>; revision: number }) {
   const parts = useMemo(() => {
-    const out: { key: string; d: string; fill: boolean }[] = [];
-    const texts: { key: string; x: number; y: number; rot: number; h: number; s: string }[] = [];
+    const out: { key: string; d: string; fill: boolean; color: string; box?: boolean }[] = [];
+    const texts: { key: string; x: number; y: number; rot: number; h: number; s: string; color: string; font: string; wide: number }[] = [];
     // Circles / arcs the radial kinds measure.
     const circles: { cx: number; cy: number; r: number }[] = [{ cx: 20, cy: 80, r: 12 }, { cx: 70, cy: 80, r: 12 }];
     SAMPLES.forEach((e, i) => {
       const geo = e.kind === "radial" ? { pts: e.defPoints, circle: { center: e.defPoints[0], radius: 12 } } : e.kind === "diametric" ? { pts: e.defPoints, circle: { center: e.defPoints[0], radius: 12 } } : { pts: e.defPoints };
-      const l = layoutDimension(e, dimStyleOf(style, undefined, e.kind), geo);
-      l.lines.forEach((p, j) => out.push({ key: `l${i}.${j}`, d: "M" + p.map((q) => `${q.x} ${q.y}`).join("L"), fill: false }));
-      l.fills.forEach((p, j) => out.push({ key: `f${i}.${j}`, d: "M" + p.map((q) => `${q.x} ${q.y}`).join("L") + "Z", fill: true }));
-      if (l.text) texts.push({ key: `t${i}`, x: l.text.at.x, y: l.text.at.y, rot: l.text.rotation, h: l.text.height, s: l.text.text });
+      const st = dimStyleOf(style, undefined, e.kind);
+      const l = layoutInStyle(e, st, geo, doc);
+      const own = "currentColor";
+      const look = l.textStyle ? doc.getRecord("textStyles", l.textStyle) : undefined;
+      l.lines.forEach((p, j) => out.push({ key: `l${i}.${j}`, d: "M" + p.map((q) => `${q.x} ${q.y}`).join("L"), fill: false, color: dimRunColor(l, j) ?? own }));
+      l.fills.forEach((p, j) => out.push({ key: `f${i}.${j}`, d: "M" + p.map((q) => `${q.x} ${q.y}`).join("L") + "Z", fill: true, color: dimRunColor(l, -1) ?? own }));
+      (l.text ? [l.text, ...(l.more ?? [])] : []).forEach((x, j) => {
+        if (l.textFill) out.push({ key: `b${i}.${j}`, d: "M" + dimTextFillBox(x, l.textFill.pad).map((q) => `${q.x} ${q.y}`).join("L") + "Z", fill: true, box: true, color: l.textFill.color === "background" ? "var(--panel)" : l.textFill.color });
+        texts.push({ key: `t${i}.${j}`, x: x.at.x, y: x.at.y, rot: x.rotation, h: x.height, s: x.text, color: l.colors?.text ?? own, font: canvasFontFamily(String(look?.font ?? "")), wide: drawnDimStyle(st, doc).textAspect ?? 1 });
+      });
     });
     return { out, texts, circles };
-  }, [style]);
+  }, [style, revision]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <svg viewBox="-12 -12 160 112" className="dimstyle-preview" data-testid="dimstyle-preview">
       <g transform="translate(0 88) scale(1 -1)" fill="none" stroke="currentColor" strokeWidth="0.25">
@@ -89,12 +99,12 @@ function Preview({ style }: { style: ReturnType<typeof dimStyleOf> }) {
         ))}
         <path d="M122 70 A12 12 0 0 1 110 82" />
         {parts.out.map((p) => (
-          <path key={p.key} d={p.d} fill={p.fill ? "currentColor" : "none"} />
+          <path key={p.key} d={p.d} fill={p.fill ? p.color : "none"} stroke={p.box ? "none" : p.color} />
         ))}
       </g>
       <g transform="translate(0 88) scale(1 -1)" fill="currentColor" stroke="none">
         {parts.texts.map((t) => (
-          <text key={t.key} transform={`translate(${t.x} ${t.y}) scale(1 -1) rotate(${(-t.rot * 180) / Math.PI})`} fontSize={t.h} textAnchor="middle" dominantBaseline="central">
+          <text key={t.key} transform={`translate(${t.x} ${t.y}) scale(1 -1) rotate(${(-t.rot * 180) / Math.PI}) scale(${t.wide} 1)`} fontSize={t.h} fontFamily={t.font} fill={t.color} textAnchor="middle" dominantBaseline="central">
             {t.s}
           </text>
         ))}
@@ -134,6 +144,18 @@ function FieldInput({ f, value, onChange }: { f: DimStyleField; value: unknown; 
         }}
         onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
       />
+    );
+  // A text style or an arrow block is a record of the drawing: offer the ones there are.
+  const names = f.key === "arrowBlock" ? doc.records("blocks") : f.key === "textStyle" ? [{ name: "Standard" }, ...doc.records("textStyles").filter((r) => r.name !== "Standard")] : null;
+  if (names)
+    return (
+      <select id={id} data-testid={id} value={String(value ?? "")} onChange={(e) => onChange(e.target.value)}>
+        {[...new Set([...(f.key === "arrowBlock" ? [""] : []), String(value ?? ""), ...names.map((r) => r.name)])].map((o) => (
+          <option key={o} value={o}>
+            {o === "" ? t("dimstyles.compareNone") : o}
+          </option>
+        ))}
+      </select>
     );
   return (
     <input
@@ -177,11 +199,10 @@ export function DimStyleManager() {
   const other = records.find((r) => r.name === compareWith);
   const diffs = record && other ? diffDimStyles(dimStyleOf(record), dimStyleOf(other)) : [];
 
-  // D-03: dimension styles from another drawing (a company template DXF); existing names are never overwritten.
+  // D-03: dimension styles from another drawing (a company template, DXF or .sketchor); existing names are never overwritten.
   const importFrom = async (file: File) => {
     try {
-      const styles = parseDxf(decodeDxfBytes(new Uint8Array(await file.arrayBuffer()))).dimStyles;
-      const r = importStylesCommand(records, styles);
+      const r = importStylesFromFile(doc, stylesFromFile(file.name, new Uint8Array(await file.arrayBuffer())));
       if (r.command) bus.execute(r.command);
       setNote(r.added.length ? t("dimstyles.imported", { names: r.added.join(", "), kept: r.skipped.length ? t("dimstyles.kept", { names: r.skipped.join(", ") }) : "" }) : r.skipped.length ? t("dimstyles.nothingNew", { names: r.skipped.join(", ") }) : t("dimstyles.noneInFile"));
     } catch (err) {
@@ -241,7 +262,7 @@ export function DimStyleManager() {
               <input
                 ref={importRef}
                 type="file"
-                accept=".dxf"
+                accept={pickerAccept(".dxf,.sketchor")}
                 hidden
                 onChange={(e) => {
                   const f = e.target.files?.[0];
@@ -264,7 +285,7 @@ export function DimStyleManager() {
             {note && <div className="shortcuts-desc">{note}</div>}
           </div>
           <div className="dimstyle-main">
-            <Preview style={effective} />
+            <Preview style={effective} revision={revision} />
             <DimOverrides />
             <div className="dimstyle-scope">
               <span className="shortcuts-desc">{t("dimstyles.edit")}</span>

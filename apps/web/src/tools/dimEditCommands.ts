@@ -5,6 +5,7 @@ import {
   collectLeaders,
   flipDimArrows,
   removeLeaderLine,
+  dimTextAt,
   layoutOf,
   moveDimText,
   obliqueDim,
@@ -54,7 +55,7 @@ export function runDimEdit(doc: SketchDocument, selection: readonly EntityId[], 
       return finish(
         dims.map((d) => {
           if (d.textLeader) return moveDimText(d, d.textPos ?? { x: 0, y: 0 }, false);
-          const at = d.textPos ?? layoutOf(d).text?.at;
+          const at = d.textPos ?? dimTextAt(layoutOf(d));
           return at ? moveDimText(d, at, true) : d;
         }),
         t("dimedit.leaderToggled"),

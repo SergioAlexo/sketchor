@@ -1,12 +1,14 @@
 import { shownText } from "../dimensions/context";
-import type { Entity, TextEntity } from "../entities";
+import type { DimensionEntity, Entity, TextEntity } from "../entities";
 import { entityPoints, ownColor, textWidth } from "../entities";
 import type { Point } from "../geometry";
 import { insertContents } from "../kinds/insert";
 import { builtinLinetype, effectiveLtscale, screenDashPattern } from "../linetypes";
 import { layoutMText } from "../mtext/layout";
 import { layoutOf } from "../dimensions/resolve";
-import { dimRunColor, dimTextFillBox } from "../dimensions/layout";
+import "../dimensions/arrowBlock";
+import { dimTextEntities } from "../dimensions/explode";
+import { dimRunColor, dimTextFillBox, type DimLayout } from "../dimensions/layout";
 import { shxFontFor, type ShxFont } from "../shx";
 import { textAsShxStrokes } from "../textOutline";
 import type { TableRecord } from "../tables";
@@ -47,6 +49,18 @@ function shxCanvasStrokes(e: TextEntity, font: ShxFont, widthFactor: number, obl
   const strokes = geo ? geo.map((g) => (g.type === "polyline" ? g.points : [])) : null;
   shxCache.set(e, { key, strokes });
   return strokes;
+}
+
+const dimTextCache = new WeakMap<DimensionEntity, { key: string; texts: TextEntity[] }>();
+
+/** A dimension's texts as TEXT entities, the same objects until they change, so their lettering stays cached. */
+function styledDimText(e: DimensionEntity, layout: DimLayout): TextEntity[] {
+  const texts = dimTextEntities(e, layout);
+  const key = JSON.stringify(texts);
+  const hit = dimTextCache.get(e);
+  if (hit?.key === key) return hit.texts;
+  dimTextCache.set(e, { key, texts });
+  return texts;
 }
 
 /** Traces `pts` (world) into the current path, screen-mapped. */
@@ -209,6 +223,10 @@ export function drawEntity(
         tracePath(ctx, view, dimTextFillBox(t, layout.textFill.pad), true);
         ctx.fill();
       }
+    }
+    if (layout.textStyle) {
+      for (const t of styledDimText(entity, layout)) drawEntity(ctx, view, t, own.colors?.text ?? color, lineWidth, env);
+      return;
     }
     ctx.fillStyle = own.colors?.text ?? color;
     for (const t of texts) {

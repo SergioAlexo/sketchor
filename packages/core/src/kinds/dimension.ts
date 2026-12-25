@@ -6,6 +6,7 @@ import { pointInPolygon } from "../regions";
 import { dimTextBox, dimTextStrokes } from "../dimensions/explode";
 import { activeDimHost } from "../dimensions/context";
 import { layoutOf, resolveGeometry } from "../dimensions/resolve";
+import { dimTextAt } from "../dimensions/layout";
 import { leaderWrapWidth } from "../dimensions/leader";
 import { mapPoint, similarity } from "./affine";
 import { boundsOfPoints, type Affine, type EntityKind, type KindSnap } from "./registry";
@@ -154,7 +155,7 @@ export const dimensionKind: EntityKind<DimensionEntity> = {
   grips: (e) => {
     const l = layoutOf(e);
     const out = [];
-    if (l.text && e.kind !== "leader") out.push({ point: l.text.at, kind: "mid" as const, index: 0 });
+    if (l.text && e.kind !== "leader") out.push({ point: dimTextAt(l)!, kind: "mid" as const, index: 0 });
     const pts = resolveGeometry(e, (() => { const h = activeDimHost(); return h ? (id: string) => h.get(id) : undefined; })()).pts;
     for (const i of gripIndices(e)) {
       const p = pts[i] ?? e.defPoints[i];

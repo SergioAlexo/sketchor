@@ -1741,8 +1741,8 @@
   "styles.newName": "Назва нового стилю",
   "dimstyles.created": "Створено {name} на основі {base}.",
   "styles.newFrom": "Новий із вибраного",
-  "dimstyles.importTitle": "Перенести розмірні стилі з іншого DXF (наявні назви лишаються)",
-  "dimstyles.import": "Імпорт із DXF…",
+  "dimstyles.importTitle": "Перенести розмірні стилі з іншого креслення, DXF чи .sketchor, разом із їхніми текстовими стилями та блоками стрілок (наявні назви лишаються)",
+  "dimstyles.import": "Імпорт із файлу…",
   "styles.setCurrent": "Зробити поточним",
   "dimstyles.used": {
     "one": "Його використовують {count} розмір",

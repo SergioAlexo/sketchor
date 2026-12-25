@@ -33,18 +33,17 @@ export function purgeCandidates(doc: SketchDocument): Record<PurgeTable, string[
   const patterns = new Set<string>();
   for (const e of ents) {
     const rec = e as unknown as Record<string, unknown>;
-    for (const k of ["textStyle", "style"]) if (typeof rec[k] === "string") styleKeys.get("textStyles")!.add(rec[k] as string);
-    if (typeof rec.dimStyle === "string") styleKeys.get("dimStyles")!.add(rec.dimStyle);
-    const fill = rec.fill as { kind?: string; name?: string } | undefined;
-    if (e.type === "hatch" && fill && fill.kind === "pattern" && fill.name) patterns.add(fill.name);
+    // A dimension's `style` is a dimension style, every other entity's a text style.
+    if (typeof rec.style === "string") styleKeys.get(e.type === "dimension" ? "dimStyles" : "textStyles")!.add(rec.style);
+    if (e.type === "dimension" && e.overrides?.textStyle) styleKeys.get("textStyles")!.add(e.overrides.textStyle);
+    if (e.type === "hatch" && e.paint.kind === "pattern" && e.paint.name) patterns.add(e.paint.name);
   }
   const settings = doc.settings as { currentTextStyle?: string; currentDimStyle?: string };
   for (const r of doc.records("blocks")) {
     for (const a of (r as BlockDefinition).attributeDefs ?? []) if (a.textStyle) styleKeys.get("textStyles")!.add(a.textStyle);
   }
   for (const r of doc.records("dimStyles")) {
-    const ts = (r as TableRecord).textStyle;
-    if (typeof ts === "string") styleKeys.get("textStyles")!.add(ts);
+    for (const st of [r, ...Object.values((r.children as Record<string, TableRecord> | undefined) ?? {})]) if (typeof st.textStyle === "string") styleKeys.get("textStyles")!.add(st.textStyle);
   }
   const pick = (table: PurgeTable, used: Set<string>, keep: (n: string) => boolean = () => false) =>
     doc.records(table).map((r) => r.name).filter((n) => !used.has(n) && !keep(n));

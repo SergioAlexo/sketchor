@@ -1622,8 +1622,8 @@
   "styles.newName": "Nombre del estilo nuevo",
   "dimstyles.created": "Creado {name} a partir de {base}.",
   "styles.newFrom": "Nuevo desde el seleccionado",
-  "dimstyles.importTitle": "Traer los estilos de cota de otro DXF (se conservan los nombres existentes)",
-  "dimstyles.import": "Importar de DXF…",
+  "dimstyles.importTitle": "Traer los estilos de cota de otro dibujo, DXF o .sketchor, con sus estilos de texto y bloques de flecha (se conservan los nombres existentes)",
+  "dimstyles.import": "Importar de archivo…",
   "styles.setCurrent": "Hacer actual",
   "dimstyles.used": {
     "one": "Lo usa {count} cota",

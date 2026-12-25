@@ -37,6 +37,8 @@ export * from "./dimensions/style";
 export * from "./dimensions/layout";
 export * from "./dimensions/format";
 export * from "./dimensions/resolve";
+export * from "./dimensions/arrowBlock";
+export * from "./dimensions/styleFile";
 export * from "./dimensions/driving";
 export * from "./dimensions/drivingEdit";
 export * from "./dimensions/explode";

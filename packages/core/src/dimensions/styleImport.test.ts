@@ -11,6 +11,7 @@ import { parseDxf } from "../dxf";
 import { entitiesToDxf2018 } from "../dxfw";
 import "../kinds/builtin";
 import { DIM_STYLE_PRESETS, dimStyleOf, dimStyleRecord } from "./style";
+import { importStylesFromFile, stylesFromFile } from "./styleFile";
 import { importStylesCommand } from "./styleOps";
 
 describe("importStylesCommand", () => {
@@ -40,5 +41,48 @@ describe("importStylesCommand", () => {
     expect(importStylesCommand([], [{ name: "Standard" }, { name: " " }]).command).toBeNull();
     expect(importStylesCommand([{ name: "A" }], [{ name: "a" }]).command).toBeNull();
     expect(importStylesCommand([], [{ name: "B" }, { name: "b" }]).added).toEqual(["B"]);
+  });
+});
+
+describe("importStylesFromFile", () => {
+  const source = () => {
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    const put = (table: string, record: { name: string }) => bus.execute({ type: "put-table-record", table, record });
+    const block = (name: string, entities: object[]) => ({ name, basePoint: { x: 0, y: 0 }, attributeDefs: [], explodable: true, scaleUniformly: false, entities });
+    put("textStyles", { name: "Notes", font: "ttf:Georgia" } as { name: string });
+    put("textStyles", { name: "Unused", font: "ttf:Georgia" } as { name: string });
+    put("blocks", block("PART", [{ id: "a", type: "line", a: { x: 0, y: 0 }, b: { x: -1, y: 0.5 } }]));
+    put("blocks", block("HEAD", [{ id: "i", type: "insert", block: "PART", insert: { x: 0, y: 0 }, scale: { x: 1, y: 1 }, rotation: 0, attributes: {} }]));
+    put("dimStyles", { ...dimStyleRecord(dimStyleOf(undefined)), name: "COMPANY", textStyle: "Notes", children: { radial: { arrowBlock: "HEAD" } } } as { name: string });
+    return doc;
+  };
+  const bytes = (s: string) => new TextEncoder().encode(s);
+
+  it.each(["office.sketchor", "office.dxf"])("brings a style with its text style and arrow block from %s, in one undo step", (name) => {
+    const from = source();
+    const text = name.endsWith("dxf")
+      ? entitiesToDxf2018([], { dimStyles: from.records("dimStyles"), textStyles: from.records("textStyles") as never, blocks: from.records("blocks") as never })
+      : JSON.stringify(from.toJSON());
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    const r = importStylesFromFile(doc, stylesFromFile(name, bytes(text)));
+    expect(r.added).toEqual(["COMPANY"]);
+    bus.execute(r.command!);
+    expect(doc.records("textStyles").map((s) => s.name)).toEqual(["Notes"]);
+    expect(doc.records("blocks").map((s) => s.name).sort()).toEqual(["HEAD", "PART"]);
+    expect(dimStyleOf(doc.getRecord("dimStyles", "COMPANY"), undefined, "radial").arrowBlock).toBe("HEAD");
+    bus.undo();
+    expect([doc.records("dimStyles"), doc.records("blocks"), doc.records("textStyles")].flat()).toEqual([]);
+  });
+
+  it("keeps the drawing's own text style, and refuses a file that is no drawing", () => {
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    bus.execute({ type: "put-table-record", table: "textStyles", record: { name: "Notes", font: "ttf:Arial" } });
+    bus.execute(importStylesFromFile(doc, stylesFromFile("a.sketchor", bytes(JSON.stringify(source().toJSON())))).command!);
+    expect(doc.getRecord("textStyles", "Notes")!.font).toBe("ttf:Arial");
+    expect(() => stylesFromFile("a.sketchor", bytes("{"))).toThrow();
+    expect(importStylesFromFile(doc, stylesFromFile("a.dxf", bytes("")))).toEqual({ command: null, added: [], skipped: [] });
   });
 });

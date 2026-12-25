@@ -120,12 +120,24 @@ export function alignOffset(h: TextHAlign | undefined, v: TextVAlign | undefined
 
 // Renaming a text style rewrites every text and paragraph text that names it...
 registerEntityRefRewriter("textStyles", (entity, from, to) =>
-  (entity.type === "text" || entity.type === "mtext") && entity.style === from ? { ...entity, style: to } : null,
+  (entity.type === "text" || entity.type === "mtext") && entity.style === from
+    ? { ...entity, style: to }
+    : entity.type === "dimension" && entity.overrides?.textStyle === from
+      ? { ...entity, overrides: { ...entity.overrides, textStyle: to } }
+      : null,
 );
 // ...the dimension styles that letter with it...
 registerRecordRefRewriter("textStyles", "dimStyles", (record, from, to) =>
-  (record as TableRecord).textStyle === from ? { ...record, textStyle: to } : null,
-);
+{
+  const kids = (record.children ?? {}) as Record<string, { textStyle?: string }>;
+  const inKids = Object.values(kids).some((k) => k.textStyle === from);
+  if (record.textStyle !== from && !inKids) return null;
+  return {
+    ...record,
+    ...(record.textStyle === from ? { textStyle: to } : {}),
+    ...(inKids ? { children: Object.fromEntries(Object.entries(kids).map(([k, v]) => [k, v.textStyle === from ? { ...v, textStyle: to } : v])) } : {}),
+  };
+});
 // ...and block definitions: their own texts and their attributes.
 registerRecordRefRewriter("textStyles", "blocks", (record, from, to) => {
   const block = record as unknown as { entities?: { type: string; style?: string }[]; attributeDefs?: { textStyle?: string }[] };
