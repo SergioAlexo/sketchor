@@ -119,6 +119,19 @@ export function chamferLines(l1: LineEntity, l2: LineEntity, d1: number, d2: num
   };
 }
 
+/**
+ * The distance to cut along `l2` so the chamfer, starting `d1` from the corner along `l1`, makes `angle` radians
+ * with `l1` (the distance + angle method). Null when the lines have no corner or that chamfer would never reach `l2`.
+ */
+export function chamferAngleDistance(l1: LineEntity, l2: LineEntity, d1: number, angle: number, near1: Point, near2: Point): number | null {
+  const c = cornerOf(l1, l2, near1, near2);
+  if (!c || !(d1 > 0) || !(angle > 0)) return null;
+  const corner = Math.acos(Math.max(-1, Math.min(1, c.d1.x * c.d2.x + c.d1.y * c.d2.y)));
+  // The triangle's third angle has to be left over.
+  if (corner + angle >= Math.PI - 1e-9) return null;
+  return (d1 * Math.sin(angle)) / Math.sin(corner + angle);
+}
+
 function inherit(e: LineEntity): { layer?: string; color?: string; linetype?: string; lineweight?: number; linetypeScale?: number; construction?: boolean } {
   const out: { layer?: string; color?: string; linetype?: string; lineweight?: number; linetypeScale?: number; construction?: boolean } = {};
   if (e.layer !== undefined) out.layer = e.layer;

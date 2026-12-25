@@ -45,6 +45,10 @@ type ConstraintKind =
   | { id: ConstraintId; type: "distance"; a: PointRef; b: PointRef; value: number; axis?: "x" | "y"; expression?: string }
   | { id: ConstraintId; type: "radius"; entityId: EntityId; value: number; expression?: string }
   | { id: ConstraintId; type: "angle"; a: EntityId; b: EntityId; value: number; expression?: string }
+  /** D-02b: the signed angle at `vertex` from `a` to `b` (a three-point angular dimension). */
+  | { id: ConstraintId; type: "anglePoints"; vertex: PointRef; a: PointRef; b: PointRef; value: number }
+  /** D-02b: the length along an arc. */
+  | { id: ConstraintId; type: "arclength"; entityId: EntityId; value: number }
   | { id: ConstraintId; type: "fix"; entityId: EntityId }
   /** Two circles/arcs share a centre. */
   | { id: ConstraintId; type: "concentric"; a: EntityId; b: EntityId }
@@ -75,6 +79,9 @@ export function constraintEntityIds(c: Constraint): EntityId[] {
     case "coincident":
     case "distance":
       return [c.a.entityId, c.b.entityId];
+    case "anglePoints":
+      return [c.vertex.entityId, c.a.entityId, c.b.entityId];
+    case "arclength":
     case "horizontal":
     case "vertical":
     case "radius":
@@ -111,6 +118,8 @@ export const CONSTRAINT_LABELS: Record<Constraint["type"], string> = {
   distance: "Distance",
   radius: "Radius",
   angle: "Angle",
+  anglePoints: "Angle",
+  arclength: "Arc length",
   fix: "Fix",
   concentric: "Concentric",
   midpoint: "Midpoint",

@@ -269,6 +269,14 @@ export function centerOf(model: SketchModel, id: EntityId): Vec | null {
   return null;
 }
 
+/** How far an arc turns, start to end the way it is drawn (radians, not wrapped). */
+export function sweepOf(model: SketchModel, id: EntityId): Num | null {
+  const e = model.entities.get(id);
+  const got = paramsOf(model, id);
+  if (!e || !got || e.type !== "arc") return null;
+  return e.ccw === false ? sub(got.at(3), got.at(4)) : sub(got.at(4), got.at(3));
+}
+
 /** The radius parameter of a circle or arc. */
 export function radiusOf(model: SketchModel, id: EntityId): Num | null {
   const e = model.entities.get(id);

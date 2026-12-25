@@ -142,6 +142,8 @@ import { useMTextUi } from "../mtext/mtextUi";
 import { getActiveLayoutRecord, getSpaceState, inActiveSpace, saveLayoutView, savedLayoutView, setMspace, useSpaceState } from "../layouts/layoutState";
 import { sheetRect, viewportFromModelView, viewportScreenView } from "./sheetRender";
 
+const LONG_PRESS_MS = 500;
+
 type Interaction =
   | { kind: "idle" }
   | { kind: "pan"; lastX: number; lastY: number }
@@ -1435,6 +1437,15 @@ export function Viewport() {
     }
     lastTapRef.current = { at: now, screen };
     pendingTouchRef.current = e;
+    // Long-press: a finger resting on a grip stands in for a mouse hovering over it.
+    window.setTimeout(() => {
+      if (pendingTouchRef.current !== e) return;
+      const world = screenToWorld(viewRef.current, screen);
+      getTool(useApp.getState().tool)?.hover?.(toolCtx, { ...pickFrom(e, world, resolvePick(world, false).snap), touch: true });
+      if (!gripMenuRef.current) return;
+      pendingTouchRef.current = null;
+      lastTapRef.current = null;
+    }, LONG_PRESS_MS);
   };
 
   /** Runs the held-back tool action of a single finger (see pendingTouchRef), if any. */
@@ -2150,7 +2161,7 @@ export function Viewport() {
         // The handle is where the entity is drawn, which for an annotative insert is not where it is stored.
         const at = worldToScreen(viewRef.current, gripMenu.point);
         return (
-          <div className="grip-menu" style={{ left: at.x - 4, top: at.y - 4 }} data-testid="grip-choices" onPointerLeave={() => setGripMenu(null)} onPointerDown={(ev) => ev.stopPropagation()}>
+          <div className="grip-menu" style={{ left: at.x - 4, top: at.y - 4 }} data-testid="grip-choices" onPointerLeave={(ev) => ev.pointerType !== "touch" && setGripMenu(null)} onPointerDown={(ev) => ev.stopPropagation()}>
             <div className="grip-menu-head">{field.label}</div>
             {field.options!.map((option) => (
               <button
@@ -2178,7 +2189,7 @@ export function Viewport() {
             className="grip-menu"
             style={{ left: at.x + 6, top: at.y + 6 }}
             data-testid="grip-menu"
-            onPointerLeave={() => setGripMenu(null)}
+            onPointerLeave={(ev) => ev.pointerType !== "touch" && setGripMenu(null)}
             onPointerDown={(ev) => ev.stopPropagation()}
           >
             <div className="grip-menu-head">Stretch: drag the grip</div>

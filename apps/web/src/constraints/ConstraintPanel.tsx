@@ -86,6 +86,8 @@ export const CONSTRAINT_GLYPHS: Record<ConstraintKind, string> = {
   distance: "↔",
   radius: "R",
   angle: "∠",
+  anglePoints: "∠",
+  arclength: "⌒",
   fix: "⚓",
   rotation: "↻",
   concentric: "◎",

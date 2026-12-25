@@ -152,7 +152,7 @@ export class SelectTool implements Tool {
       return;
     }
     const view = host.view();
-    const hit = findGrip(ctx, useApp.getState().selection, worldToScreen(view, pick.world), view, false);
+    const hit = findGrip(ctx, useApp.getState().selection, worldToScreen(view, pick.world), view, !!pick.touch);
     const entity = hit ? ctx.doc.get(hit.entityId) : undefined;
     if (hit && (hit.grip.kind === "choice" || (entity?.type === "polyline" && hit.grip.kind === "vertex" && gripMenuActions(entity, hit.grip.index).length > 0))) {
       host.setGripMenu({ entityId: hit.entityId, index: hit.grip.index, point: hit.grip.point });

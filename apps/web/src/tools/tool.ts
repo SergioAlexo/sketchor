@@ -88,6 +88,8 @@ export interface PointerGesture {
   ctrlKey: boolean;
   metaKey: boolean;
   altKey: boolean;
+  /** A finger (a long-press standing in for hover): grips are easier to hit. */
+  touch?: boolean;
 }
 
 /** What a gesture tool wants drawn while its drag is in progress. */
@@ -110,6 +112,8 @@ export interface Pick {
   shiftKey: boolean;
   ctrlKey: boolean;
   altKey: boolean;
+  /** A finger (a long-press standing in for hover): grips are easier to hit. */
+  touch?: boolean;
 }
 
 export interface Tool {

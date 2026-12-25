@@ -15,7 +15,7 @@ import {
   filletConstraints,
   filletCurveConstraints,
   offsetConstraints,
-  chamferCurves,
+  chamferAngleDistance, chamferCurves,
   filletCurves,
   filletLines,
   filletPolylineCorner,
@@ -371,13 +371,18 @@ export class ChamferTool implements Tool {
   distance = 0;
   /** Distance along the second line when it differs ("5;8"; a comma would read as a typed point); null = the same as the first. */
   second: number | null = null;
+  /** Distance + angle ("5<45"): degrees between the chamfer and the first line, instead of a second distance. */
+  angle: number | null = null;
   private first: { entity: Entity; at: Point } | null = null;
   private message: string | null = null;
 
   prompt(): string {
     if (this.message) return this.message;
-    const d = this.second === null ? `distance ${fmt(this.distance)}` : `distances ${fmt(this.distance)}, ${fmt(this.second)}`;
-    return this.first ? `Chamfer (${d}): click the second line on the side to keep` : `Chamfer (${d}): type a distance (or two, as 5;8), then click the first line on the side to keep`;
+    const d =
+      this.angle !== null ? `distance ${fmt(this.distance)} at ${fmt(this.angle)}°` : this.second === null ? `distance ${fmt(this.distance)}` : `distances ${fmt(this.distance)}, ${fmt(this.second)}`;
+    return this.first
+      ? `Chamfer (${d}): click the second line on the side to keep`
+      : `Chamfer (${d}): type a distance (two as 5;8, or distance and angle as 5<45), then click the first line on the side to keep`;
   }
   busy(): boolean {
     return this.first !== null;
@@ -390,11 +395,23 @@ export class ChamferTool implements Tool {
     this.message = null;
   }
   typed(ctx: ToolContext, text: string): boolean {
+    if (text.includes("<")) {
+      const [length, degrees, extra] = text.split("<");
+      const d = parseLength(length, ctx.displayUnit());
+      const a = degrees.trim() === "" ? NaN : Number(degrees);
+      if (extra !== undefined || d === null || !(d >= 0) || !(a > 0 && a < 180)) return false;
+      this.distance = d;
+      this.second = null;
+      this.angle = a;
+      this.message = null;
+      return true;
+    }
     const parts = text.split(";").map((t) => parseLength(t, ctx.displayUnit()));
     const [d, e] = parts;
     if (parts.length > 2 || parts.some((v) => v === null || v < 0) || d === null || d === undefined) return false;
     this.distance = d;
     this.second = e === undefined || e === d ? null : e;
+    this.angle = null;
     this.message = null;
     return true;
   }
@@ -410,7 +427,17 @@ export class ChamferTool implements Tool {
       return;
     }
     if (this.first.entity.id === target.id) return;
-    const d2 = this.second ?? this.distance;
+    let d2 = this.second ?? this.distance;
+    if (this.angle !== null && this.distance > 0) {
+      const first = this.first.entity;
+      const computed = first.type === "line" && target.type === "line" ? chamferAngleDistance(first, target, this.distance, (this.angle * Math.PI) / 180, this.first.at, p.world) : null;
+      if (computed === null) {
+        this.message = first.type === "line" && target.type === "line" ? "A chamfer at that angle never reaches the second line" : "Distance and angle works between two lines";
+        this.first = null;
+        return;
+      }
+      d2 = computed;
+    }
     if (this.distance <= 0 || d2 <= 0) {
       this.message = "Type a chamfer distance first";
       return;
