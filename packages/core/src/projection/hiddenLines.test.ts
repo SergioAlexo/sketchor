@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { Entity } from "../entities";
+import type { Entity, InsertEntity } from "../entities";
+import { layoutFieldContext } from "../layouts/fields";
+import { paperSpec } from "../layouts/types";
+import { standardScaleName } from "../layouts/viewport";
 import { boundsOf } from "../dxf";
 import { CommandBus } from "../commands";
 import { SketchDocument } from "../document";
@@ -8,7 +11,7 @@ import { Occluder } from "./occlude";
 import type { V3 } from "./outline";
 import { asImported, box, round, together, torus, type Solid } from "./solidFixtures";
 import { projectView } from "./view";
-import { STANDARD_VIEWS, threeViews, viewCommand } from "./views";
+import { STANDARD_VIEWS, threeViews, viewCommand, viewSheetCommand } from "./views";
 
 /**
  * Drawing views cut from a 3D model, checked on solids whose views anyone can
@@ -231,6 +234,34 @@ describe("viewCommand", () => {
     const { doc } = run(false);
     expect(doc.getRecord("layers", "HIDDEN")).toBeUndefined();
     expect(doc.all().every((e) => e.layer === "VISIBLE")).toBe(true);
+  });
+});
+
+describe("viewSheetCommand", () => {
+  // The scale printed in the title block is what a shop reads off the paper: it must be the one the views are drawn at.
+  const s = box([0, 0, 0], [1000, 600, 200], { x: 400, y: 300, r: 100 });
+  const sheet = threeViews(s.mesh, s.edges, { angle: "first" })!;
+  it("puts the views on paper at a standard scale the title block reads, in one undo step", () => {
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    const made = viewSheetCommand(sheet, { hidden: true, paper: paperSpec("A3", "landscape"), title: "Bracket" });
+    bus.execute(made.command);
+    const vp = doc.all().find((e) => e.type === "viewport");
+    expect(vp?.type === "viewport" && [vp.space, vp.scale]).toEqual([made.layout, made.scale]);
+    expect(standardScaleName(made.scale)).not.toBeNull();
+    const block = doc.all().find((e) => e.type === "insert")!;
+    const fields = layoutFieldContext(doc, block as InsertEntity)!;
+    expect(fields.scale).toBe(standardScaleName(made.scale));
+    expect(fields.custom?.title).toBe("Bracket");
+    bus.undo();
+    expect(doc.all()).toEqual([]);
+  });
+  it("still draws the views when the sheet is too small", () => {
+    const made = viewSheetCommand(sheet, { hidden: false, paper: paperSpec("Custom", "landscape", { w: 20, h: 20 }), title: "x" });
+    expect(made.layout).toBeNull();
+    const doc = new SketchDocument();
+    new CommandBus(doc).execute(made.command);
+    expect(doc.all()).toHaveLength(sheet.visible.length);
   });
 });
 

@@ -11,13 +11,13 @@ describe("view to 2D preferences", () => {
   beforeEach(() => localStorage.clear());
 
   it("starts with hidden lines in first angle and remembers a change", () => {
-    expect(loadViewPrefs()).toEqual({ hiddenLines: true, angle: "first" });
-    saveViewPrefs({ hiddenLines: false, angle: "third" });
-    expect(loadViewPrefs()).toEqual({ hiddenLines: false, angle: "third" });
+    expect(loadViewPrefs()).toEqual({ hiddenLines: true, angle: "first", sheet: "" });
+    saveViewPrefs({ hiddenLines: false, angle: "third", sheet: "A3" });
+    expect(loadViewPrefs()).toEqual({ hiddenLines: false, angle: "third", sheet: "A3" });
   });
 
-  it.each(["", "null", "{", '{"angle":"second"}', "7"])("falls back on a damaged value %j", (v) => {
+  it.each(["", "null", "{", '{"angle":"second","sheet":"A99"}', "7"])("falls back on a damaged value %j", (v) => {
     localStorage.setItem("sketchor.viewTo2d.v1", v);
-    expect(loadViewPrefs()).toEqual({ hiddenLines: true, angle: "first" });
+    expect(loadViewPrefs()).toEqual({ hiddenLines: true, angle: "first", sheet: "" });
   });
 });

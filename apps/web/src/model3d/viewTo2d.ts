@@ -1,4 +1,4 @@
-import type { ProjectionAngle } from "@sketchor/core";
+import { PAPER_SIZE_NAMES, type ProjectionAngle } from "@sketchor/core";
 import { drawModel, type ModelDrawing, type ViewRequest } from "./faceTo2d";
 import type { Model3D } from "./types";
 
@@ -27,7 +27,11 @@ export function drawModelAsync(model: Model3D, hidden: ReadonlySet<number>, req:
 export interface ViewPrefs {
   hiddenLines: boolean;
   angle: ProjectionAngle;
+  /** Paper size of the sheet the views are put on, or "" for model space only. */
+  sheet: string;
 }
+
+export const VIEW_SHEETS = PAPER_SIZE_NAMES.filter((n) => n !== "Custom");
 
 const KEY = "sketchor.viewTo2d.v1";
 
@@ -39,7 +43,7 @@ export function loadViewPrefs(): ViewPrefs {
   } catch {
     // No storage, or someone else's value: the defaults do.
   }
-  return { hiddenLines: p.hiddenLines !== false, angle: p.angle === "third" ? "third" : "first" };
+  return { hiddenLines: p.hiddenLines !== false, angle: p.angle === "third" ? "third" : "first", sheet: VIEW_SHEETS.includes(p.sheet ?? "") ? p.sheet! : "" };
 }
 
 export function saveViewPrefs(p: ViewPrefs): void {

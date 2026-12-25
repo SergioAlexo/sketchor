@@ -3,7 +3,8 @@ import { createPortal } from "react-dom";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { DocSession } from "../state/store";
-import { STANDARD_VIEWS, viewCommand } from "@sketchor/core";
+import { paperSpec, STANDARD_VIEWS, viewCommand, viewSheetCommand } from "@sketchor/core";
+import { setActiveLayout } from "../layouts/layoutState";
 import { bus, openNamedTab, useApp } from "../state/store";
 import { matchesBinding } from "../keybindings";
 import { formatArea, formatLength, formatMass, formatVolume } from "../units";
@@ -29,7 +30,7 @@ import { measureSelection, partOf, refLabel, type MeasureSegment, type SelRef } 
 import { ViewCube, type ViewCubeHandle } from "./ViewCube";
 import { anglesOf, directionOf, type Vec } from "./viewCubeMath";
 import { faceOutlineBlocker, outlineOfFace, type ViewRequest } from "./faceTo2d";
-import { drawModelAsync, loadViewPrefs, saveViewPrefs, type ViewPrefs } from "./viewTo2d";
+import { drawModelAsync, loadViewPrefs, saveViewPrefs, VIEW_SHEETS, type ViewPrefs } from "./viewTo2d";
 import { decimateParts, exportBytes, exportFileName, exportProblems, modelToMeshParts, repairParts, type MeshExportFormat, type MeshExportUnit } from "./exportMesh";
 import { saveBytesAs } from "../io/saveBytes";
 import { pickEdge, pickVertex, type Projector } from "./picking";
@@ -1064,7 +1065,11 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
       return;
     }
     openNamedTab(r.name);
-    bus.execute(viewCommand(r, { hidden: viewPrefs.hiddenLines }));
+    if (viewPrefs.sheet) {
+      const made = viewSheetCommand(r, { hidden: viewPrefs.hiddenLines, paper: paperSpec(viewPrefs.sheet, "landscape"), title: r.name });
+      bus.execute(made.command);
+      if (made.layout) setActiveLayout(made.layout);
+    } else bus.execute(viewCommand(r, { hidden: viewPrefs.hiddenLines }));
     useApp.getState().syncLayersFromDoc();
     useApp.getState().requestFit();
   };
@@ -1181,6 +1186,15 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
                 <select value={viewPrefs.angle} onChange={(e) => changeViewPrefs({ angle: e.target.value === "third" ? "third" : "first" })} data-testid="model-view-angle">
                   <option value="first">{t("model.firstAngle")}</option>
                   <option value="third">{t("model.thirdAngle")}</option>
+                </select>
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 8px", fontSize: 12 }} title={t("model.viewSheetTitle")}>
+                {t("model.viewSheet")}
+                <select value={viewPrefs.sheet} onChange={(e) => changeViewPrefs({ sheet: e.target.value })} data-testid="model-view-sheet">
+                  <option value="">{t("model.viewSheetNone")}</option>
+                  {VIEW_SHEETS.map((s) => (
+                    <option key={s}>{s}</option>
+                  ))}
                 </select>
               </label>
             </div>
