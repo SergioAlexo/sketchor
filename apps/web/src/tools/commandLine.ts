@@ -37,6 +37,7 @@ export type AppCommandId =
   | "attEdit"
   | "attExport"
   | "dimStyles"
+  | "assistant"
   | "textStyles"
   | "autoscale"
   | "autoConstrain"
@@ -250,6 +251,8 @@ export const APP_ALIASES: Record<string, AppCommandId> = {
   autoscale: "autoscale",
   style: "textStyles",
   textstyle: "textStyles",
+  assistant: "assistant",
+  ai: "assistant",
   dimstyle: "dimStyles",
   ddim: "dimStyles",
   dimstyles: "dimStyles",

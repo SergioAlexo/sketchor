@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { AssistantWorkspace, acceptProposal, contextNote, proposalStillHolds, withoutThinking, type ProposalFate, type WireMessage } from "@sketchor/core";
+import { AssistantWorkspace, acceptProposal, contextNote, proposalStillHolds, withoutThinking, type Proposal, type ProposalFate, type WireMessage } from "@sketchor/core";
 import { getSessions, useApp, type DocSession } from "../state/store";
 import { AssistantError, MODELS, type AssistantModel, type ErrorKind } from "./api";
 import { keyGeneration } from "./apiKey";
@@ -91,7 +91,7 @@ export async function ask(tab: string, text: string, model: AssistantModel = MOD
       h.generation = keyGeneration();
     }
     const { doc, bus } = session;
-    let pending = ui.proposals[tab] ?? null;
+    let pending: Proposal | null = ui.proposals[tab] ?? null;
     if (pending && !proposalStillHolds(pending, doc)) {
       ui.setProposal(tab, null);
       pending = null;

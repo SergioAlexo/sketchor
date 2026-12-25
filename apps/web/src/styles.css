@@ -281,6 +281,111 @@ body {
   padding: 1px 4px;
 }
 
+/* ---------- assistant ---------- */
+
+.assistant {
+  display: flex;
+  flex-direction: column;
+  width: 340px;
+  background: var(--panel);
+  border-left: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.assistant-log {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.assistant-msg {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.assistant-msg.mine {
+  align-self: flex-end;
+  max-width: 88%;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--border);
+}
+
+.assistant-hint,
+.assistant-note,
+.assistant-small,
+.assistant-privacy {
+  margin: 0;
+  color: var(--text-dim);
+}
+
+.assistant-small,
+.assistant-privacy {
+  font-size: 11px;
+}
+
+.assistant-privacy {
+  padding: 0 12px 10px;
+}
+
+.assistant-error {
+  padding: 6px 10px;
+  border-left: 3px solid #f0616d;
+  overflow-wrap: anywhere;
+}
+
+.assistant-proposal {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.assistant-legend,
+.assistant-row,
+.assistant-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.assistant-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.assistant-composer .assistant-row {
+  justify-content: space-between;
+}
+
+.assistant-composer textarea,
+.assistant-composer select,
+.assistant-composer input[type="password"] {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--canvas-bg, #17181c);
+  color: var(--text);
+  font: inherit;
+}
+
+.assistant-composer textarea,
+.assistant-composer input[type="password"] {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+}
+
 /* ---------- code panel ---------- */
 
 .codepanel {

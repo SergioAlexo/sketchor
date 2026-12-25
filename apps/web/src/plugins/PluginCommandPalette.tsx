@@ -2,6 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { listActions, onRegistriesChange, runCommand, runGenerator, type CommandListItem } from "./host/registries";
 import { track } from "../metrics/metrics";
 import { t } from "../i18n";
+import { useAssistantUi } from "../assistant/assistantUi";
+
+type PaletteItem = Pick<CommandListItem, "id" | "title"> & { kind: CommandListItem["kind"] | "app" };
 
 /**
  * A minimal command palette (Ctrl/Cmd-K) over the plugin contribution
@@ -21,7 +24,8 @@ export function PluginCommandPalette({ open, onClose }: { open: boolean; onClose
   // Re-render when the registries change (plugins load asynchronously at start).
   useEffect(() => onRegistriesChange(() => setVersion((v) => v + 1)), []);
 
-  const actions = useMemo(() => listActions(), [version, open]);
+  // The app's own entry comes last, so plugins keep the place they had.
+  const actions = useMemo<PaletteItem[]>(() => [...listActions(), { id: "app.toggleAssistant", title: t("palette.assistant"), kind: "app" }], [version, open]);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return actions;
@@ -42,7 +46,13 @@ export function PluginCommandPalette({ open, onClose }: { open: boolean; onClose
 
   if (!open) return null;
 
-  const run = async (item: CommandListItem) => {
+  const run = async (item: PaletteItem) => {
+    if (item.kind === "app") {
+      track("action", { id: "app.toggleAssistant", source: "palette" });
+      useAssistantUi.getState().toggle();
+      onClose();
+      return;
+    }
     setStatus(t("palette.running", { name: item.title }));
     // Which plugin's command isn't sent — installed plugins can be private.
     track("action", { id: `palette.${item.kind}`, source: "palette" });
