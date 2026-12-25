@@ -1674,6 +1674,12 @@
   "mtext.stack": "Stack the selected text: 1/2 (fraction), 1#2 (diagonal), 1^2 (tolerance)",
   "mtext.bullet": "Bulleted line",
   "mtext.number": "Numbered line",
+  "mtext.align": "Paragraph alignment",
+  "mtext.alignAuto": "By attachment",
+  "mtext.alignLeft": "Left",
+  "mtext.alignCenter": "Center",
+  "mtext.alignRight": "Right",
+  "mtext.alignJustify": "Justified",
   "mtext.symbols": "Symbols",
   "mtext.symbol": "Symbol",
   "mtext.width": "Width (0 = no wrap)",
@@ -2516,5 +2522,6 @@
   "corev.pdfPatternPrevious": {
     "one": "{count} pattern fill drawn in the previous colour",
     "other": "{count} pattern fills drawn in the previous colour"
-  }
+  },
+  "core.a-multi-column-text-names-a-column-the-file-does-not-have-its-other-columns-were-kept": "a multi-column text names a column the file does not have - its other columns were kept"
 }

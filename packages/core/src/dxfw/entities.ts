@@ -10,6 +10,9 @@ import { n, pair } from "./write";
 import { effectiveLtscale } from "../linetypes";
 import { entityXdataText } from "../sketchorData";
 import { imageLabelId } from "../dxfImages";
+import { layoutMText } from "../mtext/layout";
+import { mtextForDxf } from "../mtext/parse";
+import { columnsToDxf } from "../mtext/dxfColumns";
 import { hatchBackgroundXdata, hatchDxfPairs, type OutPair } from "../hatch/hatchDxf";
 
 const RAD_TO_DEG = 180 / Math.PI;
@@ -207,7 +210,7 @@ export function textEntity2018(e: TextEntity, handle: string, owner: string): st
 /** D-10: a real MTEXT record - codes verbatim (chunks of 250 in group 3, the rest in group 1), wrap width, attachment, spacing, background mask. */
 export function mtextEntity2018(e: MTextEntity, handle: string, owner: string): string {
   const chunks: string[] = [];
-  let rest = shownText(e.text);
+  let rest = mtextForDxf(shownText(e.text));
   while ([...rest].length > 250) {
     const head = [...rest].slice(0, 250).join("");
     // Never split an escape: a trailing lone backslash moves to the next chunk.
@@ -234,6 +237,7 @@ export function mtextEntity2018(e: MTextEntity, handle: string, owner: string): 
     (bg
       ? pair(90, rgb ? 1 : 2) + pair(45, bg.scale ?? 1.5) + (rgb ? pair(63, nearestAci(bg.color!)) + pair(421, (rgb[0] << 16) | (rgb[1] << 8) | rgb[2]) : pair(63, 0))
       : "") +
+    (e.columns ? columnsToDxf(e, e.columns, layoutMText(e)).map(([code, v]) => pair(code, v)).join("") : "") +
     entityXdataText(e)
   );
 }

@@ -1752,6 +1752,12 @@
   "mtext.stack": "Apilar el texto seleccionado: 1/2 (fracción), 1#2 (diagonal), 1^2 (tolerancia)",
   "mtext.bullet": "Línea con viñeta",
   "mtext.number": "Línea numerada",
+  "mtext.align": "Alineación del párrafo",
+  "mtext.alignAuto": "Según el anclaje",
+  "mtext.alignLeft": "Izquierda",
+  "mtext.alignCenter": "Centro",
+  "mtext.alignRight": "Derecha",
+  "mtext.alignJustify": "Justificado",
   "mtext.symbols": "Símbolos",
   "mtext.symbol": "Símbolo",
   "mtext.width": "Anchura (0 = sin ajuste)",
@@ -2610,5 +2616,6 @@
   "corev.pdfPatternPrevious": {
     "one": "{count} relleno de patrón dibujado con el color anterior",
     "other": "{count} rellenos de patrón dibujados con el color anterior"
-  }
+  },
+  "core.a-multi-column-text-names-a-column-the-file-does-not-have-its-other-columns-were-kept": "un texto en columnas nombra una columna que el archivo no tiene: se conservaron las demás"
 }

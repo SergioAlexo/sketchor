@@ -1879,6 +1879,12 @@
   "mtext.stack": "Дріб із вибраного тексту: 1/2 (звичайний), 1#2 (похилий), 1^2 (допуск)",
   "mtext.bullet": "Рядок із маркером",
   "mtext.number": "Нумерований рядок",
+  "mtext.align": "Вирівнювання абзацу",
+  "mtext.alignAuto": "За прив'язкою",
+  "mtext.alignLeft": "Ліворуч",
+  "mtext.alignCenter": "По центру",
+  "mtext.alignRight": "Праворуч",
+  "mtext.alignJustify": "За шириною",
   "mtext.symbols": "Символи",
   "mtext.symbol": "Символ",
   "mtext.width": "Ширина (0 = без перенесення)",
@@ -2781,5 +2787,6 @@
     "few": "{count} заливки візерунком показано попереднім кольором",
     "many": "{count} заливок візерунком показано попереднім кольором",
     "other": "{count} заливки візерунком показано попереднім кольором"
-  }
+  },
+  "core.a-multi-column-text-names-a-column-the-file-does-not-have-its-other-columns-were-kept": "багатоколонковий текст посилається на колонку, якої немає у файлі, - решту колонок збережено"
 }

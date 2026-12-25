@@ -1042,7 +1042,7 @@ export function diffToCommands(doc: SketchDocument, parsed: ParsedEntity[], para
           }
         }
         if (existing.type === "mtext" && updated.type === "mtext") {
-          for (const k of ["style", "lineSpacing", "background"] as const) {
+          for (const k of ["style", "lineSpacing", "background", "columns"] as const) {
             if (existing[k] !== undefined) (updated as unknown as Record<string, unknown>)[k] = existing[k];
           }
         }

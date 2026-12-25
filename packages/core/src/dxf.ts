@@ -10,7 +10,7 @@ import { invertAffine } from "./blocks/refedit";
 import { mergeCustomProperties, readCustomProperties } from "./dxfCustomProps";
 import { BUILTIN_LINETYPES, type LinetypeRecord } from "./linetypes";
 import type { LayerRecord } from "./tables";
-import { BYBLOCK, UNSET_HATCH_COLOR, layerOf, imageCorners, newEntityId, polylineSegments, textCorners, transformed } from "./entities";
+import { BYBLOCK, UNSET_HATCH_COLOR, layerOf, imageCorners, newEntityId, polylineSegments, scaledColumns, textCorners, transformed } from "./entities";
 import type { Point } from "./geometry";
 import { kindBounds, kindTessellate, kindTransform } from "./kinds/registry";
 import { arcExtentPoints, arcPointAt, arcSweep, bulgeToArc, dist, rotatePoint } from "./geometry";
@@ -18,6 +18,7 @@ import { aciToHex } from "./aci";
 import { transformEllipse } from "./ellipse";
 import { clampedUniformKnots as clampedKnots, interpolateNurbs, isValidNurbs, type NurbsData } from "./nurbs";
 import { unescapeDxfText } from "./dxfText";
+import { columnsFromDxf, splitEmbedded } from "./mtext/dxfColumns";
 import { binaryDxfToText } from "./dxfBinary";
 import { STANDARD_TEXT_STYLE, hAlignFromCode, vAlignFromCode, type TextStyle } from "./textStyle";
 import { overridesFromDstyle, readDstyleXdata, type RawPair } from "./dimensions/dxfOverrides";
@@ -1000,7 +1001,7 @@ function placeEntity(
     case "text":
       return { ...entity, id, at: map(entity.at), height: entity.height * radiusScale, rotation: entity.rotation + rotation };
     case "mtext":
-      return { ...entity, id, at: map(entity.at), height: entity.height * radiusScale, width: entity.width * Math.abs(sx), rotation: entity.rotation + rotation };
+      return { ...entity, id, at: map(entity.at), height: entity.height * radiusScale, width: entity.width * Math.abs(sx), rotation: entity.rotation + rotation, ...(entity.columns ? { columns: scaledColumns(entity.columns, Math.abs(sx)) } : {}) };
     case "dimension": {
       // Same map as above as a matrix; a shearing insert leaves the dimension unmoved (its parts are not recomputed here).
       const a = cos * sx;
@@ -1070,6 +1071,9 @@ interface ConvertContext {
   tables?: Map<string, TableSpec>;
 }
 
+/** An MTEXT record's text: the 250-character chunks of group 3, then group 1. */
+const mtextContent = (r: RawEntity): string => r.pairs.filter((p) => p.code === 3).map((p) => p.value).join("") + str(r, 1, "");
+
 /**
  * Converts a run of raw DXF records into entities. Used for the ENTITIES
  * section and, recursively, for each block body an INSERT instantiates.
@@ -1093,6 +1097,23 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
       if (ti === undefined || claimed.has(ti)) return;
       claimed.add(ti);
       leaderText.set(i, raws[ti]);
+    });
+  }
+  // D-04: up to AutoCAD 2013 the columns of an MTEXT are records of their own; they are the first one's text, not more entities.
+  const columnParts = new Map<number, RawEntity[]>();
+  if (raws.some((r) => r.type === "MTEXT" && r.pairs.some((p) => p.code === 1005))) {
+    const at = new Map<string, number>();
+    raws.forEach((r, i) => {
+      if (r.type === "MTEXT") at.set(str(r, 5, "").toUpperCase(), i);
+    });
+    raws.forEach((r, i) => {
+      if (r.type !== "MTEXT" || claimed.has(i)) return;
+      const linked = columnsFromDxf(r.pairs)?.linked.map((h) => at.get(h)) ?? [];
+      const parts = linked.filter((k): k is number => k !== undefined && k !== i && !claimed.has(k));
+      if (parts.length < linked.length) warnings.push("a multi-column text names a column the file does not have - its other columns were kept");
+      if (parts.length === 0) return;
+      for (const k of parts) claimed.add(k);
+      columnParts.set(i, parts.map((k) => raws[k]));
     });
   }
   for (let ri = 0; ri < raws.length; ri++) {
@@ -1225,26 +1246,30 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
       }
       case "MTEXT": {
         // D-04: keep the inline codes (formatting, stacks, wrapping); the entity lays them out.
-        const code = unescapeDxfText(raw.pairs.filter((p) => p.code === 3).map((p) => p.value).join("") + str(raw, 1, ""));
+        // The embedded object (columns) reuses group codes, so the record's own values are read without it.
+        const own: RawEntity = { ...raw, pairs: splitEmbedded(raw.pairs).own };
+        const cols = columnsFromDxf(raw.pairs);
+        const code = unescapeDxfText(mtextContent(own) + (columnParts.get(ri) ?? []).map(mtextContent).join(""));
         if (!code) break;
-        const hasDir = raw.pairs.some((p) => p.code === 11) && !raw.pairs.some((p) => p.code === 50);
-        const style = str(raw, 7, "");
-        const spacing = num(raw, 44, 1);
-        const att = Math.round(num(raw, 71, 1));
+        const hasDir = own.pairs.some((p) => p.code === 11) && !own.pairs.some((p) => p.code === 50);
+        const style = str(own, 7, "");
+        const spacing = num(own, 44, 1);
+        const att = Math.round(num(own, 71, 1));
         entities.push({
           id: newEntityId(),
           type: "mtext",
           layer,
-          at: { x: num(raw, 10), y: num(raw, 20) },
-          width: Math.max(0, num(raw, 41, 0)),
+          at: { x: num(own, 10), y: num(own, 20) },
+          width: cols?.width || Math.max(0, num(own, 41, 0)),
           attachment: att >= 1 && att <= 9 ? att : 1,
           text: code,
-          height: num(raw, 40, 2.5) || 2.5,
-          rotation: hasDir ? Math.atan2(num(raw, 21), num(raw, 11)) : (num(raw, 50, 0) * Math.PI) / 180,
+          height: num(own, 40, 2.5) || 2.5,
+          rotation: hasDir ? Math.atan2(num(own, 21), num(own, 11)) : (num(own, 50, 0) * Math.PI) / 180,
           ...(style && style !== "Standard" ? { style } : {}),
+          ...(cols ? { columns: cols.columns } : {}),
           ...(spacing > 0 && spacing !== 1 ? { lineSpacing: spacing } : {}),
-          ...((Math.round(num(raw, 90, 0)) & 3) !== 0
-            ? { background: { ...(Math.round(num(raw, 90, 0)) & 1 && raw.pairs.some((p) => p.code === 421) ? { color: `#${(Math.round(num(raw, 421, 0)) & 0xffffff).toString(16).padStart(6, "0")}` } : {}), ...(num(raw, 45, 0) > 0 ? { scale: num(raw, 45) } : {}) } }
+          ...((Math.round(num(own, 90, 0)) & 3) !== 0
+            ? { background: { ...(Math.round(num(own, 90, 0)) & 1 && own.pairs.some((p) => p.code === 421) ? { color: `#${(Math.round(num(own, 421, 0)) & 0xffffff).toString(16).padStart(6, "0")}` } : {}), ...(num(own, 45, 0) > 0 ? { scale: num(own, 45) } : {}) } }
             : {}),
         });
         break;

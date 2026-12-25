@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { currentTextStyleFields, newEntityId } from "@sketchor/core";
+import { currentTextStyleFields, newEntityId, type MParaProps } from "@sketchor/core";
 import { bus, doc, useApp } from "../state/store";
 import { nextEntityName } from "@sketchor/core";
-import { htmlToMtext, mtextToHtml } from "./domCodec";
+import { htmlToMtext, mtextToHtml, paragraphCss, propsFromCode, propsToCode, TAB_HTML } from "./domCodec";
 import { useMTextUi } from "./mtextUi";
 import { t } from "../i18n";
 
@@ -57,12 +57,38 @@ function Editor({ draft, close }: { draft: NonNullable<ReturnType<typeof useMTex
     return n instanceof HTMLElement ? n : null;
   };
 
-  const prefix = (make: (index: number) => string) => {
-    const b = caretBlock();
+  /** The lines the selection touches (the caret's one when nothing is selected). */
+  const selectedBlocks = (): HTMLElement[] => {
+    const sel = window.getSelection();
     const root = ref.current;
-    if (!b || !root) return;
-    const index = Array.prototype.indexOf.call(root.children, b) + 1;
-    b.insertBefore(document.createTextNode(make(index)), b.firstChild);
+    if (!root || !sel || sel.rangeCount === 0) return [];
+    const range = sel.getRangeAt(0);
+    const hit = Array.from(root.children).filter((c): c is HTMLElement => c instanceof HTMLElement && range.intersectsNode(c));
+    const caret = caretBlock();
+    return hit.length ? hit : caret ? [caret] : [];
+  };
+
+  const setProps = (b: HTMLElement, change: (p: MParaProps) => MParaProps) => {
+    const next = change(propsFromCode(b.dataset.mtp) ?? {});
+    const code = propsToCode(next);
+    if (code) b.dataset.mtp = code;
+    else delete b.dataset.mtp;
+    b.style.cssText = paragraphCss(next);
+  };
+
+  /** Makes the line a list item: the mark, a tab, and a hanging indent the wrapped lines follow. */
+  const listItem = (make: (index: number) => string) => {
+    const root = ref.current;
+    for (const b of selectedBlocks()) {
+      const index = Array.prototype.indexOf.call(root!.children, b) + 1;
+      setProps(b, (p) => ({ ...p, indent: -2, left: 2, tabs: [{ at: 2 }] }));
+      b.insertAdjacentHTML("afterbegin", TAB_HTML);
+      b.insertBefore(document.createTextNode(make(index)), b.firstChild);
+    }
+  };
+
+  const align = (value: string) => {
+    for (const b of selectedBlocks()) setProps(b, ({ align: _, ...p }) => (value ? { ...p, align: value as MParaProps["align"] } : p));
   };
 
   const stack = () => {
@@ -132,8 +158,16 @@ function Editor({ draft, close }: { draft: NonNullable<ReturnType<typeof useMTex
           <button style={{ ...btn, textDecoration: "line-through" }} title={t("mtext.strike")} onMouseDown={(e) => e.preventDefault()} onClick={() => cmd("strikeThrough")} data-testid="mtext-strike">S</button>
           <input type="color" title={t("mtext.colour")} defaultValue="#ff0000" style={{ width: 30, height: 26, padding: 0 }} onChange={(e) => cmd("foreColor", e.target.value)} />
           <button style={btn} title={t("mtext.stack")} onMouseDown={(e) => e.preventDefault()} onClick={stack} data-testid="mtext-stack">a/b</button>
-          <button style={btn} title={t("mtext.bullet")} onMouseDown={(e) => e.preventDefault()} onClick={() => prefix(() => "• ")} data-testid="mtext-bullet">&bull;</button>
-          <button style={btn} title={t("mtext.number")} onMouseDown={(e) => e.preventDefault()} onClick={() => prefix((i) => `${i}. `)} data-testid="mtext-number">1.</button>
+          <button style={btn} title={t("mtext.bullet")} onMouseDown={(e) => e.preventDefault()} onClick={() => listItem(() => "•")} data-testid="mtext-bullet">&bull;</button>
+          <button style={btn} title={t("mtext.number")} onMouseDown={(e) => e.preventDefault()} onClick={() => listItem((i) => `${i}.`)} data-testid="mtext-number">1.</button>
+          <select style={{ ...field, width: 110 }} value="" title={t("mtext.align")} onChange={(e) => align(e.target.value === "auto" ? "" : e.target.value)} data-testid="mtext-align">
+            <option value="" disabled>{t("mtext.align")}</option>
+            <option value="auto">{t("mtext.alignAuto")}</option>
+            <option value="l">{t("mtext.alignLeft")}</option>
+            <option value="c">{t("mtext.alignCenter")}</option>
+            <option value="r">{t("mtext.alignRight")}</option>
+            <option value="j">{t("mtext.alignJustify")}</option>
+          </select>
           <select
             style={{ ...field, width: 64 }}
             value=""
@@ -154,6 +188,11 @@ function Editor({ draft, close }: { draft: NonNullable<ReturnType<typeof useMTex
           contentEditable
           suppressContentEditableWarning
           spellCheck={false}
+          onKeyDown={(e) => {
+            if (e.key !== "Tab" || e.shiftKey || e.ctrlKey || e.altKey) return;
+            e.preventDefault();
+            cmd("insertHTML", TAB_HTML);
+          }}
           data-testid="mtext-surface"
           style={{ minHeight: 140, maxHeight: "40vh", overflow: "auto", margin: "0 12px", padding: 8, border: "1px solid var(--border)", borderRadius: 4, background: "var(--canvas-bg)", color: "var(--text)", userSelect: "text", outline: "none" }}
         />
