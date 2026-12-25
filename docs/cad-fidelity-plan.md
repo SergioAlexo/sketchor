@@ -8,6 +8,12 @@ Written 2026-09-28 against `main` @ `8bafb82` (v0.28.0). Intended to be executed
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-25 | E-03 | The embed caches parsed 2D drawings in IndexedDB as well as models (40 entries / 200 MB), and a new build ignores older entries. A 6 MB DXF: 1.6 to 2.1 s, about 0.45 s cached. SVG still parses on the main thread. |
+| 2026-12-25 | N-43 | Sheet Nesting plays the cut (play, pause, scrub, speed) on the same clock as the quoted time. Reduced motion is unit-tested only. |
+| 2026-12-25 | NF-03, SK-03 | **Bug fixed:** an outline with a gap of 0.0001 to 0.02 mm (or up to the job's tolerance) was nested and quoted but left out of the G-code. Nest and G-code now share one join tolerance ("Close gaps up to"), and messages give the size and place of a gap. |
+| 2026-12-25 | Saving, B-04 | Failed saves are reported; a saved copy leaves the tab alone; reopening a file no longer replaces unsaved work; closing a drawing asks about its block editors; the desktop app writes a temporary file, then swaps it in (not yet run in an installed build). A block renamed or deleted while its editor is open no longer comes back. |
+| 2026-12-25 | L-06, C-07, D-04, B-24, L-09, NF-01 | Fixed in a headless-browser pass over layouts, MTEXT, MSPACE, splines and the block library: viewport frames stay off the PDF, Print prints the PDF itself, `polyline` / `cv` act on the spline being edited, clicking outside the MTEXT box keeps the text, a pack holding an undrawable object is refused (one crashed the app at every start), nesting and planner buttons work while plugins start. Not checked: a real print dialog, Firefox, Safari. |
+| 2026-12-25 | TH-03, TH-08 | Arrow keys move between theme cards; in System mode High Contrast follows the operating system unless the user picked a theme. High Contrast is dark, also when the system is light. |
 | 2026-12-24 | Rendering scale-up (README roadmap item 2) | Canvas2D strokes are batched in draw order from a display list cached per revision, and an opt-in WebGPU layer ("GPU drawing (experimental)", off by default, falls back to the canvas) draws the bulk strokes. 1920x1080, Intel Iris Xe, headless Edge, busy machine, fitted view: 10k entities 159 -> 134 ms canvas, 4 ms GPU; 50k 715 -> 282, 5; 200k 1909 -> 1128, 14. When the colour changes on every entity the canvas is no faster when fitted. With the GPU on, each edit rebuilds its buffers (about 0.5 s at 200k). `apps/web/bench-render.html` repeats it. |
 | 2026-12-24 | H-10 (dots) | 15,000 or more hatch dots are drawn as one image: AR-SAND 2x2 m about 70 -> 15 ms. |
 | 2026-12-24 | D-03 | A dimension's differences from its style are listed in Properties; each can be reset, or all saved to the style (which changes every dimension using it). Checked in a browser. |
@@ -254,7 +260,7 @@ Tick `[x]` and add a progress-log row as items land. Order = recommended executi
 - [x] TH-02 `contributes.themes`; unsigned theme-only bundles allowed (decided)
 - [x] TH-03 Theme picker + live preview, dark/light pairing
 - [x] TH-04 (zip packaging done 2026-12-01) Theme editor + contrast checker + export/package
-- [~] TH-05 (drag-drop + Install from file done; web deep link `/app?theme=<id|url>` done 2026-11-25; OS association done 2026-12-24; `sketchor://` desktop deep link open) Install paths (drag-drop, file, association, deep link)
+- [~] TH-05 (drag-drop + Install from file done; web deep link `/app?theme=<id|url>` done 2026-11-25; OS association done 2026-12-24; `sketchor://` desktop deep link done 2026-12-24; open: a run in an installed build) Install paths (drag-drop, file, association, deep link)
 - [x] TH-06 Built-in themes (Dark, Light, High Contrast, Classic CAD, Blueprint, Paper, +3)
 - [x] TH-07 Theme gallery on sketchor-site — `/themes` (2026-11-25): a live `<sketchor-view>` per theme (drawing or 3D sample), swatches, Download, "Open in Sketchor" (`/app?theme=`); submissions by PR to `apps/site/public/themes/community/`, checked by the app's validator in `themes.test.ts`
 - [x] TH-08 (plugin panels themed via `--sk-*` vars, thumbnails, swatch, CSS literals themed; `--sk-*` contract documented in `docs/plugin-architecture.md`) Remove every hard-coded colour; theme reaches plugin panels (`ui.theme`)

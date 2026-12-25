@@ -80,8 +80,8 @@ that need handling regardless:
 - **NF-02 Adding is always additive. DONE.** Was already non-destructive in
   effect (matches by `stableKey`, updates in place or appends); now also
   reports "N added, M refreshed — T part(s) in the job" so it's visible.
-  *(Not done this pass: a canvas highlight for parts already in the job —
-  small follow-up, not a bug.)*
+  Parts already in the job are outlined on the canvas (2026-12-24, checked in
+  a browser 2026-12-25).
 - **NF-03 Open-contour help. DONE (partial), commit `c80dfcf`.** Shipped:
   `extractPartsWithDiagnostics()` (`packages/plugin-nest/src/partExtraction.ts`)
   reports every open chain (gap size + location, including lone
@@ -102,9 +102,8 @@ that need handling regardless:
   blocking Nest forever; flags a part bigger than every stock sheet
   (accounting rotation mode and edge margin) before running the search
   instead of a silent "0 placed"; prefixes a thrown engine error with
-  "Nesting failed:" instead of showing it bare. Not yet done: per-part
-  problem markers on the part's own row (still only a summary message),
-  and the instance-cap / search-timeout-specific wording.
+  "Nesting failed:" instead of showing it bare. Per-part warnings on the
+  part's own row and instance-cap wording exist too (checked 2026-12-25).
 
 ### Phase 2 — Real polylines (P-xx)
 

@@ -214,6 +214,12 @@ are `settings.colorNames`, keyed by hex. `ViewportEntity.twist` is kept for the 
 Tables stay a block (no ACAD_TABLE is written): ezdxf's auditor accepts even a nonsense record, so nothing here can vouch
 for one.
 
+## Saving
+
+A save target is bound to one file load of a tab (`DocSession.loads`), not to the tab. Desktop writes go through
+`src-tauri/src/save_file.rs` (temporary file, then swap). `print/printHtml.ts`: a print body holding the
+`PDF_FRAME_ID` iframe prints that PDF, not the page.
+
 ## Theming
 
 `packages/core/src/theme.ts`'s `ThemeTokens` (`ui`/`canvas`/`model3d`/`code`)
@@ -768,6 +774,13 @@ viewer's touch handling is OrbitControls plus tap/double-tap/long-press.
 `pointer: coarse` media query, toggle in the topbar) that puts `.app.touch`
 on the root — the tool rail moves to the bottom as big labelled buttons, and
 so does the model toolbar. A "pan" tool exists so one finger can pan too.
+## Drawings outside the browser, and plugins handing over data
+
+`render2d/raster.ts` (`RasterContext`) is the canvas for Node (CLI and MCP PNG): a new `ctx` call in `render2d` must
+be added there (`raster.test.ts` fails otherwise). `commands.run` reaches only plugin commands declared
+`handoff: true`; the receiver must validate its input. Pass the job's `joinTolerance` to `buildCutPlan`, or a nested
+part can go uncut; `machineTimeSec`'s `onMove` drives the toolpath playback, so clock and quote cannot differ.
+
 ## Usage statistics (`apps/web/src/metrics/`)
 
 Opt-out PostHog analytics; `README.md` says what is sent. The rules that

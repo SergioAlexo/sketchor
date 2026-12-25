@@ -31,7 +31,7 @@ The loaded footprint equals the base. The plan parser checks quantity, IDs, job 
 
 Each HTML report contains the diagrams, per-unit loading tables, the complete plan JSON in `sketchor-pallet-plan`, and the copyable CSV under **Analysis data (CSV)**. The CSV includes plan and revision IDs, rules, product dimensions, pallets, layers, orientations, coordinates and supporting units. Use `changed_since_generation` to find assignments affected by a manual edit. Join revisions by `plan_id`, `revision_id` and `unit_id`. Version 1 files have blank generated fields when their original solve is unavailable.
 
-`toTruckOrders(plan, stops)` maps a confirmed revision to the current truck engine's `Order[]`. Supply one stop mapping per job in load order. The adapter carries each pallet's length and width in mm, stable ID, orientation and handling tag. The test for the two-carton plan passes an 82 × 39 in pallet into the existing truck engine and validates the result. The next phase connects this adapter to the Truck Load Planner panel.
+`toTruckOrders(plan, stops)` maps a confirmed revision to the current truck engine's `Order[]`. Supply one stop mapping per job in load order. The adapter carries each pallet's length and width in mm, stable ID, orientation and handling tag. The test for the two-carton plan passes an 82 × 39 in pallet into the existing truck engine and validates the result. **Send to load planner** passes a confirmed plan to the Truck Load Planner, one drop per job (`addPalletPlanToLoad`, host API 0.13.3 `commands.run`). Sending a changed plan again replaces only the pallets that plan sent; pallets typed in by hand stay.
 
 ## Verification
 
