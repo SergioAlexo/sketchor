@@ -53,6 +53,7 @@ interface Drawing {
   /** File units per mm. */
   scale?: number;
   layouts?: Parameters<typeof entitiesToDxf2018>[1] extends infer O ? (O extends { layouts?: infer L } ? L : never) : never;
+  colorNames?: Record<string, string>;
   r12?: boolean;
 }
 
@@ -212,6 +213,14 @@ function corpus(): Drawing[] {
       entities: [{ id: id(), type: "image", ...base, name: "Logo", insert: P(10, 20), width: 80, height: 50, rotation: 0.3, dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" } as Entity],
     },
     {
+      name: "22-colours-twist",
+      what: "colour-book name, BYBLOCK colour inside a block, a twisted viewport",
+      entities: [line([0, 0], [1000, 0], { color: "#a52019" }), ins("BYB", [35, 20])],
+      blocks: [{ name: "BYB", basePoint: P(0, 0), entities: [line([0, 0], [5, 0], { color: "BYBLOCK", linetype: "BYBLOCK" })], attributeDefs: [], explodable: true, scaleUniformly: false }],
+      colorNames: { "#a52019": "RAL CLASSIC$RAL 3001" },
+      layouts: sheet().map((s) => ({ ...s, entities: s.entities.map((e) => (e.type === "viewport" ? { ...e, twist: Math.PI / 6 } : e)) })),
+    },
+    {
       name: "21-block-callouts",
       what: "leader whose content is a block with an attribute (MULTILEADER, block content)",
       entities: [
@@ -252,7 +261,7 @@ for (const d of corpus()) {
   const unitsTo = d.insUnits ?? 4;
   const text = d.r12
     ? entitiesToDxf(d.entities, unitsTo, 1, d.blocks)
-    : entitiesToDxf2018(d.entities, { insUnits: unitsTo, scale: d.scale, layouts: d.layouts, blocks: d.blocks, groups: d.groups, constraints: d.constraints, params: d.params, dimStyles: d.dimStyles });
+    : entitiesToDxf2018(d.entities, { insUnits: unitsTo, scale: d.scale, layouts: d.layouts, blocks: d.blocks, groups: d.groups, constraints: d.constraints, params: d.params, dimStyles: d.dimStyles, colorNames: d.colorNames });
   const file = join(OUT, `${d.name}.dxf`);
   writeFileSync(file, text);
   const back = parseDxf(text);
