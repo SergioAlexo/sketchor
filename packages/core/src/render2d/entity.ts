@@ -4,6 +4,7 @@ import { entityPoints, ownColor, textWidth } from "../entities";
 import type { Point } from "../geometry";
 import { insertContents } from "../kinds/insert";
 import { builtinLinetype, effectiveLtscale, screenDashPattern } from "../linetypes";
+import { flowSegment, type MTextPart } from "../mtext/flow";
 import { layoutMText } from "../mtext/layout";
 import { layoutOf } from "../dimensions/resolve";
 import { dimRunColor, dimTextFillBox } from "../dimensions/layout";
@@ -174,26 +175,44 @@ function drawOpaque(ctx: CanvasRenderingContext2D, view: View, entity: Entity, c
     const look = resolveTextLook({ style: entity.style } as never, env.textStyle);
     ctx.textBaseline = "alphabetic";
     ctx.textAlign = "left";
-    for (const r of lay.runs) {
-      const p = worldToScreen(view, r.at);
-      ctx.save();
-      ctx.translate(p.x, p.y);
-      ctx.rotate(-r.rotation);
-      ctx.fillStyle = r.color && r.color.startsWith("#") ? r.color : color;
+    // Neighbouring words are drawn as the font sets them: the layout's word positions are an estimate (flow.ts).
+    const setFont = (r: MTextPart, height: number): number => {
+      const px = Math.max(1, height * view.scale);
       const family = r.font && !/^sketchor/i.test(r.font) ? `"${r.font}", ${canvasFontFamily(look.font)}` : canvasFontFamily(look.font);
-      ctx.font = `${r.italic ? "italic " : ""}${r.bold ? "bold " : ""}${Math.max(1, r.height * view.scale)}px ${family}`;
-      const wf = (r.widthFactor ?? 1) * look.widthFactor;
-      if (wf !== 1) ctx.scale(wf, 1);
-      ctx.fillText(r.text, 0, 0);
-      ctx.restore();
-    }
+      ctx.font = `${r.italic ? "italic " : ""}${r.bold ? "bold " : ""}${px}px ${family}`;
+      return px;
+    };
+    const wf = (r: MTextPart) => (r.widthFactor ?? 1) * look.widthFactor;
+    const measure = (r: MTextPart, text: string, height: number) => {
+      const px = setFont(r, height);
+      return (ctx.measureText(text).width / px) * height * wf(r);
+    };
     ctx.strokeStyle = color;
     ctx.lineWidth = Math.max(1, entity.height * view.scale * 0.06);
     ctx.setLineDash([]);
-    for (const seg of lay.lines) {
-      ctx.beginPath();
-      tracePath(ctx, view, seg);
-      ctx.stroke();
+    for (const seg of lay.segments) {
+      const p = worldToScreen(view, seg.at);
+      const k = view.scale;
+      const flow = flowSegment(seg, measure);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(-seg.rotation);
+      for (const t of flow.texts) {
+        setFont(t.part, t.height);
+        ctx.fillStyle = t.part.color && t.part.color.startsWith("#") ? t.part.color : color;
+        ctx.save();
+        ctx.translate(t.x * k, -t.y * k);
+        if (wf(t.part) * t.scaleX !== 1) ctx.scale(wf(t.part) * t.scaleX, 1);
+        ctx.fillText(t.text, 0, 0);
+        ctx.restore();
+      }
+      for (const r of flow.rules) {
+        ctx.beginPath();
+        ctx.moveTo(r.x0 * k, -r.y * k);
+        ctx.lineTo(r.x1 * k, -r.y * k);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
     return;
   }
