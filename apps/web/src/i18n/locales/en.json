@@ -2648,5 +2648,6 @@
   "core.this-bundle-contains-code-permissions-or-other-contributions-only-signed-plugin-bundles-may-do-that": "this bundle contains code, permissions or other contributions - only signed plugin bundles may do that",
   "corev.packPatternFiles": "a plugin may contribute at most {n} pattern files",
   "corev.packBlockFiles": "a plugin may contribute at most {n} block files",
-  "corev.packTemplates": "a plugin may contribute at most {n} templates"
+  "corev.packTemplates": "a plugin may contribute at most {n} templates",
+  "theme.cards": "Themes"
 }

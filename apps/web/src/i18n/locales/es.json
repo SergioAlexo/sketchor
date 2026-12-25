@@ -2742,5 +2742,6 @@
   "core.this-bundle-contains-code-permissions-or-other-contributions-only-signed-plugin-bundles-may-do-that": "este paquete contiene código, permisos u otras aportaciones, y eso solo se permite a los paquetes de complementos firmados",
   "corev.packPatternFiles": "un complemento puede aportar como máximo {n} archivos de patrones",
   "corev.packBlockFiles": "un complemento puede aportar como máximo {n} archivos de bloques",
-  "corev.packTemplates": "un complemento puede aportar como máximo {n} plantillas"
+  "corev.packTemplates": "un complemento puede aportar como máximo {n} plantillas",
+  "theme.cards": "Temas"
 }

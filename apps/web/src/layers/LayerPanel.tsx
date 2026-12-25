@@ -3,6 +3,7 @@ import { layerOf, layerRecordWith, DEFAULT_LAYER, type LayerRecord } from "@sket
 import { bus, doc, useApp } from "../state/store";
 import { useTargetViewport } from "../layouts/targetViewport";
 import { ViewportLayerOverride } from "./ViewportLayerOverride";
+import { automaticColour, useTheme } from "../theme/themeStore";
 import { t } from "../i18n";
 
 /**
@@ -270,6 +271,7 @@ function TrashIcon() {
  * a pick is one undoable `put-table-record`, and right-click puts it back to automatic.
  */
 function LayerColorSwatch({ name }: { name: string }) {
+  const automatic = useTheme((s) => automaticColour(s.tokens));
   const rec = doc.getRecord("layers", name) as LayerRecord | undefined;
   const color = typeof rec?.color === "string" ? rec.color : undefined;
   const set = (next: string | undefined) => {
@@ -292,7 +294,7 @@ function LayerColorSwatch({ name }: { name: string }) {
       style={{ position: "relative", display: "inline-flex", alignItems: "center", justifyContent: "center" }}
     >
       <span style={{ width: 10, height: 10, borderRadius: 2, border: "1px solid var(--border, #555)", background: color ?? "transparent" }} />
-      <input type="color" value={color ?? "#ffffff"} onChange={(e) => set(e.target.value)} style={{ position: "absolute", inset: 0, opacity: 0, cursor: "pointer" }} />
+      <input type="color" value={color ?? automatic} onChange={(e) => set(e.target.value)} style={{ position: "absolute", inset: 0, opacity: 0, cursor: "pointer" }} />
     </label>
   );
 }

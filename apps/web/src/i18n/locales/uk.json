@@ -2913,5 +2913,6 @@
   "core.this-bundle-contains-code-permissions-or-other-contributions-only-signed-plugin-bundles-may-do-that": "цей пакет містить код, дозволи або інші доповнення, а це можна лише підписаним пакетам плагінів",
   "corev.packPatternFiles": "плагін може додати не більше файлів візерунків: {n}",
   "corev.packBlockFiles": "плагін може додати не більше файлів блоків: {n}",
-  "corev.packTemplates": "плагін може додати не більше шаблонів: {n}"
+  "corev.packTemplates": "плагін може додати не більше шаблонів: {n}",
+  "theme.cards": "Теми"
 }
