@@ -11,7 +11,7 @@ export interface HighlightMark {
    * {@link MAX_HIGHLIGHT_OUTLINE_POINTS} points; fewer than 3 valid points drops it.
    */
   outline?: Point[];
-  /** Colour of the mark: "error" (red, the default for an outline) or "warn" (orange) or "info" (green: nothing wrong, e.g. a part already taken). A plain point keeps the host's marker colour. */
+  /** Colour of the mark: "error" (red, the default for an outline) or "warn" (orange) or "info" (green: nothing wrong, e.g. a part already taken; since host API 0.13.2, an older host drops it). A plain point keeps the host's marker colour. */
   tone?: "error" | "warn" | "info";
 }
 

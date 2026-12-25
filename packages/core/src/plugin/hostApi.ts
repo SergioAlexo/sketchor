@@ -368,5 +368,10 @@ export interface ImporterContext {
  * 0.13.0 added `ui.highlight(marks)`, ephemeral labelled markers a plugin puts
  * on the open drawing (NF-03b: the nest panels mark open contour ends) — additive.
  * 0.13.1 added the permission-free, picker-scoped report-folder methods.
+ * 0.13.2 added the `info` tone of `ui.highlight` marks; it is also the first
+ * version to promise `app.fitDrawing()` and the `requireFolder` option of
+ * `ui.saveReportFile`, which arrived without a bump — additive. A patch, not a
+ * minor: on 0.x a caret range pins the minor, so 0.14.0 would refuse every
+ * installed plugin that asks for ^0.13.x.
  */
-export const HOST_API_VERSION = "0.13.1";
+export const HOST_API_VERSION = "0.13.2";
