@@ -317,7 +317,8 @@ All in `packages/core/src`.
   `npm run build` (typechecks core, web and cli with their tests), `npm test`,
   and `cargo test` for the four crates without platform code. It raises the
   default per-test time limit to 30 s because shared runners are slow.
-  `release.yml` still runs no tests, so tag a commit that has passed.
+  `release.yml` and `android.yml` call the same file and build only if it passes,
+  so a version tag on a failing commit publishes nothing.
 
 ---
 

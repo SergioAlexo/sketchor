@@ -1,20 +1,24 @@
 name: test
 
-# Tests and typecheck on every pull request and every push to main. Nothing here
-# publishes, deploys or reads a secret; releases stay in release.yml / android.yml.
+# Tests and typecheck on every pull request and every push to main. release.yml
+# and android.yml also call this file, and build only if it passes. Nothing here
+# publishes, deploys or reads a secret.
 
 on:
   pull_request:
   push:
     branches:
       - main
+  workflow_call:
 
 permissions:
   contents: read
 
 # A newer push to the same pull request or branch replaces the run in progress.
+# When called, github.workflow is the caller's name: without it, the release and
+# android runs of one tag would share a group and cancel each other.
 concurrency:
-  group: test-${{ github.ref }}
+  group: test-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
