@@ -77,8 +77,9 @@ export function arrowShape(kind: ArrowKind, tip: Point, dir: Point, size: number
     }
     case "datumFilled":
     case "datumBlank": {
-      const h = size * 0.5;
-      const tri = [tip, at(size, h), at(size, -h), tip];
+      // The base lies on the feature and the line leaves from the apex, as in AutoCAD's _DATUMFILLED and ISO 5459.
+      const h = halfFor(60);
+      const tri = [at(0, h), at(0, -h), at(size, 0), at(0, h)];
       return kind === "datumFilled" ? { lines: [], fills: [tri] } : { lines: [tri], fills: [] };
     }
     case "boxFilled":

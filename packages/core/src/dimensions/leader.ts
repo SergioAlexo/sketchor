@@ -128,6 +128,11 @@ export function nextBalloonNumber(entities: Iterable<{ type: string; balloon?: u
   return max + 1;
 }
 
+/** D-06: a datum feature symbol is a leader with a datum triangle for its arrow, no landing, and its letter in a square. */
+export function isDatumFeature(e: DimensionEntity, st: Pick<DimStyle, "arrow" | "leaderArrow">): boolean {
+  return e.balloon === "square" && e.landing === 0 && (st.leaderArrow || st.arrow).startsWith("datum");
+}
+
 export function layoutLeader(e: DimensionEntity, st: DimStyle, k: number, pts: Point[]): DimLayout {
   const empty: DimLayout = { lines: [], fills: [], text: null, measure: NaN };
   if (pts.length < 2 || !pts.every(finite)) return empty;
@@ -150,6 +155,15 @@ export function layoutLeader(e: DimensionEntity, st: DimStyle, k: number, pts: P
   const typedLines = leaderTextLines(e.textOverride);
   const textLines = wrap === null || !(h > 0) ? typedLines : typedLines.flatMap((l) => wrapLine(l, h, wrap));
   const content = textLines.join(" ");
+  if (isDatumFeature(e, st)) {
+    const r = Math.max(textLines.length ? Math.max(...textLines.map((s) => s.length * h * CHAR_WIDTH)) / 2 : 0, h / 2) + st.gap * k + h * 0.25;
+    // The box carries on the way the line runs, so a slanted one still meets its edge and not its inside.
+    const d = unit(pts[pts.length - 2], attach);
+    const out = r / Math.max(Math.abs(d.x), Math.abs(d.y));
+    const c = { x: attach.x + d.x * out, y: attach.y + d.y * out };
+    lines.push(balloonOutline("square", c, r));
+    return { lines, fills, text: content ? { at: c, text: content, height: h, rotation: 0, width: content.length * h * CHAR_WIDTH } : null, measure: 0, anchor: attach };
+  }
   const side = leaderSide(pts);
   const landing = e.landing !== undefined ? Math.max(0, e.landing) : 2 * size;
   let end = attach;

@@ -289,6 +289,8 @@
   },
   "table.start": "Tabla: iníciela con el comando table",
   "tolerance.click": "Marco {content}: haga clic donde va (para cambiarlo escriba p. ej. \"position *0.5(M) A B\")",
+  "tolerance.datumSurface": "Referencia: haga clic en la superficie (para elegir la letra escríbala, p. ej. C)",
+  "tolerance.datumBox": "Referencia {letter}: haga clic donde va el recuadro (Alt+clic permite inclinar la línea)",
   "weld.reference": "Soldadura \"{content}\": haga clic donde empieza la línea de referencia",
   "weld.joint": "Soldadura \"{content}\": haga clic en la unión (para cambiarla escriba p. ej. \"fillet 5 | v | around | MAG\")",
   "viewport.needLayout": "Ventana gráfica: cambie antes a una pestaña de presentación (las ventanas viven en las hojas)",

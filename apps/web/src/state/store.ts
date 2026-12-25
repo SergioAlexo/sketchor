@@ -432,6 +432,7 @@ export type ToolId =
   | "balloon"
   | "leaderadd"
   | "tolerance"
+  | "datum"
   | "weld"
   | "eqcurve"
   | "viewport"
@@ -497,9 +498,10 @@ export const TOOL_HINTS: Record<ToolId, string> = {
   eqcurve: "Curve from formulas: eqcurve x(t) ; y(t) ; from ; to [; samples], then click the origin",
   weld: "Weld symbol: type the content after the command (weld fillet 5 | v | around field | MAG), then click the joint and the reference line",
   tolerance: "Feature control frame: type the content after the command (tol position *0.5(M) A B, * = diameter, / = next row), then click where it goes",
+  datum: "Datum feature symbol: click the surface, then where the box goes (Alt-click lets the line lean) - letters count up by themselves, or type one after the command, e.g. datum C",
   leaderadd: "Add leader line: click a leader, then each new arrow tip - Esc finishes",
   balloon: "Balloon: click the part, then where the numbered callout goes (Alt-click adds a bend) - numbers count up by themselves",
-  qdim: "Quick dimension: select objects (or click them), Enter, then place the chain - B baseline, C continued, O ordinate",
+  qdim: "Quick dimension: select objects (or click them), Enter, then place the chain - B baseline, C continued, O ordinate, S staggered, D datum point",
   pan: "Drag to pan the view - pinch with two fingers to zoom - double-tap to fit the drawing",
   move: "Select, then click a base point and a destination - or type @dx,dy or a distance - Ctrl-click the destination to copy instead",
   copy: "Select, then click a base point; every further click places another copy - Enter or Esc stops",

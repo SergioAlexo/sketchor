@@ -274,6 +274,8 @@
   },
   "table.start": "Table: start it with the table command",
   "tolerance.click": "Frame {content}: click where it goes (type e.g. \"position *0.5(M) A B\" to change it)",
+  "tolerance.datumSurface": "Datum: click the surface (type a letter to choose it, e.g. C)",
+  "tolerance.datumBox": "Datum {letter}: click where the box goes (Alt-click lets the line lean)",
   "weld.reference": "Weld \"{content}\": click where the reference line starts",
   "weld.joint": "Weld \"{content}\": click the joint (type e.g. \"fillet 5 | v | around | MAG\" to change it)",
   "viewport.needLayout": "Viewport: switch to a layout tab first (viewports live on sheets)",
