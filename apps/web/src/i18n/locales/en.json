@@ -1957,6 +1957,7 @@
   "props.align.top": "top",
   "props.widthFactor": "Width factor",
   "props.oblique": "Oblique",
+  "props.viewportTwist": "View twist",
   "props.viewportScale": "Scale (paper:model)",
   "props.locked": "Locked",
   "props.frozenLayers": "Frozen layers",
@@ -2518,7 +2519,6 @@
     "other": "{count} text runs drawn as outlines - the font has no Unicode mapping"
   },
   "corev.viewportSide": "a viewport on sheet '{name}' looks at the model from the side - it is shown from above",
-  "corev.viewportTurned": "a viewport on sheet '{name}' is turned by {degrees} degrees - it is shown unturned, and the turn is kept when you save as DXF 2018",
   "corev.pdfPatternPrevious": {
     "one": "{count} pattern fill drawn in the previous colour",
     "other": "{count} pattern fills drawn in the previous colour"

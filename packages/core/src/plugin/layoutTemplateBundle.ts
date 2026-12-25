@@ -151,7 +151,7 @@ export function planFromTemplate(doc: SketchDocument, template: LayoutTemplate, 
     if (!target) continue; // not on one of the template's layouts
     let entity = { ...structuredClone(e), id: newEntityId(), space: target } as Entity;
     if (entity.type === "viewport" && bounds) {
-      const view = fitViewportView(entity.width, entity.height, bounds);
+      const view = fitViewportView(entity.width, entity.height, bounds, entity.twist);
       entity = { ...entity, viewCenter: view.center, scale: view.scale } as ViewportEntity;
       delete (entity as { annotationScale?: string }).annotationScale;
     }

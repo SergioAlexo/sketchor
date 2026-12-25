@@ -206,6 +206,16 @@ export class PdfBuilder {
     this.current.push(`q\n${path} h W n`);
   }
 
+  /** Inside {@link beginClip}: turns everything drawn until {@link endClip} counterclockwise about a page point. */
+  rotateAbout(center: PdfPoint, angle: number): void {
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const x = center.x;
+    const y = this.ty(center.y);
+    const f = (v: number) => String(+v.toFixed(9));
+    this.current.push(`${f(cos)} ${f(sin)} ${f(-sin)} ${f(cos)} ${f(x - x * cos + y * sin)} ${f(y - x * sin - y * cos)} cm`);
+  }
+
   endClip(): void {
     this.current.push("Q");
   }

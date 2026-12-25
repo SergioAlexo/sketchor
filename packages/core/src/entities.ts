@@ -580,7 +580,7 @@ export interface ViewportEntity extends DrawOrdered {
   viewCenter: Point;
   /** Paper units per model unit (0.02 = 1:50). */
   scale: number;
-  /** L-07: view twist (radians, counterclockwise) another program gave this window. Kept for the file only: Sketchor draws the window untwisted. */
+  /** L-07: view twist: how far the model is turned in this window (radians, counterclockwise). */
   twist?: number;
   /** Pan/zoom inside the window is refused when set. */
   locked?: boolean;

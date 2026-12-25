@@ -2081,7 +2081,6 @@ function viewportFromRaw(raw: RawEntity, kp: number, modelK: number, layerName: 
   const at = twist ? rotatePoint(inView, ORIGIN, -twist) : inView;
   const [dx, dy, dz] = [num(raw, 16, 0), num(raw, 26, 0), num(raw, 36, 1)];
   if (Math.hypot(dx, dy) > 1e-6 * Math.abs(dz) || dz < 0) ctx.warnings.push(`a viewport on sheet '${space}' looks at the model from the side - it is shown from above`);
-  if (twist) ctx.warnings.push(`a viewport on sheet '${space}' is turned by ${Math.round(degrees * 100) / 100} degrees - it is shown unturned, and the turn is kept when you save as DXF 2018`);
   const e: ViewportEntity = {
     id: newEntityId(),
     type: "viewport",

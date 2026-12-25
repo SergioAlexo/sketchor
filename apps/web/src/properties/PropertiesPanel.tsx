@@ -198,7 +198,7 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
   );
 }
 
-function stripKey(e: Entity, key: "layer" | "color" | "construction" | "linetype" | "lineweight" | "linetypeScale" | "style" | "halign" | "valign" | "widthFactor" | "oblique"): Entity {
+function stripKey(e: Entity, key: "layer" | "color" | "construction" | "linetype" | "lineweight" | "linetypeScale" | "style" | "halign" | "valign" | "widthFactor" | "oblique" | "twist"): Entity {
   const copy = { ...e } as Record<string, unknown>;
   delete copy[key];
   return copy as unknown as Entity;
@@ -466,6 +466,7 @@ function Geometry({ entity, unit }: { entity: Entity; unit: DisplayUnit }) {
           <LengthRow label={t("props.width")} value={entity.width} unit={unit} testId="prop-width" onCommit={(v) => v > 0 && update({ ...entity, width: v })} />
           <LengthRow label={t("common.height")} value={entity.height} unit={unit} testId="prop-height" onCommit={(v) => v > 0 && update({ ...entity, height: v })} />
           <NumberRow label={t("props.viewportScale")} value={entity.scale} testId="prop-vp-scale" onCommit={(v) => v > 0 && update({ ...entity, scale: v })} />
+          <NumberRow label={t("props.viewportTwist")} value={((entity.twist ?? 0) * 180) / Math.PI} suffix="°" testId="prop-vp-twist" onCommit={(v) => update(v % 360 ? { ...entity, twist: (v * Math.PI) / 180 } : stripKey(entity, "twist"))} />
           <Row label={t("props.locked")}>
             <input type="checkbox" checked={!!entity.locked} data-testid="prop-vp-locked" onChange={(ev) => update(ev.target.checked ? { ...entity, locked: true } : (({ locked: _l, ...rest }) => rest)(entity))} />
           </Row>

@@ -2047,6 +2047,7 @@
   "props.align.top": "arriba",
   "props.widthFactor": "Factor de anchura",
   "props.oblique": "Oblicuidad",
+  "props.viewportTwist": "Giro de la vista",
   "props.viewportScale": "Escala (papel:modelo)",
   "props.locked": "Bloqueada",
   "props.frozenLayers": "Capas congeladas",
@@ -2612,7 +2613,6 @@
     "other": "{count} fragmentos de texto dibujados como contornos: la fuente no tiene tabla Unicode"
   },
   "corev.viewportSide": "una ventana gráfica de la hoja «{name}» mira el modelo de lado; se muestra desde arriba",
-  "corev.viewportTurned": "una ventana gráfica de la hoja «{name}» está girada {degrees}°; se muestra sin girar y el giro se conserva al guardar como DXF 2018",
   "corev.pdfPatternPrevious": {
     "one": "{count} relleno de patrón dibujado con el color anterior",
     "other": "{count} rellenos de patrón dibujados con el color anterior"

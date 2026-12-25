@@ -432,7 +432,7 @@ export class Stage2D {
       for (let i = from; i < to; ) {
         const pass = tr.items[i].pass;
         const o = passOptions(pass, opts);
-        withPass(g, pass, this.fitted, (v) => {
+        withPass(g, pass, this.fitted, opts, (v) => {
           for (; i < to && tr.items[i].pass === pass; i++) {
             const e = tr.items[i].entity;
             drawEntityTraced(g, v, e, (o.colorOf ? o.colorOf(e) : e.color) ?? this.env.ink, LINE_WIDTH, this.env, progress(i), o.linetypeOf ? o.linetypeOf(e) : e.linetype);

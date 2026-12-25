@@ -14,7 +14,7 @@ import { canvasFontFamily, resolveTextLook } from "../textStyle";
 import { GREEK_TEXT_PX } from "./cull";
 import { drawHatchEntity } from "./hatch";
 import { traceStroke } from "./strokeBatch";
-import { worldToScreen, type View } from "./view";
+import { turnCanvas, worldToScreen, type View } from "./view";
 
 /**
  * E-01: Canvas 2D drawing of one entity, shared by the app's viewport, the
@@ -74,6 +74,12 @@ export function drawEntity(
   linetypeName: string | undefined = entity.linetype,
   ltscale = 1,
 ): void {
+  if (view.rot) {
+    ctx.save();
+    drawEntity(ctx, turnCanvas(ctx, view, 0, 0).view, entity, color, lineWidth, env, linetypeName, ltscale);
+    ctx.restore();
+    return;
+  }
   ctx.strokeStyle = color;
   ctx.lineWidth = lineWidth;
 
@@ -286,6 +292,7 @@ export function drawEntity(
  */
 export function drawFillHatch(ctx: CanvasRenderingContext2D, view: View, entity: Entity, fill: string): void {
   ctx.save();
+  if (view.rot) view = turnCanvas(ctx, view, 0, 0).view;
   ctx.beginPath();
   if (entity.type === "circle") {
     const c = worldToScreen(view, entity.center);
