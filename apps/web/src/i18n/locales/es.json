@@ -2153,17 +2153,13 @@
     "one": "{count} degradado dibujado con el color medio (demasiado complejo)",
     "other": "{count} degradados dibujados con el color medio (demasiado complejos)"
   },
-  "corev.pdfImages": {
-    "one": "se omitió {count} imagen de mapa de bits (solo se importa contenido vectorial)",
-    "other": "se omitieron {count} imágenes de mapa de bits (solo se importa contenido vectorial)"
-  },
   "corev.pdfShadings": {
     "one": "se omitió {count} degradado (solo se importan los lineales y radiales)",
     "other": "se omitieron {count} degradados (solo se importan los lineales y radiales)"
   },
   "corev.pdfPatterns": {
-    "one": "{count} relleno de patrón dibujado con el color anterior",
-    "other": "{count} rellenos de patrón dibujados con el color anterior"
+    "one": "{count} patrón dibujado con el color medio (no está hecho solo de líneas)",
+    "other": "{count} patrones dibujados con el color medio (no están hechos solo de líneas)"
   },
   "corev.pdfText": {
     "one": "se omitió {count} fragmento de texto — la fuente no tiene tabla Unicode",
@@ -2233,10 +2229,8 @@
   "core.nested-form-XObjects-were-too-deep-or-recursive-some-content-skipped": "los XObject de formulario estaban demasiado anidados (o eran recursivos) — se omitió parte del contenido",
   "core.the-page-is-very-large-import-stopped-at-the-entity-limit": "la página es muy grande — la importación se detuvo en el límite de objetos",
   "core.the-page-content-was-too-complex-to-finish-import-stopped-early": "el contenido de la página era demasiado complejo — la importación se detuvo antes de terminar",
-  "core.no-vector-geometry-found-on-this-page-it-may-be-a-scanned-image": "no hay geometría vectorial en esta página (puede ser una imagen escaneada)",
   "core.the-SVG-could-not-be-parsed-malformed-XML": "no se pudo interpretar el SVG (XML mal formado)",
   "core.an-image-referencing-an-external-file-not-an-embedded-data-URI-was-skipped": "se omitió un <image> que remite a un archivo externo (no a un URI data: incrustado)",
-  "core.an-image-had-a-skewed-or-non-uniform-transform-imported-as-a-plain-rotated-rectangle": "un <image> tenía una transformación sesgada o no uniforme — se importó como un simple rectángulo girado",
   "core.a-use-referencing-a-missing-or-external-element-was-skipped": "se omitió un <use> que remite a un elemento inexistente o externo",
   "core.a-use-that-references-itself-a-cycle-was-skipped": "se omitió un <use> que se remite a sí mismo (un ciclo)",
   "core.too-many-use-instances-the-rest-were-skipped": "demasiadas instancias de <use> — se omitió el resto",
@@ -2545,5 +2539,35 @@
   "assistant.error.refusal": "El modelo rechazó responder a esto.",
   "assistant.error.cutOff": "La respuesta era demasiado larga y se cortó, así que no se propone nada. Pida menos de una vez.",
   "assistant.error.stopped": "Detenido. No se propuso nada.",
-  "assistant.error.unexpected": "Algo salió mal con la respuesta. Envíe de nuevo."
+  "assistant.error.unexpected": "Algo salió mal con la respuesta. Envíe de nuevo.",
+  "core.a-leader-names-a-block-the-file-does-not-have-it-was-opened-without-its-content": "una directriz nombra un bloque que el archivo no tiene; se abrió sin su contenido",
+  "core.nothing-to-import-was-found-on-this-page": "no se encontró nada que importar en esta página",
+  "core.a-mirrored-image-was-imported-unmirrored": "un <image> reflejado se importó sin reflejar",
+  "core.an-image-had-a-skewed-transform-imported-as-a-plain-rotated-rectangle": "un <image> tenía una transformación sesgada — se importó como un simple rectángulo girado",
+  "corev.clipWhole": {
+    "one": "se muestra entera {count} imagen aunque un trazado la recorta",
+    "other": "se muestran enteras {count} imágenes aunque un trazado las recorta"
+  },
+  "corev.pdfUnmasked": {
+    "one": "{count} imagen mostrada sin transparencia",
+    "other": "{count} imágenes mostradas sin transparencia"
+  },
+  "corev.pdfPicturesSkipped": {
+    "one": "se omitió {count} imagen (demasiado grande o dañada)",
+    "other": "se omitieron {count} imágenes (demasiado grandes o dañadas)"
+  },
+  "corev.pdfPictureFormat": {
+    "one": "se omitió {count} imagen: formato no compatible ({formats})",
+    "other": "se omitieron {count} imágenes: formato no compatible ({formats})"
+  },
+  "corev.pdfOutlined": {
+    "one": "{count} fragmento de texto dibujado como contornos: la fuente no tiene tabla Unicode",
+    "other": "{count} fragmentos de texto dibujados como contornos: la fuente no tiene tabla Unicode"
+  },
+  "corev.viewportSide": "una ventana gráfica de la hoja «{name}» mira el modelo de lado; se muestra desde arriba",
+  "corev.viewportTurned": "una ventana gráfica de la hoja «{name}» está girada {degrees}°; se muestra sin girar y el giro se conserva al guardar como DXF 2018",
+  "corev.pdfPatternPrevious": {
+    "one": "{count} relleno de patrón dibujado con el color anterior",
+    "other": "{count} rellenos de patrón dibujados con el color anterior"
+  }
 }
