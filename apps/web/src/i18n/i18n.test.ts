@@ -81,7 +81,7 @@ describe("catalogues", () => {
       .join("\n");
     const core = ids.filter((id) => id.startsWith("core."));
     expect(core.length).toBeGreaterThan(100);
-    expect(core.filter((id) => coreId(en[id] as string) !== id || !(code.includes(`"${en[id]}"`) || code.includes(`\`${en[id]} (`)))).toEqual([]);
+    expect(core.filter((id) => coreId(en[id] as string) !== id || !(code.includes(JSON.stringify(en[id])) || code.includes(`\`${en[id]} (`)))).toEqual([]);
   });
 
   it("covers the constants defined elsewhere, with the same English text", () => {

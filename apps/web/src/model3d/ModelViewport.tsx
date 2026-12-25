@@ -284,8 +284,15 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
     controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
     // One finger orbits; two fingers pinch-zoom and pan together.
     controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
-    controls.target.copy(framePerspective(camera, model.bounds, "iso"));
-    controls.update();
+    // The opening view. How far back the camera stands depends on the pane's shape, which is only known in `resize`
+    // (and settles as panels appear), so it is framed again there until anything else moves the camera.
+    const openedAt = new THREE.Vector3();
+    const frameOpening = () => {
+      controls.target.copy(framePerspective(camera, model.bounds, "iso"));
+      controls.update();
+      openedAt.copy(camera.position);
+    };
+    frameOpening();
 
     // ---- navigation feel (Onshape / SolidWorks) -----------------------------
     // Orbit pivots on the surface point under the cursor at drag start, and
@@ -398,6 +405,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      if (camera.position.distanceTo(openedAt) <= openedAt.distanceTo(controls.target) * 1e-6) frameOpening();
       requestRender();
     };
     const observer = new ResizeObserver(resize);

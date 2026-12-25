@@ -2,6 +2,7 @@ import { type BlockDefinition, entitiesToSvgDocument, flattenInserts, modelEntit
 import { doc, hiddenLayerSet, useApp } from "../state/store";
 import { activeSaveTarget } from "../io/drawingFile";
 import { escapeHtml, printHtml } from "./printHtml";
+import { t } from "../i18n";
 
 /**
  * Prints a clean view of the current drawing via the browser's print dialog
@@ -26,10 +27,10 @@ export function printDrawing(): void {
   if (entities.length === 0) return;
 
   const svg = entitiesToSvgDocument(entities, { strokeColor: "#000000", padding: 8, unit: "none", ...(keep ? { blocks: blocks.map((b) => ({ ...b, entities: withByLayerStyle(doc, b.entities, true) })) } : {}) });
-  const title = activeSaveTarget()?.name ?? "Sketchor drawing";
+  const title = activeSaveTarget()?.name ?? t("print.untitled");
   const unit = useApp.getState().displayUnit;
 
   printHtml(
-    `<header><h1>${escapeHtml(title)}</h1><span class="meta">Sketchor &middot; units: ${escapeHtml(unit)}</span></header>${svg}`,
+    `<header><h1>${escapeHtml(title)}</h1><span class="meta">Sketchor &middot; ${escapeHtml(t("print.units", { unit }))}</span></header>${svg}`,
   );
 }

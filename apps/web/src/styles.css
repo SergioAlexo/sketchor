@@ -12,7 +12,19 @@
  * loads; it never removes this block, so a `--mono`-style var with no entry
  * here just keeps falling back to its own `var(--x, fallback)` default.
  */
+/* Plugin panels are pages of their own; a different scheme here would give them an opaque white backdrop. */
+iframe {
+  color-scheme: normal;
+}
+
+@media print {
+  :root {
+    color-scheme: light !important;
+  }
+}
+
 :root {
+  color-scheme: dark;
   --bg: #1e2025;
   --panel: #24262c;
   --border: #33363e;
@@ -2171,7 +2183,14 @@ kbd.shortcut-key-fixed {
   min-width: 0;
   background: transparent;
   color: #2b2e36;
-  font: 600 10px/1 inherit;
+  /* Centred for real: a word wider than the middle cell spills over both edges alike. */
+  display: grid;
+  place-content: center;
+  white-space: nowrap;
+  font-family: inherit;
+  font-weight: 600;
+  font-size: 10px;
+  line-height: 1;
   cursor: pointer;
 }
 
@@ -3665,6 +3684,7 @@ kbd.shortcut-key-fixed {
   border-color: var(--danger) !important;
 }
 .theme-editor-ratios {
+  flex-wrap: wrap;
   display: flex;
   gap: 3px;
   justify-content: flex-end;

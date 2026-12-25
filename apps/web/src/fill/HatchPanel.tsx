@@ -113,7 +113,7 @@ export function HatchPanel() {
                 </optgroup>
               ))}
             </select>
-            <span className="straighten-hint" data-testid="hatch-desc">{def?.description ?? ""}</span>
+            <span className="straighten-hint" data-testid="hatch-desc">{coreText(def?.description ?? "")}</span>
             <button className={`btn ghost ${showLib ? "active" : ""}`} data-testid="hatch-library" onClick={() => setShowLib(!showLib)}>{t("hatchpanel.library")}</button>
           </div>
         </div>

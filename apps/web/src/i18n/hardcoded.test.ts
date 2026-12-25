@@ -14,10 +14,6 @@ import { describe, expect, it } from "vitest";
 const SRC = fileURLToPath(new URL("..", import.meta.url));
 const NOT_YET: string[] = [
   "properties/PropertiesPanel.tsx",
-  "RebindPopover.tsx",
-  "ShortcutsPanel.tsx",
-  "code/CodePanel.tsx",
-  "theme/ThemeEditor.tsx",
   // The bundled plugins bring their own panels, which are in English throughout.
   "plugins/builtins/palletPlanningPlugin.ts",
   "plugins/builtins/truckNestingPlugin.ts",
@@ -31,6 +27,10 @@ const ALLOWED = new Set<string>([
   "in",
   ".shx",
   "Layout1",
+  "line L1 from (x, y) to (x, y)",
+  "circle C1 at (x, y) r 20",
+  "param width = 100",
+  "constraint &middot; dim",
   "AaBb 123 Ø±°",
   "{{filename}}",
   "label: param=value, …",

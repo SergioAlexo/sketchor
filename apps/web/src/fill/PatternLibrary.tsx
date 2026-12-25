@@ -42,7 +42,7 @@ export function PatternLibrary({ current, onPick }: { current: string; onPick: (
   const all = useMemo(() => registeredPatterns(), [version]);
   const cats = useMemo(() => [ALL, ...[...new Set(all.map((p) => p.category ?? OTHER_CATEGORY))].sort((a, b) => order(a) - order(b) || a.localeCompare(b))], [all]);
   const q = query.trim().toLowerCase();
-  const shown = all.filter((p) => (cat === ALL || (p.category ?? OTHER_CATEGORY) === cat) && (q === "" || p.name.toLowerCase().includes(q) || p.description.toLowerCase().includes(q)));
+  const shown = all.filter((p) => (cat === ALL || (p.category ?? OTHER_CATEGORY) === cat) && (q === "" || p.name.toLowerCase().includes(q) || `${p.description} ${coreText(p.description)}`.toLowerCase().includes(q)));
   const editParsed = editor === null ? null : parsePat(editor);
   const editDef = editParsed?.patterns[0];
 
@@ -94,7 +94,7 @@ export function PatternLibrary({ current, onPick }: { current: string; onPick: (
       </div>
       <div data-testid="lib-grid" style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6, maxHeight: 220, overflowY: "auto" }}>
         {shown.map((p) => (
-          <button key={p.name} className={`btn ghost ${p.name.toUpperCase() === current.toUpperCase() ? "active" : ""}`} data-testid={`lib-${p.name}`} title={`${p.name} — ${p.description}`} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2, padding: 3 }} onClick={() => onPick(p)} onDoubleClick={() => setEditor(writePat([p]))}>
+          <button key={p.name} className={`btn ghost ${p.name.toUpperCase() === current.toUpperCase() ? "active" : ""}`} data-testid={`lib-${p.name}`} title={`${p.name} — ${coreText(p.description)}`} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2, padding: 3 }} onClick={() => onPick(p)} onDoubleClick={() => setEditor(writePat([p]))}>
             <PatternSwatch paint={{ kind: "pattern", name: p.name, scale: p.defaultScale?.mm ?? 1, angle: 0 }} width={84} height={44} />
             <span style={{ fontSize: 10 }}>{p.name}</span>
           </button>

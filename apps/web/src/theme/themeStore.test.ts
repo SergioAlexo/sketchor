@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { DEFAULT_DARK, DEFAULT_LIGHT } from "@sketchor/core";
-import { effectiveSetting, resolveMode, useTheme } from "./themeStore";
+import { BUILTIN_THEMES, DEFAULT_DARK, DEFAULT_LIGHT, resolveTheme } from "@sketchor/core";
+import { effectiveSetting, nativeScheme, resolveMode, useTheme } from "./themeStore";
 
 /**
  * Z-03: the theme store is the one place a mode picks real tokens and pushes
@@ -110,5 +110,14 @@ describe("built-in themes (TH-06)", () => {
     expect(useTheme.getState().tokens.ui.bg).toBe("#2e3440");
     useTheme.getState().setPair({ dark: "dark" });
     useTheme.getState().setSetting("dark");
+  });
+});
+
+describe("nativeScheme", () => {
+  it("matches the window colour of every shipped theme's mode, or scrollbars glare white in a dark window", () => {
+    expect(nativeScheme(DEFAULT_DARK.ui.bg)).toBe("dark");
+    expect(nativeScheme(DEFAULT_LIGHT.ui.bg)).toBe("light");
+    for (const theme of BUILTIN_THEMES) expect([theme.id, nativeScheme(resolveTheme(theme).ui.bg)]).toEqual([theme.id, theme.base]);
+    expect(["dark", "light"]).toContain(nativeScheme("not a colour"));
   });
 });

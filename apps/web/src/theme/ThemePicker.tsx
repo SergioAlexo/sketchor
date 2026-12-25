@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BUILTIN_THEMES, DEFAULT_DARK, DEFAULT_LIGHT, resolveTheme, type ThemeTokens } from "@sketchor/core";
 import { listInstalledThemes, onThemesChange } from "./installedThemes";
 import { ThemeEditor } from "./ThemeEditor";
 import { useTheme, type ThemeSetting } from "./themeStore";
 import { t } from "../i18n";
 import { LanguagePicker } from "../i18n/LanguagePicker";
+import { useKeepOnScreen } from "../keepOnScreen";
 
 /**
  * TH-03: the theme picker. A grid of cards, each a miniature of the app drawn
@@ -85,6 +86,8 @@ export function ThemePicker({ onClose }: { onClose: () => void }) {
   const setPair = useTheme((s) => s.setPair);
   const preview = useTheme((s) => s.preview);
   const [editing, setEditing] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useKeepOnScreen(box);
 
   // However the picker closes, a hover preview must not stay applied.
   useEffect(() => () => useTheme.getState().preview(null), []);
@@ -97,7 +100,7 @@ export function ThemePicker({ onClose }: { onClose: () => void }) {
   if (editing) return <ThemeEditor onClose={onClose} />;
 
   return (
-    <div className="theme-picker" data-testid="theme-menu" onMouseLeave={() => preview(null)}>
+    <div ref={box} className="theme-picker" data-testid="theme-menu" onMouseLeave={() => preview(null)}>
       <div className="theme-grid">
         {entries.map((e) => (
           <button
