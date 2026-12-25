@@ -72,15 +72,16 @@ describe("catalogues", () => {
   });
 
   it("every core.* message is text the core (or a constant here) really produces, under the id made from it", () => {
-    const CORE = fileURLToPath(new URL("../../../../packages/core/src", import.meta.url));
-    const code = (readdirSync(CORE, { recursive: true }) as string[])
+    const code = ["core/src", "embed/src/three"]
+      .map((dir) => fileURLToPath(new URL(`../../../../packages/${dir}`, import.meta.url)))
+      .flatMap((dir) => (readdirSync(dir, { recursive: true }) as string[]).map((f) => join(dir, f)))
       .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))
-      .map((f) => readFileSync(join(CORE, f), "utf8"))
+      .map((f) => readFileSync(f, "utf8"))
       .concat(sources.map((s) => s.text))
       .join("\n");
     const core = ids.filter((id) => id.startsWith("core."));
     expect(core.length).toBeGreaterThan(100);
-    expect(core.filter((id) => coreId(en[id] as string) !== id || !code.includes(`"${en[id]}"`))).toEqual([]);
+    expect(core.filter((id) => coreId(en[id] as string) !== id || !(code.includes(`"${en[id]}"`) || code.includes(`\`${en[id]} (`)))).toEqual([]);
   });
 
   it("covers the constants defined elsewhere, with the same English text", () => {
