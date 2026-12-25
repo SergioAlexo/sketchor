@@ -4,6 +4,7 @@ import { bus, lastImportedEntities, reinterpretImportUnits, useApp } from "../st
 import { getSimplifyOnImport, getSimplifyTolerance, parseSimplifyTolerance, setSimplifyOnImport, setSimplifyTolerance } from "../simplifySettings";
 import { DISPLAY_UNITS, dxfCodeToDisplayUnit, dxfUnitName } from "../units";
 import { t } from "../i18n";
+import { coreText } from "../i18n/coreText";
 
 /**
  * A dismissible summary of the most recent import: for DXF/DWG, which entity
@@ -60,7 +61,7 @@ export function ImportReportBanner() {
         <span className="import-banner-summary">
           {summary}
           {units && <> · {unitText(units.source, units.code)}</>}
-          {warnings.length > 0 && <> · {warnings.join("; ")}</>}
+          {warnings.length > 0 && <> · {warnings.map(coreText).join("; ")}</>}
         </span>
         {simplified && (
           <span className="import-banner-units" data-testid="import-simplified">
@@ -139,7 +140,7 @@ export function ImportReportBanner() {
   if (warnings.length > 0) {
     return (
       <div className="import-banner warn" data-testid="import-report">
-        <span className="import-banner-summary">{warnings.join("; ")}</span>
+        <span className="import-banner-summary">{warnings.map(coreText).join("; ")}</span>
         <button className="btn ghost" onClick={() => dismissWarnings([])} title={t("common.dismiss")}>
           ✕
         </button>

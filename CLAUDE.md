@@ -553,6 +553,10 @@ dark, and the panel lets the user change it — as it does each drop's colour,
 which defaults to the Okabe–Ito set (distinct for colour-blind readers and
 in grayscale).
 
+## Interface languages (`apps/web/src/i18n/`, plan UX-01)
+
+UI text is `t("id")` with the same ids in `locales/{en,uk,es}.json`; `hardcoded.test.ts` fails on English typed into a component. `@sketchor/core` and the plugins always write English, and only the screen translates it: `coreText(english)` looks up `core.*` (fixed text) and `corev.*` (patterns with values, `{Name}` = itself translated), so rewording a core message means rewording its entry (`coreText.test.ts` finds the forgotten ones). Never parse, compare or store a translated string. Plugin panels get the app's language as `window.sketchorLocale` + a `sketchorlocale` event (`plugins/host/panelLocale.ts`); the planners' and Sheet Nesting's tables (`plugins/builtins/plannerI18n/`, `nestI18n/`) use the shared matcher `panelTranslate.ts`. Drawings, reports, PDFs and file names stay English.
+
 ## Tools (`apps/web/src/tools/`)
 
 Drawing tools are state machines on the framework in `tools/tool.ts`

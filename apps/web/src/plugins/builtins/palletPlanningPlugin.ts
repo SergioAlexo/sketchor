@@ -5,8 +5,11 @@ import {
   DEFAULT_PALLET_RULES, palletReportFileName, parsePalletPlan, readPalletReport,
   type PalletPlan,
 } from "@sketchor/plugin-pallet-planning";
-import PANEL_HTML from "./palletPlanningPanel.html?raw";
+import PANEL_SOURCE from "./palletPlanningPanel.html?raw";
+import { plannerScript } from "./plannerI18n";
 import { buildPalletReportPdf } from "./palletPlanningPdf";
+
+export const PANEL_HTML = PANEL_SOURCE.replace("/*PLANNER_I18N*/", () => plannerScript("pallet"));
 
 const STORAGE_KEY = "current-plan-v1";
 const HISTORY_LIMIT = 20;
@@ -39,6 +42,8 @@ const plugin: PluginModule = {
       // Keep factory rules when old local data cannot be read.
     }
     const send = (message: object) => sketchor.ui.postMessage({ panelId, ...message });
+    /** Everything here speaks English; the panel translates (`plannerI18n/`, UX-01), so a new text needs a pattern there. */
+    const say = (text: string) => send({ type: "status", message: text });
     const sync = (type: "init" | "plan", replaceInputs: boolean, message: string, canResumeDrawing = false, inputUnit?: "in") => send({
       type, plan, replaceInputs, message, canUndo: undo.length > 0, canRedo: redo.length > 0,
       inputUnit,
@@ -64,7 +69,8 @@ const plugin: PluginModule = {
       } catch (error) {
         // A network write or renewed folder permission can use up the click's activation.
         const detail = error instanceof Error ? error.message : String(error);
-        send({ type: "error", message: htmlStatus + " Click Save PDF to try again. " + detail, pdfPending: true });
+        const message = htmlStatus + " Click Save PDF to try again. " + detail;
+        send({ type: "error", message, pdfPending: true });
       }
     }
 
@@ -196,7 +202,7 @@ const plugin: PluginModule = {
           if (plan && previous === plan
             && JSON.stringify([plan.products, plan.rules]) === JSON.stringify([next.products, next.rules])) {
             if (msg.refreshDrawing === true) await draw(plan);
-            send({ type: "status", message: "Products are ready on the 2D drawing." });
+            say("Products are ready on the 2D drawing.");
           } else {
             await commit(next, "Products are ready on the 2D drawing.");
             if (after > before) await sketchor.app.fitDrawing();
@@ -278,7 +284,7 @@ const plugin: PluginModule = {
             throw new Error("The drawing has manual changes. Use Make pallets from 2D before confirming the plan.");
           }
           if (next === before) {
-            send({ type: "status", message: resizing ? "The pallet already has those dimensions." : "Custom pallets already fit the current layout." });
+            say(resizing ? "The pallet already has those dimensions." : "Custom pallets already fit the current layout.");
           } else {
             await commit(next, resizing ? "Pallet dimensions updated." : "Plan updated.", false, before);
           }

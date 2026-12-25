@@ -3,6 +3,7 @@ import type { DimensionEntity } from "@sketchor/core";
 import { activateConfiguration, captureConfiguration, configurations, matchesConfiguration, evaluateValue, paramEnv, PARAMS_TABLE, resolveParams, validateParam } from "@sketchor/core";
 import { bus, doc, useApp } from "../state/store";
 import { t } from "../i18n";
+import { coreText } from "../i18n/coreText";
 
 /**
  * The Variables panel (T-45): named parameters (`width = 100`, `half = width/2`)
@@ -30,7 +31,7 @@ function ParamRow({ name, expression, comment }: { name: string; expression: str
         onChange={(e) => setText(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => e.key === "Enter" && commit()}
-        title={error ?? resolved?.error ?? comment ?? ""}
+        title={error || resolved?.error ? coreText(error ?? resolved!.error!) : (comment ?? "")}
         aria-invalid={!!(error ?? resolved?.error)}
       />
       <span className="variable-value">{resolved?.value !== undefined ? String(Math.round(resolved.value * 1e6) / 1e6) : "!"}</span>
@@ -68,10 +69,10 @@ function DimensionExpression({ dim }: { dim: DimensionEntity }) {
         onChange={(e) => setText(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => e.key === "Enter" && commit()}
-        title={error ?? ""}
+        title={coreText(error ?? "")}
         aria-invalid={!!error}
       />
-      {error && <span className="variable-value">{error}</span>}
+      {error && <span className="variable-value">{coreText(error)}</span>}
     </div>
   );
 }
@@ -120,7 +121,7 @@ function Configurations() {
           {t("variables.saveCurrent")}
         </button>
       </div>
-      {error && <div className="constraint-listhead">{error}</div>}
+      {error && <div className="constraint-listhead">{coreText(error)}</div>}
     </>
   );
 }
@@ -176,7 +177,7 @@ export function VariablesPanel({ onClose }: { onClose: () => void }) {
           {t("common.add")}
         </button>
       </div>
-      {error && <div className="constraint-listhead">{error}</div>}
+      {error && <div className="constraint-listhead">{coreText(error)}</div>}
       {records.length > 0 && <Configurations />}
       {dim && (
         <>

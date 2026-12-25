@@ -3403,9 +3403,9 @@ kbd.shortcut-key-fixed {
 .propspanel-label {
   flex: 0 0 96px;
   color: var(--text-dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* Two lines rather than an ellipsis: labels run longer in some languages (UX-01). */
+  line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 
 .propspanel-field {
@@ -3462,6 +3462,7 @@ kbd.shortcut-key-fixed {
 }
 
 .propspanel-actions {
+  flex-wrap: wrap;
   gap: 6px;
 }
 
