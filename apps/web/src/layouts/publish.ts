@@ -2,7 +2,7 @@ import { layoutToSvg, plotLayoutsToPdf, type PlotOptions } from "@sketchor/core"
 import { saveBytesAs } from "../io/saveBytes";
 import { doc } from "../state/store";
 import { activeSaveTarget } from "../io/drawingFile";
-import { escapeHtml, printHtml } from "../print/printHtml";
+import { escapeHtml, PDF_FRAME_ID, printHtml } from "../print/printHtml";
 import { t } from "../i18n";
 
 /**
@@ -17,7 +17,7 @@ export function publishLayouts(names: string[], opts: PlotOptions = {}): boolean
   const label = names.length === 1 ? `${base} - ${names[0]}` : base;
   const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "application/pdf" }));
   printHtml(
-    `<object data="${url}" type="application/pdf" style="width:100%;height:78vh"></object>` +
+    `<iframe src="${url}" title="${escapeHtml(label)}" id="${PDF_FRAME_ID}" style="width:100%;height:78vh;border:0"></iframe>` +
       `<p><a href="${url}" download="${escapeHtml(label)}.pdf">${t("layouts.downloadPdf", { file: `${escapeHtml(label)}.pdf` })}</a> (${t("layouts.sheetCount", { count: names.length })})</p>`,
     { fileName: label, pdf: bytes },
   );

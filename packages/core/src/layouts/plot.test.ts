@@ -32,6 +32,16 @@ function setup() {
 }
 
 describe("layout plot", () => {
+  it("prints what a window shows but not the window's frame, in PDF as in SVG", () => {
+    const { doc, bus } = setup();
+    const strokes = () => (latin1(plotLayoutsToPdf(doc, ["Plan"])!).match(/ S\n/g) ?? []).length;
+    const shown = strokes();
+    expect(shown).toBeGreaterThan(0);
+    bus.execute({ type: "delete-entities", ids: ["m1"] });
+    expect(strokes()).toBe(0);
+    expect(layoutToSvg(doc, "Plan")).not.toMatch(/<(line|path|polyline)/);
+  });
+
   it("pages take their layout's paper size, in order", () => {
     const { doc } = setup();
     const text = latin1(plotLayoutsToPdf(doc, ["Plan", "Detail"])!);
