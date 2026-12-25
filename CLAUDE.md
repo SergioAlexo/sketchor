@@ -224,6 +224,15 @@ A save target is bound to one file load of a tab (`DocSession.loads`), not to th
 `src-tauri/src/save_file.rs` (temporary file, then swap). `print/printHtml.ts`: a print body holding the
 `PDF_FRAME_ID` iframe prints that PDF, not the page.
 
+## GPU strokes (opt-in, `render2d/stroke*.ts`, `viewport/gpu/`)
+
+`updateStrokeBuffers(prev, list, opts)` shares untouched blocks and must equal `buildStrokeBuffers`
+(`strokeUpdate.test.ts`); a block's `geo` is immutable, and `strokeMemory.ts` places blocks in GPU buffers. Display
+lists are compared by entity identity, so never mutate an entity; `lineage` marks lists of one document and space.
+Flags and record layout in `strokeWriter.ts` are mirrored in `gpu/strokes.wgsl.ts`: change both. `hatchStrokes.ts`
+decides which hatches the GPU draws. Bench: `bench-render.html?gpu=1&edit=move|recolor|append|delete`,
+`kinds=hatched`; `?look=1&gpu=1` compares the two pictures.
+
 ## Theming
 
 `packages/core/src/theme.ts`'s `ThemeTokens` (`ui`/`canvas`/`model3d`/`code`)
