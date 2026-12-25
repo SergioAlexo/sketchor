@@ -22,6 +22,8 @@ export type AppCommandId =
   | "join"
   | "explode"
   | "simplify"
+  | "dogbone"
+  | "tbone"
   | "group"
   | "ungroup"
   | "fit"
@@ -224,6 +226,8 @@ export const APP_ALIASES: Record<string, AppCommandId> = {
   x: "explode",
   explode: "explode",
   simplify: "simplify",
+  dogbone: "dogbone",
+  tbone: "tbone",
   g: "group",
   group: "group",
   ung: "ungroup",

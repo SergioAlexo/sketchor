@@ -263,6 +263,8 @@ export const COMMAND_LINE_ACTIONS: Record<AppCommandId, string> = {
   join: "edit.join",
   explode: "edit.explode",
   simplify: "edit.simplify",
+  dogbone: "edit.cornerRelief",
+  tbone: "edit.cornerRelief",
   group: "edit.group",
   ungroup: "edit.ungroup",
   fit: "view.fit",

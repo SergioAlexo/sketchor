@@ -1,5 +1,7 @@
-import type { PolylineEntity } from "./entities";
+import type { Command } from "./commands";
+import type { Entity, EntityId, PolylineEntity } from "./entities";
 import { bulgeToArc, dist, type Point } from "./geometry";
+import { joinEntities } from "./joinExplode";
 
 /**
  * MF-01: corner relief for CNC routers. A round cutter leaves a radius in every
@@ -153,4 +155,41 @@ export function relieveCorners(poly: PolylineEntity, radius: number, style: Reli
     bulges[bulges.length - 1] = arc && trimmed[i] ? Math.sign(bulge(i)) * Math.tan(sweep / 4) : bulge(i);
   }
   return { entity: { ...poly, points, bulges }, relieved: replacement.size, skipped };
+}
+
+export interface ReliefPlan {
+  commands: Command[];
+  /** The relieved outlines, to select afterwards. */
+  outlines: EntityId[];
+  /** Closed outlines found, relieved or not. */
+  loops: number;
+  relieved: number;
+  skipped: number;
+}
+
+/**
+ * Relief for everything closed in a selection. Separate lines and arcs that meet end to end in a loop (a rectangle
+ * drawn as four lines) are joined into one outline first; open chains, and loops where no corner is relieved, are
+ * left as they are.
+ */
+export function reliefCommands(entities: readonly Entity[], radius: number, style: ReliefStyle = "dogbone"): ReliefPlan {
+  const plan: ReliefPlan = { commands: [], outlines: [], loops: 0, relieved: 0, skipped: 0 };
+  const relieve = (outline: PolylineEntity, commit: (entity: PolylineEntity) => Command[]) => {
+    const r = relieveCorners(outline, radius, style);
+    plan.loops += 1;
+    plan.relieved += r.relieved;
+    plan.skipped += r.skipped;
+    if (!r.relieved) return;
+    plan.commands.push(...commit(r.entity));
+    plan.outlines.push(r.entity.id);
+  };
+  const pieces: Entity[] = [];
+  for (const e of entities) {
+    if (e.type === "polyline" && e.closed) relieve(e, (entity) => [{ type: "update-entity", entity }]);
+    else if (e.type === "line" || e.type === "arc" || e.type === "polyline") pieces.push(e);
+  }
+  for (const { polyline, replaced } of joinEntities(pieces)) {
+    if (polyline.closed) relieve(polyline, (entity) => [{ type: "delete-entities", ids: replaced }, { type: "add-entity", entity }]);
+  }
+  return plan;
 }

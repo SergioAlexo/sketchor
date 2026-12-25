@@ -3,8 +3,10 @@
  * part not seating in the pocket, found only after the sheet is cut.
  */
 import { describe, expect, it } from "vitest";
-import { relieveCorners } from "./cornerRelief";
-import type { PolylineEntity } from "./entities";
+import { CommandBus } from "./commands";
+import { reliefCommands, relieveCorners } from "./cornerRelief";
+import { SketchDocument } from "./document";
+import type { Entity, PolylineEntity } from "./entities";
 import { bulgeToArc, dist, type Point } from "./geometry";
 
 const pocket = (points: Point[], closed = true): PolylineEntity => ({ id: "p", type: "polyline", points, closed });
@@ -88,5 +90,42 @@ describe("relieveCorners", () => {
     const slot = { ...pocket([{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 10 }, { x: 0, y: 10 }]), bulges: [0, 1, 0, 1] };
     expect(relieveCorners(slot, 2).relieved).toBe(0);
     expect(relieveCorners(pocket(square), 0).relieved).toBe(0);
+  });
+});
+
+describe("reliefCommands", () => {
+  /** The square as four lines, out of order and with one drawn backwards, as people draw them. */
+  const sides = (): Entity[] => {
+    const side = (i: number, flip = false): Entity => {
+      const [a, b] = [square[i], square[(i + 1) % 4]];
+      return { id: `l${i}`, type: "line", layer: "cut", a: flip ? b : a, b: flip ? a : b };
+    };
+    return [side(2), side(0, true), side(3), side(1)];
+  };
+
+  it("joins a rectangle drawn as four lines and relieves it, in one undo step", () => {
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    for (const entity of sides()) bus.execute({ type: "add-entity", entity });
+    const plan = reliefCommands(doc.all(), 3);
+    expect(plan).toMatchObject({ loops: 1, relieved: 4, skipped: 0 });
+    bus.execute({ type: "batch", commands: plan.commands });
+    expect(doc.all()).toHaveLength(1);
+    const out = doc.get(plan.outlines[0]) as PolylineEntity;
+    expect(out).toMatchObject({ type: "polyline", closed: true, layer: "cut" });
+    expect(arcs(out).map((a) => a.radius)).toEqual([3, 3, 3, 3].map((r) => expect.closeTo(r, 9)));
+    bus.undo();
+    expect(doc.all().map((e) => e.id).sort()).toEqual(["l0", "l1", "l2", "l3"]);
+  });
+
+  it("leaves open chains and loops it cannot relieve alone", () => {
+    expect(reliefCommands(sides().slice(1), 3)).toMatchObject({ commands: [], loops: 0 });
+    expect(reliefCommands(sides(), 40)).toMatchObject({ commands: [], loops: 1, relieved: 0, skipped: 4 });
+  });
+
+  it("updates a closed polyline in place beside a joined one", () => {
+    const plan = reliefCommands([...sides(), pocket(square)], 3, "t-bone");
+    expect(plan).toMatchObject({ loops: 2, relieved: 8 });
+    expect(plan.commands.map((c) => c.type)).toEqual(["update-entity", "delete-entities", "add-entity"]);
   });
 });

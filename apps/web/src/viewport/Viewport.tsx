@@ -1,6 +1,7 @@
 import { getSimplifyTolerance, parseSimplifyTolerance, setSimplifyTolerance } from "../simplifySettings";
 import { settingsFromHatch } from "../tools/hatchTool";
 import { runDimEdit } from "../tools/dimEditCommands";
+import { relieveSelection } from "../tools/CornerRelief";
 import { t, useLocale } from "../i18n";
 import { coreText } from "../i18n/coreText";
 import { setPendingTable } from "../tools/tableTool";
@@ -1825,6 +1826,9 @@ export function Viewport() {
         app.setSelection(commands.filter((c) => c.type === "add-entity").map((c) => (c as { entity: Entity }).entity.id));
         return t("cmd.simplified", { tolerance });
       }
+      case "dogbone":
+      case "tbone":
+        return relieveSelection(id === "tbone" ? "t-bone" : "dogbone", argument);
       case "group":
         groupSelection();
         return t("cmd.grouped");
