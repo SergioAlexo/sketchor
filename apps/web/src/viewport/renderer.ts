@@ -7,6 +7,7 @@ import {
   dist,
   gripsOf,
   layerOf,
+  ownColor,
   resolveColor,
   resolveLinetype,
   transformed,
@@ -176,7 +177,7 @@ function renderTimed(
     ctx.globalAlpha = 0.25;
     for (const e of ui.backdrop) {
       if (ui.hiddenLayers.has(layerOf(e))) continue;
-      drawEntity(ctx, view, e, e.color ?? COLORS.entity, 1);
+      drawEntity(ctx, view, e, ownColor(e) ?? COLORS.entity, 1);
     }
     ctx.globalAlpha = 1;
   }

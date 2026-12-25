@@ -1,6 +1,6 @@
 import type { Bounds } from "../dxf";
 import type { Entity } from "../entities";
-import { layerOf } from "../entities";
+import { layerOf, ownColor } from "../entities";
 import type { Point } from "../geometry";
 import { inDrawOrder } from "../drawOrder";
 import { kindBounds } from "../kinds/registry";
@@ -46,7 +46,7 @@ export function drawEntities(ctx: CanvasRenderingContext2D, entities: readonly E
     if (opts.hiddenLayers?.has(layerOf(e))) continue;
     const vis = classifyForView(e, onScreen, view.scale);
     if (vis.vis === "offscreen") continue;
-    const color = opts.monochrome ?? (opts.colorOf ? opts.colorOf(e) : e.color) ?? opts.env.ink;
+    const color = opts.monochrome ?? (opts.colorOf ? opts.colorOf(e) : ownColor(e)) ?? opts.env.ink;
     if (vis.vis === "speck") {
       const pts = specks.get(color);
       if (pts) pts.push(vis.at);

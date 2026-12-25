@@ -1,4 +1,5 @@
 import type { Entity, EntityId, InsertEntity, PolylineEntity } from "../entities";
+import { BYBLOCK, UNSET_HATCH_COLOR } from "../entities";
 import type { Point } from "../geometry";
 import { kindTessellate, kindTransform, type Affine } from "../kinds/registry";
 import { contentForView } from "../annotative/annotative";
@@ -98,10 +99,12 @@ export function applyAffine(e: Entity, m: Affine): Entity {
 }
 
 /** Layer "0" / BYBLOCK properties of a definition entity take the insert's values. */
-function inherit(e: Entity, insert: InsertEntity): Entity {
+export function inherit(e: Entity, insert: InsertEntity): Entity {
   let out = e;
   if ((e.layer === undefined || e.layer === "0") && insert.layer !== undefined && insert.layer !== "0") out = { ...out, layer: insert.layer };
-  if (e.color === "BYBLOCK") {
+  if (e.color === BYBLOCK) {
+    // A solid fill draws in its paint's colour; the one it was read with is only a stand-in.
+    if (out.type === "hatch" && out.paint.kind === "solid" && (out.paint.color === UNSET_HATCH_COLOR || out.paint.color === BYBLOCK)) out = { ...out, paint: { kind: "solid", color: insert.color ?? UNSET_HATCH_COLOR } };
     const { color: _c, ...rest } = out as Entity & { color?: string };
     out = (insert.color !== undefined ? { ...rest, color: insert.color } : rest) as Entity;
   }

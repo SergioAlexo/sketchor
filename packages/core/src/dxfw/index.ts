@@ -17,7 +17,7 @@ import { STANDARD_TEXT_STYLE, type TextStyle } from "../textStyle";
 import type { DimensionEntity, Entity, InsertEntity, PolylineEntity, ViewportEntity } from "../entities";
 import type { LayoutRecord } from "../layouts/types";
 import { layoutObjectText, overallViewportText, paperBlockName, viewportEntityText, type LayoutWritePlan, type ViewportWriteInfo } from "./layouts";
-import { layerOf } from "../entities";
+import { BYBLOCK, layerOf } from "../entities";
 import type { BlockDefinition } from "../blocks/types";
 import { MM_PER_INSUNIT, scaleBlockDefinition, scaleEntityKeepingInserts } from "../dxf";
 import { insertAttribRecords } from "../blocks/attributes";
@@ -27,7 +27,7 @@ import { blockDefinitions2018, insertEntity2018, planBlockHandles, type BlockHan
 import { boundsOf } from "../dxf";
 import { BUILTIN_LINETYPES, CONTINUOUS, builtinLinetype } from "../linetypes";
 import { HandleAllocator } from "./handles";
-import { entityDxf2018, entityHead, hatchEntity2018, mtextEntity2018 } from "./entities";
+import { colorBookGroup, withColorNames, entityDxf2018, entityHead, hatchEntity2018, mtextEntity2018 } from "./entities";
 import { HATCH_BACKGROUND_APP, sourceLoops } from "../hatch/hatchDxf";
 import { entityXdataText } from "../sketchorData";
 import { imageRefs } from "../dxfImages";
@@ -182,7 +182,7 @@ function layerEntry(h: string, owner: string, name: string, rec?: LayerRecord): 
   return (
     symbolRecordHead("LAYER", h, owner, "AcDbLayerTableRecord") +
     `2\n${name}\n70\n${flags}\n62\n${rec && rec.visible === false ? -aci : aci}\n` +
-    (rgb ? `420\n${(rgb[0] << 16) | (rgb[1] << 8) | rgb[2]}\n` : "") +
+    (rgb ? `420\n${(rgb[0] << 16) | (rgb[1] << 8) | rgb[2]}\n` + colorBookGroup(rec!.color!) : "") +
     `6\n${rec?.linetype ?? "Continuous"}\n` +
     (rec?.lineweight !== undefined && rec.lineweight >= 0 ? `370\n${Math.round(rec.lineweight * 100)}\n` : "")
   );
@@ -434,6 +434,8 @@ export interface DxfWriteOptions2018 {
    * Each becomes a LAYOUT object, a `*Paper_Space` block and VIEWPORT entities; `entitiesIn` stays model space.
    */
   layouts?: readonly { layout: LayoutRecord; entities: readonly Entity[] }[];
+  /** X-04: colour-book names by colour (`settings.colorNames`), written as group 430 on whatever has that colour. */
+  colorNames?: Readonly<Record<string, string>>;
   /** L-04: the sheet set's shared attributes (`settings.sheetSet`), carried in the SKETCHOR record. */
   sheetSet?: Record<string, string>;
   /** D-08: the drawing's annotation scale settings, carried in the SKETCHOR record (the entity flags are read off the entities). */
@@ -447,7 +449,7 @@ export interface DxfWriteOptions2018 {
  * modern use and CAM shops reading it don't want the extra data anyway.
  */
 export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions2018 = {}): string {
-  return span("dxf.write", () => entitiesToDxf2018Timed(entitiesIn, options));
+  return span("dxf.write", () => withColorNames(options.colorNames, () => entitiesToDxf2018Timed(entitiesIn, options)));
 }
 
 function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions2018 = {}): string {
@@ -544,7 +546,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
   const foreignObjects = (options.foreign ?? []).flatMap((f) => (f.objects ? [f.objects] : []));
   const layers = [...new Set([...everyEntity.map((e) => layerOf(e)), ...allForeign.map((f) => f.layer)])];
   if (layers.length === 0) layers.push("0");
-  const linetypes = [...new Set([...everyEntity.map((e) => e.linetype), ...(options.layerRecords ?? []).filter((r) => layers.includes(r.name)).map((r) => r.linetype)].filter((l): l is string => !!l))];
+  const linetypes = [...new Set([...everyEntity.map((e) => e.linetype), ...(options.layerRecords ?? []).filter((r) => layers.includes(r.name)).map((r) => r.linetype)].filter((l): l is string => !!l && l !== BYBLOCK))];
   const bounds = boundsOf(scaled.filter((e) => !(e.type === "line" && e.infinite))) ?? { minX: 0, minY: 0, maxX: 0, maxY: 0 };
 
   const plan = buildPlan(layers, linetypes, blockDefs);
@@ -664,7 +666,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
     else written.set(owner, [[h, drawOrderOf(e)]]);
     let text: string;
     if (e.type === "hatch") {
-      text = hatchEntity2018(e, h, owner, hatchTies.sources.get(key));
+      text = hatchEntity2018(e, h, owner, hatchTies.sources.get(key), options.layerRecords?.find((r) => r.name === layerOf(e))?.color);
     } else if (e.type === "insert") {
       const def = defByName.get(e.block);
       const dyn = dynExport.stateOf(e);

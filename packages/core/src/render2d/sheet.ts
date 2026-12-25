@@ -1,6 +1,6 @@
 import { annotatedFor, viewportAnnotationScale } from "../annotative/annotative";
 import { inDrawOrder } from "../drawOrder";
-import { layerOf, type Entity, type ViewportEntity } from "../entities";
+import { layerOf, ownColor, type Entity, type ViewportEntity } from "../entities";
 import { kindBounds } from "../kinds/registry";
 import { spaceOf } from "../layouts/types";
 import { viewportModelWindow, viewportOutline, viewportShowsLayer } from "../layouts/viewport";
@@ -95,7 +95,7 @@ export function passOptions(pass: ScenePass, opts: DrawEntitiesOptions): DrawEnt
   if (!over) return opts;
   return {
     ...opts,
-    colorOf: (e) => over[layerOf(e)]?.color ?? (opts.colorOf ? opts.colorOf(e) : e.color),
+    colorOf: (e) => over[layerOf(e)]?.color ?? (opts.colorOf ? opts.colorOf(e) : ownColor(e)),
     linetypeOf: (e) => over[layerOf(e)]?.linetype ?? (opts.linetypeOf ? opts.linetypeOf(e) : e.linetype),
   };
 }

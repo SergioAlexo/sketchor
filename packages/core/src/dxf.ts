@@ -10,10 +10,10 @@ import { invertAffine } from "./blocks/refedit";
 import { mergeCustomProperties, readCustomProperties } from "./dxfCustomProps";
 import { BUILTIN_LINETYPES, type LinetypeRecord } from "./linetypes";
 import type { LayerRecord } from "./tables";
-import { imageCorners, newEntityId, polylineSegments, textCorners, transformed } from "./entities";
+import { BYBLOCK, UNSET_HATCH_COLOR, layerOf, imageCorners, newEntityId, polylineSegments, textCorners, transformed } from "./entities";
 import type { Point } from "./geometry";
 import { kindBounds, kindTessellate, kindTransform } from "./kinds/registry";
-import { arcExtentPoints, arcPointAt, arcSweep, bulgeToArc, dist } from "./geometry";
+import { arcExtentPoints, arcPointAt, arcSweep, bulgeToArc, dist, rotatePoint } from "./geometry";
 import { aciToHex } from "./aci";
 import { transformEllipse } from "./ellipse";
 import { clampedUniformKnots as clampedKnots, interpolateNurbs, isValidNurbs, type NurbsData } from "./nurbs";
@@ -432,7 +432,7 @@ function rawColor(raw: RawEntity): string | undefined {
  */
 function rawLinetype(raw: RawEntity): string | undefined {
   const name = str(raw, 6, "");
-  return name && name !== "BYLAYER" && name !== "BYBLOCK" ? name : undefined;
+  return name && !/^by(layer|block)$/i.test(name) ? name : undefined;
 }
 
 /**
@@ -731,6 +731,8 @@ export interface DxfParseResult {
   paperEntities: Entity[];
   /** L-04: the sheet set's shared attributes from a Sketchor-written file. */
   sheetSet?: Record<string, string>;
+  /** X-04: colour-book names by colour. */
+  colorNames?: Record<string, string>;
   /** D-08: annotation scale settings from a Sketchor-written file (entity flags are already set on the entities). */
   annotation?: { scale?: string; scales?: string[]; allVisible?: boolean };
 }
@@ -1042,6 +1044,8 @@ interface ConvertContext {
    * it was placed on.
    */
   insertLayer?: string;
+  /** X-04: these records are a block definition's body, where colour / linetype BYBLOCK mean the insert's. */
+  definition?: boolean;
   /** HATCH sources (330 handles) to resolve once every entity has its handle: hatch entity id -> handles. */
   hatchSources?: Map<string, string[]>;
   /** H-08: entity handle -> sort handle, for block bodies (the spaces are sorted once their entities are final). */
@@ -1205,7 +1209,7 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
           break;
         }
         const id = newEntityId();
-        const paint = parsed.paint.kind === "solid" ? { kind: "solid" as const, color: rawColor(raw) ?? "#9aa4b2" } : parsed.paint;
+        const paint = parsed.paint.kind === "solid" ? { kind: "solid" as const, color: rawColor(raw) ?? UNSET_HATCH_COLOR } : parsed.paint;
         entities.push({
           id,
           type: "hatch",
@@ -1489,9 +1493,10 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
       // After the id is settled: hatch sources, groups and the draw-order table look entities up by handle.
       if (handle && ctx.handleToId && ctx.depth === 0) ctx.handleToId.set(handle.toUpperCase(), target.id);
       if (boundaryHandles) ctx.hatchSources?.set(target.id, boundaryHandles);
-      const color = rawColor(raw);
+      const byBlock = !!ctx.definition && ctx.depth === 0;
+      const color = rawColor(raw) ?? (byBlock && num(raw, 62, 256) === 0 ? BYBLOCK : undefined);
       if (color) entities[entities.length - 1].color = color;
-      const linetype = rawLinetype(raw);
+      const linetype = rawLinetype(raw) ?? (byBlock && str(raw, 6, "").toUpperCase() === BYBLOCK ? BYBLOCK : undefined);
       if (linetype) entities[entities.length - 1].linetype = linetype;
       const lineweight = rawLineweight(raw);
       if (lineweight !== undefined) entities[entities.length - 1].lineweight = lineweight;
@@ -1785,6 +1790,8 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     unusable += list.length - kept.length;
     return kept;
   };
+  const layers = collectLayers(allPairs);
+  fillByLayer([...entities, ...paper.entities, ...blockDefs.flatMap((d) => d.entities)], layers);
   const sane = usable(entities);
   const sanePaper = usable(paper.entities);
   const saneBlocks = blockDefs.map((d) => (d.entities.every((e) => saneNumbers(e)) ? d : { ...d, entities: usable(d.entities) }));
@@ -1800,7 +1807,7 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     unitSource: resolved.source,
     textStyles: collectTextStyles(allPairs, MM_PER_INSUNIT[insUnits] || 1),
     linetypes: collectLinetypes(allPairs, MM_PER_INSUNIT[insUnits] || 1),
-    layers: collectLayers(allPairs),
+    layers,
     foreign: [
       ...keepForeign(foreignRaws, allPairs, insUnits, foreignBody),
       ...paper.foreign.flatMap((f, i) => keepForeign(f.raws, allPairs, f.units, foreignBody, `foreign-p${i + 1}`).map((r) => ({ ...r, space: f.space }))),
@@ -1815,8 +1822,39 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     // Each sheet has its own order.
     paperEntities: [...new Set(sanePaper.map((e) => spaceOf(e)))].flatMap((sheet) => sortByDrawOrderTable(sanePaper.filter((e) => spaceOf(e) === sheet), handleToId, sortents)),
     ...sheetSetOf(allPairs, sketchor.data),
+    ...colorNamesOf(allPairs),
     ...(sketchor.data?.annotation ? { annotation: sketchor.data.annotation } : {}),
   };
+}
+
+/** X-04: a solid hatch without a colour of its own shows its layer's (the fill keeps its colour in its paint). */
+function fillByLayer(list: readonly Entity[], layers: readonly LayerRecord[]): void {
+  const colorOf = new Map(layers.map((l) => [l.name, l.color] as const));
+  for (const e of list) {
+    if (e.type !== "hatch" || e.paint.kind !== "solid" || e.color !== undefined || e.paint.color !== UNSET_HATCH_COLOR) continue;
+    const color = colorOf.get(layerOf(e));
+    if (color) e.paint = { kind: "solid", color };
+  }
+}
+
+/** X-04: colour-book names (group 430 beside the 420 true colour) of layers and entities, by colour. */
+function colorNamesOf(pairs: Pair[]): { colorNames?: Record<string, string> } {
+  const names = new Map<string, string>();
+  let drawing = false;
+  let rgb = NaN;
+  for (let i = 0; i < pairs.length; i++) {
+    const p = pairs[i];
+    if (p.code === 0) {
+      rgb = NaN;
+      if (p.value.trim() === "SECTION") drawing = /^(TABLES|BLOCKS|ENTITIES)$/.test(pairs[i + 1]?.value.trim() ?? "");
+    } else if (!drawing) continue;
+    else if (p.code === 420) rgb = parseInt(p.value, 10);
+    else if (p.code === 430 && rgb >= 0 && p.value.trim()) {
+      const hex = `#${(rgb & 0xffffff).toString(16).padStart(6, "0")}`;
+      if (!names.has(hex)) names.set(hex, p.value.trim());
+    }
+  }
+  return names.size > 0 ? { colorNames: Object.fromEntries(names) } : {};
 }
 
 /** Every number in an entity is finite and small enough that arithmetic on it stays finite. */
@@ -2011,6 +2049,14 @@ function viewportFromRaw(raw: RawEntity, kp: number, modelK: number, layerName: 
   const flags = num(raw, 90, 0);
   const frozen = raw.pairs.filter((p) => p.code === 331).map((p) => layerName.get(p.value.trim().toUpperCase())).filter((x): x is string => !!x);
   const layer = str(raw, 8, "0") || "0";
+  // The view centre (12) is measured from the target (17) in the twisted view's axes (L-07).
+  const degrees = num(raw, 51, 0) % 360;
+  const twist = Math.abs(degrees) > 1e-6 && Math.abs(Math.abs(degrees) - 360) > 1e-6 ? (degrees * Math.PI) / 180 : 0;
+  const inView = { x: num(raw, 12), y: num(raw, 22) };
+  const at = twist ? rotatePoint(inView, ORIGIN, -twist) : inView;
+  const [dx, dy, dz] = [num(raw, 16, 0), num(raw, 26, 0), num(raw, 36, 1)];
+  if (Math.hypot(dx, dy) > 1e-6 * Math.abs(dz) || dz < 0) ctx.warnings.push(`a viewport on sheet '${space}' looks at the model from the side - it is shown from above`);
+  if (twist) ctx.warnings.push(`a viewport on sheet '${space}' is turned by ${Math.round(degrees * 100) / 100} degrees - it is shown unturned, and the turn is kept when you save as DXF 2018`);
   const e: ViewportEntity = {
     id: newEntityId(),
     type: "viewport",
@@ -2019,8 +2065,9 @@ function viewportFromRaw(raw: RawEntity, kp: number, modelK: number, layerName: 
     center: { x: num(raw, 10) * kp, y: num(raw, 20) * kp },
     width,
     height,
-    viewCenter: { x: num(raw, 12) * modelK, y: num(raw, 22) * modelK },
+    viewCenter: { x: (at.x + num(raw, 17, 0)) * modelK, y: (at.y + num(raw, 27, 0)) * modelK },
     scale: height / viewHeight,
+    ...(twist ? { twist } : {}),
     ...(flags & 16384 ? { locked: true } : {}),
     ...(frozen.length ? { frozenLayers: [...new Set(frozen)] } : {}),
   };
@@ -2125,7 +2172,7 @@ function buildBlockDefinitions(blocks: Map<string, BlockDef>, ctx: ConvertContex
     const hatchSources = new Map<string, string[]>();
     const handles = new Map<string, string>();
     // Ids inside a definition are local to it; its constraints, dynamic actions and annotative flags name them.
-    const read = convertRecords(body, { ...ctx, stack: new Set([name]), depth: 0, foreign: unknown, usedIds: new Set(), hatchSources, handleToId: handles }).map((e) => (k === 1 ? e : scaleImported(e, k)));
+    const read = convertRecords(body, { ...ctx, stack: new Set([name]), depth: 0, foreign: unknown, usedIds: new Set(), definition: true, hatchSources, handleToId: handles }).map((e) => (k === 1 ? e : scaleImported(e, k)));
     linkHatchSources(read, hatchSources, handles);
     const entities = sortByDrawOrderTable(read, handles, ctx.sortents ?? new Map());
     for (const [h, id] of handles) ctx.handleToId?.set(h, id);

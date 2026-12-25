@@ -1037,7 +1037,7 @@ export function diffToCommands(doc: SketchDocument, parsed: ParsedEntity[], para
         }
         if (existing.type === "viewport" && updated.type === "viewport") {
           // The code row has no word for the clip polygon, lock, frozen layers, overrides, annotation scale or style: keep them.
-          for (const k of ["clip", "locked", "frozenLayers", "layerOverrides", "annotationScale", "visualStyle"] as const) {
+          for (const k of ["clip", "locked", "frozenLayers", "layerOverrides", "annotationScale", "visualStyle", "twist"] as const) {
             if (existing[k] !== undefined) (updated as unknown as Record<string, unknown>)[k] = existing[k];
           }
         }

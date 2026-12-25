@@ -6,7 +6,7 @@ import { activeDimHost, styleOnlyHost } from "./dimensions/context";
 import { H_ALIGN_CODE, V_ALIGN_CODE } from "./textStyle";
 import { explodeHatchEntities } from "./hatch/ops";
 import type { ArcEntity, CircleEntity, Entity, ImageEntity, InsertEntity, LineEntity, PointEntity, PolylineEntity, TextEntity } from "./entities";
-import { imageCorners, layerOf } from "./entities";
+import { BYBLOCK, imageCorners, layerOf } from "./entities";
 import type { BlockDefinition } from "./blocks/types";
 import { attribFlags, insertAttribRecords } from "./blocks/attributes";
 import { planDynamicExport } from "./blocks/dynamicExport";
@@ -84,7 +84,7 @@ function ltypeTable(linetypes: readonly string[], scale = 1): string {
  */
 function colorGroup(e: Entity): string {
   // Group 62 is an integer group — unlike pair()'s coordinates/radii it must NOT get n()'s ".0" suffix.
-  return e.color ? `62\n${nearestAci(e.color)}\n` : "";
+  return e.color === BYBLOCK ? "62\n0\n" : e.color ? `62\n${nearestAci(e.color)}\n` : "";
 }
 
 /**
@@ -345,7 +345,7 @@ export function entitiesToDxf(entitiesIn: Entity[], insUnits = 0, scale = 1, blo
   const everyEntity = [...scaled, ...blockDefs.flatMap((d) => d.entities)];
   const layers = [...new Set(everyEntity.map((e) => layerOf(e)))];
   if (layers.length === 0) layers.push("0");
-  const linetypes = [...new Set([...everyEntity.map((e) => e.linetype), ...layerRecords.filter((r) => layers.includes(r.name)).map((r) => r.linetype)].filter((l): l is string => !!l))];
+  const linetypes = [...new Set([...everyEntity.map((e) => e.linetype), ...layerRecords.filter((r) => layers.includes(r.name)).map((r) => r.linetype)].filter((l): l is string => !!l && l !== BYBLOCK))];
   const bounds = boundsOf(scaled.filter((e) => !(e.type === "line" && e.infinite))) ?? { minX: 0, minY: 0, maxX: 0, maxY: 0 };
 
   const header =

@@ -1,3 +1,4 @@
+import { rotatePoint } from "../geometry";
 import type { Entity, ViewportEntity } from "../entities";
 import { entityXdataText } from "../sketchorData";
 import { paperSizeMm, type LayoutRecord } from "../layouts/types";
@@ -85,7 +86,7 @@ export interface ViewportWriteInfo {
   paperScale: number;
 }
 
-function vpBody(centerX: number, centerY: number, w: number, h: number, viewX: number, viewY: number, viewHeight: number, info: ViewportWriteInfo, flags: number, frozen: string[], clip: string | undefined): string {
+function vpBody(centerX: number, centerY: number, w: number, h: number, viewX: number, viewY: number, viewHeight: number, info: ViewportWriteInfo, flags: number, frozen: string[], clip: string | undefined, twist = 0): string {
   return (
     `100\nAcDbViewport\n` +
     pair(10, centerX) + pair(20, centerY) + pair(30, 0) + pair(40, w) + pair(41, h) +
@@ -93,7 +94,7 @@ function vpBody(centerX: number, centerY: number, w: number, h: number, viewX: n
     pair(12, viewX) + pair(22, viewY) +
     pair(13, 0) + pair(23, 0) + pair(14, 10) + pair(24, 10) + pair(15, 10) + pair(25, 10) +
     pair(16, 0) + pair(26, 0) + pair(36, 1) + pair(17, 0) + pair(27, 0) + pair(37, 0) +
-    pair(42, 50) + pair(43, 0) + pair(44, 0) + pair(45, viewHeight) + pair(50, 0) + pair(51, 0) +
+    pair(42, 50) + pair(43, 0) + pair(44, 0) + pair(45, viewHeight) + pair(50, 0) + pair(51, (twist * 180) / Math.PI) +
     `72\n1000\n` +
     frozen.map((hnd) => `331\n${hnd}\n`).join("") +
     `90\n${flags}\n` +
@@ -117,10 +118,12 @@ export function viewportEntityText(e: ViewportEntity, handle: string, owner: str
   const k = info.scale;
   const p = info.paperScale;
   const flags = (e.locked ? VP_LOCKED : 0) | (info.clip ? VP_NON_RECTANGULAR : 0);
+  // Group 12 is in the twisted view's own axes (L-07).
+  const view = e.twist ? rotatePoint(e.viewCenter, { x: 0, y: 0 }, e.twist) : e.viewCenter;
   return (
     `0\nVIEWPORT\n` +
     entityHead(handle, owner, e as unknown as Entity) +
-    vpBody(e.center.x * p, e.center.y * p, e.width * p, e.height * p, e.viewCenter.x * k, e.viewCenter.y * k, (e.height / e.scale) * k, info, flags, info.frozen, info.clip) +
+    vpBody(e.center.x * p, e.center.y * p, e.width * p, e.height * p, view.x * k, view.y * k, (e.height / e.scale) * k, info, flags, info.frozen, info.clip, e.twist) +
     entityXdataText(e)
   );
 }
