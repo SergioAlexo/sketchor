@@ -92,6 +92,31 @@ export function followEquation(spline: SplineEntity, before: ParamEnv, after: Pa
   return { ...rest, ...nurbs, fitPoints };
 }
 
+/** The typed form of a spec, which {@link parseCurveText} reads back. */
+export function curveText(spec: CurveSpec): string {
+  return [spec.x, spec.y, spec.from, spec.to, spec.samples ?? CURVE_SAMPLES].join(" ; ");
+}
+
+/**
+ * The spline redrawn from new formulas, standing where the old curve stands
+ * (moved, turned, scaled or mirrored the same way). A hand-edited curve is
+ * refused: there is no telling where the new one belongs.
+ */
+export function changeEquation(spline: SplineEntity, text: string, env: ParamEnv = new Map()): { spline: SplineEntity } | { error: string } {
+  const spec = parseCurveText(text);
+  if ("error" in spec) return spec;
+  const old = spline.equation && spline.fitPoints ? equationCurve(spline.equation, env) : null;
+  const map = old && "spline" in old ? mapBetween(old.spline.fitPoints, spline.fitPoints!) : null;
+  if (!map) return { error: "the curve was edited by hand, so its formulas no longer describe it" };
+  const next = equationCurve(spec, env);
+  if ("error" in next) return next;
+  const fitPoints = next.spline.fitPoints.map(map);
+  const nurbs = interpolateNurbs(fitPoints);
+  if (!nurbs) return { error: "the formulas give a single point" };
+  const { weights: _weights, startTangent: _start, endTangent: _end, ...rest } = spline;
+  return { spline: { ...rest, ...nurbs, fitPoints, equation: spec } };
+}
+
 /** The spline through the curve's points, offset by `origin`; never throws. */
 export function equationCurve(spec: CurveSpec, env: ParamEnv = new Map(), origin: Point = { x: 0, y: 0 }): { spline: NurbsData & { fitPoints: Point[] } } | { error: string } {
   const value = (source: string, t?: number): number => {

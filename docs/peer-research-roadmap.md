@@ -43,6 +43,7 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-24 | **SK-14** follow-up | The formulas of a curve can be edited after drawing (Properties, "Formulas"): it is redrawn where it stands, turned and scaled the same way. A hand-edited curve is refused. |
 | 2026-12-24 | **UX-01** done | English, Ukrainian and Spanish (`apps/web/src/i18n`): follows the system language, changed in the theme menu, no reload. Two tests guard it: every message exists in all three, and no new hard-coded English. Translations are machine-made and unreviewed. Still English: the Properties panel (being edited), the pallet and truck planners, default file names, and some core messages that contain values. |
 | 2026-12-24 | **SK-10** done | The earlier probe looked at triangles only; tangent joints were the real failure. Tangency at a shared point is now a statement about directions there (`solver/tangentJoints.ts`): slot edits drop from about 60 iterations to about 9, flips from 86 to 7 in 600 trials. |
 | 2026-12-24 | **SK-11** done | A solve that stops short, or whose edit was large enough to land elsewhere, is redone by shrinking every residual in 16 steps; contradictory sketches are recognised by their flat error and do not walk (the cost that sank the first attempt). `signal`, `maxParameters` and a 250 ms drag budget (`tools/dragSolve.ts`). With SK-10: 9,069 random edits, failures 1,046 to 10, flips 127 to 4 (`flips.test.ts`). |

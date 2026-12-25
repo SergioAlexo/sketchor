@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { dynamicSpecOf, paramFields, resetParams, withParamValue } from "@sketchor/core";
 import type { BlockDefinition, BlockTreeNode, Command, Entity, HatchEntity, InsertEntity, PolylineEntity, SplineEntity } from "@sketchor/core";
 import { parseLin, resetAttributePositions } from "@sketchor/core";
+import { changeEquation, curveText, paramEnv, PARAMS_TABLE } from "@sketchor/core";
 import { GRADIENT_NAMES, blockTree, editableAttributes, isMirroredInsert, withAttributeValues, withInsertArray, withInsertScale, explodeHatchCommands, recreateBoundaryCommands, drawOrderCommands, sameVariantIds, entityArea, entityLength, arcPointAt, arcSweep, bulgeToArc, BUILTIN_LINETYPES, dist, ellipseSweep, nurbsDomain, nurbsPointAt, findClosedRegions, isFullEllipse, layerOf, polylineLength, addSplinePoint, polylineToSpline, rebuildSpline, refitSpline, removeSplinePoint, splineToControlPoints, splineToPolyline, relieveCorners, type ReliefStyle } from "@sketchor/core";
 import { TableCells } from "./TableCells";
 import { canBeAnnotative, isAnnotative, scaleOffsetOf, withAnnotative, withScaleAdded, withScaleOffset, withScaleOffsetsReset, withScaleRemoved } from "@sketchor/core";
@@ -309,6 +310,7 @@ function Geometry({ entity, unit }: { entity: Entity; unit: DisplayUnit }) {
           <Row label="Closed">
             <input type="checkbox" checked={entity.closed} data-testid="prop-closed" onChange={(e) => update({ ...entity, closed: e.target.checked })} />
           </Row>
+          {entity.equation && <SplineEquation key={entity.id} entity={entity} />}
           <SplineActions entity={entity} />
           <SplineHandles entity={entity} unit={unit} />
         </Section>
@@ -723,6 +725,24 @@ function SplineHandles({ entity, unit }: { entity: SplineEntity; unit: DisplayUn
           )}
         </>
       )}
+    </>
+  );
+}
+
+/** SK-14: the formulas of a curve drawn from them; a change redraws it in place. */
+function SplineEquation({ entity }: { entity: SplineEntity }) {
+  const [error, setError] = useState("");
+  const commit = (text: string) => {
+    const r = changeEquation(entity, text, paramEnv(doc.records(PARAMS_TABLE)));
+    setError("error" in r ? r.error : "");
+    if ("spline" in r) bus.execute({ type: "update-entity", entity: r.spline });
+  };
+  return (
+    <>
+      <Row label="Formulas">
+        <TextField value={curveText(entity.equation!)} onCommit={commit} testId="prop-equation" placeholder="x(t) ; y(t) ; from ; to" />
+      </Row>
+      {error && <ReadRow label="" value={error} />}
     </>
   );
 }

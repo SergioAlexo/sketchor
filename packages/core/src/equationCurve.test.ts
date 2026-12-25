@@ -9,7 +9,7 @@ import { parseDxf } from "./dxf";
 import { entitiesToDxf2018 } from "./dxfw";
 import { rotated, translated, type SplineEntity } from "./entities";
 import { diffToCommands, parseCode, toCode } from "./sketchtext";
-import { equationCurve, parseCurveText } from "./equationCurve";
+import { changeEquation, curveText, equationCurve, parseCurveText } from "./equationCurve";
 import { nurbsEval } from "./nurbs";
 
 const curve = (text: string, env = new Map<string, number>()) => {
@@ -76,5 +76,32 @@ describe("curves that follow their formulas", () => {
     for (const c of diffToCommands(doc, parsed.entities)) expect(c.type).not.toBe("delete-entity");
     const back = parseDxf(entitiesToDxf2018(doc.all())).entities[0] as SplineEntity;
     expect(back.equation).toEqual(spline().equation);
+  });
+});
+
+describe("changing a curve's formulas", () => {
+  const spec = { x: "t", y: "0.1*t*t", from: "0", to: "10", samples: 16 };
+  const drawn = (): SplineEntity => {
+    const r = equationCurve(spec, new Map(), { x: 5, y: 7 });
+    if (!("spline" in r)) throw new Error(r.error);
+    return { id: "s", type: "spline", ...r.spline, closed: false, equation: spec };
+  };
+
+  it("redraws it where it stands, turned the way it was turned", () => {
+    const turned = rotated(drawn(), { x: 0, y: 0 }, Math.PI / 2) as SplineEntity;
+    const r = changeEquation(turned, "t ; 0.2*t*t ; 0 ; 10 ; 32");
+    if (!("spline" in r)) throw new Error(r.error);
+    expect(r.spline.fitPoints).toHaveLength(33);
+    // Local end (10, 20) from the origin (5, 7) is (15, 27), turned a quarter: (-27, 15).
+    expect(r.spline.fitPoints![32].x).toBeCloseTo(-27, 6);
+    expect(r.spline.fitPoints![32].y).toBeCloseTo(15, 6);
+    expect(curveText(r.spline.equation!)).toBe("t ; 0.2*t*t ; 0 ; 10 ; 32");
+  });
+
+  it("refuses bad text and a hand-edited curve", () => {
+    expect(changeEquation(drawn(), "nonsense")).toHaveProperty("error");
+    const bent = drawn();
+    bent.fitPoints = bent.fitPoints!.map((p, i) => (i === 3 ? { x: p.x + 1, y: p.y } : p));
+    expect(changeEquation(bent, curveText(spec))).toHaveProperty("error");
   });
 });
