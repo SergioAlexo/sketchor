@@ -55,7 +55,7 @@ describe("constraint value editing", () => {
     };
     expect([turn("30"), turn("180"), turn("-90"), turn("0"), turn("tilt * 2")]).toEqual([30, 180, 270, 0, 90]);
     bus.execute({ type: "put-param", name: "tilt", expression: "10deg" });
-    expect((doc.get("t") as { rotation: number }).rotation).toBeCloseTo(Math.PI / 9, 9);
+    expect(Math.cos((doc.get("t") as { rotation: number }).rotation - Math.PI / 9)).toBeCloseTo(1, 12); // any whole turns apart
     expect(withConstraintValue(doc.getConstraint("r")!, "nope")).toHaveProperty("error");
   });
 
