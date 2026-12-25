@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
-import { biasEdgesTowardEye, buildModelObjects, setHiddenParts, edgeBiasFor, EDGE_BIAS_FRACTION, fitClipPlanes } from "./modelScene";
+import { biasEdgesTowardEye, buildModelObjects, setHiddenParts, edgeBiasFor, EDGE_BIAS_FRACTION, fitClipPlanes, STAGE_BACKGROUND, wireColor } from "./modelScene";
 import { buildModel } from "./buildModel";
 
 describe("edge depth bias", () => {
@@ -60,7 +60,7 @@ describe("clip planes", () => {
 
 describe("free curves and points (F-06)", () => {
   const tri = { name: "t", attributes: { position: { array: [0, 0, 0, 1, 0, 0, 0, 1, 0] } }, index: { array: [0, 1, 2] } };
-  it("draws them with the edge material, and only when there are some", () => {
+  it("draws them in a colour that shows on the stage, and only when there are some", () => {
     const m = buildModel(
       { success: true, meshes: [tri], curves: [Float32Array.from([0, 0, 0, 50, 0, 0, 50, 20, 0])], points: Float32Array.from([10, 10, 0]), root: { meshes: [0] } } as never,
       "w.3dm",
@@ -68,7 +68,9 @@ describe("free curves and points (F-06)", () => {
       "3dm",
     );
     const o = buildModelObjects(m);
-    expect(o.wires!.material).toBe(o.edges.material);
+    // Dark lines on the dark stage could not be seen.
+    const l = (hex: number) => new THREE.Color(hex).getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace).l;
+    expect(Math.abs(l(wireColor()) - l(STAGE_BACKGROUND))).toBeGreaterThan(0.35);
     expect(o.group.children).toContain(o.wires);
     // Two segments of curve and three of the point's cross; none of them drawn a second time as part edges.
     expect(o.wires!.geometry.getAttribute("position").count).toBe((2 + 3) * 2);

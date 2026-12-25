@@ -40,6 +40,17 @@ export function setModel3dTheme(tokens: Model3dTokens): void {
   HOVER_COLOR = hexToRgb255(tokens.hover);
 }
 
+/**
+ * Colour of free curves and points (F-06). They are seen against the stage as well as against parts, and the
+ * edge colour is only chosen for the latter: on a dark stage they would vanish, so a mid grey stands in there.
+ */
+export function wireColor(): number {
+  const [bg, edge] = [new THREE.Color(STAGE_BACKGROUND), new THREE.Color(EDGE_COLOR)];
+  const light = (c: THREE.Color) => c.getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace).l;
+  if (Math.abs(light(bg) - light(edge)) > 0.35) return EDGE_COLOR;
+  return light(bg) < 0.5 ? 0x8a8c94 : 0x5c5e66;
+}
+
 export type ViewPreset = "iso" | "top" | "front" | "right" | "back" | "left" | "bottom";
 
 /** Unit view directions (from the model toward the camera), Z up. */
@@ -68,7 +79,7 @@ export interface ModelObjects {
   group: THREE.Group;
   mesh: THREE.Mesh;
   edges: THREE.LineSegments;
-  /** F-06: free curves and points, sharing the edge material (so the theme recolours both). */
+  /** F-06: free curves and points, in `wireColor()`. */
   wires: THREE.LineSegments | null;
   geometry: THREE.BufferGeometry;
   edgeGeometry: THREE.BufferGeometry;
@@ -151,7 +162,9 @@ export function buildModelObjects(model: Model3D): ModelObjects {
     wg.setAttribute("position", new THREE.BufferAttribute(free, 3));
     wg.boundingBox = geometry.boundingBox;
     wg.boundingSphere = geometry.boundingSphere;
-    wires = new THREE.LineSegments(wg, edgeMaterial);
+    const wireMaterial = new THREE.LineBasicMaterial({ color: wireColor() });
+    biasEdgesTowardEye(wireMaterial, edgeBiasFor(model.bounds));
+    wires = new THREE.LineSegments(wg, wireMaterial);
     wires.frustumCulled = false;
   }
 
@@ -169,6 +182,7 @@ export function buildModelObjects(model: Model3D): ModelObjects {
       geometry.dispose();
       edgeGeometry.dispose();
       wires?.geometry.dispose();
+      (wires?.material as THREE.Material | undefined)?.dispose();
       material.dispose();
       (edges.material as THREE.Material).dispose();
     },

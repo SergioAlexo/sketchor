@@ -17,6 +17,7 @@ import {
   HOVER_COLOR,
   SELECT_COLOR,
   STAGE_BACKGROUND,
+  wireColor,
   toBox3,
   type ModelObjects,
   type ViewPreset,
@@ -484,6 +485,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
     if (!s) return;
     s.renderer.setClearColor(STAGE_BACKGROUND, 1);
     (s.objects.edges.material as THREE.LineBasicMaterial).color.setHex(EDGE_COLOR);
+    (s.objects.wires?.material as THREE.LineBasicMaterial | undefined)?.color.setHex(wireColor());
     (s.selLines.material as THREE.LineBasicMaterial).color.setHex(highlightSelect());
     (s.selPoints.material as THREE.PointsMaterial).color.setHex(highlightSelect());
     (s.hoverLines.material as THREE.LineBasicMaterial).color.setHex(highlightHover());
