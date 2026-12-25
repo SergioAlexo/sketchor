@@ -83,10 +83,12 @@
     "one": "Cota rápida: {count} objeto - haga clic en más, Entrar para situar",
     "other": "Cota rápida: {count} objetos - haga clic en más, Entrar para situar"
   },
-  "dim.quickPlace": "Haga clic para situar la cadena ({mode}) - B línea base, C continua, O coordenadas",
+  "dim.quickPlace": "Haga clic para situar la cadena ({mode}) - B línea base, C continua, O coordenadas, S escalonada, D punto de referencia",
   "dim.quickMode.baseline": "línea base",
   "dim.quickMode.continued": "continua",
   "dim.quickMode.ordinate": "coordenadas",
+  "dim.quickMode.staggered": "escalonada",
+  "dim.quickDatum": "Cota rápida: haga clic en el punto desde el que medir",
   "draworder.usage": "draworder: front, back, above NAME o under NAME",
   "draworder.selectFirst": "draworder: primero seleccione algo",
   "draworder.noSuchName": "draworder: no hay nada llamado {name}",
@@ -2589,6 +2591,7 @@
   "core.No-such-variable": "No existe esa variable",
   "core.That-name-is-already-used": "Ese nombre ya está en uso",
   "core.A-curve-s-formulas-use-t-for-their-own-range": "Las fórmulas de una curva usan t para su propio rango",
+  "core.Attach-the-origin-and-the-feature-to-geometry-to-make-the-ordinate-drive": "Asocie el origen y el punto a la geometría para que la cota de coordenadas controle",
   "corev.clipWhole": {
     "one": "se muestra entera {count} imagen aunque un trazado la recorta",
     "other": "se muestran enteras {count} imágenes aunque un trazado las recorta"

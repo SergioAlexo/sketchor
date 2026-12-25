@@ -89,10 +89,12 @@
     "many": "Швидкий розмір: {count} об'єктів - клацайте ще, Enter - розмістити",
     "other": "Швидкий розмір: {count} об'єкта - клацайте ще, Enter - розмістити"
   },
-  "dim.quickPlace": "Клацніть місце ланцюжка ({mode}) - B від бази, C ланцюжком, O ординати",
+  "dim.quickPlace": "Клацніть місце ланцюжка ({mode}) - B від бази, C ланцюжком, O ординати, S сходинками, D базова точка",
   "dim.quickMode.baseline": "від бази",
   "dim.quickMode.continued": "ланцюжком",
   "dim.quickMode.ordinate": "ординати",
+  "dim.quickMode.staggered": "сходинками",
+  "dim.quickDatum": "Швидкий розмір: клацніть точку, від якої міряти",
   "draworder.usage": "draworder: front, back, above NAME або under NAME",
   "draworder.selectFirst": "draworder: спочатку щось виберіть",
   "draworder.noSuchName": "draworder: немає нічого з назвою {name}",
@@ -2748,6 +2750,7 @@
   "core.No-such-variable": "Немає такої змінної",
   "core.That-name-is-already-used": "Ця назва вже використовується",
   "core.A-curve-s-formulas-use-t-for-their-own-range": "Формули кривої використовують t для власного діапазону",
+  "core.Attach-the-origin-and-the-feature-to-geometry-to-make-the-ordinate-drive": "Щоб ордината стала керувальною, прив'яжіть початок і точку до геометрії",
   "corev.clipWhole": {
     "one": "{count} зображення показано повністю, хоча його обрізає контур",
     "few": "{count} зображення показано повністю, хоча їх обрізає контур",

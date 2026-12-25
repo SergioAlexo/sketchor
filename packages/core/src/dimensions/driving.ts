@@ -14,7 +14,9 @@ import { resolveGeometry } from "./resolve";
  * or vertical (`distance` with an axis); an aligned dimension (`distance`);
  * radial / jogged / diametric on a circle or arc (`radius`); angular between
  * two lines (`angle`); three attached points (`anglePoints`); an arc's length
- * (`arclength`). Everything else (ordinate) stays a reference — `canDrive` says why.
+ * (`arclength`); an ordinate whose origin and feature are both attached
+ * (`distance` along its axis, on the side it is on now). Everything else stays
+ * a reference — `cannotDrive` says why.
  */
 
 type Lookup = (id: EntityId) => Entity | undefined;
@@ -52,6 +54,8 @@ export function cannotDrive(e: DimensionEntity, lookup: Lookup): string | null {
       return e.refs?.[0] && e.refs[1] && e.refs[2] ? null : "Attach the vertex and both ends to geometry to make the angle drive";
     case "arclength":
       return e.target && lookup(e.target)?.type === "arc" ? null : "Dimension an arc to make its length drive";
+    case "ordinate":
+      return e.refs?.[0] && e.refs[1] ? null : "Attach the origin and the feature to geometry to make the ordinate drive";
     default:
       return "This kind of dimension is reference only";
   }
@@ -65,6 +69,8 @@ export function dimensionConstraint(e: DimensionEntity, lookup: Lookup): Constra
   switch (e.kind) {
     case "linear":
       return { id, type: "distance", a: e.refs![0]!, b: e.refs![1]!, value: e.value, axis: isAxis(e.angle ?? 0)! };
+    case "ordinate":
+      return { id, type: "distance", a: e.refs![0]!, b: e.refs![1]!, value: e.value, axis: e.axis ?? "x" };
     case "aligned":
       return { id, type: "distance", a: e.refs![0]!, b: e.refs![1]!, value: e.value };
     case "radial":

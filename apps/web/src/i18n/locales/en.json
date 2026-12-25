@@ -74,10 +74,12 @@
   "dim.baselineNext": "Baseline: click the next point - Esc to finish",
   "dim.continueNext": "Continue: click the next point - Esc to finish",
   "dim.quickMore": "Quick dimension: {count} object(s) - click more, Enter to place",
-  "dim.quickPlace": "Click to place the chain ({mode}) - B baseline, C continued, O ordinate",
+  "dim.quickPlace": "Click to place the chain ({mode}) - B baseline, C continued, O ordinate, S staggered, D datum point",
   "dim.quickMode.baseline": "baseline",
   "dim.quickMode.continued": "continued",
   "dim.quickMode.ordinate": "ordinate",
+  "dim.quickMode.staggered": "staggered",
+  "dim.quickDatum": "Quick dimension: click the point to measure from",
   "draworder.usage": "draworder: front, back, above NAME or under NAME",
   "draworder.selectFirst": "draworder: select something first",
   "draworder.noSuchName": "draworder: nothing is named {name}",
@@ -2495,6 +2497,7 @@
   "core.No-such-variable": "No such variable",
   "core.That-name-is-already-used": "That name is already used",
   "core.A-curve-s-formulas-use-t-for-their-own-range": "A curve's formulas use t for their own range",
+  "core.Attach-the-origin-and-the-feature-to-geometry-to-make-the-ordinate-drive": "Attach the origin and the feature to geometry to make the ordinate drive",
   "corev.clipWhole": {
     "one": "{count} picture shown whole although a clipping path cuts it",
     "other": "{count} pictures shown whole although a clipping path cuts them"
