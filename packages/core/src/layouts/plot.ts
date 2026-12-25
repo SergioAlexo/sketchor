@@ -133,7 +133,7 @@ export function drawLayoutPage(pdf: PdfBuilder, doc: SketchDocument, layout: Lay
   const paper = layoutEntities(doc, layout.name).filter((e) => !hidden.has(layerOf(e)));
   const viewports = paper.filter((e): e is ViewportEntity => e.type === "viewport");
 
-  // Windows first, so the sheet's own annotation and the frame print on top of the model.
+  // Windows first, so the sheet's own annotation and border print on top of the model.
   for (const vp of viewports) {
     const s = vp.scale;
     const entities = viewportContents(doc, vp, model, style);
@@ -143,7 +143,8 @@ export function drawLayoutPage(pdf: PdfBuilder, doc: SketchDocument, layout: Lay
     pdf.endClip();
   }
 
-  drawEntitiesToPdf(pdf, prepare(doc, paper, style), { x: 0, y: 0, width: 0, height: 0 }, { ...common, fixed: { scale: k, ox: 0, oy: H } });
+  // A window's own frame is a screen aid and is not printed (nor is it in the SVG sheet).
+  drawEntitiesToPdf(pdf, prepare(doc, paper.filter((e) => e.type !== "viewport"), style), { x: 0, y: 0, width: 0, height: 0 }, { ...common, fixed: { scale: k, ox: 0, oy: H } });
 }
 
 /**

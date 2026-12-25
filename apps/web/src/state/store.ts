@@ -113,6 +113,8 @@ export interface DocSession {
   modelError?: string | null;
   /** B-04: set on a tab that edits a block definition of another tab (see {@link beginBlockEdit}). */
   blockEdit?: BlockEditSession;
+  /** Files loaded into this tab so far: what was bound to it (the file a Save overwrites) belongs to one load only. */
+  loads?: number;
 }
 
 /** The state of one block-editor tab: where the definition came from and what it was before editing. */
@@ -1318,17 +1320,20 @@ export function openNamedTab(name: string): void {
   bumpSessionsVersion();
 }
 
-/** Closes a tab (prompting if it has unsaved changes); always leaves at least one tab open. */
+/** Closes a tab and the block editors opened from it (prompting if any has unsaved changes); always leaves at least one tab open. */
 export function closeTab(id: string): void {
   const idx = sessions.findIndex((s) => s.id === id);
   if (idx === -1) return;
-  if (sessions[idx].dirty) {
+  // A block editor without its drawing has nowhere to save to.
+  const editors = sessions.filter((s) => s.blockEdit?.parentId === id);
+  if (sessions[idx].dirty || editors.some((s) => s.dirty)) {
     const ok = window.confirm(t("tabs.confirmClose", { name: sessions[idx].name }));
     if (!ok) return;
   }
-  if (sessions[idx].blockEdit) restoreBlockOriginal(sessions[idx]);
-  const wasActive = useApp.getState().activeSessionId === id;
-  sessions.splice(idx, 1);
+  const closing = [sessions[idx], ...editors];
+  for (const s of closing) if (s.blockEdit) restoreBlockOriginal(s);
+  const wasActive = closing.some((s) => s.id === useApp.getState().activeSessionId);
+  for (const s of closing) sessions.splice(sessions.indexOf(s), 1);
   if (sessions.length === 0) sessions.push(newSession(nextUntitledName()));
   if (wasActive) {
     // The closed session is already gone from `sessions`, so switchToSession's
@@ -1342,12 +1347,15 @@ export function closeTab(id: string): void {
 /**
  * Targets a tab for opening a file into: if a tab with this name is already
  * open, switches to it and re-runs `load` there (so re-opening a file never
- * duplicates its tab — reloads it instead). Otherwise reuses the active tab
+ * duplicates its tab — reloads it instead) — unless that tab has unsaved
+ * changes, which a reload would throw away: then the file gets a tab of its
+ * own (it may also be another folder's file of the same name). Otherwise reuses the active tab
  * if it's still blank (a fresh, unmodified "Untitled" tab), else opens a new
  * one — matching Ctrl+O / desktop file-association behavior from the spec.
  */
 export function openIntoSession(name: string, load: () => void): void {
-  const existing = sessions.find((s) => s.named && s.name === name);
+  const unsaved = (s: DocSession) => s.dirty || sessions.some((e) => e.blockEdit?.parentId === s.id);
+  const existing = sessions.find((s) => s.named && s.name === name && !unsaved(s));
   let active: DocSession;
   if (existing) {
     switchToSession(existing.id);
@@ -1364,6 +1372,7 @@ export function openIntoSession(name: string, load: () => void): void {
   // format (extension only), size bucket and how long the load took. Model
   // tabs report from openModelIntoSession once the worker has answered.
   const started = performance.now();
+  active.loads = (active.loads ?? 0) + 1;
   try {
     load();
   } catch (err) {
@@ -1433,13 +1442,13 @@ export function getActiveSession(): DocSession {
   return activeSession();
 }
 
-/** Marks the active tab as saved under `name` (e.g. after a successful Save-as). */
-export function finishSessionSave(name: string): void {
-  const active = sessions.find((s) => s.id === useApp.getState().activeSessionId);
-  if (!active) return;
-  active.name = name;
-  active.named = true;
-  active.dirty = false;
+/** Marks tab `id` as saved under `name`. Writing takes time: anything drawn since `revision`, the state that was written, stays unsaved. */
+export function finishSessionSave(name: string, id: string, revision: number): void {
+  const saved = sessions.find((s) => s.id === id);
+  if (!saved) return;
+  saved.name = name;
+  saved.named = true;
+  saved.dirty = saved.doc.revision !== revision;
   bumpSessionsVersion();
 }
 
@@ -1632,6 +1641,7 @@ export function saveBlockEdit(): string | null {
     finish();
     return null;
   }
+  if (parent.bus.locked) return t("notice.viewOnly");
   const changes = { ...blockEditChanges(editor.doc), basePoint: be.basePoint, attributeDefs: be.attributeDefs, dynamic: specForSave(be.dynamic) };
   parent.doc._putRecord("blocks", be.original); // the command's inverse must restore the pre-edit body
   parent.bus.execute({ type: "update-block", name: be.name, changes });
@@ -1640,7 +1650,7 @@ export function saveBlockEdit(): string | null {
     liveSyncBlock(editor); // refused (e.g. a cycle): keep the live state and stay in the editor
     return t("blockedit.selfContained");
   }
-  parent.dirty = true;
+  if (editor.dirty) parent.dirty = true;
   finish();
   return null;
 }
@@ -1663,6 +1673,7 @@ export function setBlockEditBase(p: { x: number; y: number }): void {
   const editor = activeSession();
   if (!editor.blockEdit) return;
   editor.blockEdit.basePoint = { x: p.x, y: p.y };
+  editor.dirty = true;
   liveSyncBlock(editor);
   useApp.setState((s) => ({ sessionsVersion: s.sessionsVersion + 1 }));
 }
@@ -1672,6 +1683,7 @@ export function setBlockEditAttributes(defs: AttributeDef[]): void {
   const editor = activeSession();
   if (!editor.blockEdit) return;
   editor.blockEdit.attributeDefs = defs;
+  editor.dirty = true;
   liveSyncBlock(editor);
   useApp.setState((s) => ({ sessionsVersion: s.sessionsVersion + 1 }));
 }
@@ -1681,6 +1693,7 @@ export function setBlockEditDynamic(spec: DynamicSpec | undefined): void {
   const editor = activeSession();
   if (!editor.blockEdit) return;
   editor.blockEdit.dynamic = spec;
+  editor.dirty = true;
   liveSyncBlock(editor);
   useApp.setState((s) => ({ sessionsVersion: s.sessionsVersion + 1 }));
 }

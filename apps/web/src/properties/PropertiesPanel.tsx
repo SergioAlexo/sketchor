@@ -17,6 +17,7 @@ import { settingsFromHatch } from "../tools/hatchTool";
 import { parseLength } from "../tools/typedInput";
 import { useTextStyleUi } from "../textstyles/textStyleUi";
 import { factorFromMm, formatArea, formatLength, type DisplayUnit } from "../units";
+import { automaticColour, useTheme } from "../theme/themeStore";
 import { t, tOr, type MessageId } from "../i18n";
 import { coreText } from "../i18n/coreText";
 
@@ -37,6 +38,7 @@ const FCF_EXAMPLE = "position|Ø0.5(M)|A|B";
  * degrees. A field commits on Enter or blur and reverts on Escape.
  */
 export function PropertiesPanel({ onClose }: { onClose: () => void }) {
+  const automatic = useTheme((s) => automaticColour(s.tokens));
   const selection = useApp((s) => s.selection);
   const revision = useApp((s) => s.revision);
   const layers = useApp((s) => s.layers);
@@ -107,7 +109,7 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
               <input
                 type="color"
                 className="propspanel-swatch"
-                value={cssToHex(common("color") ?? "") ?? cssToHex(getComputedStyle(document.documentElement).getPropertyValue("--text").trim()) ?? "#dfe1e5"}
+                value={cssToHex(common("color") ?? "") ?? automatic}
                 onChange={(e) => applyAll((en) => ({ ...en, color: e.target.value }))}
                 title={t("props.pickColor")}
               />

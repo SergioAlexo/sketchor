@@ -1,5 +1,6 @@
 import { isBlockBundle, loadBlockBundle, type BlockBundle, type ContributedBlock } from "@sketchor/core";
 import { t } from "../i18n";
+import { coreText } from "../i18n/coreText";
 
 /**
  * B-24: installed block packs (blocks-only plugin bundles), keyed by plugin id
@@ -49,7 +50,7 @@ export function installBlockPack(text: string): InstallBlockPackResult {
   }
   if (!isBlockBundle(parsed)) return { ok: false, reason: t("blocks.notAPack") };
   const r = loadBlockBundle(parsed);
-  if (!r.ok) return { ok: false, reason: r.errors.join("; ") };
+  if (!r.ok) return { ok: false, reason: r.errors.map(coreText).join("; ") };
   const packs = readPacks();
   packs[r.manifest.id] = parsed;
   writePacks(packs);

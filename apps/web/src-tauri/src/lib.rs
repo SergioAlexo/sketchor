@@ -1,5 +1,7 @@
 //! The Tauri shell, shared by the desktop binary (main.rs) and the Android app (loaded as a library).
 
+mod save_file;
+
 use base64::Engine;
 #[cfg(desktop)]
 use std::path::Path;
@@ -306,7 +308,7 @@ fn read_range(path: &str, offset: u64, length: u64) -> Result<Vec<u8>, String> {
 /// the original instead of reprompting for a location.
 #[tauri::command]
 fn write_drawing_file(path: String, contents: String) -> Result<(), String> {
-    std::fs::write(&path, contents).map_err(|e| e.to_string())
+    save_file::save_file(&path, contents.as_bytes())
 }
 
 /// Binary twin of `write_drawing_file` (EPS with a TIFF preview): the bytes
@@ -316,7 +318,7 @@ fn write_drawing_bytes(path: String, base64: String) -> Result<(), String> {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(base64.as_bytes())
         .map_err(|e| e.to_string())?;
-    std::fs::write(&path, bytes).map_err(|e| e.to_string())
+    save_file::save_file(&path, &bytes)
 }
 
 /// Where model previews are mirrored for the Explorer thumbnail handler.

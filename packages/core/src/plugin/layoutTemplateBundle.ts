@@ -8,6 +8,7 @@
 import type { Command } from "../commands";
 import { SketchDocument } from "../document";
 import { parseDxf } from "../dxf";
+import { kindBounds } from "../kinds/registry";
 import { newEntityId, type Entity, type ViewportEntity } from "../entities";
 import type { BlockDefinition } from "../blocks/types";
 import { LAYOUTS_TABLE, layoutEntities, layoutList, modelEntities, spaceOf, type LayoutRecord } from "../layouts/types";
@@ -43,6 +44,16 @@ const MAX_LAYOUTS = 12;
 export function isLayoutTemplateBundle(v: unknown): v is LayoutTemplateBundle {
   const b = v as Partial<LayoutTemplateBundle> | null;
   return !!b && typeof b === "object" && typeof b.manifest === "string" && typeof b.templates === "object" && b.templates !== null && !("code" in b);
+}
+
+/** False for an object with missing or non-finite coordinates: placed on a sheet it would stop the whole drawing from being painted. */
+function measurable(e: Entity): boolean {
+  try {
+    const b = kindBounds(e);
+    return !b || [b.minX, b.minY, b.maxX, b.maxY].every(Number.isFinite);
+  } catch {
+    return false;
+  }
 }
 
 function templateOfFile(file: string, title: string, text: string, warnings: string[]): LayoutTemplate | null {
@@ -95,6 +106,7 @@ export function loadLayoutTemplateBundle(bundle: LayoutTemplateBundle): LayoutTe
     }
     if (t.layouts.length === 0) errors.push(`${c.file}: no layout found`);
     else if (t.layouts.length > MAX_LAYOUTS) errors.push(`${c.file}: more than ${MAX_LAYOUTS} layouts`);
+    else if (![...t.entities, ...t.blocks.flatMap((b) => b.entities)].every(measurable)) errors.push(`${c.file}: holds objects that cannot be drawn`);
     else templates.push(t);
   }
   return errors.length ? { ok: false, errors } : { ok: true, manifest, templates, warnings };

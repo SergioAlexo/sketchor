@@ -39,7 +39,7 @@ export function loadPatternBundle(bundle: PatternBundle): PatternBundleResult {
   const v = validateManifest(parsed);
   if (!v.ok) return { ok: false, errors: v.errors };
   const manifest = v.manifest;
-  if (!isPatternOnly(manifest)) return { ok: false, errors: ["this bundle contains code or permissions - only signed plugin bundles may do that"] };
+  if (!isPatternOnly(manifest)) return { ok: false, errors: ["this bundle contains code or permissions — only signed plugin bundles may do that"] };
   const entries = manifest.contributes!.hatchPatterns!;
   if (entries.length > MAX_FILES) return { ok: false, errors: [`a plugin may contribute at most ${MAX_FILES} pattern files`] };
 

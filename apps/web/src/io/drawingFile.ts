@@ -8,6 +8,7 @@ import { acceptList, allExtensions, formatOf } from "./formats";
 import { importEpsBlob } from "./epsImport";
 import {
   doc,
+  type DocSession,
   finishSessionSave,
   getActiveSession,
   getSessions,
@@ -87,6 +88,7 @@ interface PickerType {
 interface FsWritable {
   write(data: string | Uint8Array): Promise<void>;
   close(): Promise<void>;
+  abort?(): Promise<void>;
 }
 interface FsFileHandle {
   name: string;
@@ -175,7 +177,18 @@ export type SaveTarget =
   | { kind: "handle"; handle: FsFileHandle; format: SaveFormat; name: string }
   | { kind: "path"; path: string; format: SaveFormat; name: string };
 
-const saveTargets = new Map<string, SaveTarget>();
+/** Each with the tab's `loads` at the time: another file loaded into the same tab ends the binding (see {@link activeSaveTarget}). */
+const saveTargets = new Map<string, { target: SaveTarget; loads: number }>();
+
+function bindTarget(session: DocSession, target: SaveTarget): void {
+  saveTargets.set(session.id, { target, loads: session.loads ?? 0 });
+}
+
+/** Binds the active tab to the file it was just loaded from - unless nothing could be read from it, when a Save must ask first instead of overwriting the file with an empty drawing. */
+function bindLoaded(target: SaveTarget): void {
+  if (doc.all().length === 0 && doc.records("blocks").length === 0) return;
+  bindTarget(getActiveSession(), target);
+}
 
 /** The format a filename implies, or null when it isn't something we can write (DWG, 3D models). */
 function writableFormat(name: string): SaveFormat | null {
@@ -190,7 +203,9 @@ function activeSessionId(): string {
 
 /** The file the active tab would overwrite on a plain Save, or null if it has none yet. */
 export function activeSaveTarget(): SaveTarget | null {
-  return saveTargets.get(activeSessionId()) ?? null;
+  const session = getActiveSession();
+  const bound = saveTargets.get(session.id);
+  return bound && bound.loads === (session.loads ?? 0) ? bound.target : null;
 }
 
 /**
@@ -201,14 +216,14 @@ export function activeSaveTarget(): SaveTarget | null {
 export function bindSavePath(path: string, name = path.split(/[\\/]/).pop() ?? path): void {
   const format = writableFormat(name);
   if (!format) return;
-  saveTargets.set(activeSessionId(), { kind: "path", path, format, name });
+  bindLoaded({ kind: "path", path, format, name });
 }
 
 /** Binds the active tab to a File System Access handle (web file browser / pickers). */
 export function bindSaveHandle(handle: FsFileHandle): void {
   const format = writableFormat(handle.name);
   if (!format) return;
-  saveTargets.set(activeSessionId(), { kind: "handle", handle, format, name: handle.name });
+  bindLoaded({ kind: "handle", handle, format, name: handle.name });
 }
 
 function toBase64(bytes: Uint8Array): string {
@@ -220,8 +235,13 @@ function toBase64(bytes: Uint8Array): string {
 async function writeTarget(target: SaveTarget, text: string | Uint8Array): Promise<void> {
   if (target.kind === "handle") {
     const writable = await target.handle.createWritable();
-    await writable.write(text);
-    await writable.close();
+    try {
+      await writable.write(text);
+      await writable.close();
+    } catch (err) {
+      await writable.abort?.().catch(() => undefined); // the file keeps its old content
+      throw err;
+    }
     emitFileSaved({ name: target.name, handle: target.handle });
     return;
   }
@@ -232,10 +252,10 @@ async function writeTarget(target: SaveTarget, text: string | Uint8Array): Promi
   emitFileSaved({ name: target.name, path: target.path });
 }
 
-function noticeSaved(name: string, lost: string | null): void {
+function noticeSaved(sessionId: string, name: string, lost: string | null): void {
   // Said once per tab, not on every Ctrl+S.
-  if (lost && lossShown.get(activeSessionId()) !== lost) {
-    lossShown.set(activeSessionId(), lost);
+  if (lost && lossShown.get(sessionId) !== lost) {
+    lossShown.set(sessionId, lost);
     useApp.getState().setFileWarnings([lost]);
   }
   useApp.getState().setSaveNotice({ kind: "saved", message: t("notice.saved", { name }), at: Date.now() });
@@ -284,52 +304,61 @@ export async function saveDrawing(format: SaveFormat, suggestedName?: string, mo
     useApp.getState().setSaveNotice({ kind: "error", message: t("notice.modelViewOnly"), at: Date.now() });
     return;
   }
-  const text = serialize(format);
-  const lost = dxfLoss(format);
   const { mime, description } = saveFormats()[format];
   const w = window as WindowWithFS;
-  const sessionId = activeSessionId();
+  const session = getActiveSession();
+  const revision = session.doc.revision;
   const name = suggestedName ?? defaultSaveName(format);
+  /** Says so rather than leaving a save that looks simply ignored. */
+  const failed = (err: unknown, file: string, target: string) => {
+    useApp.getState().setSaveNotice({ kind: "error", message: t("notice.cantWrite", { name: file }), at: Date.now() });
+    reportError(err, "save", { format, target });
+  };
+  let text: string | Uint8Array;
+  let lost: string | null;
+  try {
+    text = serialize(format);
+    lost = dxfLoss(format);
+  } catch (err) {
+    failed(err, name, "none");
+    return;
+  }
+  /** A copy leaves the tab as it was: its own file, name and unsaved changes. So does a block written out to a file - its editor is saved only into its drawing. */
+  const finish = (file: string) => {
+    if (mode !== "save-copy" && !session.blockEdit) finishSessionSave(file, session.id, revision);
+    noticeSaved(session.id, file, lost);
+    track("file_saved", { format, mode });
+  };
 
   if (mode === "save") {
-    const target = saveTargets.get(sessionId);
+    const target = activeSaveTarget();
     if (target && target.format === format) {
       try {
         await writeTarget(target, text);
-        finishSessionSave(target.name);
-        noticeSaved(target.name, lost);
-        track("file_saved", { format, mode });
+        finish(target.name);
         return;
       } catch (err) {
-        // Target went stale (file moved/deleted, permission revoked). Say so
-        // rather than silently reopening the picker, which looks like the save
-        // was simply ignored.
-        useApp.getState().setSaveNotice({
-          kind: "error",
-          message: t("notice.cantWrite", { name: target.name }),
-          at: Date.now(),
-        });
-        reportError(err, "save", { format, target: target.kind });
+        // Target went stale (file moved/deleted, permission revoked): say so, then ask for another place.
+        failed(err, target.name, target.kind);
       }
     }
   }
 
   if (typeof w.showSaveFilePicker === "function") {
+    let file = name;
     try {
       const handle = await w.showSaveFilePicker({
         suggestedName: name,
         types: [{ description, accept: { [mime]: [`.${fileExtension(format)}`] } }],
       });
-      await writeTarget({ kind: "handle", handle, format, name: handle.name }, text);
-      if (mode !== "save-copy") {
-        saveTargets.set(sessionId, { kind: "handle", handle, format, name: handle.name });
-      }
-      finishSessionSave(handle.name);
-      noticeSaved(handle.name, lost);
-      track("file_saved", { format, mode });
+      file = handle.name;
+      const target: SaveTarget = { kind: "handle", handle, format, name: handle.name };
+      await writeTarget(target, text);
+      if (mode !== "save-copy" && !session.blockEdit) bindTarget(session, target);
+      finish(handle.name);
     } catch (err) {
       // The user dismissing the picker throws AbortError — treat as a no-op.
-      if ((err as DOMException)?.name !== "AbortError") throw err;
+      if ((err as DOMException)?.name !== "AbortError") failed(err, file, "handle");
     }
     return;
   }
@@ -338,9 +367,7 @@ export async function saveDrawing(format: SaveFormat, suggestedName?: string, mo
     // The system dialog can be cancelled, so only report a save it confirmed.
     const saved = await androidSave(name, new Blob([text as BlobPart], { type: mime }));
     if (saved === null) return;
-    finishSessionSave(saved);
-    noticeSaved(saved, lost);
-    track("file_saved", { format, mode });
+    finish(saved);
     return;
   }
 
@@ -353,9 +380,7 @@ export async function saveDrawing(format: SaveFormat, suggestedName?: string, mo
   a.download = name;
   a.click();
   URL.revokeObjectURL(url);
-  finishSessionSave(name);
-  noticeSaved(name, lost);
-  track("file_saved", { format, mode });
+  finish(name);
 }
 
 /** Plain "Save": overwrites the active tab's bound file in its own format, defaulting to DXF if it has none. */

@@ -108,7 +108,8 @@ function Editor({ draft, close }: { draft: NonNullable<ReturnType<typeof useMTex
   };
 
   return (
-    <div className="cmdpalette-backdrop" onMouseDown={close} data-testid="mtext-editor">
+    // A click outside keeps the text, as in AutoCAD: only Esc and the cross throw it away.
+    <div className="cmdpalette-backdrop" onMouseDown={ok} data-testid="mtext-editor">
       <div
         className="shortcuts-panel"
         onMouseDown={(e) => e.stopPropagation()}
