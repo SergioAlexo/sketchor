@@ -823,6 +823,7 @@
   "quickedit.radius": "Радіус",
   "dimvalue.driving": "Керувальний · Enter застосовує · Esc скасовує",
   "dimvalue.reference": "Довідковий · Enter робить його керувальним",
+  "dimvalue.scalesAll": "Enter змінить масштаб усього ескізу × {factor}",
   "dimvalue.angle": "Кут",
   "dimvalue.label": "Значення розміру",
   "viewport.typedHint": "довжина · довж<кут · x,y · @dx,dy",

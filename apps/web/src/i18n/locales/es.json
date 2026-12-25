@@ -763,6 +763,7 @@
   "quickedit.radius": "Radio",
   "dimvalue.driving": "Controla · Entrar aplica · Esc cancela",
   "dimvalue.reference": "Referencia · Entrar hace que controle",
+  "dimvalue.scalesAll": "Entrar escala todo el boceto × {factor}",
   "dimvalue.angle": "Ángulo",
   "dimvalue.label": "Valor de la cota",
   "viewport.typedHint": "longitud · long<ángulo · x,y · @dx,dy",

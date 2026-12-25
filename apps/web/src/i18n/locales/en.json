@@ -739,6 +739,7 @@
   "quickedit.radius": "Radius",
   "dimvalue.driving": "Driving · Enter applies · Esc cancels",
   "dimvalue.reference": "Reference · Enter makes it driving",
+  "dimvalue.scalesAll": "Enter scales the whole sketch × {factor}",
   "dimvalue.angle": "Angle",
   "dimvalue.label": "Dimension value",
   "viewport.typedHint": "length · len<angle · x,y · @dx,dy",

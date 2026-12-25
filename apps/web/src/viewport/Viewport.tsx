@@ -43,6 +43,7 @@ import {
   drawOrderOf,
   currentTextStyleFields,
   autoscaleCommands,
+  autoscaleFactor,
   fromAnnotated,
   getBlock,
   paramChoices,
@@ -624,9 +625,12 @@ export function Viewport() {
     return null;
   };
 
+  /** SK-01: whether the first size typed into this drawing scales all of it. */
+  const scalesWholeSketch = (): boolean => useApp.getState().drawingMode === "sketch" && doc.settings.autoscale !== false;
+
   const finishDimEdit = (dim: DimensionEntity, value: number, expression: string | undefined, driving: boolean) => {
     // SK-01: in Sketch mode the first real size scales the whole sketch in proportion (`autoscale off` turns it off).
-    const scaled = driving && useApp.getState().drawingMode === "sketch" && doc.settings.autoscale !== false ? autoscaleCommands(doc, dim.id, value, expression) : null;
+    const scaled = driving && scalesWholeSketch() ? autoscaleCommands(doc, dim.id, value, expression) : null;
     bus.execute(scaled ?? { type: "update-entity", entity: withDimValue(dim, value, expression, (id) => doc.get(id), driving) });
     setDimEdit(null);
     redraw();
@@ -2279,7 +2283,14 @@ export function Viewport() {
         const v = dimEditValue(dim, lookup);
         const initial = dim.expression ?? (angle ? String(Math.round(((v * 180) / Math.PI) * 1e6) / 1e6) : formatLength(v, useApp.getState().displayUnit));
         const why = cannotDrive(dim, lookup);
-        const hint = why ? coreText(why) : (dim.driving ? t("dimvalue.driving") : t("dimvalue.reference"));
+        const unit = useApp.getState().displayUnit;
+        const hint = (text: string) => {
+          if (why) return coreText(why);
+          const typedValue = text !== initial && scalesWholeSketch() && parseDimValue(text, dimValueKind(dim), paramEnv(doc.records(PARAMS_TABLE)), 1 / factorFromMm(unit));
+          const factor = typedValue && typedValue.ok ? autoscaleFactor(doc, dim.id, typedValue.value) : null;
+          if (factor !== null) return t("dimvalue.scalesAll", { factor: Number(factor.toPrecision(4)) });
+          return dim.driving ? t("dimvalue.driving") : t("dimvalue.reference");
+        };
         return (
           <DimValueBox
             key={dimEdit.id}
