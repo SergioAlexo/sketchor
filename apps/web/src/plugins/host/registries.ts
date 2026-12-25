@@ -80,6 +80,7 @@ export interface CommandListItem {
 export function listActions(): CommandListItem[] {
   const out: CommandListItem[] = [];
   for (const [id, reg] of commands) {
+    if (reg.contribution.handoff) continue; // nothing to hand it from a palette
     out.push({ id, pluginId: reg.pluginId, title: reg.contribution.title, icon: reg.contribution.icon, kind: "command" });
   }
   for (const [id, reg] of generators) {
@@ -103,6 +104,12 @@ export async function runCommand(id: string, input?: unknown): Promise<void> {
   const reg = commands.get(id);
   if (!reg) throw new Error(`No such command "${id}"`);
   await reg.host.invoke("command", id, input);
+}
+
+/** `commands.run`: one plugin handing data to another, through a command the other declared `handoff`. */
+export async function runHandoff(id: string, input: unknown): Promise<void> {
+  if (!commands.get(id)?.contribution.handoff) throw new Error(`No plugin accepts "${id}"`);
+  await runCommand(id, input);
 }
 
 /**

@@ -164,6 +164,7 @@
           <button type="button" id="save-report" data-t="saveReport"></button>
           <button type="button" id="save-pdf" hidden data-t="savePdf"></button>
           <button type="button" id="confirm" class="primary" data-t="confirm"></button>
+          <button type="button" id="send-to-load" data-t="sendToLoad" data-t-title="sendToLoadHint"></button>
         </div>
       </section>
     </fieldset>
@@ -482,6 +483,7 @@
       $("review").textContent = plan.review === "confirmed" ? T.confirmed : T.draft;
       $("fit-custom-pallets").hidden = !plan.pallets.some(pallet => pallet.baseSource === "custom" && pallet.placements.length);
       $("confirm").disabled = plan.review === "confirmed" || Boolean(plan.unplaced.length) || plan.pallets.some(pallet => !pallet.placements.length);
+      $("send-to-load").disabled = plan.review !== "confirmed";
       $("unplaced").hidden = !plan.unplaced.length;
       const unplacedRows = new Map();
       for (const item of plan.unplaced) {
@@ -569,6 +571,7 @@
     }));
     $("confirm").onclick = () => edit("confirm");
     $("save-report").onclick = () => request("save-report", { unit: $("units").value });
+    $("send-to-load").onclick = () => request("send-to-load");
     $("save-pdf").onclick = () => request("save-pdf");
     $("undo").onclick = () => request("undo");
     $("redo").onclick = () => request("redo");

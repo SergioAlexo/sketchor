@@ -9,6 +9,9 @@ const GROUP_PREFIX = "pallet-plan:";
 
 const owned = <T extends Entity>(entity: T): T => ({ ...entity, id: ENTITY_PREFIX + entity.id });
 
+/** Whether this drawing is a pallet layout: a load plan drawn into it would land on top of the products. */
+export const hasPalletDrawing = (model: DocumentReadModel): boolean => model.entities.some(entity => entity.layer === PALLET_PLAN_LAYER);
+
 export function clearPalletDrawing(model: DocumentReadModel): Command[] {
   const groups = model.groups.filter(group => group.id.startsWith(GROUP_PREFIX));
   const oldMembers = new Set(groups.flatMap(group => group.members));
