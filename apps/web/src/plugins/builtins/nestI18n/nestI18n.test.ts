@@ -10,7 +10,7 @@
  * The last block runs the real panel in jsdom against the real plugin.
  */
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 // @ts-expect-error jsdom ships no types and the repo has none installed
 import { JSDOM } from "jsdom";
 import { entitiesToDxf } from "@sketchor/core";
@@ -144,6 +144,22 @@ describe("the running panel", () => {
     expect(again.lang()).toBe("uk");
     await again.pick("[data-lang]", "");
     expect(again.lang()).toBe("en");
+  });
+
+  it("SK-03 / NF-03: says where a drawing is open, and closes it once the join tolerance allows", async () => {
+    const at = (x: number, y: number) => ({ x: x * 25.4, y: y * 25.4 });
+    const open = [polyline([at(0, 0), at(10, 0), at(10, 5), at(0, 5), at(0, 0.01)], false)];
+    const halves = [polyline([at(0, 0), at(10, 0), at(10, 5)], false), polyline([at(10, 5), at(0, 5), at(0, 0.01)], false)];
+    const p = await start(["uk"]);
+    await p.send({ type: "job-set", patch: { timeMs: 0, outputUnit: "indec", thickness: { v: "3", u: "mm" } } });
+    await p.send({ type: "add-files", files: [{ name: "half.dxf", text: entitiesToDxf(halves, 1, 1 / 25.4) }] });
+    expect(p.text()).toMatch(/half\.dxf: Замкненого контуру немає, незамкнених фігур: 1\. Розрив 0\.01 in у точці \(0, 0(\.01)?\)/);
+    await p.send({ type: "add-files", files: [{ name: "lid.dxf", text: entitiesToDxf([rect(200, 100), ...open], 1, 1 / 25.4) }] });
+    expect(p.$("[data-drop=parts]").textContent).toContain("Незамкнених фігур, які пропущено: 1");
+    await p.pick("[data-id=joinGap]", "0.3");
+    await vi.waitFor(() => expect((p.store.get("job") as { joinTolerance?: number }).joinTolerance).toBe(0.3));
+    await p.send({ type: "add-files", files: [{ name: "half.dxf", text: entitiesToDxf(halves, 1, 1 / 25.4) }] });
+    expect(p.$("[data-drop=parts]").textContent).toContain("half.dxf");
   });
 
   it.each(others)("%s: every tab and a finished nest render with the same controls as in English and no leftover placeholder", async (l) => {

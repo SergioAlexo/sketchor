@@ -228,3 +228,33 @@ describe("buildCutPlan — arc lead-ins", () => {
     expect(Math.hypot(outer.pierce.x - outer.leadIn.x, outer.pierce.y - outer.leadIn.y)).toBeCloseTo(3, 6);
   });
 });
+
+/** SK-03: an outline with a hair of a gap nests, is quoted and is drawn as a part, so leaving it uncut would only be noticed at the machine. */
+describe("outlines that almost close", () => {
+  const nearly = (gap: number, x = 0): Entity[] => {
+    const es = rectLines(`g${x}`, x, 0, 50, 30);
+    return [...es.slice(0, 3), line(`g${x}3`, { x, y: 30 }, { x, y: gap })];
+  };
+  const place = (outerEntities: Entity[], holeEntities: Entity[] = []): GcodePlacement => ({ id: "p", number: 4, outerEntities, holeEntities });
+
+  it.each([1e-4, 0.005, 0.015])("cuts one with a %d mm gap, which the nest counts as closed, and a hole the same", (gap) => {
+    const plan = buildCutPlan([place(rectLines("o", -20, -20, 200, 100), nearly(gap))]);
+    expect(plan.warnings).toEqual([]);
+    expect(plan.features.map((f) => f.role)).toEqual(["hole", "outer"]);
+    expect(buildCutPlan([place(nearly(gap))]).features).toHaveLength(1);
+  });
+
+  it("cuts a wider one only at the tolerance the parts were found with, and says where it is open otherwise", () => {
+    expect(buildCutPlan([place(nearly(0.2))], { joinTolerance: 0.3 }).features).toHaveLength(1);
+    const plan = buildCutPlan([place(nearly(0.2))]);
+    expect(plan.features).toEqual([]);
+    expect(plan.warnings).toEqual([expect.stringMatching(/^part #4: outer profile is open: gap of 0\.2 mm at \(0, 0(\.2)?\) — part not cut$/)]);
+  });
+
+  it("still cuts the part around a hole that is open, and names the hole's gap", () => {
+    const plan = buildCutPlan([place(rectLines("o", -20, -20, 200, 100), nearly(0.4, 10))]);
+    expect(plan.features.map((f) => f.role)).toEqual(["outer"]);
+    expect(plan.warnings[0]).toMatch(/^part #4: a hole's outline is open: gap of 0\.4 mm at \(10, /);
+    expect(buildCutPlan([place(rectLines("o", -20, -20, 200, 100), [line("s", { x: 0, y: 0 }, { x: 9, y: 0 })])]).warnings[0]).toContain("a piece at (0, 0) meets nothing");
+  });
+});

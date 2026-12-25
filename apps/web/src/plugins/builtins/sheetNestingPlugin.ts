@@ -36,7 +36,11 @@ import {
   parseTubeInput,
   FALLBACK_RAPID_MM_PER_MIN,
   type PartPiece,
+  DEFAULT_JOIN_TOLERANCE,
+  MAX_JOIN_TOLERANCE,
+  narrowestGap,
   openChainMarks,
+  untiedJoints,
   type OpenChainInfo,
   fmtDuration,
   fmtMm,
@@ -266,6 +270,17 @@ export function recFromExtracted(
   };
 }
 
+/** SK-03: what is open in a file and where, in the file's own coordinates (`per` = mm in one of its units), so it can be found there. */
+function openChainsText(chains: OpenChainInfo[], per: number, nothingClosed: boolean): string {
+  const n = chains.length;
+  const at = narrowestGap(chains)!;
+  const v = (mm: number) => String(Math.round((mm / per) * 1000) / 1000);
+  const x = v(at.at.x), y = v(at.at.y);
+  const len = `${v(at.gap ?? 0)}${{ 1: " mm", 10: " cm", 1000: " m", 25.4: " in", 304.8: " ft" }[per] ?? ""}`;
+  if (nothingClosed) return at.gap === null ? `${n} open shape(s), no closed outline: a piece at (${x}, ${y}) meets nothing` : `${n} open shape(s), no closed outline: gap of ${len} at (${x}, ${y})`;
+  return at.gap === null ? `${n} open shape(s) ignored: a piece at (${x}, ${y}) meets nothing` : `${n} open shape(s) ignored: gap of ${len} at (${x}, ${y})`;
+}
+
 /** Parses one drawing file's text into parts. Never throws. `unit` forces the file's units ($INSUNITS code). */
 export function loadDxfFile(key: string, name: string, text: string, unit: number | null, joinTolerance?: number): FileRec {
   const base: FileRec = { key, name, text, unit, usedUnit: 0, unitGuessed: false, parts: [], warnings: [] };
@@ -281,14 +296,14 @@ export function loadDxfFile(key: string, name: string, text: string, unit: numbe
     const lookup = new Map(entities.map((e) => [e.id, e]));
     const { parts, openChains, notes } = extractPartsWithDiagnostics(entities, new Set(entities.map((e) => e.id)), { joinTolerance, singlePart: true });
     if (parts.length === 0) {
-      base.error = openChains.length > 0 ? `${openChains.length} open shape(s) - no closed outline found` : "no closed shape found";
+      base.error = openChains.length > 0 ? openChainsText(openChains, forced, true) : "no closed shape found";
       return base;
     }
     // NT-01: one file is one part - separate outlines stay together, positioned as drawn.
     const merged = mergeIntoOnePart(parts, name)!;
     base.parts = [recFromExtracted(merged, `${key}#0`, lookup, notes.filter((n) => n.kind !== "multi-outer"), key)];
     if (parts.length > 1) base.warnings.push(`${parts.length} separate pieces - nested together as one part`);
-    if (openChains.length > 0) base.warnings.push(`${openChains.length} open shape(s) ignored`);
+    if (openChains.length > 0) base.warnings.push(openChainsText(openChains, forced, false));
     return base;
   } catch (err) {
     base.error = err instanceof Error ? err.message : String(err);
@@ -926,6 +941,7 @@ const plugin: PluginModule = {
       else if (patch.commonLine === false) delete next.commonLine;
       if (patch.leadIn === "arc") next.leadIn = "arc";
       else if (patch.leadIn === "line") delete next.leadIn;
+      if (patch.joinTolerance !== undefined) { const t = Math.max(0, Math.min(MAX_JOIN_TOLERANCE, num(patch.joinTolerance))); if (t > 0) next.joinTolerance = t; else delete next.joinTolerance; }
       if (typeof patch.postId === "string" && (builtinPost(patch.postId) || custom.posts.some((p) => p.id === patch.postId))) {
         if (patch.postId === DEFAULT_POST_ID) delete next.postId;
         else next.postId = patch.postId;
@@ -936,7 +952,10 @@ const plugin: PluginModule = {
       }
       // NT-02: a machine file fills the machine, bed and kerf (for the material and thickness) so the nest spaces parts the way that machine cuts.
       if (next.profileId && (patch.profileId !== undefined || patch.material !== undefined || patch.thickness !== undefined)) applyProfile(next);
+      const reread = next.joinTolerance !== job.joinTolerance;
       job = next;
+      // The tolerance decides which outlines close, so every drawing is read again with it.
+      if (reread) for (const set of [files, groupFiles]) for (const [k, f] of set) if (f.text) set.set(k, loadDxfFile(f.key, f.name, f.text, f.unit, job.joinTolerance));
       persistJob();
     };
 
@@ -1592,7 +1611,7 @@ const plugin: PluginModule = {
             return out;
           });
         });
-      return buildCutPlan(gp, { kerf: lastSheetKerf[sheetIndex] ?? jobParamsMm(job).kerf, tabs: job.tabCount ? { count: job.tabCount, width: job.tabWidth ?? DEFAULT_TAB_WIDTH_MM } : undefined, leadIn: job.leadIn ?? "line", ...(job.commonLine ? { commonLine: true } : {}) });
+      return buildCutPlan(gp, { kerf: lastSheetKerf[sheetIndex] ?? jobParamsMm(job).kerf, tabs: job.tabCount ? { count: job.tabCount, width: job.tabWidth ?? DEFAULT_TAB_WIDTH_MM } : undefined, leadIn: job.leadIn ?? "line", ...(job.commonLine ? { commonLine: true } : {}), joinTolerance: job.joinTolerance ?? DEFAULT_JOIN_TOLERANCE });
     };
 
     /** N-43: one sheet's cut order, pierces and dashed rapids, in a tab of its own so the result drawing is never touched. */
@@ -1720,7 +1739,8 @@ const plugin: PluginModule = {
         persistJob();
         persistFiles();
         await pushView();
-        notify(`${added} added, ${parts.length - added} already in the list - ${job.parts.length} part(s) in the job.${openChains.length > 0 ? ` ${openChains.length} open shape(s) skipped.` : ""}`);
+        const loose = untiedJoints(entities, model.constraints, new Set(parts.flatMap((p) => p.sourceIds)), job.joinTolerance);
+        notify(`${added} added, ${parts.length - added} already in the list - ${job.parts.length} part(s) in the job.${openChains.length > 0 ? ` ${openChains.length} open shape(s) skipped.` : ""}${loose > 0 ? ` ${loose} corner(s) only touch: with no constraint holding them, changing a size can open the outline.` : ""}`);
         return;
       }
 

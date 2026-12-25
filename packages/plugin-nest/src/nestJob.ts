@@ -189,6 +189,8 @@ const ROTATION_CODES: RotationCode[] = ["none", "flip", "r90", "r45", "r30", "r1
 const UNITS = ["in", "ft", "mm", "cm", "m"] as const;
 const MM_PER_IN = 25.4;
 const MAX_QTY = 100000;
+/** Widest gap (mm) in an outline the user may have closed for them; more would join things that are meant to be apart. */
+export const MAX_JOIN_TOLERANCE = 0.5;
 
 /** Default job: raster engine, aluminium on a laser, first standard sheet. */
 export function defaultJob(): NestJob {
@@ -355,7 +357,7 @@ export function parseNestJob(v: unknown): NestJob {
     gravity: oneOf(v.gravity, GRAVITIES, d.gravity),
     minHoleArea: Math.max(0, num(v.minHoleArea, 0)),
     searchLevel: oneOf(v.searchLevel, SEARCH_LEVELS, d.searchLevel),
-    ...(v.joinTolerance === undefined || v.joinTolerance === null ? {} : { joinTolerance: Math.max(0, Math.min(0.5, num(v.joinTolerance, 0))) }),
+    ...(num(v.joinTolerance, 0) > 0 ? { joinTolerance: Math.min(MAX_JOIN_TOLERANCE, num(v.joinTolerance, 0)) } : {}),
     ...(num(v.tabCount, 0) >= 1 ? { tabCount: Math.min(99, Math.floor(num(v.tabCount, 0))) } : {}),
     ...(num(v.tabWidth, 0) > 0 ? { tabWidth: Math.min(1000, num(v.tabWidth, 0)) } : {}),
     ...(v.leadIn === "arc" ? { leadIn: "arc" as const } : {}),

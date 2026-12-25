@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ArcEntity, CircleEntity, Entity, LineEntity, PolylineEntity } from "@sketchor/core";
-import { extractParts, extractPartsWithDiagnostics, openChainMarks } from "./partExtraction";
+import { extractParts, extractPartsWithDiagnostics, narrowestGap, openChainMarks, untiedJoints } from "./partExtraction";
 
 /**
  * N-01: the panel's part list has to reflect what a laser actually cuts —
@@ -344,5 +344,29 @@ describe("openChainMarks (NF-03b)", () => {
   it("marks nothing once the outline closes", () => {
     const lines = square(0);
     expect(openChainMarks(extractPartsWithDiagnostics(lines, allIds(lines)).openChains, fmt)).toEqual([]);
+  });
+
+  it("labels the gaps between two halves, not the distance across each half", () => {
+    const pl = (id: string, points: { x: number; y: number }[]): Entity => ({ id, type: "polyline", closed: false, points });
+    const halves = [pl("a", [{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 20 }]), pl("b", [{ x: 40, y: 20.3 }, { x: 0, y: 20.3 }, { x: 0, y: 0.1 }])];
+    const { openChains } = extractPartsWithDiagnostics(halves, allIds(halves));
+    expect(openChainMarks(openChains, fmt).flatMap((m) => m.label ?? []).sort()).toEqual(["gap 0.10 mm", "gap 0.30 mm"]);
+    const at = narrowestGap(openChains)!;
+    expect(at.gap).toBeCloseTo(0.1, 6);
+    expect(at.at.x).toBeCloseTo(0, 6);
+    expect(narrowestGap([])).toBeNull();
+  });
+});
+
+/** SK-03: only a constraint can move geometry by itself, so only then is an untied corner worth a word. */
+describe("untiedJoints", () => {
+  const P = (x: number, y: number) => ({ x, y });
+  const tri: LineEntity[] = [[P(0, 0), P(20, 0)], [P(20, 0), P(0, 20)], [P(0, 20), P(0, 0)]].map(([a, b], i) => ({ id: `l${i}`, type: "line", a: a!, b: b! }));
+  const tie = (i: number) => ({ id: `c${i}`, type: "coincident" as const, a: { entityId: `l${i}`, point: "b" as const }, b: { entityId: `l${(i + 1) % 3}`, point: "a" as const } });
+  it("counts the corners no constraint holds, and stays silent on a drawing with no constraints", () => {
+    const ids = allIds(tri);
+    expect(untiedJoints(tri, [], ids)).toBe(0);
+    expect(untiedJoints(tri, [tie(0)], ids)).toBe(2);
+    expect(untiedJoints(tri, [tie(0), tie(1), tie(2)], ids)).toBe(0);
   });
 });

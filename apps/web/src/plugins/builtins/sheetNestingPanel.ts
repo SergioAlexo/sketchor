@@ -267,7 +267,8 @@ ${TOOLPATH_PLAYER_JS}
         h += "</div><div class='grid2'>";
         h += "<label class='fld' title='" + esc(ras ? "" : S.naAccuracy) + "'><span class='t'>" + T.accuracy + "</span><select data-id='accuracy' data-set='accuracy'" + (ras ? "" : " disabled") + ">" + optionsHtml(T.acc, j.accuracy) + "</select></label>";
         h += "<label class='fld' title='" + esc(ras ? "" : S.naTime) + "'><span class='t'>" + T.time + "</span><select data-id='timeMs' data-set='timeMs'" + (ras ? "" : " disabled") + ">" + optionsHtml(T.times, j.timeMs, [0, 10000, 30000, 120000]) + "</select></label>";
-        h += "<label class='fld'><span class='t'>" + T.units + "</span><select data-id='outputUnit' data-set='outputUnit'>" + optionsHtml(T.unitNames, j.outputUnit) + "</select></label></div>";
+        h += "<label class='fld'><span class='t'>" + T.units + "</span><select data-id='outputUnit' data-set='outputUnit'>" + optionsHtml(T.unitNames, j.outputUnit) + "</select></label>";
+        h += "<label class='fld' title='" + esc(S.joinGapHint) + "'><span class='t'>" + T.joinGap + "</span><input data-id='joinGap' data-joingap='1' value='" + esc(j.joinTolerance || "") + "' placeholder='0.02 mm'></label></div>";
         h += "<h4 style='margin-top:6px'>" + T.trueOpts + "</h4><div class='grid2'>";
         h += "<label class='fld' title='" + esc(ras ? S.naGravity : "") + "'><span class='t'>" + T.gravity + "</span><select data-id='gravity' data-set='gravity'" + (ras ? " disabled" : "") + ">" + optionsHtml(T.grav, j.gravity) + "</select></label>";
         h += "<label class='fld' title='" + esc(ras ? S.naSearch : "") + "'><span class='t'>" + T.search + "</span><select data-id='searchLevel' data-set='searchLevel'" + (ras ? " disabled" : "") + ">" + optionsHtml(T.searches, j.searchLevel) + "</select></label>";
@@ -773,6 +774,8 @@ ${TOOLPATH_PLAYER_JS}
       });
       document.addEventListener("change", (e) => {
         const t = e.target, d = t.dataset;
+        // On leaving the field, not per keystroke: every drawing is read again.
+        if (d.joingap) { setJob({ joinTolerance: Number(t.value.replace(",", ".").replace(/\s*mm$/, "")) || 0 }); return; }
         if (d.lang) { setLang(t.value); post({ type: "set-language", language: langPick }); render(); return; }
         if (d.ck && t.tagName === "SELECT") { draftOf(d.ck)[d.cf] = t.value; if (d.rerender || d.cf === "unit") render(); return; }
         if (d.ck && t.type === "checkbox") { draftOf(d.ck)[d.cf] = t.checked; return; }
