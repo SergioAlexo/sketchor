@@ -114,7 +114,7 @@ export function changeEquation(spline: SplineEntity, text: string, env: ParamEnv
   const nurbs = interpolateNurbs(fitPoints);
   if (!nurbs) return { error: "the formulas give a single point" };
   const { weights: _weights, startTangent: _start, endTangent: _end, ...rest } = spline;
-  return { spline: { ...rest, ...nurbs, fitPoints, equation: spec } };
+  return { spline: { ...rest, ...nurbs, fitPoints, equation: { ...spec, samples: spec.samples ?? CURVE_SAMPLES } } };
 }
 
 /** The spline through the curve's points, offset by `origin`; never throws. */
