@@ -4,8 +4,8 @@
 <!--
   Repeatable measurement of what a big drawing costs to pan and zoom, through the app's own `render()`.
   Run `npm run dev` and open /bench-render.html (dev only: the production build has index.html as its one entry).
-  "js" is the time spent inside render(); "frame" is the time between animation frames, which also counts the
-  browser's rasteriser. For numbers under 16 ms start the browser with
+  "js" is the time spent inside render() (median); "frame" is the time of a whole run divided by its frames, waiting
+  for the GPU to finish the last one, so it counts everything. "worst" is the longest gap between two animation frames. For numbers under 16 ms start the browser with
   --disable-gpu-vsync --disable-frame-rate-limit, or "frame" stops at the display's refresh rate.
   No pixel is read back while timing: a few getImageData calls make Chromium move the canvas to the CPU for good.
   ?n=10000,50000,200000  &kinds=mixed,runs,dashed,dots  &zoom=fit,mid,close  &frames=40  &gpu=1 (GPU drawing layer)

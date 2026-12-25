@@ -508,13 +508,15 @@ detailed plans, with what is done and what is still open, are
 [`docs/cad-fidelity-plan.md`](docs/cad-fidelity-plan.md),
 [`docs/sketching-tools-roadmap.md`](docs/sketching-tools-roadmap.md) and
 [`docs/peer-research-roadmap.md`](docs/peer-research-roadmap.md). Two larger
-things are not started:
+things are still open:
 
 1. **AI assistant in the app** — a chat panel backed by the Claude API whose
    tools emit `Command[]` proposals ("draw a 40x20 slot centered on the
    origin"). Proposals render as dashed previews; the user accepts or rejects.
-2. **Rendering scale-up** — swap the Canvas2D renderer for WebGPU behind the
-   same `render()` interface once drawings get large.
+2. **Rendering scale-up** — the bulk strokes of big drawings can be drawn with
+   WebGPU behind the same `render()` interface: "GPU drawing (experimental)" in
+   the update menu, off by default. Open: turning it on by default, hatches and
+   text on the GPU, and faster buffer rebuilds while editing very big drawings.
 
 ## Contributing
 

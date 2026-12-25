@@ -75,6 +75,16 @@ Every entity may carry `drawOrder` (absent = 0, lower paints first, ties in docu
 paints or writes a list of entities must sort it with `inDrawOrder` (or group with `layerRuns` when it groups by
 layer), and anything picking at a point should prefer the higher one.
 
+## Drawing big drawings fast (`packages/core/src/render2d/`)
+
+`displayListOf(doc, space, anno)` (order, colours, linetypes, bounds, a block instance's plain parts) is rebuilt only when `doc.revision` changes; a
+new thing that affects how an entity looks must bump the revision or be read per frame. `StrokeBatcher` shares one path between
+entities that look alike without changing what paints over what (`PaintGrid`); anything that is not a plain stroke goes through
+`other(bounds, draw)`. The opt-in "GPU drawing (experimental)" (`apps/web/src/viewport/gpu/`, off by default, switch in the update popover)
+draws `strokeBuffers.ts` data with WebGPU in stages between which the canvas draws its entities; the layer is copied into the one 2D
+canvas, so `render()` stays the interface, and any failure falls back to the canvas. `STROKE_WORDS`/flags are mirrored in `strokes.wgsl.ts`.
+Change how strokes look in both. Measure with `apps/web/bench-render.html` (never `getImageData` the measured canvas: Chromium moves it to the CPU).
+
 ## MTEXT (`packages/core/src/mtext/`, plan D-04)
 
 `MTextEntity.text` holds the MTEXT inline codes verbatim; `parse.ts` (`parseMtext`/`serializeMtext`, never throws) is the grammar, `layout.ts` (`layoutMText`) the one pure word-wrap layout (text measured by `setMTextMetrics`, default = stroke-font estimate) that the canvas draws and `explode.ts` turns into TEXT runs + rules + solid HATCH background. `explodeDimensions` also explodes MTEXT, which is how R12 DXF, SVG, PDF and EPS show it; AC1032 writes a real MTEXT (`dxfw/entities.ts`). The web editor (`apps/web/src/mtext/`) is a contentEditable bridged by `domCodec.ts` - the DOM is a view of the codes, never the source of truth.

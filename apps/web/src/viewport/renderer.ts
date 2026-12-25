@@ -10,6 +10,7 @@ import {
   resolveColor,
   resolveLinetype,
   displayListOf,
+  type DisplayList,
   effectiveLtscale,
   isPlainStroke,
   plainStrokeBounds,
@@ -36,6 +37,8 @@ import type { MeasureResult } from "../state/store";
 import { gridStep, worldToScreen, type View } from "./view";
 import { classifyForView, regionWorthDrawing, viewWorldRect, type WorldRect } from "./cull";
 import type { Snap } from "./snapping";
+import { useGpuDrawing } from "./gpu/gpuDrawing";
+import { canvasStages, strokeColors } from "./gpu/strokeColors";
 import { getCachedImage } from "./imageCache";
 import { beginHatchFrame } from "./hatchRender";
 import { span } from "@sketchor/core";
@@ -215,10 +218,10 @@ function renderTimed(
     if (points) points.push({ x, y });
     else specks.set(key, [{ x, y }]);
   };
-  const batch = new StrokeBatcher(ctx, paperV, width, height);
+  let batch = new StrokeBatcher(ctx, paperV, width, height);
   const { source, shown: drawn, layer, bounds: box } = list;
   const noDof = !ui.dofStates || ui.dofStates.size === 0;
-  for (let i = 0; i < source.length; i++) {
+  const drawOne = (i: number): void => {
     const entity = source[i];
     const selected = ui.selection.has(entity.id);
     const isReference = entity.id === ui.referenceEdgeId;
@@ -226,8 +229,8 @@ function renderTimed(
     const special = selected || isReference || isHovered;
     const minX = box[i * 4], minY = box[i * 4 + 1], maxX = box[i * 4 + 2], maxY = box[i * 4 + 3];
     const known = minX === minX && !special; // not NaN
-    if (known && (maxX < onScreen.minX || minX > onScreen.maxX || maxY < onScreen.minY || minY > onScreen.maxY)) continue;
-    if (ui.hiddenLayers.has(layer[i])) continue;
+    if (known && (maxX < onScreen.minX || minX > onScreen.maxX || maxY < onScreen.minY || minY > onScreen.maxY)) return;
+    if (ui.hiddenLayers.has(layer[i])) return;
     // A locked layer is background, not geometry you are working on.
     const alpha = ui.lockedLayers.has(layer[i]) ? 0.45 : 1;
     const color = isReference
@@ -242,18 +245,28 @@ function renderTimed(
     if (known) {
       if (Math.max(maxX - minX, maxY - minY) * paperV.scale < SPECK_PX) {
         speck(alpha, color, (minX + maxX) / 2, (minY + maxY) / 2);
-        continue;
+        return;
       }
-      if (!shown.fill) {
-        batch.stroke(shown, minX, minY, maxX, maxY, { color, lineWidth: 1.5, linetype, ltscale: list.ltscale[i], alpha });
-        continue;
+      const parts = list.strokes[i];
+      if (parts) {
+        if (parts.length === 1 && parts[0] === shown) {
+          batch.stroke(shown, minX, minY, maxX, maxY, { color, lineWidth: 1.5, linetype, ltscale: list.ltscale[i], alpha });
+          return;
+        }
+        // A block instance: its parts keep their own colour, as in drawEntity, unless the instance is tinted.
+        const own = color === (shown.color ?? COLORS.entity);
+        for (const part of parts) {
+          const b = plainStrokeBounds(part);
+          if (b) batch.stroke(part, b.minX, b.minY, b.maxX, b.maxY, { color: own ? (part.color ?? color) : color, lineWidth: 1.5, linetype: part.linetype ?? linetype, ltscale: effectiveLtscale(ltscale, part), alpha });
+        }
+        return;
       }
     } else {
       const vis = classifyForView(shown, onScreen, paperV.scale);
-      if (vis.vis === "offscreen") continue;
+      if (vis.vis === "offscreen") return;
       if (vis.vis === "speck" && !special) {
         speck(alpha, color, vis.at.x, vis.at.y);
-        continue;
+        return;
       }
     }
     batch.other(shown.type === "line" && shown.infinite ? null : kindBounds(shown), () => {
@@ -262,8 +275,21 @@ function renderTimed(
       drawEntity(ctx, paperV, shown, color, special ? 2 : 1.5, linetype, ltscale);
       if (selected) drawHandles(ctx, paperV, shown);
     });
+  };
+  // The experimental GPU layer takes the bulk of the strokes, stage by stage, and leaves the canvas the rest.
+  const gpu = beginGpuStrokes(ctx, paperV, width, height, list, ui);
+  if (gpu) {
+    gpu.left.forEach((indices, stage) => {
+      gpu.paint(stage);
+      if (indices.length === 0) return;
+      batch = new StrokeBatcher(ctx, paperV, width, height);
+      for (const i of indices) drawOne(i);
+      batch.flush();
+    });
+  } else {
+    for (let i = 0; i < source.length; i++) drawOne(i);
+    batch.flush();
   }
-  batch.flush();
 
   for (const [key, points] of specks) {
     const bar = key.indexOf("|");
@@ -372,6 +398,32 @@ function renderTimed(
 
   if (ui.boxSelect) drawBoxSelect(ctx, view, ui.boxSelect);
   if (ui.freeSelect) drawFreeSelect(ctx, view, ui.freeSelect);
+}
+
+/**
+ * Sets up the experimental GPU layer for this frame, or returns null when it is off, not ready or not suited to this
+ * drawing. `paint(s)` copies the strokes of stage `s` onto the canvas; `left[s]` are the entities the canvas then
+ * draws over them (selected and hovered ones always among them).
+ */
+function beginGpuStrokes(ctx: CanvasRenderingContext2D, view: View, width: number, height: number, list: DisplayList, ui: RenderUiState): { left: (readonly number[])[]; paint: (stage: number) => void } | null {
+  const layer = useGpuDrawing.getState().layer;
+  const buffers = layer?.buffersFor(list, view);
+  if (!layer || !buffers) return null;
+  const special = [...ui.selection, ui.referenceEdgeId, ui.hoverId];
+  const colors = strokeColors(ctx, list, { ink: COLORS.entity, hidden: ui.hiddenLayers, locked: ui.lockedLayers, special, tint: (id) => dofColour(ui, id), tinted: ui.dofStates });
+  if (!layer.begin(buffers, colors, view, width, height, ctx.getTransform().a, 1.5)) return null;
+  const rect = viewWorldRect(view, width, height, 4);
+  return {
+    left: canvasStages(list, buffers, special),
+    paint: (stage) => {
+      const image = layer.stage(buffers, stage, rect);
+      if (!image) return;
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(image, 0, 0);
+      ctx.restore();
+    },
+  };
 }
 
 /**

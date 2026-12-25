@@ -59,7 +59,9 @@ export function mixed(n: number, run: number, dashedShare = 0.05, offset = 0, ex
     } else out.push({ ...base, type: "ellipse", center: { x, y }, majorAxis: { x: r, y: r * 0.3 }, ratio: 0.5, start: 0, end: Math.PI * 2 } as Entity);
   }
   if (extras) {
-    out.splice(Math.floor(n / 3), 0, { id: "h1", type: "hatch", loops: [rect(offset + 40, offset + 40, 160, 120)], style: "normal", color: "#7fd962", paint: { kind: "pattern", name: "ANSI31", scale: 1, angle: 0 } } as unknown as Entity);
+    out.splice(0, 0, { id: "h1", type: "hatch", loops: [rect(offset + 40, offset + 40, 160, 120)], style: "normal", color: "#7fd962", paint: { kind: "pattern", name: "ANSI31", scale: 1, angle: 0 } } as unknown as Entity);
+    // Notes all through the drawing, some over what came before and some under what comes after.
+    for (let i = 60; i < out.length; i += 60) out.splice(i, 0, { id: `n${i}`, type: "text", at: { x: offset + rnd() * cols * cell, y: offset + (rnd() * n * cell) / cols }, text: `NOTE ${i}`, height: 12, rotation: 0, color: "#ff4040" } as Entity);
     for (let i = 5; i < n; i += 11) out[i] = { ...out[i], layer: "locked" } as Entity;
     out.push({ id: "p1", type: "point", p: { x: offset + 300, y: offset + 300 } } as Entity);
     out.push({ id: "x1", type: "line", infinite: true, a: { x: offset + 300, y: offset + 300 }, b: { x: offset + 400, y: offset + 320 } } as Entity);

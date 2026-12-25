@@ -3,6 +3,7 @@ import type { Entity } from "../entities";
 import { bulgeToArc } from "../geometry";
 import { kindBounds, kindTessellate } from "../kinds/registry";
 import { builtinLinetype, screenDashPattern } from "../linetypes";
+import { PaintGrid } from "./paintGrid";
 import type { View } from "./view";
 
 /**
@@ -106,11 +107,8 @@ export interface StrokeStyle {
 const MAX_BATCH = 128;
 /** A path of fewer entities than this is slower than stroking them one by one, where a lone line or arc takes a shortcut. */
 const MIN_BATCH = 8;
-/** Sides of the cells used to tell whether two things on screen can touch: small ones for small things, or a zoomed-out drawing has hundreds of entities per cell. */
-const FINE_PX = 8;
-const COARSE = 8;
-/** An entity over more fine cells than this is tracked in the coarse ones. */
-const BIG_CELLS = 64;
+/** Side of the grid cells used to tell whether two things on screen can touch: small, or a zoomed-out drawing has hundreds of entities per cell. */
+const CELL_PX = 8;
 
 interface Batch {
   style: StrokeStyle;
@@ -132,16 +130,8 @@ export class StrokeBatcher {
   private readonly openStyle: StrokeStyle[] = [];
   private lastStyle: StrokeStyle | null = null;
   private lastStyleId = -1;
-  private readonly cols: number;
-  private readonly rows: number;
-  private readonly coarseCols: number;
-  /** Per fine cell: 1 + index of the last step that put something small there. */
-  private readonly fine: Int32Array;
-  /** Per coarse cell: 1 + index of the last step that put something big there, and that put anything there. */
-  private readonly big: Int32Array;
-  private readonly any: Int32Array;
-  /** 1 + index of the last step that may have painted anywhere (bounds unknown). */
-  private barrier = 0;
+  /** Per cell: 1 + index of the last step that may have painted there. */
+  private readonly grid: PaintGrid;
 
   constructor(
     private readonly ctx: CanvasRenderingContext2D,
@@ -149,12 +139,7 @@ export class StrokeBatcher {
     width: number,
     height: number,
   ) {
-    this.cols = Math.max(1, Math.ceil(width / FINE_PX));
-    this.rows = Math.max(1, Math.ceil(height / FINE_PX));
-    this.coarseCols = Math.ceil(this.cols / COARSE);
-    this.fine = new Int32Array(this.cols * this.rows);
-    this.big = new Int32Array(this.coarseCols * Math.ceil(this.rows / COARSE));
-    this.any = new Int32Array(this.big.length);
+    this.grid = new PaintGrid(Math.max(1, Math.ceil(width / CELL_PX)), Math.max(1, Math.ceil(height / CELL_PX)));
   }
 
   /** A plain stroke ({@link isPlainStroke}); numbers are its world bounds. */
@@ -177,7 +162,7 @@ export class StrokeBatcher {
     this.steps.push(draw);
     const at = this.steps.length;
     if (!bounds) {
-      this.barrier = at;
+      this.grid.markAll(at);
       return;
     }
     // Text widths are estimates and points, arrowheads and handles have a fixed screen size: leave room for both.
@@ -232,35 +217,10 @@ export class StrokeBatcher {
   /** The latest step in the cells of a world box (`mark` 0), or marks them all as painted by step `mark` - 1. */
   private touch(minX: number, minY: number, maxX: number, maxY: number, padPx: number, mark: number): number {
     const { scale, ox, oy } = this.view;
-    // Off the canvas counts as its edge cells: nothing there shows, but the clamped index must stay valid.
-    const c0 = clamp(Math.floor((minX * scale + ox - padPx) / FINE_PX), this.cols - 1);
-    const c1 = clamp(Math.floor((maxX * scale + ox + padPx) / FINE_PX), this.cols - 1);
-    const r0 = clamp(Math.floor((oy - maxY * scale - padPx) / FINE_PX), this.rows - 1);
-    const r1 = clamp(Math.floor((oy - minY * scale + padPx) / FINE_PX), this.rows - 1);
-    const k0 = Math.floor(c0 / COARSE), k1 = Math.floor(c1 / COARSE);
-    const q0 = Math.floor(r0 / COARSE), q1 = Math.floor(r1 / COARSE);
-    const isBig = (c1 - c0 + 1) * (r1 - r0 + 1) > BIG_CELLS;
-    let last = this.barrier;
-    for (let r = q0; r <= q1; r++) {
-      for (let i = r * this.coarseCols + k0; i <= r * this.coarseCols + k1; i++) {
-        if (mark > 0) {
-          this.any[i] = mark;
-          if (isBig) this.big[i] = mark;
-        } else {
-          const v = isBig ? this.any[i] : this.big[i];
-          if (v > last) last = v;
-        }
-      }
-    }
-    if (isBig) return last;
-    for (let r = r0; r <= r1; r++) {
-      for (let i = r * this.cols + c0; i <= r * this.cols + c1; i++) {
-        if (mark > 0) this.fine[i] = mark;
-        else if (this.fine[i] > last) last = this.fine[i];
-      }
-    }
-    return last;
+    const x0 = (minX * scale + ox - padPx) / CELL_PX, x1 = (maxX * scale + ox + padPx) / CELL_PX;
+    const y0 = (oy - maxY * scale - padPx) / CELL_PX, y1 = (oy - minY * scale + padPx) / CELL_PX;
+    if (mark === 0) return this.grid.last(x0, y0, x1, y1);
+    this.grid.mark(x0, y0, x1, y1, mark);
+    return mark;
   }
 }
-
-const clamp = (v: number, max: number) => (v < 0 ? 0 : v > max ? max : v);
