@@ -155,6 +155,8 @@ export * from "./projection/outline";
 export * from "./projection/view";
 export * from "./projection/views";
 export * from "./render2d/index";
+export { RasterContext } from "./render2d/raster";
+export { dataUrlBytes, decodePng } from "./image/codec";
 export * from "./dxfCustomProps";
 export * from "./constraintValue";
 export * from "./commandCatalogue";

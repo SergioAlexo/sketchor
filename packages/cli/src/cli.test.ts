@@ -87,7 +87,7 @@ describe("sketchor CLI", () => {
     for (const format of FORMATS) {
       const name = `out-${format}.${format === "sketchor" ? "json" : format.startsWith("dxf") ? "dxf" : format.startsWith("svg") ? "svg" : format === "code" ? "sk" : format}`;
       expect((await cli("convert", "f.dxf", name, "--format", format)).err).toBe("");
-      if (format === "code") continue;
+      if (format === "code" || format === "png") continue;
       const info = JSON.parse((await cli("inspect", name, "--json")).out);
       expect(info.entities, format).toBeGreaterThan(0);
       expect(info.bounds.maxX - info.bounds.minX, format).toBeCloseTo(100, 1);

@@ -29,17 +29,20 @@ function regionPath(ctx: CanvasRenderingContext2D, view: View, h: HatchEntity): 
   }
 }
 
+function traceSegments(to: Path2D | CanvasRenderingContext2D, s: Float32Array): void {
+  for (let i = 0; i < s.length; i += 4) {
+    to.moveTo(s[i], s[i + 1]);
+    to.lineTo(s[i + 2], s[i + 3]);
+  }
+}
+
 const strokePaths = new WeakMap<object, Path2D>();
 /** The fill's strokes as one world-space Path2D (cached on the fill object, which is replaced whenever the hatch changes). */
 function strokePath(fill: { segments: Float32Array }): Path2D {
   let path = strokePaths.get(fill);
   if (!path) {
     path = new Path2D();
-    const s = fill.segments;
-    for (let i = 0; i < s.length; i += 4) {
-      path.moveTo(s[i], s[i + 1]);
-      path.lineTo(s[i + 2], s[i + 3]);
-    }
+    traceSegments(path, fill.segments);
     strokePaths.set(fill, path);
   }
   return path;
@@ -123,7 +126,13 @@ export function drawHatchEntity(ctx: CanvasRenderingContext2D, view: View, h: Ha
         ctx.translate(view.ox, view.oy);
         ctx.scale(view.scale, -view.scale);
         ctx.lineWidth = 1 / view.scale;
-        ctx.stroke(strokePath(fill));
+        if (typeof Path2D !== "undefined") ctx.stroke(strokePath(fill));
+        else {
+          // No Path2D outside a browser (RasterContext): trace it on the context itself.
+          ctx.beginPath();
+          traceSegments(ctx, fill.segments);
+          ctx.stroke();
+        }
         ctx.restore();
       }
       const d = fill.dots;
