@@ -18,9 +18,27 @@ describe("mtext editor DOM codec", () => {
   it("round-trips codes through the DOM", () => {
     const src = "{\\fArial|b1|i0|c0|p0;Bold} plain\\P{\\c255;red}\\P\\S1/2; and {\\Lunder\\l}";
     const back = htmlToMtext(root(mtextToHtml(src)));
-    // The font name is not an editor concept (bold/italic survive, the face does not).
-    const noFont = (code: string) => parseMtext(code).map((p) => ({ runs: p.runs.map((r) => { const fmt = { ...r.fmt }; delete fmt.font; return { ...r, fmt }; }) }));
-    expect(noFont(back)).toEqual(noFont(src));
+    expect(parseMtext(back)).toEqual(parseMtext(src));
+  });
+
+  it("keeps what the surface cannot edit: lists, tab stops, alignment, columns, fonts, heights, index colours", () => {
+    for (const src of [
+      "\\pi-3,l4,t4;1.^Ione\\P2.^Itwo\\P\\pi*,l*,t;after",
+      "\\pxqc,sm1.5;title\\P\\pxqj;body\\Nsecond column\\N\\P",
+      "{\\fSimplex|b0|i1|c0|p0;\\H2x;\\C3;\\W0.8;\\Q15;\\T1.2;big^Itab \\S1/2;} plain",
+      "a^I^Ib\\P^I",
+    ]) {
+      expect(parseMtext(htmlToMtext(root(mtextToHtml(src))))).toEqual(parseMtext(src));
+    }
+  });
+
+  it("a line split by Enter keeps its list properties, a recoloured span its font", () => {
+    const el = root(mtextToHtml("\\pi-3,l4,t4;1.^Ione"));
+    el.appendChild(el.firstChild!.cloneNode(true));
+    expect(htmlToParagraphs(el).map((p) => p.props)).toEqual([1, 2].map(() => ({ indent: -3, left: 4, tabs: [{ at: 4 }] })));
+    const span = root(mtextToHtml("{\\fSimplex|b0|i0|c0|p0;\\C3;x}"));
+    (span.querySelector("span") as HTMLElement).style.color = "#00ff00";
+    expect(htmlToParagraphs(span)[0].runs[0].fmt).toEqual({ font: "Simplex", color: "#00ff00" });
   });
 
   it("reads what execCommand produces (b, font color, div lines, br)", () => {

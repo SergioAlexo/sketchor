@@ -188,6 +188,15 @@ function corpus(): Drawing[] {
       entities: [{ id: id(), type: "mtext", ...base, at: P(0, 50), width: 60, attachment: 1, height: 3.5, rotation: 0, text: String.raw`NOTES:\P1. Break all edges \Lunless\l stated.\P2. {\H1.5x;Big} finish` } as unknown as Entity],
     },
     {
+      name: "23-mtext-columns",
+      what: "MTEXT with a numbered list, tab stops and columns of each kind",
+      entities: ([
+        { type: "static", count: 2, gutter: 5, height: 20 },
+        { type: "dynamic", autoHeight: true, count: 3, gutter: 5, height: 12 },
+        { type: "dynamic", count: 3, gutter: 5, heights: [6, 12, 0] },
+      ] as const).map((columns, i) => ({ id: id(), type: "mtext", ...base, at: P(0, i * 100), width: 30, attachment: 1, height: 2, rotation: i * 0.1, columns, text: String.raw`{\pxqc;NOTES}\P\pxi-2,l2,t2;1.^IBreak all edges\P2.^IDeburr\N\pxi0,l0,t8,r14;a^Ib^I12.5\Pc\Pd\Pe` }) as unknown as Entity),
+    },
+    {
       name: "16-gdt",
       what: "GD&T feature control frame (TOLERANCE) with a composite row",
       entities: [{ id: id(), type: "dimension", ...base, kind: "tolerance", driving: false, defPoints: [P(0, 0)], textOverride: "position|Ø0.5(M)|A|B(M)|C\n|Ø0.2|A" } as unknown as Entity],

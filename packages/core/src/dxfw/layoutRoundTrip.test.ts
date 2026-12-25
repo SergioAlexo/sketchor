@@ -143,7 +143,7 @@ describe("sheets of drawings in cm, m and ft", () => {
   });
 });
 
-/** L-07: a window another program turned cannot be drawn turned here; it must say so, show the right place, and be handed back turned. */
+/** L-07: a window another program turned must show the right place at the right angle here, and be handed back turned. */
 describe("a viewport with a view twist", () => {
   const vp = (over: Partial<ViewportEntity> = {}): ViewportEntity => ({ ...newViewport({ x: 20, y: 30, w: 150, h: 100 }, { center: { x: 500, y: 250 }, scale: 0.02 }, { id: "vp1", space: "S" }), ...over });
   const write = (e: ViewportEntity, insUnits = 4, scale = 1) => entitiesToDxf2018([line("m", 0)], { insUnits, scale, layouts: [{ layout: newLayout("S"), entities: [e] }] });
@@ -153,13 +153,13 @@ describe("a viewport with a view twist", () => {
   };
 
   for (const [insUnits, scale] of [[4, 1], [1, 1 / 25.4]]) {
-    it(`keeps the angle and the model point it shows, and warns (unit ${insUnits})`, () => {
+    it(`keeps the angle and the model point it shows (unit ${insUnits})`, () => {
       const { r, vp: back } = read(write(vp({ twist: Math.PI / 6 }), insUnits, scale));
       expect(back.twist).toBeCloseTo(Math.PI / 6, 6);
       expect(back.viewCenter.x).toBeCloseTo(500, 3);
       expect(back.viewCenter.y).toBeCloseTo(250, 3);
       expect(back.scale).toBeCloseTo(0.02, 8);
-      expect(r.warnings.filter((w) => w.includes("turned by 30 degrees"))).toHaveLength(1);
+      expect(r.warnings).toEqual([]);
     });
   }
 
@@ -182,7 +182,7 @@ describe("a viewport with a view twist", () => {
     expect(doc.get("vp1")).toMatchObject({ width: 160, twist: 0.5 });
   });
 
-  it("an ordinary viewport neither warns nor gains a twist; a side view warns", () => {
+  it("an ordinary viewport gains no twist; a side view warns", () => {
     const text = write(vp());
     const plain = read(text);
     expect(plain.vp).not.toHaveProperty("twist");

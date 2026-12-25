@@ -12,6 +12,7 @@ export function explodeMText(e: MTextEntity): Entity[] {
   const base = {
     ...(e.layer !== undefined ? { layer: e.layer } : {}),
     ...(e.color !== undefined ? { color: e.color } : {}),
+    ...(e.transparency !== undefined ? { transparency: e.transparency } : {}),
   };
   const out: Entity[] = [];
   let n = 0;

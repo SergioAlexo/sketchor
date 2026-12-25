@@ -9,6 +9,8 @@ export type EntityId = string;
 /** H-08: paint order, lower first; absent = 0. A negative number sends an entity behind ordinary geometry (see drawOrder.ts). */
 export interface DrawOrdered {
   drawOrder?: number;
+  /** SV-03: 0 = opaque (absent) … 1 = invisible; -1 = BYBLOCK inside a block definition (see transparency.ts). */
+  transparency?: number;
 }
 
 export interface LineEntity extends DrawOrdered {
@@ -580,7 +582,7 @@ export interface ViewportEntity extends DrawOrdered {
   viewCenter: Point;
   /** Paper units per model unit (0.02 = 1:50). */
   scale: number;
-  /** L-07: view twist (radians, counterclockwise) another program gave this window. Kept for the file only: Sketchor draws the window untwisted. */
+  /** L-07: view twist: how far the model is turned in this window (radians, counterclockwise). */
   twist?: number;
   /** Pan/zoom inside the window is refused when set. */
   locked?: boolean;
@@ -683,6 +685,32 @@ export interface DimensionEntity extends AnnotativeFields, DrawOrdered {
 }
 
 /**
+ * D-04: MTEXT columns. Static: `count` columns `height` tall, the last takes the overflow. Dynamic: as many as the text
+ * needs, either all `height` tall (`autoHeight`) or `heights[i]` each (the last one, written as 0, takes the rest).
+ * Lengths are world units. `\N` in the text starts a new column.
+ */
+export interface MTextColumns {
+  type: "static" | "dynamic";
+  count: number;
+  gutter: number;
+  height?: number;
+  autoHeight?: boolean;
+  heights?: number[];
+  /** Columns run right to left. */
+  reversed?: boolean;
+}
+
+/** `c` with every length multiplied by `k`. */
+export function scaledColumns(c: MTextColumns, k: number): MTextColumns {
+  return {
+    ...c,
+    gutter: c.gutter * k,
+    ...(c.height !== undefined ? { height: c.height * k } : {}),
+    ...(c.heights ? { heights: c.heights.map((h) => h * k) } : {}),
+  };
+}
+
+/**
  * D-04: multi-line rich text. `text` holds MTEXT inline codes (`\P`, `\L..\l`,
  * `\S1/2;`, `{\C1;..}` ...; see `mtext/parse.ts`); `width` is the wrap width
  * (0 = never wrap); `attachment` is DXF's 1-9 (1 top-left .. 9 bottom-right) and
@@ -710,6 +738,8 @@ export interface MTextEntity extends AnnotativeFields, DrawOrdered {
   style?: string;
   /** Line spacing factor (1 = single, DXF group 44). */
   lineSpacing?: number;
+  /** Newspaper columns; `width` is then the width of one column. */
+  columns?: MTextColumns;
   /** Background mask: fill colour (absent = the canvas background) and border offset factor (DXF 45, default 1.5). */
   background?: { color?: string; scale?: number };
 }

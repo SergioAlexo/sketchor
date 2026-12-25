@@ -1884,6 +1884,12 @@
   "mtext.stack": "Дріб із вибраного тексту: 1/2 (звичайний), 1#2 (похилий), 1^2 (допуск)",
   "mtext.bullet": "Рядок із маркером",
   "mtext.number": "Нумерований рядок",
+  "mtext.align": "Вирівнювання абзацу",
+  "mtext.alignAuto": "За прив'язкою",
+  "mtext.alignLeft": "Ліворуч",
+  "mtext.alignCenter": "По центру",
+  "mtext.alignRight": "Праворуч",
+  "mtext.alignJustify": "За шириною",
   "mtext.symbols": "Символи",
   "mtext.symbol": "Символ",
   "mtext.width": "Ширина (0 = без перенесення)",
@@ -2151,7 +2157,7 @@
   "props.solidColor": "Суцільний колір",
   "props.gradient": "Градієнт",
   "props.colorN": "Колір {n}",
-  "props.transparency": "Прозорість",
+  "props.transparencyPct": "Прозорість, %",
   "props.background": "Тло",
   "props.origin": "Початок",
   "props.islands": "Острівці",
@@ -2172,6 +2178,7 @@
   "props.align.top": "верх",
   "props.widthFactor": "Коефіцієнт ширини",
   "props.oblique": "Нахил",
+  "props.viewportTwist": "Поворот вигляду",
   "props.viewportScale": "Масштаб (папір:модель)",
   "props.locked": "Заблоковано",
   "props.frozenLayers": "Заморожені шари",
@@ -2785,7 +2792,6 @@
     "other": "{count} фрагменти тексту показано контурами: шрифт не має таблиці Unicode"
   },
   "corev.viewportSide": "видовий екран на аркуші «{name}» дивиться на модель збоку, а показано вигляд згори",
-  "corev.viewportTurned": "видовий екран на аркуші «{name}» повернуто на {degrees}°: показано без повороту, а при збереженні в DXF 2018 поворот залишиться",
   "corev.pdfPatternPrevious": {
     "one": "{count} заливку візерунком показано попереднім кольором",
     "few": "{count} заливки візерунком показано попереднім кольором",
@@ -2926,5 +2932,11 @@
   "corev.packTemplates": "плагін може додати не більше шаблонів: {n}",
   "theme.cards": "Теми",
   "corev.packBlockUndrawable": "{file}: {name} містить об'єкти, які неможливо намалювати",
-  "corev.packUndrawable": "{file}: містить об'єкти, які неможливо намалювати"
+  "corev.packUndrawable": "{file}: містить об'єкти, які неможливо намалювати",
+  "core.a-multi-column-text-names-a-column-the-file-does-not-have-its-other-columns-were-kept": "багатоколонковий текст посилається на колонку, якої немає у файлі, - решту колонок збережено",
+  "corev.dxfAppObjects": "дані, які інша програма зберігає у файлі, пропущено: {list}",
+  "corev.dxfAppXdata": "дані, які інші програми додали до фігур, не зберігаються: {list}",
+  "corev.dxfFadedLayers": "напівпрозорі шари показано непрозорими: {list}",
+  "core.the-drawing-has-heights-Z-it-is-shown-flat-and-saving-it-writes-every-height-as-zero": "креслення має висоти (Z): його показано пласким, а під час збереження всі висоти стають нульовими",
+  "corev.dxfXref": "зовнішнє посилання не завантажено: '{name}' ({path})"
 }

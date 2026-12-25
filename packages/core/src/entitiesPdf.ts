@@ -1,5 +1,5 @@
 import { shownText } from "./dimensions/context";
-import { explodeDimensions } from "./dimensions/explode";
+import { entityOpacity, explodeDimensionsKeepingTransparency } from "./transparency";
 import { inDrawOrder } from "./drawOrder";
 import { blendWithWhite, hatchArt } from "./hatch/render";
 import { isFullEllipse } from "./ellipse";
@@ -34,8 +34,7 @@ export interface PdfDrawOptions {
   /** Stroke width in points (default 0.5). */
   strokeWidth?: number;
   /**
-   * Opacity is not used — PDF transparency needs an ExtGState, and a printed
-   * plan wants solid colour anyway. Filled shapes are drawn solid, which is
+   * Filled shapes are drawn solid (only an entity's own transparency fades them), which is
    * also what makes the black/white labels on them legible.
    */
   fill?: boolean;
@@ -65,7 +64,7 @@ export function drawEntitiesToPdf(
   box: PdfDrawBox,
   opts: PdfDrawOptions = {},
 ): PdfDrawResult {
-  const entities = withLoadedFontLettering(explodeDimensions(inDrawOrder(entitiesIn as Entity[])), opts.textStyles);
+  const entities = withLoadedFontLettering(explodeDimensionsKeepingTransparency(inDrawOrder(entitiesIn as Entity[])), opts.textStyles);
   const stroke = opts.strokeColor ?? "#111111";
   const drawable = entities.filter((e) => !(e.type === "line" && e.infinite));
   const fixed = opts.fixed;
@@ -121,7 +120,7 @@ export function drawEntitiesToPdf(
     return pts;
   };
 
-  for (const e of drawable) {
+  const draw = (e: Entity): void => {
     const paint = paintOf(e);
     if (e.type === "line") {
       pdf.line(at(e.a), at(e.b), paint);
@@ -147,16 +146,15 @@ export function drawEntitiesToPdf(
       // A format the writer cannot read (WebP, GIF) leaves its frame, so the place is not silently empty.
       if (!pdf.image(e.dataUrl, p, q, r)) pdf.polyline([p, q, corner(e.width, e.height), r], { stroke, width: 0.25 }, true);
     } else if (e.type === "hatch") {
-      // H-09: PDF here has no transparency, so a transparent hatch is blended toward the white paper instead.
+      // H-09: its transparency is the graphics state `draw` runs in.
       const art = hatchArt(e);
-      if (!art) continue;
-      const t = art.transparency;
+      if (!art) return;
       const rings = art.rings.map((ring) => ring.map(at));
-      if (art.background) pdf.rings(rings, { fill: blendWithWhite(art.background, t) });
+      if (art.background) pdf.rings(rings, { fill: art.background });
       const a = art.paint;
-      if (a.kind === "solid") pdf.rings(rings, { fill: blendWithWhite(a.color, t) });
+      if (a.kind === "solid") pdf.rings(rings, { fill: a.color });
       else if (a.kind === "gradient") {
-        const stops = a.spec.stops.map((s) => ({ t: s.t, color: blendWithWhite(s.color, t) }));
+        const stops = a.spec.stops.map((s) => ({ t: s.t, color: s.color }));
         const s = a.spec;
         if (s.kind === "linear") {
           const p1 = at({ x: s.x1, y: s.y1 });
@@ -168,10 +166,10 @@ export function drawEntitiesToPdf(
           pdf.shade(rings, { kind: "radial", cx: c.x, cy: c.y, r: s.r * scale, fx: f.x, fy: f.y, stops });
         }
       } else if (a.kind === "tint") {
-        if (a.opacity > 0) pdf.rings(rings, { fill: blendWithWhite(ownColor(e) ?? stroke, 1 - a.opacity * (1 - t)) });
+        if (a.opacity > 0) pdf.rings(rings, { fill: blendWithWhite(ownColor(e) ?? stroke, 1 - a.opacity) });
         else pdf.rings(rings, { stroke: paint.stroke, width: paint.width });
       } else {
-        const col = blendWithWhite(ownColor(e) ?? stroke, t);
+        const col = ownColor(e) ?? stroke;
         const flat: number[] = [];
         for (let i = 0; i < a.segments.length; i += 2) {
           const q = at({ x: a.segments[i], y: a.segments[i + 1] });
@@ -191,6 +189,12 @@ export function drawEntitiesToPdf(
         pdf.polyline((closed ? run.slice(0, -1) : run).map(at), paint, closed);
       }
     }
+  };
+  for (const e of drawable) {
+    const opacity = entityOpacity(e);
+    if (opacity < 1) pdf.beginOpacity(opacity);
+    draw(e);
+    if (opacity < 1) pdf.endOpacity();
   }
 
   return { scale };

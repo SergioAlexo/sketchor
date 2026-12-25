@@ -1,4 +1,4 @@
-import { TEXT_STYLE_PRESETS } from "@sketchor/core";
+import { TEXT_STYLE_PRESETS, withTransparency } from "@sketchor/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { dynamicSpecOf, paramFields, resetParams, withParamValue } from "@sketchor/core";
 import type { BlockDefinition, BlockTreeNode, Command, Entity, HatchEntity, InsertEntity, PolylineEntity, SplineEntity } from "@sketchor/core";
@@ -65,6 +65,9 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
     const values = new Set(entities.map((e) => (key === "layer" ? layerOf(e) : String(e[key] ?? ""))));
     return values.size === 1 ? [...values][0] : null;
   };
+
+  const transparencies = new Set(entities.map((e) => e.transparency ?? 0));
+  const transparency = transparencies.size === 1 ? [...transparencies][0] : null;
 
   return (
     <aside className="propspanel" data-testid="properties-panel">
@@ -161,6 +164,17 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
                 }}
               />
             </Row>
+            <Row label={t("props.transparencyPct")}>
+              <TextField
+                value={transparency === null || transparency <= 0 ? "" : String(Math.round(transparency * 1000) / 10)}
+                placeholder={transparency === null ? t("props.varies") : "0"}
+                testId="prop-transparency"
+                onCommit={(v) => {
+                  const n = v.trim() === "" ? 0 : Number(v.replace("%", ""));
+                  if (Number.isFinite(n)) applyAll((en) => withTransparency(en, Math.min(100, Math.max(0, n)) / 100));
+                }}
+              />
+            </Row>
             <Row label={t("props.construction")}>
               <input
                 type="checkbox"
@@ -201,7 +215,7 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
   );
 }
 
-function stripKey(e: Entity, key: "layer" | "color" | "construction" | "linetype" | "lineweight" | "linetypeScale" | "style" | "halign" | "valign" | "widthFactor" | "oblique"): Entity {
+function stripKey(e: Entity, key: "layer" | "color" | "construction" | "linetype" | "lineweight" | "linetypeScale" | "style" | "halign" | "valign" | "widthFactor" | "oblique" | "twist"): Entity {
   const copy = { ...e } as Record<string, unknown>;
   delete copy[key];
   return copy as unknown as Entity;
@@ -380,7 +394,6 @@ function Geometry({ entity, unit }: { entity: Entity; unit: DisplayUnit }) {
               </Row>
             </>
           )}
-          <NumberRow label={t("props.transparency")} value={Math.round((entity.transparency ?? 0) * 100)} suffix="%" testId="prop-hatch-transparency" onCommit={(v) => update(withTransparency(entity, Math.max(0, Math.min(100, v)) / 100))} />
           {p.kind === "pattern" && (
             <Row label={t("props.background")}>
               <TextField value={entity.backgroundColor ?? ""} testId="prop-hatch-bg" onCommit={(v) => update(withBackground(entity, v))} />
@@ -469,6 +482,7 @@ function Geometry({ entity, unit }: { entity: Entity; unit: DisplayUnit }) {
           <LengthRow label={t("props.width")} value={entity.width} unit={unit} testId="prop-width" onCommit={(v) => v > 0 && update({ ...entity, width: v })} />
           <LengthRow label={t("common.height")} value={entity.height} unit={unit} testId="prop-height" onCommit={(v) => v > 0 && update({ ...entity, height: v })} />
           <NumberRow label={t("props.viewportScale")} value={entity.scale} testId="prop-vp-scale" onCommit={(v) => v > 0 && update({ ...entity, scale: v })} />
+          <NumberRow label={t("props.viewportTwist")} value={((entity.twist ?? 0) * 180) / Math.PI} suffix="°" testId="prop-vp-twist" onCommit={(v) => update(v % 360 ? { ...entity, twist: (v * Math.PI) / 180 } : stripKey(entity, "twist"))} />
           <Row label={t("props.locked")}>
             <input type="checkbox" checked={!!entity.locked} data-testid="prop-vp-locked" onChange={(ev) => update(ev.target.checked ? { ...entity, locked: true } : (({ locked: _l, ...rest }) => rest)(entity))} />
           </Row>
@@ -1260,12 +1274,6 @@ function PointRow({ label, p, unit, onCommit, testId }: { label: string; p: { x:
 
 function fmtPoint(p: { x: number; y: number }, unit: DisplayUnit): string {
   return `${formatLength(p.x, unit)}, ${formatLength(p.y, unit)}`;
-}
-
-function withTransparency(h: HatchEntity, value: number): HatchEntity {
-  const { transparency: _was, ...rest } = h;
-  void _was;
-  return value > 0 ? { ...rest, transparency: value } : rest;
 }
 
 function withBackground(h: HatchEntity, color: string): HatchEntity {

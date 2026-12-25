@@ -26,7 +26,7 @@ import { isPalletProduct, palletProductGap, palletSupportAt, snapPalletGap } fro
 import { runCommand as runPluginCommand } from "../plugins/host/registries";
 import { selectableEntities, selectableShapes, shownEntity, useApp } from "../state/store";
 import { findSnap, snapMovingSelection, snapRotation, SNAP_PX } from "../viewport/snapping";
-import { worldToScreen, type View } from "../viewport/view";
+import { screenToWorld, worldToScreen, type View } from "../viewport/view";
 import { useSnapSettings } from "./snapSettings";
 import type { GripMenuTarget, Pick, PointerGesture, Tool, ToolContext, ToolOverlay } from "./tool";
 import { parseLengthChange, parseTypedInput, resolveTypedInput } from "./typedInput";
@@ -121,8 +121,11 @@ type Gesture =
   | { kind: "rotate-group"; ids: EntityId[]; pivot: Point; startAngle: number; rotation: number }
   /** `preview` is what the drag would commit: the dragged entity, or every entity the solver moved on a constrained sketch (T-40). */
   | { kind: "grip"; entityId: EntityId; grip: Grip; startScreen: Point; preview: Entity[] }
-  | { kind: "box-select"; startScreen: Point; startWorld: Point; currentWorld: Point; additive: boolean }
+  | { kind: "box-select"; startScreen: Point; startWorld: Point; currentWorld: Point; mode: BoxSelectMode; additive: boolean }
   | { kind: "free-select"; startScreen: Point; points: Point[]; additive: boolean; fence: boolean };
+
+/** The model-space corners of the rectangle dragged between two screen points. */
+const screenBox = (view: View, a: Point, b: Point): Point[] => [a, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }].map((p) => screenToWorld(view, p));
 
 export class SelectTool implements Tool {
   id = "select" as const;
@@ -267,7 +270,7 @@ export class SelectTool implements Tool {
       freeSelect: g.kind === "free-select" ? { points: g.points, kind: g.fence ? "fence" : "lasso", mode: freeSelectMode(g.points) } : null,
       boxSelect:
         g.kind === "box-select"
-          ? { start: g.startWorld, end: g.currentWorld, mode: g.currentWorld.x >= g.startWorld.x ? "window" : "crossing" }
+          ? { start: g.startWorld, end: g.currentWorld, mode: g.mode }
           : null,
     };
   }
@@ -382,6 +385,7 @@ export class SelectTool implements Tool {
         startScreen: screen,
         startWorld: world,
         currentWorld: world,
+        mode: "window",
         additive: matchesModifier(e, "mouse.addToSelection"),
       };
     }
@@ -429,7 +433,7 @@ export class SelectTool implements Tool {
       if (dist(last, world) > 2 / view.scale) g.points.push(world);
       this.g = { ...g };
     } else if (g.kind === "box-select") {
-      this.g = { ...g, currentWorld: world };
+      this.g = { ...g, currentWorld: world, mode: e.screen.x >= g.startScreen.x ? "window" : "crossing" };
     }
   }
 
@@ -450,8 +454,10 @@ export class SelectTool implements Tool {
       } else {
         const { startWorld: s, currentWorld: c } = g;
         const box = { minX: Math.min(s.x, c.x), maxX: Math.max(s.x, c.x), minY: Math.min(s.y, c.y), maxY: Math.max(s.y, c.y) };
-        const mode: BoxSelectMode = c.x >= s.x ? "window" : "crossing";
-        const picked = entitiesInBox(selectableShapes(), box, mode);
+        const mode: BoxSelectMode = e.screen.x >= g.startScreen.x ? "window" : "crossing";
+        const view = ctx.select.view();
+        // In a twisted window (L-07) the rectangle on screen is a turned one in the model.
+        const picked = view.rot ? entitiesInPolygon(selectableShapes(), screenBox(view, g.startScreen, e.screen), mode) : entitiesInBox(selectableShapes(), box, mode);
         app.setSelection(g.additive ? [...new Set([...app.selection, ...picked])] : picked);
       }
     } else if (g.kind === "move") {

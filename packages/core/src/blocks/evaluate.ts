@@ -1,3 +1,4 @@
+import { BYBLOCK_TRANSPARENCY } from "../transparency";
 import type { Entity, EntityId, InsertEntity, PolylineEntity } from "../entities";
 import { BYBLOCK, UNSET_HATCH_COLOR } from "../entities";
 import type { Point } from "../geometry";
@@ -64,6 +65,7 @@ export function applyAffine(e: Entity, m: Affine): Entity {
       ...(linetype !== undefined ? { linetype } : {}),
       ...(lineweight !== undefined ? { lineweight } : {}),
       ...(construction !== undefined ? { construction } : {}),
+      ...(e.transparency !== undefined ? { transparency: e.transparency } : {}),
       center: e.center,
       majorAxis: { x: e.radius, y: 0 },
       ratio: 1,
@@ -92,6 +94,7 @@ export function applyAffine(e: Entity, m: Affine): Entity {
     ...(e.color !== undefined ? { color: e.color } : {}),
     ...(e.linetype !== undefined ? { linetype: e.linetype } : {}),
     ...(e.linetypeScale !== undefined ? { linetypeScale: e.linetypeScale } : {}),
+    ...(e.transparency !== undefined ? { transparency: e.transparency } : {}),
     points: pts,
     closed,
   };
@@ -111,6 +114,10 @@ export function inherit(e: Entity, insert: InsertEntity): Entity {
   if (e.linetype === "BYBLOCK") {
     const { linetype: _l, ...rest } = out as Entity & { linetype?: string };
     out = (insert.linetype !== undefined ? { ...rest, linetype: insert.linetype } : rest) as Entity;
+  }
+  if (e.transparency === BYBLOCK_TRANSPARENCY) {
+    const { transparency: _t, ...rest } = out;
+    out = (insert.transparency !== undefined ? { ...rest, transparency: insert.transparency } : rest) as Entity;
   }
   return out;
 }

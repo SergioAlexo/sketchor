@@ -196,7 +196,7 @@ export interface ForeignObjects {
   records: ForeignObject[];
 }
 
-const KEEP_OBJECT_TYPES = new Set(["XRECORD", "DICTIONARY"]);
+const KEEP_OBJECT_TYPES = new Set(["XRECORD", "DICTIONARY", "DICTIONARYVAR"]);
 const MAX_KEPT_OBJECTS = 10_000;
 
 /** Root-dictionary keys Sketchor writes or regenerates itself (never kept as foreign). */
@@ -207,11 +207,11 @@ function ownsEntry(name: string, ownKeys: ReadonlySet<string>): boolean {
 
 /**
  * The root-dictionary entries of an OBJECTS section that belong to another
- * application and consist only of XRECORDs and DICTIONARYs (an entry whose
+ * application and consist only of XRECORDs, DICTIONARYs and DICTIONARYVARs (an entry whose
  * tree reaches any other object type is left out whole — it may depend on
- * entities or tables we cannot re-link). Never throws; cycle- and size-capped.
+ * entities or tables we cannot re-link, and is named in `omitted`). Never throws; cycle- and size-capped.
  */
-export function collectForeignObjects(records: readonly { type: string; pairs: readonly { code: number; value: string }[] }[], ownKeys: readonly string[] = []): ForeignObjects[] {
+export function collectForeignObjects(records: readonly { type: string; pairs: readonly { code: number; value: string }[] }[], ownKeys: readonly string[] = [], omitted: string[] = []): ForeignObjects[] {
   const own = new Set(ownKeys.map((k) => k.toUpperCase()));
   const byHandle = new Map<string, { type: string; pairs: readonly { code: number; value: string }[] }>();
   for (const r of records) {
@@ -250,7 +250,10 @@ export function collectForeignObjects(records: readonly { type: string; pairs: r
       tree.push({ handle: h, type: r.type, pairs: r.pairs.map((p) => [p.code, p.value] as [number, string]) });
       if (r.type === "DICTIONARY") for (const c of entries(r.pairs)) queue.push(c.handle);
     }
-    if (!ok || tree.length === 0) continue;
+    if (!ok || tree.length === 0) {
+      omitted.push(e.name);
+      continue;
+    }
     total += tree.length;
     out.push({ entry: e.name, ...(e.hard ? { hardOwner: true } : {}), records: tree });
   }

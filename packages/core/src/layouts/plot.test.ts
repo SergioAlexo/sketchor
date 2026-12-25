@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import "../kinds/builtin";
 import { CommandBus } from "../commands";
 import { SketchDocument } from "../document";
-import type { Entity } from "../entities";
+import type { Entity, ViewportEntity } from "../entities";
 import { rgbaToPngDataUrl } from "../eps/png";
-import { layoutPageSize, layoutToSvg, plotColor, plotLayoutsToPdf } from "./plot";
+import { layoutPageSize, layoutToSvg, plotColor, plotLayoutsToPdf, viewportContents } from "./plot";
 import { paperSpec, newLayout } from "./types";
 import { planTitleBlock } from "./titleBlock";
-import { newViewport } from "./viewport";
+import { modelToPaper, newViewport, paperToModel } from "./viewport";
 
 /**
  * Plotting is where the sheet leaves the screen. What breaks if this regresses: a viewport that prints at the
@@ -207,5 +207,45 @@ describe("layout SVG", () => {
     const svg = layoutToSvg(doc, "Detail")!;
     expect(svg).toContain('width="297mm" height="420mm"');
     expect(svg).not.toContain("clipPath");
+  });
+});
+
+describe("a twisted viewport in the outputs (L-07)", () => {
+  const turned = () => {
+    const { doc, bus } = setup();
+    const vp = doc.get("vp1") as ViewportEntity;
+    bus.execute({ type: "update-entity", entity: { ...vp, twist: Math.PI / 6 } });
+    return { doc, vp: doc.get("vp1") as ViewportEntity };
+  };
+
+  it("the PDF turns the window's content about its centre, inside the clip", () => {
+    const { doc, vp } = turned();
+    const text = latin1(plotLayoutsToPdf(doc, ["Plan"])!);
+    const cm = /h W n\n([-\d. ]+) cm\n/.exec(text)![1].split(" ").map(Number);
+    const rest = text.slice(text.indexOf(" cm\n"));
+    const seg = [...rest.matchAll(/([\d.]+) ([\d.]+) m ([\d.]+) ([\d.]+) l S/g)].map((r) => r.slice(1, 5).map(Number)).find((q) => Math.abs(q[0] - 123.5 * PT) < 0.01)!;
+    const at = (x: number, y: number) => ({ x: cm[0] * x + cm[2] * y + cm[4], y: cm[1] * x + cm[3] * y + cm[5] });
+    const want = modelToPaper(vp, { x: 100, y: 0 });
+    const got = at(seg[2], seg[3]);
+    expect(got.x).toBeCloseTo(want.x * PT, 1);
+    expect(got.y).toBeCloseTo(want.y * PT, 1);
+    expect((text.match(/(^|\n)q\n/g) ?? []).length).toBe((text.match(/\nQ(?=\n)/g) ?? []).length);
+  });
+
+  it("the SVG turns it the same way", () => {
+    const { doc, vp } = turned();
+    const svg = layoutToSvg(doc, "Plan")!;
+    const [deg, cx, cy] = /<g clip-path="url\(#vp1\)"[^>]*><g transform="rotate\(([-\d.]+) ([-\d.]+) ([-\d.]+)\)">/.exec(svg)!.slice(1).map(Number);
+    expect(deg).toBeCloseTo(-30, 6); // SVG turns clockwise
+    expect([cx, cy]).toEqual([vp.center.x, 210 - vp.center.y]);
+    expect(layoutToSvg(setup().doc, "Plan")).not.toContain("rotate(");
+  });
+
+  it("prints what the turned window reaches and an unturned one would not", () => {
+    const { doc, vp } = turned();
+    const corner = paperToModel(vp, { x: vp.center.x + 99, y: vp.center.y + 49 });
+    const e = { id: "corner", type: "circle", center: corner, radius: 0.5 } as Entity;
+    expect(viewportContents(doc, vp, [e], "as displayed")).toHaveLength(1);
+    expect(viewportContents(doc, { ...vp, twist: undefined }, [e], "as displayed")).toHaveLength(0);
   });
 });

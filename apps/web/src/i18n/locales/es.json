@@ -1757,6 +1757,12 @@
   "mtext.stack": "Apilar el texto seleccionado: 1/2 (fracción), 1#2 (diagonal), 1^2 (tolerancia)",
   "mtext.bullet": "Línea con viñeta",
   "mtext.number": "Línea numerada",
+  "mtext.align": "Alineación del párrafo",
+  "mtext.alignAuto": "Según el anclaje",
+  "mtext.alignLeft": "Izquierda",
+  "mtext.alignCenter": "Centro",
+  "mtext.alignRight": "Derecha",
+  "mtext.alignJustify": "Justificado",
   "mtext.symbols": "Símbolos",
   "mtext.symbol": "Símbolo",
   "mtext.width": "Anchura (0 = sin ajuste)",
@@ -2026,7 +2032,7 @@
   "props.solidColor": "Color sólido",
   "props.gradient": "Degradado",
   "props.colorN": "Color {n}",
-  "props.transparency": "Transparencia",
+  "props.transparencyPct": "Transparencia, %",
   "props.background": "Fondo",
   "props.origin": "Origen",
   "props.islands": "Islas",
@@ -2047,6 +2053,7 @@
   "props.align.top": "arriba",
   "props.widthFactor": "Factor de anchura",
   "props.oblique": "Oblicuidad",
+  "props.viewportTwist": "Giro de la vista",
   "props.viewportScale": "Escala (papel:modelo)",
   "props.locked": "Bloqueada",
   "props.frozenLayers": "Capas congeladas",
@@ -2616,7 +2623,6 @@
     "other": "{count} fragmentos de texto dibujados como contornos: la fuente no tiene tabla Unicode"
   },
   "corev.viewportSide": "una ventana gráfica de la hoja «{name}» mira el modelo de lado; se muestra desde arriba",
-  "corev.viewportTurned": "una ventana gráfica de la hoja «{name}» está girada {degrees}°; se muestra sin girar y el giro se conserva al guardar como DXF 2018",
   "corev.pdfPatternPrevious": {
     "one": "{count} relleno de patrón dibujado con el color anterior",
     "other": "{count} rellenos de patrón dibujados con el color anterior"
@@ -2755,5 +2761,11 @@
   "corev.packTemplates": "un complemento puede aportar como máximo {n} plantillas",
   "theme.cards": "Temas",
   "corev.packBlockUndrawable": "{file}: {name} contiene objetos que no se pueden dibujar",
-  "corev.packUndrawable": "{file}: contiene objetos que no se pueden dibujar"
+  "corev.packUndrawable": "{file}: contiene objetos que no se pueden dibujar",
+  "core.a-multi-column-text-names-a-column-the-file-does-not-have-its-other-columns-were-kept": "un texto en columnas nombra una columna que el archivo no tiene: se conservaron las demás",
+  "corev.dxfAppObjects": "se omitieron los datos que otro programa guarda en el archivo: {list}",
+  "corev.dxfAppXdata": "no se conservan los datos que otros programas adjuntaron a las formas: {list}",
+  "corev.dxfFadedLayers": "las capas translúcidas se muestran opacas: {list}",
+  "core.the-drawing-has-heights-Z-it-is-shown-flat-and-saving-it-writes-every-height-as-zero": "el dibujo tiene alturas (Z): se muestra plano y al guardarlo todas las alturas se escriben como cero",
+  "corev.dxfXref": "no se carga una referencia externa: '{name}' ({path})"
 }

@@ -1679,6 +1679,12 @@
   "mtext.stack": "Stack the selected text: 1/2 (fraction), 1#2 (diagonal), 1^2 (tolerance)",
   "mtext.bullet": "Bulleted line",
   "mtext.number": "Numbered line",
+  "mtext.align": "Paragraph alignment",
+  "mtext.alignAuto": "By attachment",
+  "mtext.alignLeft": "Left",
+  "mtext.alignCenter": "Center",
+  "mtext.alignRight": "Right",
+  "mtext.alignJustify": "Justified",
   "mtext.symbols": "Symbols",
   "mtext.symbol": "Symbol",
   "mtext.width": "Width (0 = no wrap)",
@@ -1936,7 +1942,7 @@
   "props.solidColor": "Solid colour",
   "props.gradient": "Gradient",
   "props.colorN": "Colour {n}",
-  "props.transparency": "Transparency",
+  "props.transparencyPct": "Transparency, %",
   "props.background": "Background",
   "props.origin": "Origin",
   "props.islands": "Islands",
@@ -1957,6 +1963,7 @@
   "props.align.top": "top",
   "props.widthFactor": "Width factor",
   "props.oblique": "Oblique",
+  "props.viewportTwist": "View twist",
   "props.viewportScale": "Scale (paper:model)",
   "props.locked": "Locked",
   "props.frozenLayers": "Frozen layers",
@@ -2522,7 +2529,6 @@
     "other": "{count} text runs drawn as outlines - the font has no Unicode mapping"
   },
   "corev.viewportSide": "a viewport on sheet '{name}' looks at the model from the side - it is shown from above",
-  "corev.viewportTurned": "a viewport on sheet '{name}' is turned by {degrees} degrees - it is shown unturned, and the turn is kept when you save as DXF 2018",
   "corev.pdfPatternPrevious": {
     "one": "{count} pattern fill drawn in the previous colour",
     "other": "{count} pattern fills drawn in the previous colour"
@@ -2661,5 +2667,11 @@
   "corev.packTemplates": "a plugin may contribute at most {n} templates",
   "theme.cards": "Themes",
   "corev.packBlockUndrawable": "{file}: {name} holds objects that cannot be drawn",
-  "corev.packUndrawable": "{file}: holds objects that cannot be drawn"
+  "corev.packUndrawable": "{file}: holds objects that cannot be drawn",
+  "core.a-multi-column-text-names-a-column-the-file-does-not-have-its-other-columns-were-kept": "a multi-column text names a column the file does not have - its other columns were kept",
+  "corev.dxfAppObjects": "data another program keeps in the file was left out: {list}",
+  "corev.dxfAppXdata": "data other programs attached to shapes is not kept: {list}",
+  "corev.dxfFadedLayers": "see-through layers are shown opaque: {list}",
+  "core.the-drawing-has-heights-Z-it-is-shown-flat-and-saving-it-writes-every-height-as-zero": "the drawing has heights (Z) - it is shown flat, and saving it writes every height as zero",
+  "corev.dxfXref": "an external reference is not loaded: '{name}' ({path})"
 }

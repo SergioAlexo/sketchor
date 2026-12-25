@@ -11,7 +11,7 @@ import { entitiesToSvgDocument } from "../svg";
 import { PdfBuilder, type PdfPageSize, type PdfPoint } from "../pdf";
 import { getLayout, modelEntities, paperSizeMm, layoutEntities, type LayoutRecord, type PlotStyle } from "./types";
 import { annotatedFor, viewportAnnotationScale } from "../annotative/annotative";
-import { viewportOutline, viewportShowsLayer } from "./viewport";
+import { viewportModelWindow, viewportOutline, viewportShowsLayer } from "./viewport";
 
 /**
  * L-06: plots layouts to PDF. A sheet is printed 1:1 (paper mm -> points), every viewport is a clipped
@@ -90,14 +90,8 @@ function prepare(doc: SketchDocument, entities: readonly Entity[], style: PlotSt
  * window's layer overrides. Shared by the PDF and SVG plots so both print the same sheet.
  */
 export function viewportContents(doc: SketchDocument, vp: ViewportEntity, model: readonly Entity[], style: PlotStyle): Entity[] {
-  const s = vp.scale;
-  const o = viewportOutline(vp);
-  const bb = { minX: Math.min(...o.map((p) => p.x)), maxX: Math.max(...o.map((p) => p.x)), minY: Math.min(...o.map((p) => p.y)), maxY: Math.max(...o.map((p) => p.y)) };
   // The model rectangle the window shows, for culling.
-  const mMinX = (bb.minX - vp.center.x) / s + vp.viewCenter.x;
-  const mMaxX = (bb.maxX - vp.center.x) / s + vp.viewCenter.x;
-  const mMinY = (bb.minY - vp.center.y) / s + vp.viewCenter.y;
-  const mMaxY = (bb.maxY - vp.center.y) / s + vp.viewCenter.y;
+  const w = viewportModelWindow(vp);
   // L-05: annotative objects are drawn at the window's annotation scale; unsupported ones are left out.
   const annoScale = viewportAnnotationScale(vp);
   const shown = model.flatMap((raw) => {
@@ -105,7 +99,7 @@ export function viewportContents(doc: SketchDocument, vp: ViewportEntity, model:
     const e = annotatedFor(raw, annoScale, { allVisible: doc.settings.annoAllVisible === true });
     if (!e) return [];
     const b = kindBounds(e);
-    return !b || !(b.maxX < mMinX || b.minX > mMaxX || b.maxY < mMinY || b.minY > mMaxY) ? [e] : [];
+    return !b || !(b.maxX < w.minX || b.minX > w.maxX || b.maxY < w.minY || b.minY > w.maxY) ? [e] : [];
   });
   const colorOf = (layer: string) => vp.layerOverrides?.[layer]?.color;
   return prepare(doc, shown, style, colorOf).map((e) => {
@@ -139,6 +133,8 @@ export function drawLayoutPage(pdf: PdfBuilder, doc: SketchDocument, layout: Lay
     const entities = viewportContents(doc, vp, model, style);
     const clip: PdfPoint[] = viewportOutline(vp).map((p) => ({ x: p.x * k, y: H - p.y * k }));
     pdf.beginClip(clip);
+    // L-07: a twisted window is the untwisted one turned about its centre, lettering and fills with it.
+    if (vp.twist) pdf.rotateAbout({ x: vp.center.x * k, y: H - vp.center.y * k }, vp.twist);
     drawEntitiesToPdf(pdf, entities, { x: 0, y: 0, width: 0, height: 0 }, { ...common, fixed: { scale: s * k, ox: (vp.center.x - vp.viewCenter.x * s) * k, oy: H + (vp.viewCenter.y * s - vp.center.y) * k } });
     pdf.endClip();
   }
@@ -206,7 +202,8 @@ export function layoutToSvg(doc: SketchDocument, name: string, opts: LayoutSvgOp
         defs.push(`<clipPath id="vp${i + 1}"><polygon points="${clip}"/></clipPath>`);
         const part = inner(entitiesToSvgDocument(onSheet, { ...base, idPrefix: `vp${i + 1}-` }));
         if (part.defs) defs.push(part.defs);
-        parts.push(`<g clip-path="url(#vp${i + 1})" data-viewport="${i + 1}">${part.body}</g>`);
+        const body = vp.twist ? `<g transform="rotate(${+((-vp.twist * 180) / Math.PI).toFixed(8)} ${fmtMm(vp.center.x)} ${fmtMm(h - vp.center.y)})">${part.body}</g>` : part.body;
+        parts.push(`<g clip-path="url(#vp${i + 1})" data-viewport="${i + 1}">${body}</g>`);
       });
     // The sheet itself; viewport frames are not drawn (as in the PDF plot), title blocks and notes are.
     const sheetEntities = prepare(doc, paper.filter((e) => e.type !== "viewport"), style);

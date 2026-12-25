@@ -1,3 +1,4 @@
+import { BYBLOCK_TRANSPARENCY, transparencyFromGroup } from "./transparency";
 import { shownText } from "./dimensions/context";
 import { attributeFromDxf } from "./blocks/evaluate";
 import { parseDxfHatch } from "./hatch/hatchDxf";
@@ -10,7 +11,7 @@ import { invertAffine } from "./blocks/refedit";
 import { mergeCustomProperties, readCustomProperties } from "./dxfCustomProps";
 import { BUILTIN_LINETYPES, type LinetypeRecord } from "./linetypes";
 import type { LayerRecord } from "./tables";
-import { BYBLOCK, UNSET_HATCH_COLOR, layerOf, imageCorners, newEntityId, polylineSegments, textCorners, transformed } from "./entities";
+import { BYBLOCK, UNSET_HATCH_COLOR, layerOf, imageCorners, newEntityId, polylineSegments, scaledColumns, textCorners, transformed } from "./entities";
 import type { Point } from "./geometry";
 import { kindBounds, kindTessellate, kindTransform } from "./kinds/registry";
 import { arcExtentPoints, arcPointAt, arcSweep, bulgeToArc, dist, rotatePoint } from "./geometry";
@@ -18,6 +19,7 @@ import { aciToHex } from "./aci";
 import { transformEllipse } from "./ellipse";
 import { clampedUniformKnots as clampedKnots, interpolateNurbs, isValidNurbs, type NurbsData } from "./nurbs";
 import { unescapeDxfText } from "./dxfText";
+import { columnsFromDxf, splitEmbedded } from "./mtext/dxfColumns";
 import { binaryDxfToText } from "./dxfBinary";
 import { STANDARD_TEXT_STYLE, hAlignFromCode, vAlignFromCode, type TextStyle } from "./textStyle";
 import { overridesFromDstyle, readDstyleXdata, type RawPair } from "./dimensions/dxfOverrides";
@@ -38,6 +40,7 @@ import { tableBlock, tableBody, tableOf, type TableSpec } from "./blocks/table";
 import { scaleTable, tableFromDxf } from "./blocks/dxfTable";
 import { layoutDimension } from "./dimensions/layout";
 import { DEFAULT_DIM_STYLE, dimStyleOf, type DimStyle } from "./dimensions/style";
+import { appsWithXdata, externalReferences, hasHeights, listNames, transparentLayers } from "./dxfLosses";
 import { collectForeignObjects, type ForeignRecord } from "./foreign";
 import { planDynamicImport, type DynamicImportPlan } from "./blocks/dynamicImport";
 import { span } from "./profile";
@@ -466,6 +469,33 @@ function rawLinetypeScale(raw: RawEntity): number | undefined {
     }
   }
   return undefined;
+}
+
+/** SV-03: group 440 inside `AcDbEntity`; BYBLOCK (-1) only counts inside a block definition. */
+function rawTransparency(raw: RawEntity, byBlock: boolean): number | undefined {
+  let inEntity = !raw.pairs.some((p) => p.code === 100);
+  for (const p of raw.pairs) {
+    if (p.code === 100) inEntity = p.value.trim() === "AcDbEntity";
+    else if (p.code === 440 && inEntity) {
+      const t = transparencyFromGroup(parseInt(p.value, 10) || 0);
+      return t === BYBLOCK_TRANSPARENCY && !byBlock ? undefined : t;
+    }
+  }
+  return undefined;
+}
+
+/** An entity's own colour, linetype, linetype scale, lineweight and transparency. */
+function applyOwnStyle(target: Entity, raw: RawEntity, byBlock: boolean): void {
+  const color = rawColor(raw) ?? (byBlock && num(raw, 62, 256) === 0 ? BYBLOCK : undefined);
+  if (color) target.color = color;
+  const linetype = rawLinetype(raw) ?? (byBlock && str(raw, 6, "").toUpperCase() === BYBLOCK ? BYBLOCK : undefined);
+  if (linetype) target.linetype = linetype;
+  const lineweight = rawLineweight(raw);
+  if (lineweight !== undefined) target.lineweight = lineweight;
+  const linetypeScale = rawLinetypeScale(raw);
+  if (linetypeScale !== undefined) target.linetypeScale = linetypeScale;
+  const transparency = rawTransparency(raw, byBlock);
+  if (transparency !== undefined) target.transparency = transparency;
 }
 
 function line(a: Point, b: Point, layer?: string): Entity {
@@ -1000,7 +1030,7 @@ function placeEntity(
     case "text":
       return { ...entity, id, at: map(entity.at), height: entity.height * radiusScale, rotation: entity.rotation + rotation };
     case "mtext":
-      return { ...entity, id, at: map(entity.at), height: entity.height * radiusScale, width: entity.width * Math.abs(sx), rotation: entity.rotation + rotation };
+      return { ...entity, id, at: map(entity.at), height: entity.height * radiusScale, width: entity.width * Math.abs(sx), rotation: entity.rotation + rotation, ...(entity.columns ? { columns: scaledColumns(entity.columns, Math.abs(sx)) } : {}) };
     case "dimension": {
       // Same map as above as a matrix; a shearing insert leaves the dimension unmoved (its parts are not recomputed here).
       const a = cos * sx;
@@ -1070,6 +1100,9 @@ interface ConvertContext {
   tables?: Map<string, TableSpec>;
 }
 
+/** An MTEXT record's text: the 250-character chunks of group 3, then group 1. */
+const mtextContent = (r: RawEntity): string => r.pairs.filter((p) => p.code === 3).map((p) => p.value).join("") + str(r, 1, "");
+
 /**
  * Converts a run of raw DXF records into entities. Used for the ENTITIES
  * section and, recursively, for each block body an INSERT instantiates.
@@ -1093,6 +1126,23 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
       if (ti === undefined || claimed.has(ti)) return;
       claimed.add(ti);
       leaderText.set(i, raws[ti]);
+    });
+  }
+  // D-04: up to AutoCAD 2013 the columns of an MTEXT are records of their own; they are the first one's text, not more entities.
+  const columnParts = new Map<number, RawEntity[]>();
+  if (raws.some((r) => r.type === "MTEXT" && r.pairs.some((p) => p.code === 1005))) {
+    const at = new Map<string, number>();
+    raws.forEach((r, i) => {
+      if (r.type === "MTEXT") at.set(str(r, 5, "").toUpperCase(), i);
+    });
+    raws.forEach((r, i) => {
+      if (r.type !== "MTEXT" || claimed.has(i)) return;
+      const linked = columnsFromDxf(r.pairs)?.linked.map((h) => at.get(h)) ?? [];
+      const parts = linked.filter((k): k is number => k !== undefined && k !== i && !claimed.has(k));
+      if (parts.length < linked.length) warnings.push("a multi-column text names a column the file does not have - its other columns were kept");
+      if (parts.length === 0) return;
+      for (const k of parts) claimed.add(k);
+      columnParts.set(i, parts.map((k) => raws[k]));
     });
   }
   for (let ri = 0; ri < raws.length; ri++) {
@@ -1225,26 +1275,30 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
       }
       case "MTEXT": {
         // D-04: keep the inline codes (formatting, stacks, wrapping); the entity lays them out.
-        const code = unescapeDxfText(raw.pairs.filter((p) => p.code === 3).map((p) => p.value).join("") + str(raw, 1, ""));
+        // The embedded object (columns) reuses group codes, so the record's own values are read without it.
+        const own: RawEntity = { ...raw, pairs: splitEmbedded(raw.pairs).own };
+        const cols = columnsFromDxf(raw.pairs);
+        const code = unescapeDxfText(mtextContent(own) + (columnParts.get(ri) ?? []).map(mtextContent).join(""));
         if (!code) break;
-        const hasDir = raw.pairs.some((p) => p.code === 11) && !raw.pairs.some((p) => p.code === 50);
-        const style = str(raw, 7, "");
-        const spacing = num(raw, 44, 1);
-        const att = Math.round(num(raw, 71, 1));
+        const hasDir = own.pairs.some((p) => p.code === 11) && !own.pairs.some((p) => p.code === 50);
+        const style = str(own, 7, "");
+        const spacing = num(own, 44, 1);
+        const att = Math.round(num(own, 71, 1));
         entities.push({
           id: newEntityId(),
           type: "mtext",
           layer,
-          at: { x: num(raw, 10), y: num(raw, 20) },
-          width: Math.max(0, num(raw, 41, 0)),
+          at: { x: num(own, 10), y: num(own, 20) },
+          width: cols?.width || Math.max(0, num(own, 41, 0)),
           attachment: att >= 1 && att <= 9 ? att : 1,
           text: code,
-          height: num(raw, 40, 2.5) || 2.5,
-          rotation: hasDir ? Math.atan2(num(raw, 21), num(raw, 11)) : (num(raw, 50, 0) * Math.PI) / 180,
+          height: num(own, 40, 2.5) || 2.5,
+          rotation: hasDir ? Math.atan2(num(own, 21), num(own, 11)) : (num(own, 50, 0) * Math.PI) / 180,
           ...(style && style !== "Standard" ? { style } : {}),
+          ...(cols ? { columns: cols.columns } : {}),
           ...(spacing > 0 && spacing !== 1 ? { lineSpacing: spacing } : {}),
-          ...((Math.round(num(raw, 90, 0)) & 3) !== 0
-            ? { background: { ...(Math.round(num(raw, 90, 0)) & 1 && raw.pairs.some((p) => p.code === 421) ? { color: `#${(Math.round(num(raw, 421, 0)) & 0xffffff).toString(16).padStart(6, "0")}` } : {}), ...(num(raw, 45, 0) > 0 ? { scale: num(raw, 45) } : {}) } }
+          ...((Math.round(num(own, 90, 0)) & 3) !== 0
+            ? { background: { ...(Math.round(num(own, 90, 0)) & 1 && own.pairs.some((p) => p.code === 421) ? { color: `#${(Math.round(num(own, 421, 0)) & 0xffffff).toString(16).padStart(6, "0")}` } : {}), ...(num(own, 45, 0) > 0 ? { scale: num(own, 45) } : {}) } }
             : {}),
         });
         break;
@@ -1493,15 +1547,7 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
       // After the id is settled: hatch sources, groups and the draw-order table look entities up by handle.
       if (handle && ctx.handleToId && ctx.depth === 0) ctx.handleToId.set(handle.toUpperCase(), target.id);
       if (boundaryHandles) ctx.hatchSources?.set(target.id, boundaryHandles);
-      const byBlock = !!ctx.definition && ctx.depth === 0;
-      const color = rawColor(raw) ?? (byBlock && num(raw, 62, 256) === 0 ? BYBLOCK : undefined);
-      if (color) entities[entities.length - 1].color = color;
-      const linetype = rawLinetype(raw) ?? (byBlock && str(raw, 6, "").toUpperCase() === BYBLOCK ? BYBLOCK : undefined);
-      if (linetype) entities[entities.length - 1].linetype = linetype;
-      const lineweight = rawLineweight(raw);
-      if (lineweight !== undefined) entities[entities.length - 1].lineweight = lineweight;
-      const linetypeScale = rawLinetypeScale(raw);
-      if (linetypeScale !== undefined) entities[entities.length - 1].linetypeScale = linetypeScale;
+      applyOwnStyle(target, raw, !!ctx.definition && ctx.depth === 0);
       if (target.type === "dimension" && raw.pairs.some((p) => p.code === 1001 && p.value.trim().toUpperCase() === "ACAD")) ctx.dstyle?.set(target.id, raw.pairs);
       if (raw.type === "MULTILEADER" && target.type === "dimension") ctx.mleaders?.set(target.id, raw);
       if (calloutParts?.length) ctx.callouts?.set(target.id, calloutParts.map((e) => e.id));
@@ -1510,7 +1556,7 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
   }
 
   // Second pass for legacy POLYLINE/VERTEX sequences.
-  stitchLegacyPolylines(raws, entities, ctx.insertLayer);
+  stitchLegacyPolylines(raws, entities, ctx.insertLayer, !!ctx.definition && ctx.depth === 0);
 
   return entities;
 }
@@ -1809,6 +1855,19 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
   const saneBlocks = blockDefs.map((d) => (d.entities.every((e) => saneNumbers(e)) ? d : { ...d, entities: usable(d.entities) }));
   if (unusable) warnings.push(`${unusable} damaged ${unusable === 1 ? "shape" : "shapes"} with impossible coordinates skipped`);
 
+  // What is left behind without a shape going missing (dxfLosses.ts).
+  const omitted: string[] = [];
+  const foreignObjects = keepForeignObjects(allPairs, omitted);
+  if (omitted.length > 0) warnings.push(`data another program keeps in the file was left out: ${listNames(omitted)}`);
+  const unread = new Set<RawEntity>([...foreignRaws, ...paper.foreign.flatMap((f) => f.raws)]);
+  const drawn = [...allRaws, ...[...blocks.values()].flatMap((b) => b.body)].filter((r) => !unread.has(r) && (SUPPORTED_TYPES.has(r.type) || r.type === "POLYLINE"));
+  const apps = appsWithXdata(drawn);
+  if (apps.length > 0) warnings.push(`data other programs attached to shapes is not kept: ${listNames(apps)}`);
+  const faded = transparentLayers(collectSectionRecords(allPairs, "TABLES"));
+  if (faded.length > 0) warnings.push(`see-through layers are shown opaque: ${listNames(faded)}`);
+  if (hasHeights([...drawn, ...allRaws.filter((r) => r.type === "VERTEX")])) warnings.push("the drawing has heights (Z) - it is shown flat, and saving it writes every height as zero");
+  for (const x of externalReferences(collectSectionRecords(allPairs, "BLOCKS"))) warnings.push(`an external reference is not loaded: '${x.name}' (${x.path})`);
+
   return {
     entities: sortByDrawOrderTable(sane, handleToId, sortents),
     blocks: saneBlocks,
@@ -1823,7 +1882,7 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     foreign: [
       ...keepForeign(foreignRaws, allPairs, insUnits, foreignBody),
       ...paper.foreign.flatMap((f, i) => keepForeign(f.raws, allPairs, f.units, foreignBody, `foreign-p${i + 1}`).map((r) => ({ ...r, space: f.space }))),
-      ...keepForeignObjects(allPairs),
+      ...foreignObjects,
     ],
     groups: sketchor.groups,
     constraints: sketchor.data?.constraints ?? [],
@@ -1896,8 +1955,8 @@ function saneNumbers(value: unknown, depth = 0): boolean {
 }
 
 /** X-09: other applications' root-dictionary data (XRECORD / DICTIONARY trees) as `foreign` records with `objects`. */
-function keepForeignObjects(pairs: Pair[]): ForeignRecord[] {
-  return collectForeignObjects(collectSectionRecords(pairs, "OBJECTS"), [SKETCHOR_DICT_KEY]).map((objects, i) => ({
+function keepForeignObjects(pairs: Pair[], omitted: string[]): ForeignRecord[] {
+  return collectForeignObjects(collectSectionRecords(pairs, "OBJECTS"), [SKETCHOR_DICT_KEY], omitted).map((objects, i) => ({
     name: `foreign-obj-${i + 1}`,
     type: "OBJECTS",
     layer: "0",
@@ -2087,7 +2146,6 @@ function viewportFromRaw(raw: RawEntity, kp: number, modelK: number, layerName: 
   const at = twist ? rotatePoint(inView, ORIGIN, -twist) : inView;
   const [dx, dy, dz] = [num(raw, 16, 0), num(raw, 26, 0), num(raw, 36, 1)];
   if (Math.hypot(dx, dy) > 1e-6 * Math.abs(dz) || dz < 0) ctx.warnings.push(`a viewport on sheet '${space}' looks at the model from the side - it is shown from above`);
-  if (twist) ctx.warnings.push(`a viewport on sheet '${space}' is turned by ${Math.round(degrees * 100) / 100} degrees - it is shown unturned, and the turn is kept when you save as DXF 2018`);
   const e: ViewportEntity = {
     id: newEntityId(),
     type: "viewport",
@@ -2284,13 +2342,16 @@ function dedupe(list: string[]): string[] {
   return [...new Set(list)];
 }
 
-function stitchLegacyPolylines(raws: RawEntity[], entities: Entity[], insertLayer?: string): void {
+function stitchLegacyPolylines(raws: RawEntity[], entities: Entity[], insertLayer?: string, byBlock = false): void {
   let verts: Vertex[] | null = null;
+  let head: RawEntity | null = null;
   let closed = false;
   let layer = "0";
   const flush = () => {
     if (verts && verts.length > 1) {
+      const from = entities.length;
       emitPolylineWithBulges(verts, closed && verts.length > 2, entities, layer);
+      if (head) for (const e of entities.slice(from)) applyOwnStyle(e, head, byBlock);
     }
     verts = null;
     closed = false;
@@ -2299,6 +2360,7 @@ function stitchLegacyPolylines(raws: RawEntity[], entities: Entity[], insertLaye
     if (raw.type === "POLYLINE") {
       flush();
       verts = [];
+      head = raw;
       closed = (num(raw, 70) & 1) === 1;
       const own = str(raw, 8, "0") || "0";
       layer = own === "0" && insertLayer ? insertLayer : own;
