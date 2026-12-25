@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * The nesting and truck buttons are on screen before their plugins have started. A click in that first second must
  * open the panel a moment later, not vanish; a command that really does not exist must still say so.
