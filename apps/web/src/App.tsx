@@ -39,11 +39,13 @@ import { PluginPanels } from "./plugins/PluginPanels";
 import { PluginsPanel } from "./plugins/PluginsPanel";
 import { listActions, listExporters, onRegistriesChange, runCommand, runExporter, runGenerator } from "./plugins/host/registries";
 import { StraightenPanel } from "./viewport/StraightenPanel";
+import { useAssistantUi } from "./assistant/assistantUi";
 import { TabStrip } from "./tabs/TabStrip";
 import { LayoutTabs } from "./layouts/LayoutTabs";
 
 // The 3D viewer pulls in three.js; it's loaded only once a model tab exists.
 const ModelViewport = lazy(() => import("./model3d/ModelViewport").then((m) => ({ default: m.ModelViewport })));
+const AssistantPanel = lazy(() => import("./assistant/AssistantPanel").then((m) => ({ default: m.AssistantPanel })));
 const StructurePanel = lazy(() => import("./model3d/StructurePanel").then((m) => ({ default: m.StructurePanel })));
 import { UpdateBanner, UpdateButton } from "./update/UpdatePanel";
 import { MetricsNotice } from "./metrics/MetricsNotice";
@@ -650,6 +652,8 @@ export function App() {
     const c = doc.getConstraint(id);
     return c ? tOr(`constraint.${c.type}`, CONSTRAINT_LABELS[c.type]) : id;
   };
+  const showAssistant = useAssistantUi((s) => s.open);
+  const toggleAssistant = useAssistantUi((s) => s.toggle);
   const toggleOtrack = useTracking((s) => s.toggleOtrack);
   const setPolarIncrement = useTracking((s) => s.setPolarIncrement);
   const [rebindTarget, setRebindTarget] = useState<{ actionId: string; x: number; y: number } | null>(null);
@@ -699,6 +703,9 @@ export function App() {
       } else if (matchesBinding(e, "app.toggleCode")) {
         e.preventDefault();
         setShowCode((v) => !v);
+      } else if (matchesBinding(e, "app.toggleAssistant")) {
+        e.preventDefault();
+        toggleAssistant();
       } else if (matchesBinding(e, "app.truckNesting")) {
         e.preventDefault();
         void runCommand("truck-nesting.open");
@@ -1191,6 +1198,23 @@ export function App() {
             </svg>
           </button>
           <button
+            className={`action ${showAssistant ? "toggled" : ""}`}
+            title={withKey(t("topbar.assistant"), "app.toggleAssistant")}
+            data-testid="toggle-assistant"
+            onClick={toggleAssistant}
+            onContextMenu={rebind("app.toggleAssistant")}
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18">
+              <path
+                d="M4 5h16v11H10l-5 4v-4H4zM12 7.5l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1z"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                fill="none"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+          <button
             className={`action ${showDiag ? "toggled" : ""}`}
             title={t("topbar.diagnostics")}
             data-testid="toggle-diagnostics"
@@ -1519,6 +1543,11 @@ export function App() {
         {showDup && <DuplicatesPanel onClose={() => setShowDup(false)} />}
         {showPattern && <PatternPanel onClose={() => setShowPattern(false)} />}
         {showCode && <CodePanel />}
+        {showAssistant && !modelTab && (
+          <Suspense fallback={<aside className="assistant" />}>
+            <AssistantPanel onClose={toggleAssistant} />
+          </Suspense>
+        )}
         {showProps && !modelTab && <PropertiesPanel onClose={() => setShowProps(false)} />}
         {showConstraints && !modelTab && <ConstraintPanel onClose={() => setShowConstraints(false)} />}
         {showVariables && !modelTab && <VariablesPanel onClose={() => setShowVariables(false)} />}

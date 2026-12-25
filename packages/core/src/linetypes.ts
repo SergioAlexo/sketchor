@@ -51,6 +51,11 @@ export function setActiveLinetypes(host: LinetypeHost | null): void {
   activeHost = host;
 }
 
+/** The document custom linetype names currently resolve against, so code that borrows the slot can put it back. */
+export function activeLinetypes(): LinetypeHost | null {
+  return activeHost;
+}
+
 /** A valid custom record from a table lookup, or null. */
 export function asLinetypeRecord(r: unknown): LinetypeRecord | null {
   if (!r || typeof r !== "object") return null;

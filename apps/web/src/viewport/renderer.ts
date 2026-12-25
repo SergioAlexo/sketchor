@@ -1,5 +1,5 @@
 import { type ProfileEnd, drawEntity as drawEntityCore, drawFillHatch, type DrawEnv, type TableRecord } from "@sketchor/core";
-import type { Bounds, BoxSelectMode, CanvasTokens, ClosedRegion, Entity, EntityId, Point, SketchDocument } from "@sketchor/core";
+import type { AnnotationView, Bounds, BoxSelectMode, CanvasTokens, ClosedRegion, Entity, EntityId, Point, Proposal, SketchDocument } from "@sketchor/core";
 import {
   arcPointAt,
   arcSweep,
@@ -33,7 +33,8 @@ import { classifyForView, regionWorthDrawing, viewWorldRect, type WorldRect } fr
 import type { Snap } from "./snapping";
 import { getCachedImage } from "./imageCache";
 import { beginHatchFrame } from "./hatchRender";
-import { span } from "@sketchor/core";
+import { span, withActiveDocument } from "@sketchor/core";
+import { PROPOSAL_STYLE } from "../assistant/assistantUi";
 import { t } from "../i18n";
 
 /** A pending rigid transform (rotate about a pivot) previewed dashed over the real geometry. */
@@ -102,6 +103,8 @@ export interface RenderUiState {
    * a red dot where nothing touches, an amber ring where it touches by position only. Null when turned off.
    */
   profileEnds: readonly ProfileEnd[] | null;
+  /** What the assistant suggests, drawn dashed over the drawing until it is accepted or rejected. */
+  proposal?: Proposal;
   /** Live window/crossing drag-select rectangle, while dragging. */
   boxSelect: { start: Point; end: Point; mode: BoxSelectMode } | null;
   /** Live lasso (closed) or fence (open) path, while dragging one. */
@@ -283,6 +286,8 @@ function renderTimed(
     ctx.setLineDash([]);
   }
 
+  if (ui.proposal) drawProposal(ctx, view, ui.proposal, ui.mspaceViewport ? null : layoutName, annoView);
+
   // SK-07: faint dashes from the cut legs to the virtual sharp.
   for (const ext of virtualSharpExtensions(doc)) {
     const ends = [doc.get(ext.pointId), doc.get(ext.hostId)];
@@ -348,6 +353,29 @@ function renderTimed(
 
   if (ui.boxSelect) drawBoxSelect(ctx, view, ui.boxSelect);
   if (ui.freeSelect) drawFreeSelect(ctx, view, ui.freeSelect);
+}
+
+/**
+ * The assistant's proposal: new geometry, geometry as it would become, and geometry that would go, each with its own
+ * colour and dash. Drawn against the proposal's own document, because its blocks and styles may exist only there.
+ */
+function drawProposal(ctx: CanvasRenderingContext2D, view: View, { diff, result }: Proposal, space: string | null, annoView: AnnotationView | null): void {
+  const draw = (entities: readonly Entity[], style: { color: string; dash: readonly number[] }) => {
+    for (const stored of entities) {
+      const e = (spaceOf(stored) ?? null) === space ? shownIn(stored, annoView) : null;
+      if (!e) continue;
+      // What would go is still drawn underneath; painted out first, or its own colour fills the gaps between the dots.
+      if (style === PROPOSAL_STYLE.removed) drawEntityCore(ctx, view, e, COLORS.bg, 3, { ...ENV, dash: [] });
+      drawEntityCore(ctx, view, e, style.color, 2, { ...ENV, dash: style.dash });
+    }
+  };
+  ctx.save();
+  draw(diff.removed, PROPOSAL_STYLE.removed);
+  withActiveDocument(result, () => {
+    draw(diff.changed.map((c) => c.after), PROPOSAL_STYLE.changed);
+    draw(diff.added, PROPOSAL_STYLE.added);
+  });
+  ctx.restore();
 }
 
 /**
