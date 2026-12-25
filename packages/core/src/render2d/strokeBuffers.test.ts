@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { SketchDocument } from "../document";
 import type { Entity } from "../entities";
+import type { Point } from "../geometry";
 import { kindBounds } from "../kinds/registry";
 import {
   buildStrokeBuffers,
@@ -14,9 +15,8 @@ import {
   packHexColor,
   STROKE_WORDS,
   STYLE_SHIFT,
-  visibleRuns,
-  type StrokeBuffers,
 } from "./index";
+import { flatten, type Flat } from "./strokeFlat.testutil";
 
 /**
  * What the GPU draws is decided here, without a GPU: which strokes, where, and in what order against the text and
@@ -31,20 +31,21 @@ const docOf = (es: Entity[]) => {
 };
 const build = (es: Entity[], min = 1) => {
   const list = displayListOf(docOf(es), null, null);
-  return { list, b: buildStrokeBuffers(list, min) };
+  const made = buildStrokeBuffers(list, { minEntities: min });
+  return { list, b: made && { ...made, ...flatten(made) } };
 };
 const line = (id: string, x: number, y: number, x2: number, y2: number, more: object = {}): Entity => ({ id, type: "line", a: { x, y }, b: { x: x2, y: y2 }, ...more }) as Entity;
 const text = (id: string, x: number, y: number): Entity => ({ id, type: "text", at: { x, y }, text: "abc", height: 5, rotation: 0 }) as Entity;
 
 /** One instance back in world units. */
-function read(b: StrokeBuffers, k: number) {
+function read(b: Flat & { origin: Point; unit: number }, k: number) {
   const o = k * STROKE_WORDS;
   const i = new Int32Array(b.data.buffer), f = new Float32Array(b.data.buffer);
   const at = (w: number) => ({ x: b.origin.x + i[o + w] * b.unit, y: b.origin.y + i[o + w + 1] * b.unit });
   const flags = b.data[o + 7];
   return { arc: (flags & FLAG_ARC) !== 0, a: at(0), b: at(2), from: f[o + 2], to: f[o + 3], radius: f[o + 4], tanA: f[o + 4], tanB: f[o + 5], dist: f[o + 6], flags, style: flags >> STYLE_SHIFT, size: f[o + 8] };
 }
-const instances = (b: StrokeBuffers) => Array.from({ length: b.count }, (_, k) => read(b, k));
+const instances = (b: Flat & { origin: Point; unit: number }) => Array.from({ length: b.count }, (_, k) => read(b, k));
 
 describe("buildStrokeBuffers", () => {
   it("places both ends of a line to a tenth of a pixel at its closest zoom, even far from the origin", () => {
@@ -134,7 +135,7 @@ describe("buildStrokeBuffers", () => {
     expect(new Set([...b!.entity, ...onCanvas]).size).toBe(es.length);
     expect([...b!.entity].some((i) => onCanvas.has(i))).toBe(false);
     // Inside a stage the instances are in paint order.
-    for (const st of b!.stages) for (const c of st.chunks) for (let k = c.first + 1; k < c.first + c.count; k++) expect(b!.entity[k]).toBeGreaterThanOrEqual(b!.entity[k - 1]);
+    for (let k = 1; k < b!.count; k++) if (b!.stage[k] === b!.stage[k - 1]) expect(b!.entity[k]).toBeGreaterThanOrEqual(b!.entity[k - 1]);
   });
 
   it("puts strokes drawn over a hatch or an infinite line in a later stage, and those beside it in the first", () => {
@@ -187,11 +188,6 @@ describe("the camera and the dash table", () => {
     expect(t[0]).toBe(0);
     expect([...t.slice(DASH_WORDS, DASH_WORDS + 4)]).toEqual([108, 2, 72, 108]); // 6 on, 3 off, times 2 x 3 x 2
     expect(dashTable(styles, 0.01)[DASH_WORDS]).toBe(0);
-  });
-
-  it("draws only the chunks in view, joined where they follow each other", () => {
-    const c = (first: number, x: number) => ({ first, count: 10, minX: x, maxX: x + 1, minY: 0, maxY: 1 });
-    expect(visibleRuns([c(0, 0), c(10, 1), c(20, 50), c(30, 2)], { minX: 0, minY: 0, maxX: 10, maxY: 10 })).toEqual([{ first: 0, count: 20 }, { first: 30, count: 10 }]);
   });
 
   it("packs hex colours in memory order and leaves other syntax to the caller", () => {

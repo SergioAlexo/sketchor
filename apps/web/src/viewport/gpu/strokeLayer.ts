@@ -1,10 +1,26 @@
-import { buildStrokeBuffers, dashTable, DASH_WORDS, gpuCamera, MAX_STYLES, SPECK_PX, STROKE_WORDS, visibleRuns, type DisplayList, type StrokeBuffers, type WorldRect } from "@sketchor/core";
+import {
+  buildStrokeBuffers,
+  dashTable,
+  DASH_WORDS,
+  gpuCamera,
+  MAX_STYLES,
+  patternArrived,
+  SPECK_PX,
+  STROKE_WORDS,
+  StrokeMemory,
+  updateStrokeBuffers,
+  type DisplayList,
+  type HatchEntity,
+  type StrokeBuffers,
+  type StrokeColors,
+  type WorldRect,
+} from "@sketchor/core";
 import type { View } from "../view";
 import { STROKE_SHADER } from "./strokes.wgsl";
-import type { Gpu, GpuBuffer, GpuCanvasContext, GpuDevice } from "./webgpuTypes";
+import type { Gpu, GpuBuffer, GpuCanvasContext, GpuDevice, GpuPipeline } from "./webgpuTypes";
 
 /**
- * The experimental GPU stroke layer: draws the bulk of a drawing's lines, arcs and curves into a canvas of its own,
+ * The experimental GPU stroke layer: draws the bulk of a drawing's lines, arcs, curves and hatches into a canvas of its own,
  * which `render()` puts under everything Canvas2D still draws. Anything that goes wrong (no WebGPU, a lost device, a
  * drawing that does not suit it) makes {@link StrokeLayer.begin} return false, and the frame is drawn on the canvas as always.
  */
@@ -12,30 +28,41 @@ import type { Gpu, GpuBuffer, GpuCanvasContext, GpuDevice } from "./webgpuTypes"
 // GPUBufferUsage, by value: the global only exists where WebGPU does.
 const COPY_DST = 8, VERTEX = 32, UNIFORM = 64, STORAGE = 128;
 const CAMERA_BYTES = 48;
+const EDGE_BYTES = 16;
 
-/** Per instance: RGBA8 colours, 0 for what the canvas draws itself this frame. `key` changes when they do. */
-export interface StrokeColors {
-  key: string;
-  fill: (out: Uint32Array, buffers: StrokeBuffers) => void;
+/** The buffers of one space of a drawing and what they were made from. */
+interface Made {
+  list: DisplayList;
+  faded: string;
+  buffers: StrokeBuffers | null;
+  /** Hatches the canvas draws until a worker has made their pattern. */
+  waiting: HatchEntity[];
 }
 
 export class StrokeLayer {
-  private readonly built = new WeakMap<DisplayList, StrokeBuffers | null>();
-  private loaded: StrokeBuffers | null = null;
+  private readonly made = new WeakMap<object, Made>();
+  private readonly memory: StrokeMemory;
   private vertices: GpuBuffer | null = null;
   private colors: GpuBuffer | null = null;
-  private colorKey = "";
+  private edges: GpuBuffer | null = null;
+  private bind: unknown = null;
   private dead = false;
 
   private constructor(
     private readonly device: GpuDevice,
     private readonly canvas: HTMLCanvasElement,
     private readonly context: GpuCanvasContext,
-    private readonly pipeline: unknown,
+    private readonly pipeline: GpuPipeline,
     private readonly camera: GpuBuffer,
     private readonly dashes: GpuBuffer,
-    private readonly bind: unknown,
-  ) {}
+  ) {
+    this.memory = new StrokeMemory({
+      resize: (instances, edges) => this.resize(instances, edges),
+      instances: (at, data) => device.queue.writeBuffer(this.vertices!, at * STROKE_WORDS * 4, data),
+      colors: (at, data) => device.queue.writeBuffer(this.colors!, at * 4, data),
+      edges: (at, data) => device.queue.writeBuffer(this.edges!, at * EDGE_BYTES, data),
+    });
+  }
 
   /** Rejects when WebGPU is missing or refuses. `onLost` is called once if the device goes away later. */
   static async create(onLost: (why: string) => void): Promise<StrokeLayer> {
@@ -77,14 +104,7 @@ export class StrokeLayer {
     });
     const camera = device.createBuffer({ size: CAMERA_BYTES, usage: UNIFORM | COPY_DST });
     const dashes = device.createBuffer({ size: MAX_STYLES * DASH_WORDS * 4, usage: STORAGE | COPY_DST });
-    const bind = device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: camera } },
-        { binding: 1, resource: { buffer: dashes } },
-      ],
-    });
-    const layer = new StrokeLayer(device, canvas, context, pipeline, camera, dashes, bind);
+    const layer = new StrokeLayer(device, canvas, context, pipeline, camera, dashes);
     const lose = (why: string) => {
       if (layer.dead) return;
       layer.dead = true;
@@ -95,15 +115,18 @@ export class StrokeLayer {
     return layer;
   }
 
-  /** The buffers for `list`, built once per list (so once per change of the document); null when the canvas should draw it. */
-  buffersFor(list: DisplayList, view: View): StrokeBuffers | null {
+  /** The buffers for `list`, brought up to date once per change of the document; null when the canvas should draw it. `faded` = see-through layers. */
+  buffersFor(list: DisplayList, view: View, faded: ReadonlySet<string>): StrokeBuffers | null {
     if (this.dead) return null;
-    let b = this.built.get(list);
-    if (b === undefined) {
-      b = buildStrokeBuffers(list);
-      if (b && b.data.byteLength > this.device.limits.maxBufferSize) b = null;
-      this.built.set(list, b);
+    const key = [...faded].join("\u0001");
+    const last = this.made.get(list.lineage);
+    let now = last;
+    if (!last || last.list !== list || last.faded !== key || patternArrived(last.waiting)) {
+      const waiting: HatchEntity[] = [];
+      const buffers = last?.buffers ? updateStrokeBuffers(last.buffers, list, { faded, waiting }) : buildStrokeBuffers(list, { faded, waiting });
+      this.made.set(list.lineage, (now = { list, faded: key, buffers, waiting }));
     }
+    const b = now!.buffers;
     return b && view.scale <= b.maxScale ? b : null;
   }
 
@@ -115,12 +138,12 @@ export class StrokeLayer {
     try {
       if (canvas.width !== w) canvas.width = w;
       if (canvas.height !== h) canvas.height = h;
-      this.load(b, colors);
+      this.memory.sync(b, colors);
       const c = gpuCamera(b, view, width, height, ratio);
       const camera = new ArrayBuffer(CAMERA_BYTES);
       new Float32Array(camera).set([w, h, c.px, c.py]);
       new Int32Array(camera).set([c.cx, c.cy], 4);
-      new Float32Array(camera).set([c.perUnit, c.perWorld, (lineWidth * ratio) / 2, ratio, SPECK_PX * ratio, 0], 6);
+      new Float32Array(camera).set([c.perUnit, c.perWorld, (lineWidth * ratio) / 2, ratio, SPECK_PX * ratio, view.scale], 6);
       device.queue.writeBuffer(this.camera, 0, camera);
       device.queue.writeBuffer(this.dashes, 0, dashTable(b.styles, view.scale, ratio));
       return true;
@@ -130,9 +153,9 @@ export class StrokeLayer {
   }
 
   /** The strokes of one stage on a transparent canvas, to be copied before the next stage and within this task. Null = there are none in `rect`. */
-  stage(b: StrokeBuffers, index: number, rect: WorldRect): HTMLCanvasElement | null {
+  stage(b: StrokeBuffers, index: number, rect: WorldRect, scale: number): HTMLCanvasElement | null {
     const { device } = this;
-    const runs = visibleRuns(b.stages[index].chunks, rect);
+    const runs = this.memory.runs(b, index, rect, scale);
     if (runs.length === 0) return null;
     const encoder = device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
@@ -148,23 +171,18 @@ export class StrokeLayer {
     return this.canvas;
   }
 
-  private load(b: StrokeBuffers, colors: StrokeColors): void {
+  private resize(instances: number, edges: number): void {
     const { device } = this;
-    if (this.loaded !== b) {
-      this.vertices?.destroy();
-      this.colors?.destroy();
-      this.vertices = device.createBuffer({ size: b.data.byteLength, usage: VERTEX | COPY_DST });
-      this.colors = device.createBuffer({ size: b.count * 4, usage: VERTEX | COPY_DST });
-      device.queue.writeBuffer(this.vertices, 0, b.data);
-      this.loaded = b;
-      this.colorKey = "";
-    }
-    if (this.colorKey !== colors.key) {
-      const out = new Uint32Array(b.count);
-      colors.fill(out, b);
-      device.queue.writeBuffer(this.colors!, 0, out);
-      this.colorKey = colors.key;
-    }
+    const { maxBufferSize, maxStorageBufferBindingSize } = device.limits;
+    if (instances * STROKE_WORDS * 4 > maxBufferSize || edges * EDGE_BYTES > Math.min(maxBufferSize, maxStorageBufferBindingSize)) throw new Error("the drawing is too big for this GPU");
+    for (const old of [this.vertices, this.colors, this.edges]) old?.destroy();
+    this.vertices = device.createBuffer({ size: instances * STROKE_WORDS * 4, usage: VERTEX | COPY_DST });
+    this.colors = device.createBuffer({ size: instances * 4, usage: VERTEX | COPY_DST });
+    this.edges = device.createBuffer({ size: edges * EDGE_BYTES, usage: STORAGE | COPY_DST });
+    this.bind = device.createBindGroup({
+      layout: this.pipeline.getBindGroupLayout(0),
+      entries: [this.camera, this.dashes, this.edges].map((buffer, binding) => ({ binding, resource: { buffer } })),
+    });
   }
 
   destroy(): void {
