@@ -312,15 +312,17 @@ export interface ParsedDimension {
   /** D-05 leader words. */
   balloon?: NonNullable<DimensionEntity["balloon"]>;
   landing?: number;
+  /** `wrap`: the width the leader's text wraps to. */
+  textWidth?: number;
   spline?: boolean;
 }
 
-const DIM_KINDS: readonly DimKind[] = ["linear", "aligned", "angular2l", "angular3p", "radial", "diametric", "arclength", "ordinate", "jogged", "centermark", "centerline", "leader", "tolerance"];
+const DIM_KINDS: readonly DimKind[] = ["linear", "aligned", "angular2l", "angular3p", "radial", "diametric", "arclength", "ordinate", "jogged", "centermark", "centerline", "leader", "tolerance", "weld"];
 const DIM_HEAD_RE = /^dimension\s+([A-Za-z_]\w*)\s+([a-z0-9]+)\s*(.*)$/;
 const ANGULAR_KINDS = new Set<DimKind>(["angular2l", "angular3p"]);
 
 /** Points each dimension kind needs. */
-const DIM_POINTS: Record<DimKind, number> = { linear: 3, aligned: 3, angular2l: 5, angular3p: 4, radial: 2, diametric: 2, arclength: 4, ordinate: 3, jogged: 3, centermark: 2, centerline: 4, leader: 2, tolerance: 1 };
+const DIM_POINTS: Record<DimKind, number> = { linear: 3, aligned: 3, angular2l: 5, angular3p: 4, radial: 2, diametric: 2, arclength: 4, ordinate: 3, jogged: 3, centermark: 2, centerline: 4, leader: 2, tolerance: 1, weld: 2 };
 
 function parseDimension(row: string): ParsedDimension | string {
   const head = DIM_HEAD_RE.exec(row);
@@ -350,6 +352,7 @@ function parseDimension(row: string): ParsedDimension | string {
   const driving = take(new RegExp(String.raw`(?:^|\s)driving\s+(${NUM})`));
   const balloon = take(/(?:^|\s)balloon\s+(circle|hexagon|triangle|square)(?=\s|$)/);
   const landing = take(new RegExp(String.raw`(?:^|\s)landing\s+(${NUM})`));
+  const wrap = take(new RegExp(String.raw`(?:^|\s)wrap\s+(${NUM})`));
   const spline = take(/(?:^|\s)spline(?=\s|$)/);
   const pts: { x: number; y: number }[] = [];
   POINT_PAIR_CAPTURE.lastIndex = 0;
@@ -366,6 +369,7 @@ function parseDimension(row: string): ParsedDimension | string {
     pts: kind === "leader" ? pts : pts.slice(0, DIM_POINTS[kind]),
     ...(balloon ? { balloon: balloon[1] as NonNullable<DimensionEntity["balloon"]> } : {}),
     ...(landing ? { landing: Number(landing[1]) } : {}),
+    ...(wrap && Number(wrap[1]) > 0 ? { textWidth: Number(wrap[1]) } : {}),
     ...(spline ? { spline: true } : {}),
     ...(angle ? { angle: toRad(Number(angle[1])) } : {}),
     ...(axis ? { axis: axis[1] as "x" | "y" } : {}),
@@ -391,6 +395,7 @@ function dimensionLine(name: string, e: DimensionEntity): string {
     (e.scale && e.scale !== 1 ? ` scale ${fmt(e.scale)}` : "") +
     (e.balloon ? ` balloon ${e.balloon}` : "") +
     (e.landing !== undefined ? ` landing ${fmt(e.landing)}` : "") +
+    (e.textWidth !== undefined ? ` wrap ${fmt(e.textWidth)}` : "") +
     (e.leaderSpline ? ` spline` : "") +
     (e.driving && e.value !== undefined ? ` driving ${ANGULAR_KINDS.has(e.kind) ? deg(e.value) : fmt(e.value)}` : "")
   );
@@ -739,6 +744,7 @@ function sameGeometry(existing: Entity, parsed: ParsedEntity): boolean {
       near(existing.scale ?? 1, parsed.scale ?? 1) &&
       existing.balloon === parsed.balloon &&
       near(existing.landing, parsed.landing) &&
+      near(existing.textWidth, parsed.textWidth) &&
       !!existing.leaderSpline === !!parsed.spline &&
       existing.driving === parsed.driving &&
       near(existing.driving ? existing.value : undefined, parsed.driving ? parsed.value : undefined)
@@ -876,6 +882,7 @@ export function toEntity(parsed: ParsedEntity, id: EntityId, layer?: string, bul
         ...(parsed.scale !== undefined ? { scale: parsed.scale } : {}),
         ...(parsed.balloon ? { balloon: parsed.balloon } : {}),
         ...(parsed.landing !== undefined ? { landing: parsed.landing } : {}),
+        ...(parsed.textWidth !== undefined ? { textWidth: parsed.textWidth } : {}),
         ...(parsed.spline ? { leaderSpline: true } : {}),
         driving: parsed.driving,
         ...(parsed.value !== undefined ? { value: parsed.value } : {}),
@@ -975,6 +982,7 @@ export function diffToCommands(doc: SketchDocument, parsed: ParsedEntity[], para
           // Code carries neither attribute values nor dynamic-block params: keep them.
           updated.attributes = existing.attributes;
           if (existing.params !== undefined) updated.params = existing.params;
+          if (existing.attributePositions !== undefined) updated.attributePositions = existing.attributePositions; // B-10
         }
         if (existing.type === "hatch" && updated.type === "hatch") {
           // Code carries neither a pattern's own line families nor association/background: keep them.
@@ -988,7 +996,6 @@ export function diffToCommands(doc: SketchDocument, parsed: ParsedEntity[], para
           if (existing.sources) updated.sources = existing.sources;
           if (existing.boundaryLost) updated.boundaryLost = existing.boundaryLost;
           if (existing.backgroundColor !== undefined) updated.backgroundColor = existing.backgroundColor;
-          if (existing.transparency !== undefined) updated.transparency = existing.transparency;
         }
         // Sketch code has no word for colour, fill, linetype, lineweight,
         // construction, or a line's infinite flag — carry all of them over
@@ -1000,15 +1007,19 @@ export function diffToCommands(doc: SketchDocument, parsed: ParsedEntity[], para
         if (existing.linetype !== undefined) updated.linetype = existing.linetype;
         if (existing.lineweight !== undefined) updated.lineweight = existing.lineweight;
         if (existing.linetypeScale !== undefined) updated.linetypeScale = existing.linetypeScale;
+        if (existing.transparency !== undefined) updated.transparency = existing.transparency;
         if (existing.construction !== undefined) updated.construction = existing.construction;
         if (existing.drawOrder !== undefined) updated.drawOrder = existing.drawOrder;
         // D-08: the annotative flag and its scale list have no code word.
-        if ("annotative" in existing && existing.annotative && "annotative" in updated) {
+        if ("annotative" in existing && existing.annotative && updated.type === existing.type) {
           (updated as { annotative?: boolean }).annotative = true;
           if (existing.annoScales) (updated as { annoScales?: string[] }).annoScales = existing.annoScales;
+          if (existing.annoOffsets) (updated as { annoOffsets?: Record<string, { x: number; y: number }> }).annoOffsets = existing.annoOffsets;
         }
         { const sp = spaceOf(existing); if (sp) (updated as { space?: string }).space = sp; } // L-01: sketch code has no word for the sheet an entity is on
         if (existing.type === "line" && existing.infinite && updated.type === "line") updated.infinite = true;
+        // SK-14: code has no word for a curve's formulas.
+        if (existing.type === "spline" && updated.type === "spline" && existing.equation) updated.equation = existing.equation;
         if (existing.type === "dimension" && updated.type === "dimension") {
           // Code carries neither the associations to geometry nor style overrides / expressions: keep them.
           if (existing.refs) updated.refs = existing.refs;
@@ -1022,15 +1033,16 @@ export function diffToCommands(doc: SketchDocument, parsed: ParsedEntity[], para
           if (existing.oblique !== undefined) updated.oblique = existing.oblique;
           // D-05: extra leader lines of a multileader are not expressible in one code row.
           if (existing.branches) updated.branches = existing.branches;
+          if (existing.contentInsert) updated.contentInsert = existing.contentInsert;
         }
         if (existing.type === "viewport" && updated.type === "viewport") {
           // The code row has no word for the clip polygon, lock, frozen layers, overrides, annotation scale or style: keep them.
-          for (const k of ["clip", "locked", "frozenLayers", "layerOverrides", "annotationScale", "visualStyle"] as const) {
+          for (const k of ["clip", "locked", "frozenLayers", "layerOverrides", "annotationScale", "visualStyle", "twist"] as const) {
             if (existing[k] !== undefined) (updated as unknown as Record<string, unknown>)[k] = existing[k];
           }
         }
         if (existing.type === "mtext" && updated.type === "mtext") {
-          for (const k of ["style", "lineSpacing", "background"] as const) {
+          for (const k of ["style", "lineSpacing", "background", "columns"] as const) {
             if (existing[k] !== undefined) (updated as unknown as Record<string, unknown>)[k] = existing[k];
           }
         }

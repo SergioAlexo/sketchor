@@ -1,14 +1,20 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { BUILTIN_THEMES, DEFAULT_DARK, DEFAULT_LIGHT, resolveTheme, type ThemeTokens } from "@sketchor/core";
 import { listInstalledThemes, onThemesChange } from "./installedThemes";
 import { ThemeEditor } from "./ThemeEditor";
 import { useTheme, type ThemeSetting } from "./themeStore";
+import { t } from "../i18n";
+import { LanguagePicker } from "../i18n/LanguagePicker";
+import { useKeepOnScreen } from "../keepOnScreen";
+import { useEscape } from "../useEscape";
+import { nextCard } from "./cardNavigation";
 
 /**
  * TH-03: the theme picker. A grid of cards, each a miniature of the app drawn
  * with that theme's own tokens; hovering a card previews it on the real app
  * (never saved), clicking applies it. "Follow system" switches between a
  * chosen dark theme and a chosen light theme as the OS appearance changes.
+ * The cards are one Tab stop: the arrow keys, Home and End move between them.
  */
 
 type Choice = Exclude<ThemeSetting, "system">;
@@ -83,6 +89,39 @@ export function ThemePicker({ onClose }: { onClose: () => void }) {
   const setPair = useTheme((s) => s.setPair);
   const preview = useTheme((s) => s.preview);
   const [editing, setEditing] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useKeepOnScreen(box);
+
+  useEscape(true, onClose);
+
+  // Opened from the keyboard or not, the arrow keys work at once; closing gives the focus back.
+  useEffect(() => {
+    const before = document.activeElement;
+    const el = box.current;
+    el?.querySelector<HTMLElement>(".theme-card-active")?.focus({ preventScroll: true });
+    return () => {
+      if (before instanceof HTMLElement && (!document.activeElement || document.activeElement === document.body || el?.contains(document.activeElement))) before.focus({ preventScroll: true });
+    };
+  }, []);
+
+  const onCardKey = (ev: KeyboardEvent<HTMLDivElement>) => {
+    const cards = [...ev.currentTarget.querySelectorAll<HTMLElement>(".theme-card")];
+    const at = cards.indexOf(document.activeElement as HTMLElement);
+    if (at < 0 || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    const columns = cards.filter((c) => c.offsetTop === cards[0].offsetTop).length;
+    const to = nextCard(at, ev.key, cards.length, columns);
+    if (to === null) return;
+    // The drawing behind the picker must not nudge its selection with the same key.
+    ev.preventDefault();
+    ev.stopPropagation();
+    cards[to].focus();
+  };
+  const [focused, setFocused] = useState<ThemeSetting>(setting);
+  const tabStop = focused === "system" || entries.some((e) => e.setting === focused) ? focused : "system";
+  const focusCard = (s: ThemeSetting) => {
+    setFocused(s);
+    preview(s);
+  };
 
   // However the picker closes, a hover preview must not stay applied.
   useEffect(() => () => useTheme.getState().preview(null), []);
@@ -95,28 +134,32 @@ export function ThemePicker({ onClose }: { onClose: () => void }) {
   if (editing) return <ThemeEditor onClose={onClose} />;
 
   return (
-    <div className="theme-picker" data-testid="theme-menu" onMouseLeave={() => preview(null)}>
-      <div className="theme-grid">
+    <div ref={box} className="theme-picker" data-testid="theme-menu" onMouseLeave={() => preview(null)}>
+      <div className="theme-grid" role="group" aria-label={t("theme.cards")} onKeyDown={onCardKey}>
         {entries.map((e) => (
           <button
             key={e.setting}
             className={`theme-card${setting === e.setting ? " theme-card-active" : ""}`}
             data-testid={e.setting.startsWith("custom:") ? `theme-custom-${e.setting.slice(7)}` : `theme-${e.setting.replace(":", "-")}`}
             onMouseEnter={() => preview(e.setting)}
-            onFocus={() => preview(e.setting)}
+            aria-pressed={setting === e.setting}
+            tabIndex={tabStop === e.setting ? 0 : -1}
+            onFocus={() => focusCard(e.setting)}
             onBlur={() => preview(null)}
             onClick={() => apply(e.setting)}
           >
             <Mini tokens={e.tokens} />
             <span className="theme-card-title">{e.title}</span>
-            {e.custom && <span className="theme-card-tag">Unsigned theme</span>}
+            {e.custom && <span className="theme-card-tag">{t("theme.unsigned")}</span>}
           </button>
         ))}
         <button
           className={`theme-card${setting === "system" ? " theme-card-active" : ""}`}
           data-testid="theme-system"
           onMouseEnter={() => preview("system")}
-          onFocus={() => preview("system")}
+          aria-pressed={setting === "system"}
+          tabIndex={tabStop === "system" ? 0 : -1}
+          onFocus={() => focusCard("system")}
           onBlur={() => preview(null)}
           onClick={() => apply("system")}
         >
@@ -128,23 +171,23 @@ export function ThemePicker({ onClose }: { onClose: () => void }) {
               <Mini tokens={tokensOf(entries, pair.light)} />
             </span>
           </span>
-          <span className="theme-card-title">Follow system</span>
+          <span className="theme-card-title">{t("theme.system")}</span>
         </button>
       </div>
       <button className="btn ghost theme-customize" data-testid="theme-customize" onClick={() => setEditing(true)}>
-        Customize current theme…
+        {t("theme.customize")}
       </button>
       <div className="theme-pair" data-testid="theme-pair">
         {(["dark", "light"] as const).map((mode) => (
           <label key={mode}>
-            System {mode}
+            {t(mode === "dark" ? "theme.systemDark" : "theme.systemLight")}
             <select
               data-testid={`theme-pair-${mode}`}
               value={pair[mode]}
               onChange={(ev) => setPair({ [mode]: ev.target.value as Choice })}
             >
               {entries
-                .filter((e) => e.dark === (mode === "dark"))
+                .filter((e) => e.dark === (mode === "dark") || e.setting === pair[mode])
                 .map((e) => (
                   <option key={e.setting} value={e.setting}>
                     {e.title}
@@ -154,6 +197,7 @@ export function ThemePicker({ onClose }: { onClose: () => void }) {
           </label>
         ))}
       </div>
+      <LanguagePicker />
     </div>
   );
 }

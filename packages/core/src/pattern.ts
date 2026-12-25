@@ -9,8 +9,8 @@ import type { SketchDocument } from "./document";
 /**
  * Patterns (arrays): repeat a selection in a grid or around a circle. Every
  * copy is a genuinely new entity produced through `add-entity` commands, so a
- * pattern is one undoable step and the copies are independently editable
- * afterwards — there's no live "array object" linking them back to the source.
+ * pattern is one undoable step and the copies are ordinary entities. What makes
+ * it editable afterwards is a record beside them (`patternRecord.ts`, SK-09).
  *
  * The source entities are left untouched and are not counted as a copy: a
  * 3x2 rectangular pattern yields 6 total (5 new), matching how CAD tools
@@ -26,6 +26,14 @@ export interface RectangularPattern {
   /** Centre-to-centre spacing; negative values array left/down. */
   columnSpacing: number;
   rowSpacing: number;
+  /** The two spacings are the distance from the first to the last instance, shared out between them. */
+  extent?: boolean;
+  /** Instances go alternately to both sides of the originals (+1, −1, +2, …) instead of one way. */
+  centred?: boolean;
+  /** Direction of the columns, radians from the X axis (rows are at right angles to it). */
+  angle?: number;
+  /** A line the grid takes its direction from, and keeps following once recorded. */
+  direction?: EntityId;
 }
 
 export interface CircularPattern {
@@ -41,6 +49,30 @@ export interface CircularPattern {
 
 export type PatternSpec = RectangularPattern | CircularPattern;
 
+/** Every cell of a grid but the originals' own, with how far it sits from them. */
+export function gridCells(spec: RectangularPattern): { key: string; dx: number; dy: number }[] {
+  const cols = Math.max(1, Math.floor(spec.columns));
+  const rows = Math.max(1, Math.floor(spec.rows));
+  // Positions along one axis, in steps: 0, 1, 2… or 0, 1, −1, 2, −2… when centred.
+  const steps = (count: number) => Array.from({ length: count }, (_, i) => (spec.centred ? (i % 2 ? (i + 1) / 2 : -i / 2 || 0) : i));
+  const pitch = (spacing: number, count: number) => {
+    if (!spec.extent || count < 2) return spacing;
+    const at = steps(count);
+    return spacing / (Math.max(...at) - Math.min(...at));
+  };
+  const dx = pitch(spec.columnSpacing, cols);
+  const dy = pitch(spec.rowSpacing, rows);
+  const out: { key: string; dx: number; dy: number }[] = [];
+  for (const c of steps(cols)) {
+    for (const r of steps(rows)) {
+      if (c === 0 && r === 0) continue;
+      const at = rotatePoint({ x: c * dx, y: r * dy }, { x: 0, y: 0 }, spec.angle ?? 0);
+      out.push({ key: `${c},${r}`, dx: at.x, dy: at.y });
+    }
+  }
+  return out;
+}
+
 /** How many new entities a spec would create for `sourceCount` selected entities. */
 export function patternCopyCount(spec: PatternSpec, sourceCount: number): number {
   const instances =
@@ -50,28 +82,23 @@ export function patternCopyCount(spec: PatternSpec, sourceCount: number): number
   return (instances - 1) * sourceCount;
 }
 
-/**
- * The commands that lay out `ids` according to `spec`. Empty when the pattern
- * would produce nothing (no selection, or a single instance).
- */
 export function patternCommands(doc: SketchDocument, ids: EntityId[], spec: PatternSpec): Command[] {
   const sources = ids.map((id) => doc.get(id)).filter((e): e is Entity => !!e);
-  if (sources.length === 0) return [];
+  return patternPlacements(sources, spec).map(({ entity }) => ({ type: "add-entity", entity: { ...entity, id: newEntityId(), name: undefined } }) as Command);
+}
 
-  const copies: Entity[] = [];
-  const stamp = (place: (e: Entity) => Entity) => {
-    for (const source of sources) copies.push({ ...place(source), id: newEntityId(), name: undefined });
+/**
+ * Where every copy of `sources` goes: instance by instance, each source in
+ * turn. `entity` still carries its source's id; `key` names the instance.
+ */
+export function patternPlacements(sources: readonly Entity[], spec: PatternSpec): { key: string; entity: Entity }[] {
+  const out: { key: string; entity: Entity }[] = [];
+  const stamp = (instance: string, place: (e: Entity) => Entity) => {
+    sources.forEach((source, i) => out.push({ key: `${instance}:${i}`, entity: place(source) }));
   };
 
   if (spec.kind === "rectangular") {
-    const cols = Math.max(1, Math.floor(spec.columns));
-    const rows = Math.max(1, Math.floor(spec.rows));
-    for (let c = 0; c < cols; c++) {
-      for (let r = 0; r < rows; r++) {
-        if (c === 0 && r === 0) continue; // the originals stay as they are
-        stamp((e) => translated(e, c * spec.columnSpacing, r * spec.rowSpacing));
-      }
-    }
+    for (const cell of gridCells(spec)) stamp(cell.key, (e) => translated(e, cell.dx, cell.dy));
   } else {
     const count = Math.max(1, Math.floor(spec.count));
     // A sweep that closes on itself shouldn't stack a duplicate on the
@@ -81,7 +108,7 @@ export function patternCommands(doc: SketchDocument, ids: EntityId[], spec: Patt
 
     for (let i = 1; i < count; i++) {
       const angle = step * i;
-      stamp((e) => {
+      stamp(`${i}`, (e) => {
         if (spec.rotateItems) return transformed(e, spec.center, 0, 0, angle, 1);
         // Orientation preserved: carry the entity along the arc by translating
         // it, using how far its own anchor point travels under the rotation.
@@ -91,8 +118,7 @@ export function patternCommands(doc: SketchDocument, ids: EntityId[], spec: Patt
       });
     }
   }
-
-  return copies.map((entity) => ({ type: "add-entity", entity }) as Command);
+  return out;
 }
 
 const rotateAbout = (p: Point, pivot: Point, angle: number): Point => rotatePoint(p, pivot, angle);
@@ -231,11 +257,29 @@ export function pathPatternStations(path: Path, spec: Pick<PathPattern, "mode" |
   return distances.map((s) => frames.at(s));
 }
 
-/** Entities an array along the path would add for `sourceCount` selected entities (0 when the path is unusable). */
-export function pathPatternCopyCount(doc: SketchDocument, spec: PathPattern, sourceCount: number): number {
+/** Entities an array along the path would add for these originals (0 when the path is unusable). */
+export function pathPatternCopyCount(doc: SketchDocument, spec: PathPattern, sources: readonly Entity[]): number {
+  return pathPatternPlacements(doc, sources, spec).filter((p) => spec.replaceSource || !p.onSource).length;
+}
+
+/**
+ * Like {@link patternPlacements}, for a path: station by station, each source
+ * in turn. `onSource` marks a copy that lands exactly on its original (the
+ * original stands at the start of the path): where originals are kept it must
+ * not be made, or a cutter runs the same outline twice.
+ */
+export function pathPatternPlacements(doc: SketchDocument, sources: readonly Entity[], spec: PathPattern): { key: string; entity: Entity; onSource?: boolean }[] {
   const target = doc.get(spec.path);
-  const p = target ? pathOf(target) : null;
-  return p ? pathPatternStations(p, spec).length * sourceCount : 0;
+  const path = target ? pathOf(target) : null;
+  if (!path || sources.length === 0) return [];
+  const stations = pathPatternStations(path, spec);
+  if (stations.length === 0) return [];
+  const base = spec.basePoint ?? centroidOfEntities([...sources]);
+  return stations.flatMap((st, k) => {
+    const turn = spec.align ? st.angle - stations[0].angle : 0;
+    const onSource = Math.hypot(st.point.x - base.x, st.point.y - base.y) < 1e-6 && 1 - Math.cos(turn) < 1e-12;
+    return sources.map((source, i) => ({ key: `${k}:${i}`, entity: transformed(source, base, st.point.x - base.x, st.point.y - base.y, turn, 1), ...(onSource ? { onSource } : {}) }));
+  });
 }
 
 /**
@@ -245,21 +289,10 @@ export function pathPatternCopyCount(doc: SketchDocument, spec: PathPattern, sou
  */
 export function pathPatternCommands(doc: SketchDocument, ids: EntityId[], spec: PathPattern): Command[] {
   const target = doc.get(spec.path);
-  const path = target ? pathOf(target) : null;
-  if (!path) return [];
+  if (!target || !pathOf(target)) return [];
   const sources = ids.filter((id) => id !== spec.path).map((id) => doc.get(id)).filter((e): e is Entity => !!e);
-  if (sources.length === 0) return [];
-  const stations = pathPatternStations(path, spec);
-  if (stations.length === 0) return [];
-
-  const base = spec.basePoint ?? centroidOfEntities(sources);
-  const copies: Entity[] = [];
-  for (const st of stations) {
-    const turn = spec.align ? st.angle - stations[0].angle : 0;
-    for (const source of sources) {
-      copies.push({ ...transformed(source, base, st.point.x - base.x, st.point.y - base.y, turn, 1), id: newEntityId(), name: undefined });
-    }
-  }
+  const copies: Entity[] = pathPatternPlacements(doc, sources, spec).filter((p) => spec.replaceSource || !p.onSource).map(({ entity }) => ({ ...entity, id: newEntityId(), name: undefined }));
+  if (copies.length === 0) return [];
   const commands: Command[] = copies.map((entity) => ({ type: "add-entity", entity }) as Command);
   if (spec.replaceSource) commands.push({ type: "delete-entities", ids: sources.map((s) => s.id) });
   return commands;

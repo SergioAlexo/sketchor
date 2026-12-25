@@ -122,7 +122,11 @@ export function importEpsParts(parts: EpsParts, opts: EpsImportOptions = {}): Ep
   for (const [k, v] of [...res.unsupported].sort((a, b) => b[1] - a[1])) unsupported[k] = v;
   const notable = Object.entries(unsupported).filter(([k]) => !IGNORABLE.has(k) && !/[+*]/.test(k));
   if (notable.length) warnings.push(`PostScript operators not supported (ignored): ${notable.slice(0, 8).map(([k, n]) => `${k} ×${n}`).join(", ")}${notable.length > 8 ? ", …" : ""}`);
-  if (res.croppingClips) warnings.push(`${res.croppingClips} clipping path${res.croppingClips === 1 ? "" : "s"} ignored (shapes are not cropped)`);
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  if (res.uncropped) warnings.push(`${plural(res.uncropped, "shape")} kept whole - the clipping path is too complex to crop with`);
+  if (res.imagesUncropped) warnings.push(`${plural(res.imagesUncropped, "picture")} shown whole although a clipping path cuts ${res.imagesUncropped === 1 ? "it" : "them"}`);
+  if (res.gradientsSimplified) warnings.push(`${plural(res.gradientsSimplified, "gradient")} simplified to two colours`);
+  if (res.gradientsAveraged) warnings.push(`${plural(res.gradientsAveraged, "gradient")} drawn in the average colour (too complex)`);
   if (res.truncated) warnings.push("the file is very large — import stopped at the entity limit");
   if (res.budgetHit) warnings.push("the PostScript was too complex to finish — import stopped early");
   if (res.entities.length === 0) {

@@ -2,6 +2,7 @@ import { attributeCsv, attributeTable, type AttributeDef, type BlockDefinition }
 import { doc, useApp } from "../state/store";
 import { downloadText } from "./download";
 import { AttributeInput } from "./AttributeInput";
+import { t } from "../i18n";
 
 /**
  * Floating panel of the Insert tool (B-05/B-06): pick the block, scale and
@@ -22,19 +23,19 @@ export function InsertPanel() {
     <div className="fill-panel" data-testid="insert-panel" style={{ minWidth: 300 }}>
       <div className="fill-row">
         <label style={{ flex: 1 }}>
-          Block{" "}
+          {t("blocks.block")}{" "}
           <select value={s.block} data-testid="insert-block" onChange={(e) => set({ block: e.target.value, values: {} })}>
-            <option value="">(choose)</option>
+            <option value="">{t("insertpanel.choose")}</option>
             {blocks.map((b) => (
               <option key={b.name} value={b.name}>{b.name}</option>
             ))}
           </select>
         </label>
         <label>
-          Scale <input type="number" step="any" value={s.scale} data-testid="insert-scale" style={{ width: 60 }} onChange={(e) => set({ scale: parseFloat(e.target.value) })} />
+          {t("common.scale")}{" "}<input type="number" step="any" value={s.scale} data-testid="insert-scale" style={{ width: 60 }} onChange={(e) => set({ scale: parseFloat(e.target.value) })} />
         </label>
         <label>
-          Rot <input type="number" step="any" value={s.rotation} data-testid="insert-rotation" style={{ width: 55 }} onChange={(e) => set({ rotation: parseFloat(e.target.value) })} />
+          {t("insertpanel.rotation")}{" "}<input type="number" step="any" value={s.rotation} data-testid="insert-rotation" style={{ width: 55 }} onChange={(e) => set({ rotation: parseFloat(e.target.value) })} />
         </label>
       </div>
       {attrs.map((a) => (
@@ -51,18 +52,18 @@ export function InsertPanel() {
           </label>
         </div>
       ))}
-      {preset > 0 && <div className="straighten-hint" data-testid="insert-preset">{preset} preset attribute{preset === 1 ? "" : "s"} use{preset === 1 ? "s" : ""} the default</div>}
+      {preset > 0 && <div className="straighten-hint" data-testid="insert-preset">{t("insertpanel.presets", { count: preset })}</div>}
       <div className="fill-row">
         <button
           className="btn ghost"
           data-testid="insert-export-attrs"
-          title="Export every insert's attribute values as CSV"
+          title={t("insertpanel.exportTitle")}
           onClick={() => {
             const t = attributeTable(doc);
             if (t.rows.length > 0) downloadText("attributes.csv", attributeCsv(t), "text/csv");
           }}
         >
-          Export attributes CSV
+          {t("insertpanel.export")}
         </button>
       </div>
     </div>

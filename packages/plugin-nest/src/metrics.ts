@@ -1,5 +1,5 @@
 import { area, bounds } from "./geometry";
-import { localFrame, type Gravity, type TrueNestPlacement, type TrueNestResult } from "./trueNest";
+import { localFrame, type Gravity, type TrueNestPlacement, type TrueNestResult } from "./trueShape/trueNest";
 import type { StockRow } from "./stock";
 import type { Point } from "./types";
 

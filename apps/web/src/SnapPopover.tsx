@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { SNAP_KIND_LABELS, useSnapSettings } from "./tools/snapSettings";
+import { t, tOr } from "./i18n";
 
 /**
  * The status bar's SNAP button: a popover with one checkbox per object
@@ -37,27 +38,27 @@ export function SnapPopover() {
     <div className="snap-popover-wrap" ref={ref}>
       <button
         className={`tracking-toggle ${onCount > 0 ? "active" : ""}`}
-        title={`Object snaps: ${onCount} of ${total} on — click to choose which kinds`}
+        title={t("snap.buttonTitle", { on: onCount, total })}
         data-testid="toggle-snaps"
         onClick={() => setOpen((v) => !v)}
       >
-        SNAP
+        {t("snap.button")}
       </button>
       {open && (
         <div className="snap-popover" data-testid="snap-popover">
           <div className="snap-popover-head">
-            <span>Object snaps</span>
+            <span>{t("snap.heading")}</span>
             <button className="btn ghost sm" onClick={() => setAll(true)}>
-              All
+              {t("snap.all")}
             </button>
             <button className="btn ghost sm" onClick={() => setAll(false)}>
-              None
+              {t("snap.none")}
             </button>
           </div>
           {SNAP_KIND_LABELS.map((k) => (
-            <label key={k.id} className="snap-popover-row" title={k.hint}>
+            <label key={k.id} className="snap-popover-row" title={tOr(`snap.${k.id}.hint`, k.hint)}>
               <input type="checkbox" checked={settings[k.id]} onChange={() => toggle(k.id)} data-testid={`snap-${k.id}`} />
-              <span>{k.label}</span>
+              <span>{tOr(`snap.${k.id}`, k.label)}</span>
             </label>
           ))}
         </div>

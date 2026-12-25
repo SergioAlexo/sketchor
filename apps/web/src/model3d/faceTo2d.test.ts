@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { boundsOf } from "@sketchor/core";
 import { buildModel } from "./buildModel";
-import { faceEdges, outlineOfFace, outlineOfView } from "./faceTo2d";
+import { faceEdges, outlineOfFace, drawModel, type ViewRequest } from "./faceTo2d";
 import type { OcctMesh, OcctResult } from "./types";
 
 /**
@@ -79,14 +79,52 @@ describe("outlineOfFace", () => {
   });
 });
 
-describe("outlineOfView", () => {
+describe("drawModel", () => {
+  const top: ViewRequest = { kind: "view", dir: [0, 0, 1], up: [0, 1, 0], label: "top" };
   it("the top view of a box is its footprint; hiding every part reports why", () => {
     const m = model(box(80, 30, 5));
-    const r = outlineOfView(m, new Set(), [0, 0, 1], [0, 1, 0], "top");
+    const r = drawModel(m, new Set(), top);
     if ("error" in r) throw new Error(r.error);
-    const b = boundsOf(r.entities)!;
+    const b = boundsOf(r.visible)!;
     expect(b.maxX).toBeCloseTo(80, 3);
     expect(b.maxY).toBeCloseTo(30, 3);
-    expect("error" in outlineOfView(m, new Set([0]), [0, 0, 1], [0, 1, 0], "top")).toBe(true);
+    expect("error" in drawModel(m, new Set([0]), top)).toBe(true);
+  });
+
+  it("three views through the real topology tables: true sizes, 32-bit noise and all", () => {
+    const m = model(box(80, 30, 5));
+    const r = drawModel(m, new Set(), { kind: "three", angle: "third" });
+    if ("error" in r) throw new Error(r.error);
+    expect(r.visible).toHaveLength(12);
+    expect(r.visible.every((e) => e.type === "line" && e.layer === "VISIBLE")).toBe(true);
+    expect(r.hidden).toEqual([]);
+    const b = boundsOf(r.visible)!;
+    expect(b.maxX).toBeCloseTo(80 + 16 + 30, 3);
+    expect(b.maxY).toBeCloseTo(5 + 16 + 30, 3);
+  });
+
+  it("an iso view puts the three far edges on HIDDEN", () => {
+    const r = drawModel(model(box(80, 30, 5)), new Set(), { kind: "view", dir: [1, -1, 1], up: [0, 0, 1], label: "iso" });
+    if ("error" in r) throw new Error(r.error);
+    expect(r.visible).toHaveLength(9);
+    expect(r.hidden.map((e) => e.layer)).toEqual(["HIDDEN", "HIDDEN", "HIDDEN"]);
+  });
+
+  it("free curves and points are projected too, dashed where the solid covers them (F-06)", () => {
+    const circle = Array.from({ length: 33 }, (_, i) => [40 + 10 * Math.cos((i * Math.PI) / 16), 15 + 10 * Math.sin((i * Math.PI) / 16), 20]);
+    const m = buildModel(
+      { success: true, meshes: [box(80, 30, 5)], curves: [Float32Array.from(circle.flat()), Float32Array.from([10, 10, -9, 60, 10, -9])], points: Float32Array.from([5, 5, 30, 6, 6, -30]) } as never,
+      "f.3dm",
+      "h",
+      "3dm",
+    );
+    const r = drawModel(m, new Set(), top);
+    if ("error" in r) throw new Error(r.error);
+    const c = r.visible.find((e) => e.type === "circle");
+    expect(c?.type === "circle" && c.radius).toBeCloseTo(10, 3);
+    expect(r.hidden.map((e) => e.type).sort()).toEqual(["line", "point"]);
+    expect(r.visible.filter((e) => e.type === "point").map((e) => e.type === "point" && [Math.round(e.p.x), Math.round(e.p.y), e.layer])).toEqual([[5, 5, "VISIBLE"]]);
+    const three = drawModel(m, new Set(), { kind: "three", angle: "first" });
+    expect("error" in three ? 0 : [...three.visible, ...three.hidden].filter((e) => e.type === "point").length).toBe(6);
   });
 });

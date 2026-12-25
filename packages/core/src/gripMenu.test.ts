@@ -5,9 +5,9 @@
  * keep the drawn curve the same when an arc segment is split.
  */
 import { describe, expect, it } from "vitest";
-import type { PolylineEntity } from "./entities";
-import { applyGripMenuAction, DEFAULT_ARC_BULGE, gripMenuActions, polylineAddVertex, polylineRemoveVertex, polylineSetSegmentBulge } from "./gripMenu";
-import { bulgeToArc } from "./geometry";
+import type { ArcEntity, LineEntity, PolylineEntity } from "./entities";
+import { applyGripMenuAction, DEFAULT_ARC_BULGE, endGripActions, endGripTo, endGripValue, endGripWithValue, gripMenuActions, polylineAddVertex, polylineRemoveVertex, polylineSetSegmentBulge } from "./gripMenu";
+import { arcPointAt, arcSweep, bulgeToArc, dist } from "./geometry";
 
 const open = (over: Partial<PolylineEntity> = {}): PolylineEntity => ({
   id: "p",
@@ -104,5 +104,67 @@ describe("gripMenuActions", () => {
     expect(gripMenuActions(open(), 9)).toEqual([]);
     expect(applyGripMenuAction(open(), 3, "add")).toBeNull();
     expect(applyGripMenuAction(open(), 1, "arc")!.bulges![1]).toBeCloseTo(DEFAULT_ARC_BULGE, 12);
+  });
+});
+
+describe("end grips of lines and arcs", () => {
+  const line: LineEntity = { id: "l", type: "line", layer: "A", a: { x: 1, y: 1 }, b: { x: 4, y: 5 } };
+  const arc = (ccw: boolean): ArcEntity => ({ id: "a", type: "arc", layer: "A", center: { x: 2, y: 3 }, radius: 10, startAngle: 0.3, endAngle: ccw ? 1.5 : -1, ccw });
+  const start = (e: ArcEntity) => arcPointAt(e.center, e.radius, e.startAngle);
+  const end = (e: ArcEntity) => arcPointAt(e.center, e.radius, e.endAngle);
+
+  it("offers stretch and lengthen on a line, radius too on an arc, nothing on construction lines", () => {
+    expect(endGripActions(line)).toEqual(["stretch", "lengthen"]);
+    expect(endGripActions({ ...line, infinite: true })).toEqual([]);
+    expect(endGripActions(arc(true))).toEqual(["stretch", "lengthen", "radius"]);
+    expect(endGripActions(open())).toEqual([]);
+  });
+
+  it.each([0, 1])("a line keeps its direction and its other end when end %i is lengthened", (i) => {
+    const l = endGripWithValue(line, i, "lengthen", { kind: "total", value: 20 }) as LineEntity;
+    expect(l.layer).toBe("A");
+    expect(i === 0 ? l.b : l.a).toEqual(i === 0 ? line.b : line.a);
+    expect(dist(l.a, l.b)).toBeCloseTo(20, 9);
+    expect((l.b.x - l.a.x) / 20).toBeCloseTo(0.6, 9);
+    // The pointer only counts along the line.
+    const p = endGripTo(line, 1, "lengthen", { x: 7 - 8, y: 9 + 6 }) as LineEntity;
+    expect(p.b.x).toBeCloseTo(7, 9);
+    expect(p.b.y).toBeCloseTo(9, 9);
+  });
+
+  it("reads a change and a percentage from the present length, and refuses to turn a line inside out", () => {
+    expect(endGripValue(endGripWithValue(line, 1, "lengthen", { kind: "delta", value: -2 })!, "lengthen")).toBeCloseTo(3, 9);
+    expect(endGripValue(endGripWithValue(line, 1, "lengthen", { kind: "percent", value: 150 })!, "lengthen")).toBeCloseTo(7.5, 9);
+    expect(endGripWithValue(line, 1, "lengthen", { kind: "delta", value: -5 })).toBeNull();
+    expect(endGripTo(line, 1, "lengthen", { x: -10, y: -10 })).toBeNull();
+    expect(endGripWithValue(line, 1, "radius", { kind: "total", value: 5 })).toBeNull();
+  });
+
+  it.each([[true, 0], [true, 1], [false, 0], [false, 1]] as const)("arc ccw=%s end %i: lengthen stays on the circle with the other end fixed", (ccw, i) => {
+    const e = arc(ccw);
+    const l = endGripWithValue(e, i, "lengthen", { kind: "total", value: 30 }) as ArcEntity;
+    expect([l.center, l.radius, l.ccw]).toEqual([e.center, e.radius, ccw]);
+    expect(endGripValue(l, "lengthen")).toBeCloseTo(30, 9);
+    expect(dist(i === 0 ? end(l) : start(l), i === 0 ? end(e) : start(e))).toBeLessThan(1e-9);
+    expect(endGripWithValue(e, i, "lengthen", { kind: "total", value: 63 })).toBeNull(); // a full turn is 62.8
+  });
+
+  it.each([[true, 0], [true, 1], [false, 0], [false, 1]] as const)("arc ccw=%s end %i: stretch goes to the point, keeping the other end and the included angle", (ccw, i) => {
+    const e = arc(ccw);
+    const to = { x: 40, y: -7 };
+    const s = endGripTo(e, i, "stretch", to) as ArcEntity;
+    expect(s.ccw).toBe(ccw);
+    expect(dist(i === 0 ? start(s) : end(s), to)).toBeLessThan(1e-9);
+    expect(dist(i === 0 ? end(s) : start(s), i === 0 ? end(e) : start(e))).toBeLessThan(1e-9);
+    expect(arcSweep(s.startAngle, s.endAngle, ccw)).toBeCloseTo(arcSweep(e.startAngle, e.endAngle, ccw), 9);
+    // Onto the other end there is no arc left.
+    expect(endGripTo(e, i, "stretch", i === 0 ? end(e) : start(e))).toBeNull();
+  });
+
+  it("radius keeps the centre and the angles", () => {
+    const e = arc(true);
+    expect(endGripWithValue(e, 0, "radius", { kind: "total", value: 4 })).toEqual({ ...e, radius: 4 });
+    expect((endGripTo(e, 1, "radius", { x: 2, y: 9 }) as ArcEntity).radius).toBeCloseTo(6, 9);
+    expect(endGripTo(e, 1, "radius", e.center)).toBeNull();
   });
 });

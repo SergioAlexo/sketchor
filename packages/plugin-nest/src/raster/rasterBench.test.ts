@@ -10,8 +10,8 @@
  */
 import { describe, expect, it } from "vitest";
 import type { StockRow } from "../stock";
-import { nestTrueShapeSearch } from "../search";
-import type { TrueNestPart } from "../trueNest";
+import { nestTrueShapeSearch } from "../trueShape/search";
+import type { TrueNestPart } from "../trueShape/trueNest";
 import type { Point } from "../types";
 import { nestRasterMm } from "./rasterNest";
 

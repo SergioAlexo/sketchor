@@ -1,3 +1,4 @@
+import type { Constraint } from "./constraints";
 import type { Entity } from "./entities";
 
 /**
@@ -23,6 +24,8 @@ export type TableName =
   | "hatchPatterns"
   | "layouts"
   | "params"
+  | "configurations"
+  | "patterns"
   | "foreign";
 
 export const TABLE_NAMES: readonly TableName[] = [
@@ -34,6 +37,8 @@ export const TABLE_NAMES: readonly TableName[] = [
   "hatchPatterns",
   "layouts",
   "params",
+  "configurations",
+  "patterns",
   "foreign",
 ];
 
@@ -43,9 +48,11 @@ export interface TableRecord {
   [field: string]: unknown;
 }
 
-/** A layer's persisted state: what the layer panel toggles, plus its defaults for an entity that doesn't set its own (Z-04). Layer colour (X-04) isn't modeled yet. */
+/** A layer's persisted state: what the layer panel toggles, plus its defaults for an entity that doesn't set its own (Z-04, X-04). */
 export interface LayerRecord extends TableRecord {
   visible: boolean;
+  /** X-04: the colour an entity with no `color` of its own (BYLAYER) draws in, `#rrggbb`. Absent = the canvas's automatic colour (DXF ACI 7). */
+  color?: string;
   /** Visible but untouchable — cannot be picked or edited. */
   locked?: boolean;
   /** This layer's default linetype — what an entity with no `linetype` of its own (BYLAYER) draws as. Absent = CONTINUOUS. */
@@ -63,6 +70,8 @@ export interface DocSettings {
   /** `$INSUNITS` code the file declares (1 in, 4 mm, …); 0/absent = unstated. */
   insUnits?: number;
   currentDimStyle?: string;
+  /** SK-01: typing the first dimension of a sketch scales the whole sketch (absent = on; Sketch mode only). */
+  autoscale?: boolean;
   currentTextStyle?: string;
   /** `$LTSCALE`. */
   ltscale?: number;
@@ -72,6 +81,8 @@ export interface DocSettings {
   annotationScales?: string[];
   /** AutoCAD ANNOALLVISIBLE: show annotative objects that do not support the view's scale. Absent = shown in model space, hidden in viewports. */
   annoAllVisible?: boolean;
+  /** X-04: colour-book names ("BOOK$COLOUR", DXF group 430) by the colour they stand for (`#rrggbb`, lower case). */
+  colorNames?: Record<string, string>;
   [key: string]: unknown;
 }
 
@@ -90,6 +101,10 @@ export type EntityRefRewriter = (entity: Entity, from: string, to: string) => En
 /** Same for one table's records pointing at another's (a layer's linetype, a dim style's text style). */
 export type RecordRefRewriter = (record: TableRecord, from: string, to: string) => TableRecord | null;
 
+/** Same for constraints (a value typed as an expression names the `params` it reads). */
+export type ConstraintRefRewriter = (constraint: Constraint, from: string, to: string) => Constraint | null;
+
+const constraintRewriters = new Map<string, ConstraintRefRewriter[]>();
 const entityRewriters = new Map<string, EntityRefRewriter[]>();
 const recordRewriters = new Map<string, { owner: string; fn: RecordRefRewriter }[]>();
 
@@ -105,6 +120,15 @@ export function registerRecordRefRewriter(table: string, owner: string, fn: Reco
   const list = recordRewriters.get(table) ?? [];
   list.push({ owner, fn });
   recordRewriters.set(table, list);
+}
+
+/** Registers how constraints reference records of `table`. */
+export function registerConstraintRefRewriter(table: string, fn: ConstraintRefRewriter): void {
+  constraintRewriters.set(table, [...(constraintRewriters.get(table) ?? []), fn]);
+}
+
+export function constraintRefRewritersFor(table: string): readonly ConstraintRefRewriter[] {
+  return constraintRewriters.get(table) ?? [];
 }
 
 export function entityRefRewritersFor(table: string): readonly EntityRefRewriter[] {

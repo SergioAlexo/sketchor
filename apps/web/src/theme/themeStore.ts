@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { ThemeMode, ThemeTokens } from "@sketchor/core";
-import { builtinTheme, defaultTheme, resolveTheme } from "@sketchor/core";
+import { builtinTheme, contrastRatio, defaultTheme, parseColor, resolveTheme, toHex } from "@sketchor/core";
 import { setCanvasTheme } from "../viewport/renderer";
 import { getInstalledTheme } from "./installedThemes";
 
@@ -71,6 +71,8 @@ function applyTheme(tokens: ThemeTokens): void {
   void import("../model3d/modelScene").then(({ setModel3dTheme }) => setModel3dTheme(tokens.model3d));
   if (typeof document === "undefined") return; // no DOM (a non-browser import) — CSS vars are skipped, canvas/3D theming above still applies
   const root = document.documentElement;
+  // What the browser draws itself (scrollbars, dropdowns, checkboxes) follows the window colour, custom themes included.
+  root.style.colorScheme = nativeScheme(tokens.ui.bg);
   root.style.setProperty("--bg", tokens.ui.bg);
   root.style.setProperty("--panel", tokens.ui.panel);
   root.style.setProperty("--border", tokens.ui.border);
@@ -83,6 +85,11 @@ function applyTheme(tokens: ThemeTokens): void {
   if (tokens.fonts?.mono) root.style.setProperty("--mono", tokens.fonts.mono);
 }
 
+/** The browser's own light or dark widgets, whichever stands on `bg`. */
+export function nativeScheme(bg: string): ThemeMode {
+  return (contrastRatio("#ffffff", bg) ?? 21) >= (contrastRatio("#000000", bg) ?? 0) ? "dark" : "light";
+}
+
 /** What "Follow system" switches between: one theme for each OS appearance (TH-03). Never itself "system". */
 export interface SystemPair {
   dark: Exclude<ThemeSetting, "system">;
@@ -92,18 +99,29 @@ export interface SystemPair {
 const PAIR_KEY = "sketchor.theme.pair.v1";
 const DEFAULT_PAIR: SystemPair = { dark: "dark", light: "light" };
 
+/** Pure: the sides the user picked, and for the others the plain theme - or High Contrast when the OS asks for more contrast (`prefers-contrast`). */
+export function pairFor(picked: Partial<SystemPair>, systemPrefersContrast: boolean): SystemPair {
+  const unpicked: SystemPair = systemPrefersContrast ? { dark: "builtin:high-contrast", light: "builtin:high-contrast" } : DEFAULT_PAIR;
+  return { ...unpicked, ...picked };
+}
+
+function systemPrefersContrast(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-contrast: more)").matches;
+}
+
 const isPairSetting = (v: unknown): v is SystemPair["dark"] => v === "dark" || v === "light" || isNamed(v);
 
-function loadPair(): SystemPair {
+/** The sides the user picked. Older versions stored both as soon as one was picked; both then count as picked. */
+function loadPair(): Partial<SystemPair> {
   try {
     const raw = JSON.parse(localStorage.getItem(PAIR_KEY) ?? "null") as Partial<SystemPair> | null;
-    return { dark: isPairSetting(raw?.dark) ? raw.dark : DEFAULT_PAIR.dark, light: isPairSetting(raw?.light) ? raw.light : DEFAULT_PAIR.light };
+    return { ...(isPairSetting(raw?.dark) ? { dark: raw.dark } : {}), ...(isPairSetting(raw?.light) ? { light: raw.light } : {}) };
   } catch {
-    return DEFAULT_PAIR;
+    return {};
   }
 }
 
-function savePair(pair: SystemPair): void {
+function savePair(pair: Partial<SystemPair>): void {
   try {
     localStorage.setItem(PAIR_KEY, JSON.stringify(pair));
   } catch {
@@ -118,8 +136,10 @@ export function effectiveSetting(setting: ThemeSetting, pair: SystemPair, system
 
 interface ThemeState {
   setting: ThemeSetting;
-  /** Dark/light themes "system" switches between. */
+  /** Dark/light themes "system" switches between: `picked` over what the OS contrast setting suggests. */
   pair: SystemPair;
+  /** The sides of `pair` the user chose; the OS contrast setting never replaces these. */
+  picked: Partial<SystemPair>;
   /** A theme being previewed on hover — applied to the app but never saved. */
   previewing: ThemeSetting | null;
   resolved: ThemeMode;
@@ -142,11 +162,13 @@ function computeAndApply(setting: ThemeSetting, pair: SystemPair): { resolved: T
 }
 
 const initialSetting = loadSetting();
-const initialPair = loadPair();
+const initialPicked = loadPair();
+const initialPair = pairFor(initialPicked, systemPrefersContrast());
 
 export const useTheme = create<ThemeState>((set, get) => ({
   setting: initialSetting,
   pair: initialPair,
+  picked: initialPicked,
   previewing: null,
   ...computeAndApply(initialSetting, initialPair),
   setSetting: (setting) => {
@@ -154,10 +176,11 @@ export const useTheme = create<ThemeState>((set, get) => ({
     set({ setting, previewing: null, ...computeAndApply(setting, get().pair) });
   },
   setPair: (partial) => {
-    const pair = { ...get().pair, ...partial };
-    savePair(pair);
+    const picked = { ...get().picked, ...partial };
+    savePair(picked);
+    const pair = pairFor(picked, systemPrefersContrast());
     const { setting } = get();
-    set({ pair, previewing: null, ...computeAndApply(setting, pair) });
+    set({ pair, picked, previewing: null, ...computeAndApply(setting, pair) });
   },
   preview: (setting) => {
     const { setting: chosen, pair } = get();
@@ -174,10 +197,18 @@ export const useTheme = create<ThemeState>((set, get) => ({
   },
 }));
 
-// Live-follow the OS theme while "system" is selected (matches `prefers-color-scheme` switching, e.g. sunset/sunrise OS schedules), without a page reload.
+/** What geometry without a colour of its own is drawn in, as the `#rrggbb` a native colour input can show. */
+export function automaticColour(tokens: ThemeTokens): string {
+  return toHex(parseColor(tokens.canvas.entity) ?? parseColor(defaultTheme("dark").canvas.entity)!);
+}
+
+// Live-follow the OS appearance and contrast while "system" is selected (e.g. sunset/sunrise schedules), without a page reload.
 if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-    const { setting, pair, previewing } = useTheme.getState();
-    if (setting === "system" && previewing === null) useTheme.setState(computeAndApply(setting, pair));
-  });
+  for (const query of ["(prefers-color-scheme: dark)", "(prefers-contrast: more)"]) {
+    window.matchMedia(query).addEventListener("change", () => {
+      const { setting, picked, previewing } = useTheme.getState();
+      const pair = pairFor(picked, systemPrefersContrast());
+      useTheme.setState({ pair, ...(setting === "system" && previewing === null ? computeAndApply(setting, pair) : {}) });
+    });
+  }
 }

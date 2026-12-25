@@ -1,7 +1,7 @@
 import { useMemo, Fragment, lazy, Suspense, useEffect, useState } from "react";
-import { CONSTRAINT_LABELS, freeEndpointEntityIds, setFieldContext } from "@sketchor/core";
+import { CONSTRAINT_LABELS, profileEnds, profileSummary, setFieldContext } from "@sketchor/core";
 import { bus, doc, entityMeasurement, getSessions, isModelSession, measurementText, toggleEditLock, useApp, type ToolId } from "./state/store";
-import { useTouchMode } from "./touchMode";
+import { isNarrowScreen, useTouchMode } from "./touchMode";
 import { SnapPopover } from "./SnapPopover";
 import { SelectByPopover } from "./SelectByPopover";
 import { POLAR_INCREMENTS, useTracking } from "./tools/tracking";
@@ -13,6 +13,7 @@ import { FileExplorerPanel } from "./browser/FileExplorerPanel";
 import { DiagnosticsPanel } from "./heal/DiagnosticsPanel";
 import { DuplicatesPanel } from "./heal/DuplicatesPanel";
 import { ImportReportBanner } from "./dxf/ImportReportBanner";
+import { RecoveryBanner } from "./io/RecoveryBanner";
 import { LayerPanel } from "./layers/LayerPanel";
 import { PropertiesPanel } from "./properties/PropertiesPanel";
 import { ConstraintPanel } from "./constraints/ConstraintPanel";
@@ -38,11 +39,13 @@ import { PluginPanels } from "./plugins/PluginPanels";
 import { PluginsPanel } from "./plugins/PluginsPanel";
 import { listActions, listExporters, onRegistriesChange, runCommand, runExporter, runGenerator } from "./plugins/host/registries";
 import { StraightenPanel } from "./viewport/StraightenPanel";
+import { useAssistantUi } from "./assistant/assistantUi";
 import { TabStrip } from "./tabs/TabStrip";
 import { LayoutTabs } from "./layouts/LayoutTabs";
 
 // The 3D viewer pulls in three.js; it's loaded only once a model tab exists.
 const ModelViewport = lazy(() => import("./model3d/ModelViewport").then((m) => ({ default: m.ModelViewport })));
+const AssistantPanel = lazy(() => import("./assistant/AssistantPanel").then((m) => ({ default: m.AssistantPanel })));
 const StructurePanel = lazy(() => import("./model3d/StructurePanel").then((m) => ({ default: m.StructurePanel })));
 import { UpdateBanner, UpdateButton } from "./update/UpdatePanel";
 import { MetricsNotice } from "./metrics/MetricsNotice";
@@ -51,6 +54,7 @@ import { useTheme } from "./theme/themeStore";
 import { ThemePicker } from "./theme/ThemePicker";
 import { useThemeDrop } from "./theme/useThemeDrop";
 import { useDrawingDrop } from "./io/useDrawingDrop";
+import { t, tOr, useLocale } from "./i18n";
 
 /**
  * The project's home page, opened by the logo in the toolbar. Must stay
@@ -532,23 +536,24 @@ function ToolRail({
   const keyBindings = useKeybindings((s) => s.bindings);
   return (
     <nav className={`toolrail ${layout}`} data-testid={layout === "bottom" ? "toolrail-bottom" : "toolrail"}>
-      {TOOLS.map((t) => {
-        const bound = bindingLabel(keyBindings[`tool.${t.id}`]);
+      {TOOLS.map((item) => {
+        const bound = bindingLabel(keyBindings[`tool.${item.id}`]);
+        const label = tOr(`toolrail.${item.id}`, item.label);
         return (
-          <Fragment key={t.id}>
-            {t.divider && <span className="toolrail-sep" />}
+          <Fragment key={item.id}>
+            {item.divider && <span className="toolrail-sep" />}
             <button
-              className={`tool ${tool === t.id ? "active" : ""}`}
-              title={`${t.label}${bound ? ` (${bound})` : ""} — right-click to change shortcut`}
-              data-testid={`tool-${t.id}`}
-              onClick={() => setTool(t.id)}
-              onContextMenu={rebind(`tool.${t.id}`)}
+              className={`tool ${tool === item.id ? "active" : ""}`}
+              title={t("toolrail.tooltip", { tool: bound ? `${label} (${bound})` : label })}
+              data-testid={`tool-${item.id}`}
+              onClick={() => setTool(item.id)}
+              onContextMenu={rebind(`tool.${item.id}`)}
             >
-              {t.icon}
+              {item.icon}
               {layout === "bottom" ? (
-                <span className="tool-label">{t.label}</span>
+                <span className="tool-label">{label}</span>
               ) : (
-                <span className="keyhint">{bound || t.keyHint}</span>
+                <span className="keyhint">{bound || item.keyHint}</span>
               )}
             </button>
           </Fragment>
@@ -576,13 +581,14 @@ async function exportViaPlugin(id: string, ext: string): Promise<void> {
     a.download = `${base}.${ext}`;
     a.click();
     URL.revokeObjectURL(url);
-    setSaveNotice({ kind: "saved", message: `Exported ${base}.${ext}`, at: Date.now() });
+    setSaveNotice({ kind: "saved", message: t("notice.exported", { name: base, ext }), at: Date.now() });
   } catch (err) {
-    setSaveNotice({ kind: "error", message: `Export failed: ${err instanceof Error ? err.message : String(err)}`, at: Date.now() });
+    setSaveNotice({ kind: "error", message: t("notice.exportFailed", { error: err instanceof Error ? err.message : String(err) }), at: Date.now() });
   }
 }
 
 export function App() {
+  useLocale((s) => s.locale); // UX-01: a language switch repaints everything below
   const tool = useApp((s) => s.tool);
   const setTool = useApp((s) => s.setTool);
   const cursor = useApp((s) => s.cursor);
@@ -606,7 +612,7 @@ export function App() {
     return () => clearTimeout(t);
   }, [saveNotice, setSaveNotice]);
   const [showCode, setShowCode] = useState(false);
-  const [showLayers, setShowLayers] = useState(true);
+  const [showLayers, setShowLayers] = useState(() => !isNarrowScreen());
   const [showProps, setShowProps] = useState(false);
   const [showConstraints, setShowConstraints] = useState(false);
   const [showVariables, setShowVariables] = useState(false);
@@ -644,8 +650,10 @@ export function App() {
   // Constraint ids mean nothing to a reader; the tooltip names their kinds.
   const constraintName = (id: string) => {
     const c = doc.getConstraint(id);
-    return c ? CONSTRAINT_LABELS[c.type] : id;
+    return c ? tOr(`constraint.${c.type}`, CONSTRAINT_LABELS[c.type]) : id;
   };
+  const showAssistant = useAssistantUi((s) => s.open);
+  const toggleAssistant = useAssistantUi((s) => s.toggle);
   const toggleOtrack = useTracking((s) => s.toggleOtrack);
   const setPolarIncrement = useTracking((s) => s.setPolarIncrement);
   const [rebindTarget, setRebindTarget] = useState<{ actionId: string; x: number; y: number } | null>(null);
@@ -695,6 +703,9 @@ export function App() {
       } else if (matchesBinding(e, "app.toggleCode")) {
         e.preventDefault();
         setShowCode((v) => !v);
+      } else if (matchesBinding(e, "app.toggleAssistant")) {
+        e.preventDefault();
+        toggleAssistant();
       } else if (matchesBinding(e, "app.truckNesting")) {
         e.preventDefault();
         void runCommand("truck-nesting.open");
@@ -772,7 +783,7 @@ export function App() {
   };
 
   // Recomputed every render (cheap, matches the entity-count footer pattern below); `revision` forces the re-render.
-  const freeEndpointCount = showConnectivityHint ? freeEndpointEntityIds(doc).size : 0;
+  const health = showConnectivityHint ? profileSummary(profileEnds(doc.all(), doc.constraints())) : null;
 
   // `revision` (read via the hook above) forces this to recompute after edits/undo.
   const selectionLabel = (ids: string[]): string => {
@@ -782,12 +793,8 @@ export function App() {
       const e = doc.get(id);
       if (e) counts.set(e.type, (counts.get(e.type) ?? 0) + 1);
     }
-    if (counts.size === 1) {
-      const [[type, n]] = counts;
-      return ids.length === 1 ? `1 ${type} selected` : `${n} ${type}s selected`;
-    }
-    const parts = [...counts.entries()].map(([type, n]) => `${n} ${type}${n > 1 ? "s" : ""}`);
-    return `${ids.length} selected (${parts.join(", ")})`;
+    const items = [...counts.entries()].map(([type, count]) => tOr(`kind.${type}`, `${count} ${type}`, { count })).join(", ");
+    return counts.size === 1 ? t("selection.one", { items }) : t("selection.mixed", { count: ids.length, items });
   };
 
   // Selecting exactly one line/circle/arc/polyline (with the select tool,
@@ -810,7 +817,7 @@ export function App() {
         <button
           className="brand"
           type="button"
-          title="Open sketchor.sergioalexo.com"
+          title={t("topbar.site")}
           data-testid="brand-link"
           onClick={() => void openExternal(SKETCHOR_SITE)}
         >
@@ -829,7 +836,7 @@ export function App() {
         <div className="topbar-actions">
           <button
             className="action"
-            title={withKey("Open DXF / SVG / DWG drawing — right-click to change shortcut", "file.open")}
+            title={withKey(t("topbar.open"), "file.open")}
             data-testid="open-file"
             onClick={() => void openDrawing()}
             onContextMenu={rebind("file.open")}
@@ -846,7 +853,7 @@ export function App() {
           </button>
           <button
             className="action"
-            title="Overlay a DXF / SVG / DWG onto the current drawing, on its own layer — for comparing two revisions"
+            title={t("topbar.overlay")}
             data-testid="overlay-file"
             onClick={() => void overlayDrawing()}
           >
@@ -860,8 +867,8 @@ export function App() {
               className="action"
               title={withKey(
                 saveTarget
-                  ? `Save to ${saveTarget.name} — or Save As / Save a Copy (right-click to change shortcut)`
-                  : "Save — this drawing has no file yet, so Save will ask where to put it (right-click to change shortcut)",
+                  ? t("topbar.saveTo", { name: saveTarget.name })
+                  : t("topbar.saveNoFile"),
                 "file.save",
               )}
               data-testid="save-file"
@@ -885,7 +892,7 @@ export function App() {
             {showSaveMenu && (
               <div className="action-menu" data-testid="save-menu">
                 <div className="action-menu-caption" data-testid="save-target">
-                  {saveTarget ? saveTarget.name : "Not saved to a file yet"}
+                  {saveTarget ? saveTarget.name : t("save.noFile")}
                 </div>
                 <button
                   className="action-menu-default"
@@ -895,7 +902,7 @@ export function App() {
                     void saveCurrent();
                   }}
                 >
-                  {saveTarget ? `Save to ${saveTarget.name}` : "Save..."}
+                  {saveTarget ? t("save.to", { name: saveTarget.name }) : t("save.now")}
                 </button>
                 <button
                   data-testid="save-as-dxf"
@@ -904,7 +911,7 @@ export function App() {
                     void saveDrawing("dxf", undefined, "save-as");
                   }}
                 >
-                  Save As DXF 2018...
+                  {t("save.as", { format: "DXF 2018" })}
                 </button>
                 <button
                   data-testid="save-as-dxf-r12"
@@ -913,7 +920,7 @@ export function App() {
                     void saveDrawing("dxf-r12", undefined, "save-as");
                   }}
                 >
-                  Save As DXF R12 (simple geometry, for CAM)...
+                  {t("save.as", { format: t("save.format.r12Cam") })}
                 </button>
                 <button
                   data-testid="save-as-dxf-r12-blocks"
@@ -922,7 +929,7 @@ export function App() {
                     void saveDrawing("dxf-r12-blocks", undefined, "save-as");
                   }}
                 >
-                  Save As DXF R12 (keep blocks)...
+                  {t("save.as", { format: t("save.format.r12Blocks") })}
                 </button>
                 <button
                   data-testid="save-as-svg"
@@ -931,7 +938,7 @@ export function App() {
                     void saveDrawing("svg", undefined, "save-as");
                   }}
                 >
-                  Save As SVG...
+                  {t("save.as", { format: "SVG" })}
                 </button>
                 <button
                   data-testid="save-as-svg-laser"
@@ -940,7 +947,7 @@ export function App() {
                     void saveDrawing("svg-laser", undefined, "save-as");
                   }}
                 >
-                  Save As SVG for laser / CAM...
+                  {t("save.as", { format: t("save.format.svgLaser") })}
                 </button>
                 <button
                   data-testid="save-as-eps"
@@ -949,7 +956,7 @@ export function App() {
                     void saveDrawing("eps", undefined, "save-as");
                   }}
                 >
-                  Save As EPS...
+                  {t("save.as", { format: "EPS" })}
                 </button>
                 <button
                   data-testid="save-as-eps-preview"
@@ -958,7 +965,7 @@ export function App() {
                     void saveDrawing("eps-preview", undefined, "save-as");
                   }}
                 >
-                  Save As EPS with TIFF preview...
+                  {t("save.as", { format: t("save.format.epsPreview") })}
                 </button>
                 <button
                   data-testid="save-copy-dxf"
@@ -967,7 +974,7 @@ export function App() {
                     void saveDrawing("dxf", undefined, "save-copy");
                   }}
                 >
-                  Save a Copy as DXF 2018...
+                  {t("save.copyAs", { format: "DXF 2018" })}
                 </button>
                 <button
                   data-testid="save-copy-dxf-r12"
@@ -976,7 +983,7 @@ export function App() {
                     void saveDrawing("dxf-r12", undefined, "save-copy");
                   }}
                 >
-                  Save a Copy as DXF R12...
+                  {t("save.copyAs", { format: "DXF R12" })}
                 </button>
                 <button
                   data-testid="save-copy-dxf-r12-blocks"
@@ -985,7 +992,7 @@ export function App() {
                     void saveDrawing("dxf-r12-blocks", undefined, "save-copy");
                   }}
                 >
-                  Save a Copy as DXF R12 (keep blocks)...
+                  {t("save.copyAs", { format: t("save.format.r12Blocks") })}
                 </button>
                 <button
                   data-testid="save-copy-svg"
@@ -994,7 +1001,7 @@ export function App() {
                     void saveDrawing("svg", undefined, "save-copy");
                   }}
                 >
-                  Save a Copy as SVG...
+                  {t("save.copyAs", { format: "SVG" })}
                 </button>
                 <button
                   data-testid="save-copy-svg-laser"
@@ -1003,7 +1010,7 @@ export function App() {
                     void saveDrawing("svg-laser", undefined, "save-copy");
                   }}
                 >
-                  Save a Copy as SVG for laser / CAM...
+                  {t("save.copyAs", { format: t("save.format.svgLaser") })}
                 </button>
                 <button
                   data-testid="save-copy-eps"
@@ -1012,7 +1019,7 @@ export function App() {
                     void saveDrawing("eps", undefined, "save-copy");
                   }}
                 >
-                  Save a Copy as EPS...
+                  {t("save.copyAs", { format: "EPS" })}
                 </button>
                 <button
                   data-testid="save-copy-eps-preview"
@@ -1021,7 +1028,7 @@ export function App() {
                     void saveDrawing("eps-preview", undefined, "save-copy");
                   }}
                 >
-                  Save a Copy as EPS with TIFF preview...
+                  {t("save.copyAs", { format: t("save.format.epsPreview") })}
                 </button>
                 {listExporters().length > 0 && <div className="action-menu-sep" data-plugin-rev={pluginVersion} />}
                 {listExporters().map((exp) => (
@@ -1033,7 +1040,7 @@ export function App() {
                       void exportViaPlugin(exp.id, exp.extensions[0] ?? "txt");
                     }}
                   >
-                    Export as {exp.title}...
+                    {t("save.export", { format: exp.title })}
                   </button>
                 ))}
               </div>
@@ -1041,7 +1048,7 @@ export function App() {
           </div>
           <button
             className="action"
-            title={withKey("Print / Save as PDF — right-click to change shortcut", "file.print")}
+            title={withKey(t("topbar.print"), "file.print")}
             data-testid="print"
             onClick={() => printDrawing()}
             onContextMenu={rebind("file.print")}
@@ -1059,7 +1066,7 @@ export function App() {
           <div className="action-sep" />
           <button
             className="action"
-            title={withKey("Undo — right-click to change shortcut", "edit.undo")}
+            title={withKey(t("topbar.undo"), "edit.undo")}
             disabled={!bus.canUndo}
             data-testid="undo"
             onClick={() => bus.undo()}
@@ -1078,7 +1085,7 @@ export function App() {
           </button>
           <button
             className="action"
-            title={withKey("Redo — right-click to change shortcut", "edit.redo")}
+            title={withKey(t("topbar.redo"), "edit.redo")}
             disabled={!bus.canRedo}
             data-testid="redo"
             onClick={() => bus.redo()}
@@ -1105,7 +1112,7 @@ export function App() {
           <div className="action-sep" />
           <button
             className={`action ${showProps ? "toggled" : ""}`}
-            title={withKey("Toggle properties panel — edit the selection's coordinates, radius, angles, text, layer and colour — right-click to add a shortcut", "app.toggleProperties")}
+            title={withKey(t("topbar.properties"), "app.toggleProperties")}
             data-testid="toggle-properties"
             onClick={() => setShowProps((v) => !v)}
             onContextMenu={rebind("app.toggleProperties")}
@@ -1117,7 +1124,7 @@ export function App() {
           </button>
           <button
             className={`action ${showBlocks ? "toggled" : ""}`}
-            title={withKey("Toggle block library panel - blocks in this drawing and your saved library - right-click to add a shortcut", "app.toggleBlocks")}
+            title={withKey(t("topbar.blocks"), "app.toggleBlocks")}
             data-testid="toggle-blocks"
             onClick={() => setShowBlocks((v) => !v)}
             onContextMenu={rebind("app.toggleBlocks")}
@@ -1130,7 +1137,7 @@ export function App() {
           <button
             className={`action ${showConstraints ? "toggled" : ""}`}
             title={withKey(
-              "Toggle constraints panel — apply a constraint to the selection, and see what the sketch already has — right-click to add a shortcut",
+              t("topbar.constraints"),
               "app.toggleConstraints",
             )}
             data-testid="toggle-constraints"
@@ -1146,7 +1153,7 @@ export function App() {
           </button>
           <button
             className={`action ${showVariables ? "toggled" : ""}`}
-            title="Toggle variables panel — named parameters that dimensions can use in expressions"
+            title={t("topbar.variables")}
             data-testid="toggle-variables"
             onClick={() => setShowVariables((v) => !v)}
           >
@@ -1155,7 +1162,7 @@ export function App() {
           <button
             className={`action ${showLayers ? "toggled" : ""}`}
             title={withKey(
-              modelTab ? "Toggle structure panel — right-click to add a shortcut" : "Toggle layers panel — right-click to add a shortcut",
+              modelTab ? t("topbar.structure") : t("topbar.layers"),
               "app.toggleLayers",
             )}
             data-testid="toggle-layers"
@@ -1174,7 +1181,7 @@ export function App() {
           </button>
           <button
             className={`action ${showCode ? "toggled" : ""}`}
-            title={withKey("Toggle sketch code panel — right-click to add a shortcut", "app.toggleCode")}
+            title={withKey(t("topbar.code"), "app.toggleCode")}
             data-testid="toggle-code"
             onClick={() => setShowCode((v) => !v)}
             onContextMenu={rebind("app.toggleCode")}
@@ -1191,8 +1198,25 @@ export function App() {
             </svg>
           </button>
           <button
+            className={`action ${showAssistant ? "toggled" : ""}`}
+            title={withKey(t("topbar.assistant"), "app.toggleAssistant")}
+            data-testid="toggle-assistant"
+            onClick={toggleAssistant}
+            onContextMenu={rebind("app.toggleAssistant")}
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18">
+              <path
+                d="M4 5h16v11H10l-5 4v-4H4zM12 7.5l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1z"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                fill="none"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+          <button
             className={`action ${showDiag ? "toggled" : ""}`}
-            title="Toggle diagnostics (find & heal unjointed lines)"
+            title={t("topbar.diagnostics")}
             data-testid="toggle-diagnostics"
             onClick={() => setShowDiag((v) => !v)}
           >
@@ -1208,7 +1232,7 @@ export function App() {
           </button>
           <button
             className={`action ${showDup ? "toggled" : ""}`}
-            title="Toggle duplicate/overlap detection (double circles, overlapping lines, line crossings)"
+            title={t("topbar.duplicates")}
             data-testid="toggle-duplicates"
             onClick={() => setShowDup((v) => !v)}
           >
@@ -1219,7 +1243,7 @@ export function App() {
           </button>
           <button
             className={`action ${showPattern ? "toggled" : ""}`}
-            title="Toggle pattern panel (repeat the selection in a grid or circle)"
+            title={t("topbar.pattern")}
             data-testid="toggle-pattern"
             onClick={() => setShowPattern((v) => !v)}
           >
@@ -1238,7 +1262,7 @@ export function App() {
           <div className="action-menu-wrap">
             <button
               className={`action ${showPluginMenu ? "toggled" : ""}`}
-              title="Plugins — run a plugin command or manage installed plugins"
+              title={t("topbar.plugins")}
               data-testid="plugin-menu"
               onClick={() => {
                 setShowSaveMenu(false);
@@ -1259,10 +1283,10 @@ export function App() {
             </button>
             {showPluginMenu && (
               <div className="action-menu" data-testid="plugin-menu-list" data-plugin-rev={pluginVersion}>
-                <div className="action-menu-caption">Plugin commands</div>
+                <div className="action-menu-caption">{t("plugins.commands")}</div>
                 {listActions().length === 0 ? (
                   <div className="action-menu-caption" style={{ opacity: 0.6 }}>
-                    No plugin commands — install a plugin below.
+                    {t("plugins.none")}
                   </div>
                 ) : (
                   listActions().map((a) => (
@@ -1276,7 +1300,7 @@ export function App() {
                       }}
                     >
                       {a.title}
-                      {a.kind === "generator" && <span style={{ opacity: 0.5 }}> (selection)</span>}
+                      {a.kind === "generator" && <span style={{ opacity: 0.5 }}> {t("plugins.selection")}</span>}
                     </button>
                   ))
                 )}
@@ -1288,14 +1312,14 @@ export function App() {
                     setShowPlugins(true);
                   }}
                 >
-                  Manage plugins…
+                  {t("plugins.manage")}
                 </button>
               </div>
             )}
           </div>
           <button
             className={`action ${showFiles ? "toggled" : ""}`}
-            title="Toggle file browser"
+            title={t("topbar.files")}
             data-testid="toggle-file-browser"
             onClick={() => setShowFiles(!showFiles)}
           >
@@ -1311,7 +1335,7 @@ export function App() {
           </button>
           <button
             className={`action ${showConnectivityHint ? "toggled" : ""}`}
-            title="Toggle connectivity hint — endpoints with nothing joined to them turn blue. This is NOT real constraint status (no solver yet), just a free-endpoint heuristic."
+            title={t("topbar.health")}
             data-testid="toggle-connectivity-hint"
             onClick={() => setShowConnectivityHint(!showConnectivityHint)}
           >
@@ -1330,7 +1354,7 @@ export function App() {
           </button>
           <button
             className={`action ${showClosedRegions ? "toggled" : ""}`}
-            title="Toggle closed-area highlight — tints any closed loop of lines/arcs/circles so you can see the profile is actually closed"
+            title={t("topbar.closedRegions")}
             data-testid="toggle-closed-regions"
             onClick={() => setShowClosedRegions(!showClosedRegions)}
           >
@@ -1351,8 +1375,8 @@ export function App() {
           <div className="action-sep" />
           <button
             className="action"
-            title="Pallet Size Generator"
-            aria-label="Pallet Size Generator"
+            title={t("topbar.pallet")}
+            aria-label={t("topbar.pallet")}
             data-testid="pallet-planning-open"
             onClick={() => void runCommand("pallet-planning.open")}
           >
@@ -1363,7 +1387,7 @@ export function App() {
           </button>
           <button
             className="action"
-            title={withKey("Truck Load Planner — right-click to add a shortcut", "app.truckNesting")}
+            title={withKey(t("topbar.truck"), "app.truckNesting")}
             data-testid="truck-nesting-open"
             onClick={() => void runCommand("truck-nesting.open")}
             onContextMenu={rebind("app.truckNesting")}
@@ -1380,7 +1404,7 @@ export function App() {
           </button>
           <button
             className="action"
-            title={withKey("Sheet Nesting — raster-first nesting, groups from a parts list — right-click to add a shortcut", "app.sheetNesting")}
+            title={withKey(t("topbar.nesting"), "app.sheetNesting")}
             data-testid="sheet-nesting-open"
             onClick={() => void runCommand("sheet-nesting.open")}
             onContextMenu={rebind("app.sheetNesting")}
@@ -1398,8 +1422,8 @@ export function App() {
               className={`action ${editLocked ? "toggled" : ""}`}
               title={
                 editLocked
-                  ? "View-only: the drawing can't be changed. Click to allow editing"
-                  : "Editing is on. Click to lock this drawing as view-only so nothing gets changed by accident"
+                  ? t("topbar.locked")
+                  : t("topbar.unlocked")
               }
               data-testid="toggle-edit-lock"
               onClick={toggleEditLock}
@@ -1420,8 +1444,8 @@ export function App() {
             className={`action ${touchMode ? "toggled" : ""}`}
             title={
               touchMode
-                ? "Touch mode is on: big tool buttons along the bottom. Click to switch back to the compact desktop layout"
-                : "Touch mode: big finger-sized tool buttons along the bottom of the screen"
+                ? t("topbar.touchOn")
+                : t("topbar.touchOff")
             }
             data-testid="toggle-touch-mode"
             onClick={toggleTouchMode}
@@ -1439,7 +1463,7 @@ export function App() {
           </button>
           <button
             className="action"
-            title={withKey("Keyboard shortcuts — right-click to add a shortcut", "app.shortcuts")}
+            title={withKey(t("topbar.shortcuts"), "app.shortcuts")}
             data-testid="toggle-shortcuts"
             onClick={() => setShowShortcuts(true)}
             onContextMenu={rebind("app.shortcuts")}
@@ -1459,7 +1483,7 @@ export function App() {
           <div className="action-menu-wrap">
             <button
               className="action"
-              title={`Theme: ${themeSetting} — click to change`}
+              title={t("topbar.theme", { theme: themeSetting })}
               data-testid="toggle-theme-menu"
               onClick={() => setShowThemeMenu((v) => !v)}
             >
@@ -1483,6 +1507,7 @@ export function App() {
 
       <UpdateBanner />
       <MetricsNotice />
+      <RecoveryBanner />
       <ImportReportBanner />
 
       <div className="body">
@@ -1518,6 +1543,11 @@ export function App() {
         {showDup && <DuplicatesPanel onClose={() => setShowDup(false)} />}
         {showPattern && <PatternPanel onClose={() => setShowPattern(false)} />}
         {showCode && <CodePanel />}
+        {showAssistant && !modelTab && (
+          <Suspense fallback={<aside className="assistant" />}>
+            <AssistantPanel onClose={toggleAssistant} />
+          </Suspense>
+        )}
         {showProps && !modelTab && <PropertiesPanel onClose={() => setShowProps(false)} />}
         {showConstraints && !modelTab && <ConstraintPanel onClose={() => setShowConstraints(false)} />}
         {showVariables && !modelTab && <VariablesPanel onClose={() => setShowVariables(false)} />}
@@ -1542,14 +1572,14 @@ export function App() {
         </span>
         <span>{Math.round(zoom * 100)}%</span>
         {hatchTinted && (
-          <span data-testid="hatch-tinted" title="Hatch lines closer than a few pixels (or too many to draw) are shown as an average tone; zoom in to see the pattern">
-            Hatch shown as tint
+          <span data-testid="hatch-tinted" title={t("status.hatchTintTitle")}>
+            {t("status.hatchTint")}
           </span>
         )}
         <select
           className="unit-select"
           data-testid="unit-select"
-          title="Display unit"
+          title={t("status.unit")}
           value={displayUnit}
           onChange={(e) => setDisplayUnit(e.target.value as DisplayUnit)}
         >
@@ -1563,65 +1593,65 @@ export function App() {
           <span className="tracking-toggles" data-testid="tracking-toggles">
             <button
               className={`tracking-toggle ${ortho ? "active" : ""}`}
-              title={withKey("Ortho: constrain the next point to 0/90/180/270° from the last one — Shift held does the same temporarily", "view.ortho")}
+              title={withKey(t("status.orthoTitle"), "view.ortho")}
               data-testid="toggle-ortho"
               onClick={toggleOrtho}
               onContextMenu={rebind("view.ortho")}
             >
-              ORTHO
+              {t("status.ortho")}
             </button>
             <button
               className={`tracking-toggle ${polar ? "active" : ""}`}
-              title={withKey("Polar tracking: snap the next point to angle increments from the last one", "view.polar")}
+              title={withKey(t("status.polarTitle"), "view.polar")}
               data-testid="toggle-polar"
               onClick={togglePolar}
               onContextMenu={rebind("view.polar")}
             >
-              POLAR
+              {t("status.polar")}
             </button>
             <button
               className={`tracking-toggle ${otrack ? "active" : ""}`}
               title={withKey(
-                "Object snap tracking: hover a corner or centre to acquire it, then line up with it from anywhere",
+                t("status.trackTitle"),
                 "view.otrack",
               )}
               data-testid="toggle-otrack"
               onClick={toggleOtrack}
               onContextMenu={rebind("view.otrack")}
             >
-              TRACK
+              {t("status.track")}
             </button>
             <button
               className={`tracking-toggle ${autoConstrain ? "active" : ""}`}
-              title="Auto-constraints: while drawing, snaps add coincident / horizontal / vertical / midpoint / perpendicular / tangent constraints (hold Ctrl to suppress)"
+              title={t("status.autoconTitle")}
               data-testid="toggle-autocon"
               onClick={() => setAutoConstrain(!autoConstrain)}
             >
-              AUTOCON
+              {t("status.autocon")}
             </button>
             <button
               className={`tracking-toggle ${drawingMode === "sketch" ? "active" : ""}`}
-              title="Sketch mode (auto-constraints on, dimensions driving) vs Drafting mode (AutoCAD feel: off, annotation)"
+              title={t("status.modeTitle")}
               data-testid="toggle-drawing-mode"
               onClick={() => setDrawingMode(drawingMode === "sketch" ? "drafting" : "sketch")}
             >
-              {drawingMode === "sketch" ? "SKETCH" : "DRAFT"}
+              {t(drawingMode === "sketch" ? "status.sketch" : "status.draft")}
             </button>
             <SnapPopover />
             <SelectByPopover />
             <button
               className={`tracking-toggle ${commandLine ? "active" : ""}`}
-              title={withKey("Command line: type tool aliases, commands and coordinates", "view.commandLine")}
+              title={withKey(t("status.cmdTitle"), "view.commandLine")}
               data-testid="toggle-command-line"
               onClick={toggleCommandLine}
               onContextMenu={rebind("view.commandLine")}
             >
-              CMD
+              {t("status.cmd")}
             </button>
             {polar && (
               <select
                 className="unit-select"
-                title="Polar increment"
+                title={t("status.polarIncrement")}
                 data-testid="polar-increment"
                 value={polarIncrement}
                 onChange={(e) => setPolarIncrement(Number(e.target.value))}
@@ -1635,28 +1665,30 @@ export function App() {
             )}
           </span>
         )}
-        <span data-testid="entity-count">{modelTab ? "3D model (view-only)" : `${doc.all().length} entities`}</span>
+        <span data-testid="entity-count">{modelTab ? t("status.model") : t("status.entities", { count: doc.all().length })}</span>
+        {/* The 3D viewer portals its measurement readout in here. */}
+        {modelTab && <span id="model-measure-slot" />}
         {!modelTab && solve && (
           <span
             className={`solve-state ${solve.status}`}
             data-testid="solve-state"
             title={
               solve.status === "over-constrained"
-                ? `These constraints can't all hold at once: ${solve.conflicts.map(constraintName).join(", ")}`
+                ? t("solve.overTitle", { list: solve.conflicts.map(constraintName).join(", ") })
                 : solve.status === "fully-constrained"
-                  ? "Fully constrained — every degree of freedom is accounted for"
-                  : `${solve.dof} degree${solve.dof === 1 ? "" : "s"} of freedom left${solve.redundant.length > 0 ? ` · redundant: ${solve.redundant.map(constraintName).join(", ")}` : ""}`
+                  ? t("solve.fullTitle")
+                  : t("solve.dofTitle", { count: solve.dof }) + (solve.redundant.length > 0 ? ` · ${t("solve.redundant", { list: solve.redundant.map(constraintName).join(", ") })}` : "")
             }
           >
             {solve.status === "over-constrained"
-              ? `⚠ ${solve.conflicts.length} conflicting`
+              ? `⚠ ${t("solve.conflicting", { count: solve.conflicts.length })}`
               : solve.status === "fully-constrained"
-                ? "fully constrained"
-                : `${solve.dof} DOF`}
+                ? t("solve.full")
+                : t("solve.dof", { count: solve.dof })}
           </span>
         )}
         {prompt && !modelTab && (
-          <span className="tool-prompt" data-testid="tool-prompt">
+          <span className="tool-prompt" data-testid="tool-prompt" title={prompt}>
             {prompt}
           </span>
         )}
@@ -1673,11 +1705,11 @@ export function App() {
           <button
             type="button"
             className="measure-readout selection-readout"
-            title="Click to copy"
+            title={t("measure.clickToCopy")}
             data-testid="selection-measure-readout"
             onClick={copySelectionMeasurement}
           >
-            {justCopiedSelection ? "Copied" : measurementText(selectionMeasurement, displayUnit)}
+            {justCopiedSelection ? t("common.copied") : measurementText(selectionMeasurement, displayUnit)}
           </button>
         )}
         {measurement && (
@@ -1685,32 +1717,32 @@ export function App() {
             {measurementText(measurement, displayUnit, referenceAngleDeg)}
             <button
               className="measure-copy"
-              title="Copy measurement (Ctrl+C)"
+              title={t("measure.copyTitle")}
               data-testid="measure-copy"
               onClick={copyMeasurement}
             >
-              {justCopied ? "Copied" : "Copy"}
+              {justCopied ? t("common.copied") : t("common.copy")}
             </button>
             <button
               className="measure-copy"
-              title="Pin this measurement so it stays on screen (Enter)"
+              title={t("measure.pinTitle")}
               data-testid="measure-pin"
               onClick={pinMeasurement}
             >
-              Pin
+              {t("measure.pin")}
             </button>
           </span>
         )}
         {pinnedMeasurements.length > 0 && (
           <span className="measure-readout" data-testid="measure-pinned-count">
-            {pinnedMeasurements.length} pinned
+            {t("measure.pinned", { count: pinnedMeasurements.length })}
             <button
               className="measure-copy"
-              title="Clear pinned measurements"
+              title={t("measure.clearTitle")}
               data-testid="measure-clear-pins"
               onClick={clearPinnedMeasurements}
             >
-              Clear
+              {t("measure.clear")}
             </button>
           </span>
         )}
@@ -1718,9 +1750,9 @@ export function App() {
           <span
             className="connectivity-readout"
             data-testid="connectivity-readout"
-            title="Free-endpoint heuristic, not real constraint status — see the toggle's tooltip"
+            title={t("health.title")}
           >
-            {freeEndpointCount === 0 ? "No free endpoints (hint)" : `${freeEndpointCount} with a free endpoint (hint)`}
+            {!health || health.open + health.untied === 0 ? t("health.ok") : t("health.ends", { open: health.open, untied: health.untied, count: health.open + health.untied })}
           </span>
         )}
       </footer>

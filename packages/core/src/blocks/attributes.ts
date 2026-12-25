@@ -1,7 +1,8 @@
 import type { SketchDocument } from "../document";
 import type { InsertEntity } from "../entities";
-import { attributeValue, getBlock, insertMatrix, mapPoint } from "./evaluate";
+import { attributeAt, attributeValue, getBlock, insertMatrix, mapPoint } from "./evaluate";
 import type { Point } from "../geometry";
+import { invertAffine } from "./refedit";
 import type { AttributeDef, BlockDefinition } from "./types";
 
 /**
@@ -106,5 +107,40 @@ export function insertAttribRecords(def: BlockDefinition, insert: InsertEntity):
   const k = Math.hypot(m[2], m[3]);
   return def.attributeDefs
     .filter((a) => !a.flags?.constant)
-    .map((a) => ({ tag: a.tag, value: attributeValue(a, insert), at: mapPoint(m, a.at), height: a.height * k, rotation: a.rotation + rot, flags: attribFlags(a) }));
+    .map((a) => ({ tag: a.tag, value: attributeValue(a, insert), at: mapPoint(m, attributeAt(a, insert)), height: a.height * k, rotation: a.rotation + rot, flags: attribFlags(a) }));
+}
+
+// ------------------------------------------------------------ B-10 attribute grips
+
+/** One grip per attribute text this instance shows (visible, non-empty), at the text's insertion point in the world (first array cell). */
+export function attributeGrips(def: BlockDefinition, insert: InsertEntity): { index: number; tag: string; point: Point }[] {
+  const m = insertMatrix(insert, def.basePoint);
+  const out: { index: number; tag: string; point: Point }[] = [];
+  def.attributeDefs.forEach((a, index) => {
+    if (a.flags?.invisible || attributeValue(a, insert) === "") return;
+    out.push({ index, tag: a.tag, point: mapPoint(m, attributeAt(a, insert)) });
+  });
+  return out;
+}
+
+/** The instance with attribute `index` moved so its text starts at `world`; dragging it back onto the definition's spot clears the override. */
+export function withAttributePosition(def: BlockDefinition, insert: InsertEntity, index: number, world: Point): InsertEntity {
+  const a = def.attributeDefs[index];
+  const inv = invertAffine(insertMatrix(insert, def.basePoint));
+  if (!a || !inv || !Number.isFinite(world.x) || !Number.isFinite(world.y)) return insert;
+  const local = mapPoint(inv, world);
+  const rest = { ...(insert.attributePositions ?? {}) };
+  if (Math.hypot(local.x - a.at.x, local.y - a.at.y) <= 1e-9 * Math.max(1, Math.hypot(a.at.x, a.at.y))) delete rest[a.tag];
+  else rest[a.tag] = local;
+  const out: InsertEntity = { ...insert, attributePositions: rest };
+  if (Object.keys(rest).length === 0) delete out.attributePositions;
+  return out;
+}
+
+/** Every attribute back at its definition's position (ATTSYNC-style reset of dragged texts). */
+export function resetAttributePositions(insert: InsertEntity): InsertEntity {
+  if (!insert.attributePositions) return insert;
+  const { attributePositions: _gone, ...rest } = insert;
+  void _gone;
+  return rest;
 }

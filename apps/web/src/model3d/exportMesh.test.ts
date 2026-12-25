@@ -75,3 +75,20 @@ describe("repairParts", () => {
     expect(r.summary[0]).toBe("Plain: filled 1 hole");
   });
 });
+
+describe("decimateParts", () => {
+  it("reduces every part and reports the total", async () => {
+    const { decimateParts } = await import("./exportMesh");
+    // A 10x10 flat grid: interior collapses are free, so half the triangles go easily.
+    const pos: number[] = [];
+    for (let i = 0; i <= 10; i++) for (let j = 0; j <= 10; j++) pos.push(i, j, 0);
+    const idx: number[] = [];
+    const id = (i: number, j: number) => i * 11 + j;
+    for (let i = 0; i < 10; i++) for (let j = 0; j < 10; j++) idx.push(id(i, j), id(i + 1, j), id(i + 1, j + 1), id(i, j), id(i + 1, j + 1), id(i, j + 1));
+    const grid = { name: "Grid", positions: Float32Array.from(pos), indices: Uint32Array.from(idx) };
+    const r = decimateParts([grid, grid], 0.5);
+    expect(r.parts).toHaveLength(2);
+    for (const p of r.parts) expect(p.indices.length / 3).toBeLessThanOrEqual(100);
+    expect(r.summary).toMatch(/^400 → \d+ triangles$/);
+  });
+});

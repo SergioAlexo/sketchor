@@ -73,97 +73,98 @@
 <body>
   <main>
     <div class="bar spread">
-      <label>Units <select id="units" disabled><option value="in">in</option><option value="mm">mm</option></select></label>
-      <button type="button" id="open-report" disabled>Open report</button>
-      <button type="button" id="report-folder" disabled>Report folder…</button>
+      <label><span data-t="units"></span> <select id="units" disabled><option value="in">in</option><option value="mm">mm</option></select></label>
+      <button type="button" id="open-report" disabled data-t="openReport"></button>
+      <button type="button" id="report-folder" disabled data-t="reportFolder"></button>
       <input type="file" id="plan-file" accept=".html,.htm,.json,text/html,application/json" hidden>
     </div>
     <p class="note" id="report-location" hidden></p>
-    <p id="status" role="status" aria-live="polite">Loading pallet planner…</p>
-    <div id="resume-drawing" hidden><button type="button" id="resume-drawing-button">Use current drawing</button></div>
+    <p id="status" role="status" aria-live="polite" data-t="loading"></p>
+    <div id="resume-drawing" hidden><button type="button" id="resume-drawing-button" data-t="useDrawing"></button></div>
     <form id="generate-form">
       <fieldset id="input-fields" class="fields" disabled>
         <details id="pallet-rules">
-          <summary>Pallet rules</summary>
+          <summary data-t="rules"></summary>
           <div class="fields">
             <div class="grid three">
-              <label>Max pallet length <input id="max-length" type="number" step="any" data-length required></label>
-              <label>Max pallet width <input id="max-width" type="number" step="any" data-length required></label>
-              <label>Max layers <select id="max-layers"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+              <label><span data-t="maxLength"></span> <input id="max-length" type="number" step="any" data-length required></label>
+              <label><span data-t="maxWidth"></span> <input id="max-width" type="number" step="any" data-length required></label>
+              <label><span data-t="maxLayers"></span> <select id="max-layers"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
             </div>
             <div class="grid">
-              <label>Pallet edge inset <input id="edge" type="number" step="any" min="0" data-length required
-                title="Distance from the pallet edge to the padded product outline"></label>
-              <label>Product padding per side <input id="product-padding" type="number" step="any" min="0" data-length required
-                title="Space on each side of a product. Two neighbouring products each contribute their padding to the gap."></label>
+              <label><span data-t="edge"></span> <input id="edge" type="number" step="any" min="0" data-length required
+                data-t-title="edgeHint"></label>
+              <label><span data-t="padding"></span> <input id="product-padding" type="number" step="any" min="0" data-length required
+                data-t-title="paddingHint"></label>
             </div>
             <div class="grid">
-              <label>Max stack height <input id="max-loaded-height" type="number" step="any" data-length
-                title="Maximum height of the tallest stack above the pallet. Leave blank for no height limit."></label>
-              <label>Custom size increment <input id="increment" type="number" step="any" data-length required
-                title="Round each custom size up to this step"></label>
+              <label><span data-t="maxHeight"></span> <input id="max-loaded-height" type="number" step="any" data-length
+                data-t-title="maxHeightHint"></label>
+              <label><span data-t="increment"></span> <input id="increment" type="number" step="any" data-length required
+                data-t-title="incrementHint"></label>
             </div>
-            <label class="check"><input id="allow-custom" type="checkbox" checked> Allow custom bases</label>
-            <div id="stock" aria-label="Standard pallet bases"></div>
+            <label class="check"><input id="allow-custom" type="checkbox" checked> <span data-t="allowCustom"></span></label>
+            <div id="stock" data-t-label="stock"></div>
             <div class="bar">
-              <button type="button" id="add-stock">Add standard base</button>
-              <button type="button" id="reset-margins">Reset margins</button>
+              <button type="button" id="add-stock" data-t="addStock"></button>
+              <button type="button" id="reset-margins" data-t="resetMargins"></button>
             </div>
           </div>
         </details>
         <details id="inputs" open>
-          <summary>Jobs</summary>
+          <summary data-t="jobs"></summary>
           <div class="fields">
-            <div><button type="button" id="add-job">Add job</button></div>
+            <div><button type="button" id="add-job" data-t="addJob"></button></div>
             <div id="jobs"></div>
           </div>
         </details>
-        <button class="primary" id="generate" type="button" data-apply>Show products in 2D</button>
+        <button class="primary" id="generate" type="button" data-apply data-t="show"></button>
       </fieldset>
     </form>
 
     <fieldset id="result-fields" disabled>
-      <section id="results" aria-label="Pallet plan" hidden>
+      <section id="results" data-t-label="plan" hidden>
         <div class="metrics">
-          <span><strong id="pallet-count">0</strong> <span id="pallet-count-label">pallets</span></span>
-          <span><strong id="placed-count">0</strong> placed</span>
-          <span><strong id="unplaced-count">0</strong> <span id="unplaced-count-label">unplaced</span></span>
-          <span id="review">Draft</span>
+          <span><strong id="pallet-count">0</strong> <span id="pallet-count-label"></span></span>
+          <span><strong id="placed-count">0</strong> <span data-t="placed"></span></span>
+          <span><strong id="unplaced-count">0</strong> <span id="unplaced-count-label"></span></span>
+          <span id="review"></span>
         </div>
         <div id="unplaced" hidden>
-          <p class="alert">Products to place</p>
+          <p class="alert" data-t="toPlace"></p>
           <ul id="unplaced-list"></ul>
         </div>
         <div class="fields">
-          <div><button type="button" id="group-scene">Regroup all from 2D</button></div>
-          <p class="note">Drag products beside each other to snap with the required gap. Drag a product onto its support or select two and right-click to stack them. Select the group and choose Form pallet.</p>
+          <div><button type="button" id="group-scene" data-t="regroup"></button></div>
+          <p class="note" data-t="help"></p>
           <div id="correct-units" hidden>
-            <button type="button" id="interpret-inches">Treat entered mm values as inches</button>
-            <p class="note">Use if 72 mm was meant as 72 in. Keeps product groups and recalculates pallet bases.</p>
+            <button type="button" id="interpret-inches" data-t="asInches"></button>
+            <p class="note" data-t="asInchesHint"></p>
           </div>
         </div>
-        <section id="formed-pallets" class="fields" aria-label="Formed pallets" hidden>
-          <strong>Formed pallets</strong>
+        <section id="formed-pallets" class="fields" data-t-label="formed" hidden>
+          <strong data-t="formed"></strong>
           <div id="pallet-list" class="fields"></div>
-          <div><button type="button" id="fit-custom-pallets" hidden>Fit custom pallets to layout</button></div>
+          <div><button type="button" id="fit-custom-pallets" hidden data-t="fit"></button></div>
         </section>
         <details>
-          <summary>Add a pallet</summary>
+          <summary data-t="addAPallet"></summary>
           <form id="add-pallet-form">
-            <label>Job <select id="new-pallet-job" required></select></label>
+            <label><span data-t="job"></span> <select id="new-pallet-job" required></select></label>
             <div class="grid">
-              <label>Base length <input id="new-length" type="number" step="any" data-length required></label>
-              <label>Base width <input id="new-width" type="number" step="any" data-length required></label>
+              <label><span data-t="baseLength"></span> <input id="new-length" type="number" step="any" data-length required></label>
+              <label><span data-t="baseWidth"></span> <input id="new-width" type="number" step="any" data-length required></label>
             </div>
-            <div><button type="button" data-apply>Add pallet</button></div>
+            <div><button type="button" data-apply data-t="addPallet"></button></div>
           </form>
         </details>
         <div class="bar">
-          <button type="button" id="undo">Undo</button>
-          <button type="button" id="redo">Redo</button>
-          <button type="button" id="save-report">Save report</button>
-          <button type="button" id="save-pdf" hidden>Save PDF</button>
-          <button type="button" id="confirm" class="primary">Confirm plan</button>
+          <button type="button" id="undo" data-t="undo"></button>
+          <button type="button" id="redo" data-t="redo"></button>
+          <button type="button" id="save-report" data-t="saveReport"></button>
+          <button type="button" id="save-pdf" hidden data-t="savePdf"></button>
+          <button type="button" id="confirm" class="primary" data-t="confirm"></button>
+          <button type="button" id="send-to-load" data-t="sendToLoad" data-t-title="sendToLoadHint"></button>
         </div>
       </section>
     </fieldset>
@@ -171,68 +172,68 @@
   <template id="job-template">
     <div class="record job">
       <div class="job-header">
-        <label>Job number <input name="jobId" maxlength="120" required></label>
-        <button type="button" data-remove>Remove job</button>
+        <label><span data-t="jobNumber"></span> <input name="jobId" maxlength="120" required></label>
+        <button type="button" data-remove data-t="removeJob"></button>
       </div>
       <div class="product-scroll">
         <div class="product-sheet">
           <div class="product-columns product-headings" aria-hidden="true">
-            <span>Product</span><span>Quantity</span><span>Length</span><span>Width</span><span>Height</span>
-            <span>Unit weight (lb)</span>
+            <span data-t="product"></span><span data-t="quantityHead"></span><span data-t="length"></span><span data-t="width"></span><span data-t="height"></span>
+            <span data-t="weight"></span>
           </div>
           <div class="products"></div>
         </div>
       </div>
-      <div><button type="button" data-add-product>Add product</button></div>
+      <div><button type="button" data-add-product data-t="addProduct"></button></div>
     </div>
   </template>
   <template id="product-template">
     <div class="product">
       <div class="product-columns">
-        <input aria-label="Product" name="productId" maxlength="120" required>
-        <input aria-label="Quantity" name="quantity" type="number" min="1" max="1000" step="1" required>
-        <input aria-label="Length" name="lengthMm" type="number" step="any" data-length required>
-        <input aria-label="Width" name="widthMm" type="number" step="any" data-length required>
-        <input aria-label="Height" name="heightMm" type="number" step="any" data-length>
-        <input aria-label="Unit weight (lb)" name="weightLb" type="number" step="any">
-        <button type="button" data-product-options aria-label="Product options" title="Product options" aria-expanded="false">⋯</button>
+        <input data-t-label="product" name="productId" maxlength="120" required>
+        <input data-t-label="quantity" name="quantity" type="number" min="1" max="1000" step="1" required>
+        <input data-t-label="length" name="lengthMm" type="number" step="any" data-length required>
+        <input data-t-label="width" name="widthMm" type="number" step="any" data-length required>
+        <input data-t-label="height" name="heightMm" type="number" step="any" data-length>
+        <input data-t-label="weight" name="weightLb" type="number" step="any">
+        <button type="button" data-product-options data-t-label="options" data-t-title="options" aria-expanded="false">⋯</button>
       </div>
       <div class="product-options" hidden>
         <div class="grid">
-          <label>Stack pattern <select name="stackPattern"><option value="upright">All upright</option>
-            <option value="alternate">Alternate upside down</option></select></label>
-          <label>Added height per layer <input name="stackHeight" type="number" step="any" min="0" data-length></label>
+          <label><span data-t="stackPattern"></span> <select name="stackPattern"><option value="upright" data-t="upright"></option>
+            <option value="alternate" data-t="alternate"></option></select></label>
+          <label><span data-t="addedHeight"></span> <input name="stackHeight" type="number" step="any" min="0" data-length></label>
         </div>
         <div class="bar spread">
-          <label class="check"><input name="canRotate" type="checkbox"> Allow 90° turns</label>
-          <button type="button" data-remove>Remove product</button>
+          <label class="check"><input name="canRotate" type="checkbox"> <span data-t="allowTurns"></span></label>
+          <button type="button" data-remove data-t="removeProduct"></button>
         </div>
       </div>
     </div>
   </template>
   <template id="base-template">
     <div class="record stock">
-      <label>Base name <input name="name" maxlength="120" required></label>
+      <label><span data-t="baseName"></span> <input name="name" maxlength="120" required></label>
       <div class="grid">
-        <label>Length <input name="lengthMm" type="number" step="any" data-length required></label>
-        <label>Width <input name="widthMm" type="number" step="any" data-length required></label>
+        <label><span data-t="length"></span> <input name="lengthMm" type="number" step="any" data-length required></label>
+        <label><span data-t="width"></span> <input name="widthMm" type="number" step="any" data-length required></label>
       </div>
-      <div><button type="button" data-remove>Remove base</button></div>
+      <div><button type="button" data-remove data-t="removeBase"></button></div>
     </div>
   </template>
   <template id="pallet-template">
     <form class="record">
       <strong data-pallet-label></strong>
       <div class="grid pallet-size-fields">
-        <label><span data-length-label>Length</span><input name="lengthMm" type="number" step="any" min="0" data-length required></label>
-        <label><span data-width-label>Width</span><input name="widthMm" type="number" step="any" min="0" data-length required></label>
-        <button type="button" data-apply>Apply</button>
+        <label><span data-length-label></span><input name="lengthMm" type="number" step="any" min="0" data-length required></label>
+        <label><span data-width-label></span><input name="widthMm" type="number" step="any" min="0" data-length required></label>
+        <button type="button" data-apply data-t="apply"></button>
       </div>
       <p class="note" data-pallet-info></p>
-      <div data-empty-actions hidden><button type="button" data-remove>Remove empty pallet</button></div>
+      <div data-empty-actions hidden><button type="button" data-remove data-t="removeEmpty"></button></div>
     </form>
   </template>
-  <script>
+  <script>/*PLANNER_I18N*/
     const $ = id => document.getElementById(id);
     const panelId = crypto.randomUUID();
     const send = message => parent.postMessage({ pluginMessage: { panelId, ...message } }, "*");
@@ -265,23 +266,27 @@
       $("resume-drawing-button").disabled = busy;
     }
 
+    let folderInfo;
     function showReportFolder(info) {
+      folderInfo = info;
       folderSupported = info.supported;
       $("report-folder").hidden = !folderSupported;
       $("report-location").hidden = !info.folder;
-      $("report-location").textContent = info.folder ? "Report folder · " + info.folder : "";
+      $("report-location").textContent = info.folder ? tr("reportFolderIs", { folder: info.folder }) : "";
     }
 
+    // What the status line says, as a function so that a language change can say it again.
+    let statusText = () => T.loading;
     function status(text, error = false) {
-      $("status").textContent = text;
+      statusText = typeof text === "function" ? text : () => text;
+      $("status").textContent = statusText();
       $("status").classList.toggle("alert", error);
     }
 
     function request(type, data = {}) {
       if (busy) return;
       setBusy(true);
-      status(type === "stage" ? "Updating the 2D drawing…"
-        : type === "save-report" ? "Saving report…" : "");
+      status(() => type === "stage" ? T.updating : type === "save-report" ? T.saving : "");
       send({ type, revisionId: plan?.revisionId, ...data });
     }
 
@@ -437,8 +442,8 @@
         }
         form.setAttribute("aria-label", label);
         form.querySelector("[data-pallet-label]").textContent = label;
-        form.querySelector("[data-length-label]").textContent = "Length (" + units + ")";
-        form.querySelector("[data-width-label]").textContent = "Width (" + units + ")";
+        form.querySelector("[data-length-label]").textContent = T.length + " (" + units + ")";
+        form.querySelector("[data-width-label]").textContent = T.width + " (" + units + ")";
         length.max = asInput(plan.rules.maxLengthMm);
         width.max = asInput(plan.rules.maxWidthMm);
         if (form.dataset.lengthMm !== String(pallet.base.lengthMm)) length.value = asInput(pallet.base.lengthMm);
@@ -453,10 +458,10 @@
           deckUsed += size.lengthMm * size.widthMm;
         }
         const utilization = Math.round(100 * deckUsed / (pallet.base.lengthMm * pallet.base.widthMm));
-        const info = [pallet.placements.length + (pallet.placements.length === 1 ? " product" : " products"),
-          utilization + "% deck used", pallet.baseName || (pallet.baseSource === "manual" ? "Edited base" : "Custom base")];
+        const info = [tr("products", { count: pallet.placements.length }), tr("deckUsed", { n: utilization }),
+          pallet.baseName || (pallet.baseSource === "manual" ? T.editedBase : T.customBase)];
         if (pallet.packedHeightMm !== undefined) {
-          info.push(asText(pallet.packedHeightMm) + " " + units + (plan.rules.deckHeightMm ? " loaded height" : " stack height"));
+          info.push(tr(plan.rules.deckHeightMm ? "loadedHeight" : "stackHeight", { value: asText(pallet.packedHeightMm), unit: units }));
         }
         form.querySelector("[data-pallet-info]").textContent = info.join(" · ");
         form.querySelector("[data-empty-actions]").hidden = pallet.placements.length > 0;
@@ -470,20 +475,21 @@
       $("correct-units").hidden = !plan.looseStacks || !plan.products.length || !plan.products.every(row => row.sourceUnit === "mm");
       const placed = plan.pallets.reduce((count, pallet) => count + pallet.placements.length, 0);
       $("pallet-count").textContent = plan.pallets.length;
-      $("pallet-count-label").textContent = plan.pallets.length === 1 ? "pallet" : "pallets";
+      $("pallet-count-label").textContent = tr("palletWord", { count: plan.pallets.length });
       $("placed-count").textContent = placed;
       $("unplaced-count").textContent = plan.unplaced.length;
-      $("unplaced-count-label").textContent = plan.looseStacks ? "loose on drawing" : "unplaced";
+      $("unplaced-count-label").textContent = plan.looseStacks ? T.loose : T.unplaced;
       $("group-scene").parentElement.hidden = Boolean(plan.looseStacks);
-      $("review").textContent = plan.review === "confirmed" ? "Confirmed" : "Draft";
+      $("review").textContent = plan.review === "confirmed" ? T.confirmed : T.draft;
       $("fit-custom-pallets").hidden = !plan.pallets.some(pallet => pallet.baseSource === "custom" && pallet.placements.length);
       $("confirm").disabled = plan.review === "confirmed" || Boolean(plan.unplaced.length) || plan.pallets.some(pallet => !pallet.placements.length);
+      $("send-to-load").disabled = plan.review !== "confirmed";
       $("unplaced").hidden = !plan.unplaced.length;
       const unplacedRows = new Map();
       for (const item of plan.unplaced) {
         const key = rows.get(item.rowId).productId + " · " + rows.get(item.rowId).jobId + " · "
-          + ({ manual: plan.looseStacks ? "Loose on the drawing" : "Unplaced by operator",
-            height: "Exceeds the loaded height limit", size: "No base fits with these rules" })[item.reason];
+          + ({ manual: plan.looseStacks ? T.reasonLoose : T.reasonManual,
+            height: T.reasonHeight, size: T.reasonSize })[item.reason];
         unplacedRows.set(key, (unplacedRows.get(key) || 0) + 1);
       }
       $("unplaced-list").replaceChildren(...Array.from(unplacedRows, ([label, count]) => {
@@ -550,11 +556,11 @@
       const file = $("plan-file").files[0];
       $("plan-file").value = "";
       if (!file || busy) return;
-      if (file.size > 12_000_000) return status("Choose a pallet report under 12 MB.", true);
+      if (file.size > 12_000_000) return status(() => T.tooLarge, true);
       try {
         request("open-report", { data: await file.text() });
       } catch {
-        status("Could not read the selected file.", true);
+        status(() => T.unreadable, true);
       }
     };
     $("fit-custom-pallets").onclick = () => edit("fit-custom-pallets");
@@ -565,6 +571,7 @@
     }));
     $("confirm").onclick = () => edit("confirm");
     $("save-report").onclick = () => request("save-report", { unit: $("units").value });
+    $("send-to-load").onclick = () => request("send-to-load");
     $("save-pdf").onclick = () => request("save-pdf");
     $("undo").onclick = () => request("undo");
     $("redo").onclick = () => request("redo");
@@ -607,14 +614,19 @@
       }
       setBusy(false);
       if (message.type === "error") stagedInput = "";
-      status(message.message || "", message.type === "error");
+      status(() => tm(message.message || ""), message.type === "error");
+    });
+    onLanguage(() => {
+      $("status").textContent = statusText();
+      if (folderInfo) showReportFolder(folderInfo);
+      renderPlan();
     });
     let readyAttempts = 0;
     const readyTimer = setInterval(() => {
       if (++readyAttempts < 10) send({ type: "ready" });
       else {
         clearInterval(readyTimer);
-        status("The planner did not finish loading. Close and reopen the panel.", true);
+        status(() => T.stuck, true);
       }
     }, 300);
     send({ type: "ready" });

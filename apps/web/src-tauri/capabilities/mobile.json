@@ -1,0 +1,18 @@
+{
+  "identifier": "mobile",
+  "description": "Android: no updater or process plugin. The opener scope matches default.json.",
+  "platforms": ["android"],
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        { "url": "https://sketchor.sergioalexo.com" },
+        { "url": "https://sketchor.sergioalexo.com/*" },
+        { "url": "https://github.com/sergioalexo/*" },
+        { "url": "https://github.com/SergioAlexo/*" }
+      ]
+    }
+  ]
+}

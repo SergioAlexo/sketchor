@@ -1,10 +1,15 @@
-import { explodeDimensions } from "./dimensions/explode";
+import { embeddableImage, imageSize } from "./image/codec";
+import { placeRaster } from "./image/place";
+import { shownText } from "./dimensions/context";
+import { entityOpacity, explodeDimensionsKeepingTransparency } from "./transparency";
 import { inDrawOrder, layerRuns } from "./drawOrder";
 import { activeDimHost, styleOnlyHost } from "./dimensions/context";
 import { hatchArt } from "./hatch/render";
 import type { HatchEntity, TextEntity, ArcEntity, CircleEntity, EllipseEntity, Entity, SplineEntity, ImageEntity, LineEntity, PolylineEntity } from "./entities";
-import { layerOf, newEntityId, polylineSegments, textWidth } from "./entities";
+import { layerOf, newEntityId, ownColor, polylineSegments, textWidth } from "./entities";
 import { newGroupId, type Group } from "./groups";
+import { textAsGeometry } from "./textOutline";
+import { STANDARD_TEXT_STYLE, type TextStyle } from "./textStyle";
 import type { Point } from "./geometry";
 import { arcPointAt, arcSweep, bulgeToArc, dist } from "./geometry";
 import { boundsOf } from "./dxf";
@@ -12,7 +17,7 @@ import { builtinLinetype, effectiveLtscale } from "./linetypes";
 import { kindTessellate } from "./kinds/registry";
 import { bezierPieces, tessellateNurbs } from "./nurbs";
 import type { Declarations, StyleRule } from "./svgStyle";
-import { INHERITED_PROPS, STYLE_PROPS, isBlack, nearestLinetype, paintColor, parseDashArray, parseDeclarations, parseFontSize, parseStyleSheet, parseUserLength } from "./svgStyle";
+import { INHERITED_PROPS, STYLE_PROPS, fontFamilyStyle, isBlack, nearestLinetype, paintColor, parseDashArray, importantDeclarations, parseOpacity, parseDeclarations, parseFontSize, parseStyleSheet, parseUserLength } from "./svgStyle";
 import type { BlockDefinition } from "./blocks/types";
 import { attributeTexts, evaluateInsert, insertMatrix } from "./blocks/evaluate";
 import { planDynamicExport } from "./blocks/dynamicExport";
@@ -68,6 +73,12 @@ export interface SvgExportOptions {
    * laser software's colour→operation mapping equals the drawing's layers).
    */
   mode?: "document" | "laser";
+  /** L-06: the world rectangle the document shows (a sheet), instead of the drawing's bounds plus `padding`. */
+  frame?: { minX: number; minY: number; maxX: number; maxY: number };
+  /** Prefix for generated ids (gradients), so several documents can be merged into one file without clashes. */
+  idPrefix?: string;
+  /** SV-04: the drawing's text styles; a text whose style is a system font (`ttf:<family>`) is written with that `font-family`. */
+  textStyles?: readonly TextStyle[];
 }
 
 /** Distinct, well-separated layer colours for laser mode (the first few match LightBurn's default layer palette). */
@@ -159,10 +170,15 @@ function polylinePathD(e: PolylineEntity, toSvg: (p: Point) => Point): string {
  */
 export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOptions = {}): string {
   // D-02a: dimensions are drawn as their parts (lines, arrow fills, centred text) so SVG matches the canvas.
-  const entities = explodeDimensions(inDrawOrder(entitiesIn));
+  // SV-05: laser / CAM output has no text, so every text goes in as strokes - after dimensions and MTEXT have been
+  // exploded into TEXT runs, so dimension values and paragraph text are engraved with the lines they belong to.
+  // D-01: a text whose style names a loaded TrueType font is cut along its real letter outlines, a loaded SHX font along its strokes.
+  const laserText = (e: TextEntity): Entity[] => textAsGeometry(e, e.style ? optsIn.textStyles?.find((s) => s.name === e.style)?.font : undefined) ?? [e];
+  const strokeTexts = (es: Entity[]): Entity[] => (optsIn.mode === "laser" ? es.flatMap((e) => (e.type === "text" ? laserText(e) : [e])) : es);
+  const entities = strokeTexts(explodeDimensionsKeepingTransparency(inDrawOrder(entitiesIn)));
   const blockHost = styleOnlyHost(activeDimHost());
-  const opts: SvgExportOptions = optsIn.blocks?.some((d) => d.entities.some((e) => e.type === "dimension" || e.type === "mtext"))
-    ? { ...optsIn, blocks: optsIn.blocks.map((d) => ({ ...d, entities: explodeDimensions(d.entities, blockHost) })) }
+  const opts: SvgExportOptions = optsIn.blocks?.some((d) => d.entities.some((e) => e.type === "dimension" || e.type === "mtext" || (optsIn.mode === "laser" && e.type === "text")))
+    ? { ...optsIn, blocks: optsIn.blocks.map((d) => ({ ...d, entities: strokeTexts(explodeDimensionsKeepingTransparency(d.entities, blockHost)) })) }
     : optsIn;
   const padding = opts.padding ?? 5;
   const laser = opts.mode === "laser";
@@ -174,12 +190,17 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
   const dynExport = planDynamicExport(opts.blocks ?? [], entities);
   const blockDefs = new Map([...(opts.blocks ?? []), ...dynExport.blocks].map((d) => [d.name, d] as const));
   const host = { getRecord: (_t: string, name: string) => blockDefs.get(name), tablesRevision: 0 };
-  const flatForBounds = blockDefs.size === 0 ? entities : entities.flatMap((e) => (e.type === "insert" ? evaluateInsert(host, e) : [e]));
-  const b = boundsOf(flatForBounds) ?? { minX: 0, minY: 0, maxX: 100, maxY: 100 };
-  const minX = b.minX - padding;
-  const minY = b.minY - padding;
-  const width = Math.max(b.maxX - b.minX + padding * 2, 1e-6);
-  const height = Math.max(b.maxY - b.minY + padding * 2, 1e-6);
+  // D-08: annotative contents are sized for the insert's view, which the shared symbol (stored paper sizes, dimensions already exploded) cannot show: such an insert is drawn in place, from the definitions as given.
+  const rawDefs = new Map((optsIn.blocks ?? []).map((d) => [d.name, d] as const));
+  const rawHost = { getRecord: (_t: string, name: string) => rawDefs.get(name), tablesRevision: 0 };
+  const inPlace = (e: Extract<Entity, { type: "insert" }>): Entity[] => strokeTexts(explodeDimensionsKeepingTransparency(evaluateInsert(rawHost, e)));
+  const flatForBounds = blockDefs.size === 0 ? entities : entities.flatMap((e) => (e.type === "insert" ? (e.annoView ? inPlace(e) : evaluateInsert(host, e)) : [e]));
+  const pad = opts.frame ? 0 : padding;
+  const b = opts.frame ?? boundsOf(flatForBounds) ?? { minX: 0, minY: 0, maxX: 100, maxY: 100 };
+  const minX = b.minX - pad;
+  const minY = b.minY - pad;
+  const width = Math.max(b.maxX - b.minX + pad * 2, 1e-6);
+  const height = Math.max(b.maxY - b.minY + pad * 2, 1e-6);
   const toSvg = (p: Point): Point => ({ x: p.x - minX, y: minY + height - p.y });
 
   const visible = entities.filter((e) => {
@@ -194,7 +215,8 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
     if (laser) return ""; // the layer group carries the one colour; hairline width is the root's
     const closed = e.type === "circle" || (e.type === "spline" && e.closed) || (e.type === "ellipse" && isFullEllipse(e)) || (e.type === "polyline" && e.closed);
     let out = "";
-    if (e.color) out += ` stroke="${escapeXml(e.color)}"`;
+    const color = ownColor(e);
+    if (color) out += ` stroke="${escapeXml(color)}"`;
     if (closed && "fill" in e && e.fill) out += ` fill="${escapeXml(e.fill)}" fill-opacity="${fmt(fillOpacity)}"`;
     // Real mm dash lengths (Z-04): SVG coordinates are already in world (mm)
     // units here, so the linetype's own pattern (times the entity's own
@@ -225,7 +247,7 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
     const a = art.paint;
     if (a.kind === "solid") parts.push(`<path d="${d}" fill="${escapeXml(a.color)}" fill-rule="evenodd" stroke="none"/>`);
     else if (a.kind === "gradient") {
-      const id = `hatchgrad${++gradientIndex}`;
+      const id = `${opts.idPrefix ?? ""}hatchgrad${++gradientIndex}`;
       const s = a.spec;
       const stops = s.stops.map((st) => `<stop offset="${fmt(st.t)}" stop-color="${escapeXml(st.color)}"/>`).join("");
       if (s.kind === "linear") {
@@ -264,6 +286,16 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
   const usedBlocks = new Set<string>();
   // Draws one entity (in the coordinate frame `toSvg` maps to) into `body`; shared by the layer groups and the block symbols.
   const emitEntity = (e: Entity, toSvg: (p: Point) => Point, body: string[], useSymbols: boolean): void => {
+    const from = body.length;
+    emitOpaque(e, toSvg, body, useSymbols);
+    const opacity = laser || e.type === "hatch" ? 1 : entityOpacity(e); // a hatch writes its own
+    if (opacity < 1) for (let i = from; i < body.length; i++) body[i] = body[i].replace(/^<[a-z]+/, (tag) => `${tag} opacity="${fmt(opacity)}"`);
+  };
+  const emitOpaque = (e: Entity, toSvg: (p: Point) => Point, body: string[], useSymbols: boolean): void => {
+    if (e.type === "insert" && e.annoView) {
+      for (const part of inPlace(e)) emitEntity(part, toSvg, body, useSymbols);
+      return;
+    }
     if (e.type === "insert") {
       const def = blockDefs.get(dynExport.stateOf(e)?.name ?? e.block);
       if (!def) return;
@@ -280,7 +312,7 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
         }
       }
       let n = 0;
-      for (const t of attributeTexts(host, e, () => `attr-${n++}`)) emitEntity(t, toSvg, body, useSymbols);
+      for (const t of strokeTexts(attributeTexts(host, e, () => `attr-${n++}`))) emitEntity(t, toSvg, body, useSymbols);
       return;
     }
       if (e.type === "line") {
@@ -300,11 +332,13 @@ export function entitiesToSvgDocument(entitiesIn: Entity[], optsIn: SvgExportOpt
       } else if (e.type === "text") {
         const p = toSvg(e.at);
         const rot = e.rotation ? ` transform="rotate(${fmt((-e.rotation * 180) / Math.PI)} ${fmt(p.x)} ${fmt(p.y)})"` : "";
-        const col = e.color ? escapeXml(e.color) : stroke;
+        const col = escapeXml(ownColor(e) ?? "") || stroke;
         const anchor = e.halign === "center" ? ' text-anchor="middle"' : e.halign === "right" ? ' text-anchor="end"' : "";
         const baseline = e.valign === "middle" ? ' dominant-baseline="central"' : e.valign === "top" ? ' dominant-baseline="hanging"' : "";
+        const ttf = e.style ? opts.textStyles?.find((s) => s.name === e.style)?.font : undefined;
+        const family = ttf?.startsWith("ttf:") && ttf.length > 4 ? ` font-family="${escapeXml(ttf.slice(4))}"` : "";
         body.push(
-          `<text x="${fmt(p.x)}" y="${fmt(p.y)}" font-size="${fmt(e.height)}" fill="${col}" stroke="none"${anchor}${baseline}${rot}>${escapeXml(e.text)}</text>`,
+          `<text x="${fmt(p.x)}" y="${fmt(p.y)}" font-size="${fmt(e.height)}"${family} fill="${col}" stroke="none"${anchor}${baseline}${rot}>${escapeXml(shownText(e.text))}</text>`,
         );
       } else if (e.type === "image") {
         // The un-rotated top-left corner (insert + (0, height) in world,
@@ -831,6 +865,8 @@ export interface SvgImportResult {
   units: SvgUnits;
   /** SV-04: one definition per `<symbol>` used with `{ blocks: "keep" }`; the matching `insert` entities are in `entities`. */
   blocks: BlockDefinition[];
+  /** SV-04: one text style per `font-family` the imported texts use (system font, named after the family). */
+  textStyles: TextStyle[];
 }
 
 export interface SvgImportOptions {
@@ -877,11 +913,12 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
   const blockDefs: BlockDefinition[] = [];
   const blockCache = new Map<string, string>();
   const entities: Entity[] = [];
+  const textStyles = new Map<string, TextStyle>();
   const warnings: string[] = [];
   const doc = new DOMParser().parseFromString(text, "image/svg+xml");
   if (doc.querySelector("parsererror")) {
     warnings.push("the SVG could not be parsed (malformed XML)");
-    return { entities, warnings, units: { mmPerUserUnit: SVG_MM_PER_PX, source: "assumed" }, blocks: [] };
+    return { entities, warnings, units: { mmPerUserUnit: SVG_MM_PER_PX, source: "assumed" }, blocks: [], textStyles: [] };
   }
 
   const numAttr = (el: Element, name: string, fallback = 0): number => {
@@ -930,14 +967,18 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
       const a = el.getAttribute(p);
       if (a !== null && a.trim()) decl[p] = a.trim();
     }
+    const important: Declarations = {};
     for (const r of rules) {
       try {
-        if (el.matches(r.selector)) Object.assign(decl, r.decls);
+        if (!el.matches(r.selector)) continue;
+        Object.assign(decl, r.decls);
+        Object.assign(important, r.important);
       } catch {
         /* a selector this engine can't parse never matches */
       }
     }
-    Object.assign(decl, parseDeclarations(el.getAttribute("style") ?? ""));
+    const own = el.getAttribute("style") ?? "";
+    Object.assign(decl, parseDeclarations(own), important, importantDeclarations(own));
     const out: Declarations = {};
     for (const p of INHERITED_PROPS) {
       const v = decl[p];
@@ -945,7 +986,9 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
       else if (parent[p] !== undefined) out[p] = parent[p];
     }
     if (decl.display) out.display = decl.display;
-    if (decl.opacity) out.opacity = decl.opacity;
+    // Not inherited in CSS, but a group's opacity fades what is in it: carried down as the product.
+    const opacity = parseOpacity(decl.opacity) * parseOpacity(parent.opacity);
+    if (opacity < 1) out.opacity = String(opacity);
     return out;
   };
 
@@ -1052,6 +1095,8 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
     visit(el, 0);
     const rotation = -Math.atan2(m[1], m[0]) || 0;
     const fill = paintColor(cs.fill, cs.color);
+    const family = fontFamilyStyle(cs["font-family"]);
+    if (family && !textStyles.has(family.name)) textStyles.set(family.name, { ...STANDARD_TEXT_STYLE, name: family.name, font: family.font });
     for (const line of lines) {
       const t = line.text.replace(/\s+/g, " ").trim();
       if (!t) continue;
@@ -1067,6 +1112,7 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
         text: t,
         height: h,
         rotation,
+        ...(family ? { style: family.name } : {}),
       } as TextEntity);
     }
   };
@@ -1079,8 +1125,14 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
     const scale = matScale(m);
     const width = parseUserLength(st["stroke-width"]);
     const dash = parseDashArray(st["stroke-dasharray"]);
+    // SV-03: one transparency per entity - the group's, times the stroke's (the fill's for text and for a shape without a stroke).
+    const strokeOpacity = parseOpacity(st["stroke-opacity"]);
+    const fillOpacity = parseOpacity(st["fill-opacity"]);
     for (let i = from; i < entities.length; i++) {
       const e = entities[i];
+      const own = e.type === "image" ? 1 : e.type === "text" || typeof stroke !== "string" ? (typeof fill === "string" || e.type === "text" ? fillOpacity : strokeOpacity) : strokeOpacity;
+      const faded = Math.round((1 - parseOpacity(st.opacity) * own) * 1000) / 1000;
+      if (faded > 0) e.transparency = faded;
       if (e.type === "image" || e.type === "text") continue;
       const rec = e as Entity & { color?: string; fill?: string; linetype?: string; lineweight?: number };
       if (typeof stroke === "string") {
@@ -1147,7 +1199,7 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
       const vis = cs.visibility;
       const strokeNone = cs.stroke !== undefined && paintColor(cs.stroke, cs.color) === null;
       const fillNone = cs.fill !== undefined && paintColor(cs.fill, cs.color) === null;
-      if (leaf && (vis === "hidden" || vis === "collapse" || (strokeNone && fillNone))) {
+      if (leaf && (vis === "hidden" || vis === "collapse" || (strokeNone && fillNone) || cs.opacity === "0")) {
         hiddenCount++;
         continue;
       }
@@ -1240,14 +1292,29 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
               warnings.push("an <image> referencing an external file (not an embedded data: URI) was skipped");
               break;
             }
+            // By default a picture keeps its proportions inside the box ("meet"); "slice" crops, which is not done here.
+            const fit = /^\s*(?:x(Min|Mid|Max)Y(Min|Mid|Max))?\s*(none|meet|slice)?/.exec(child.getAttribute("preserveAspectRatio") ?? "");
+            const px = fit?.[3] ? (fit[3] === "meet" ? imageSize(href) : null) : imageSize(href);
+            const k = px ? Math.min(w / px.width, h / px.height) : 0;
+            const [bw, bh] = px ? [px.width * k, px.height * k] : [w, h];
+            const share = (v: string | undefined) => (v === "Min" ? 0 : v === "Max" ? 1 : 0.5);
+            const bx = x + (w - bw) * share(fit?.[1]);
+            const by = y + (h - bh) * share(fit?.[2]);
             const [ma, mb, mc, md] = m;
             const colScaleA = Math.hypot(ma, mb);
             const colScaleC = Math.hypot(mc, md);
-            const orthogonalAndUniform =
-              Math.abs(ma * mc + mb * md) < 1e-6 * (colScaleA * colScaleC || 1) &&
-              Math.abs(colScaleA - colScaleC) < 1e-6 * (colScaleA || 1);
-            if (!orthogonalAndUniform) {
-              warnings.push("an <image> had a skewed or non-uniform transform — imported as a plain rotated rectangle");
+            if (Math.abs(ma * mc + mb * md) >= 1e-6 * (colScaleA * colScaleC || 1)) warnings.push("an <image> had a skewed transform — imported as a plain rotated rectangle");
+            if (ma * md - mb * mc < 0) {
+              // Mirrored: an image entity has no mirror, so the picture itself is turned over.
+              const [p, q, r] = [applyMat(m, bx, by), applyMat(m, bx + bw, by), applyMat(m, bx, by + bh)].map(fromSvgPoint);
+              const src = embeddableImage(href);
+              // An EXIF turn of its own would have to be combined with the mirror; that is left alone.
+              const placed = src && (src.kind !== "jpeg" || src.info.orientation === 1) && placeRaster(src.kind === "jpeg" ? { kind: "jpeg", bytes: src.bytes } : src, [q.x - p.x, q.y - p.y, r.x - p.x, r.y - p.y, p.x, p.y], null, (wx, wy) => ({ x: wx, y: wy }), layer);
+              if (placed) {
+                entities.push(placed.entity);
+                break;
+              }
+              warnings.push("a mirrored <image> was imported unmirrored");
             }
             entities.push({
               id: newEntityId(),
@@ -1255,9 +1322,9 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
               ...(layer ? { layer } : {}),
               // The un-rotated bottom-left corner in world (Y-up) is (x, y + h)
               // in SVG (Y-down) space — same recipe as export, run backwards.
-              insert: fromSvgPoint(applyMat(m, x, y + h)),
-              width: w * matScale(m),
-              height: h * matScale(m),
+              insert: fromSvgPoint(applyMat(m, bx, by + bh)),
+              width: bw * colScaleA,
+              height: bh * colScaleC,
               rotation: -Math.atan2(mb, ma),
               dataUrl: href,
             } as ImageEntity);
@@ -1353,7 +1420,7 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
   if (hiddenCount) warnings.push(`${hiddenCount} hidden or invisible element${hiddenCount === 1 ? "" : "s"} (display:none, visibility:hidden, or no stroke and no fill) skipped`);
   const finite = entities.filter(allFinite);
   if (finite.length !== entities.length) warnings.push(`${entities.length - finite.length} element${entities.length - finite.length === 1 ? "" : "s"} with non-finite coordinates were skipped`);
-  return { entities: finite, warnings: [...new Set(warnings)], units: viewport.units, blocks: blockDefs, ...(options.groups === "keep" ? { groups: usefulGroups(groups, finite) } : {}) };
+  return { entities: finite, warnings: [...new Set(warnings)], units: viewport.units, blocks: blockDefs, textStyles: [...textStyles.values()].filter((st) => finite.some((e) => e.type === "text" && e.style === st.name)), ...(options.groups === "keep" ? { groups: usefulGroups(groups, finite) } : {}) };
 }
 
 /** Drops members that did not survive, and a wrapper that would put the whole drawing in one group. */

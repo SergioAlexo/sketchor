@@ -1,7 +1,8 @@
-import type { DimensionEntity, Entity, Point } from "@sketchor/core";
-import { addLeaderLine, buildLeader, nextBalloonNumber,nextEntityName, refAtPoint, type BalloonShape } from "@sketchor/core";
+import type { DimensionEntity, Entity, EntityId, Point } from "@sketchor/core";
+import { addLeaderLine, buildLeader, itemField, itemInList, nextBalloonNumber, nextEntityName, placedPartsLists, refAtPoint, type BalloonShape } from "@sketchor/core";
 import type { ToolId } from "../state/store";
 import { type Pick, type Tool, type ToolContext } from "./tool";
+import { t } from "../i18n";
 
 /**
  * Leader and balloon tools (D-05). Click the arrow tip, then the landing
@@ -9,11 +10,24 @@ import { type Pick, type Tool, type ToolContext } from "./tool";
  * instead of finishing. `leader` types its text on the command line
  * (`leader NOTE 4`); `balloon` numbers itself (next free item number) unless a
  * whole number was typed (`balloon 12`), and `balloon hexagon` picks the shape.
+ * A balloon pointing at a block that is on the drawing's parts list takes its
+ * item number from there and follows it.
  * What the clicks become is decided in core (`dimensions/leaderOps.ts`).
  */
 
 const PREVIEW_ID = "__leader_preview__";
 const SHAPES: readonly BalloonShape[] = ["circle", "hexagon", "triangle", "square"];
+
+/** The topmost block at `at` that a placed parts list has a number for. */
+function listedPart(ctx: ToolContext, at: Point): EntityId | null {
+  const lists = placedPartsLists(ctx.doc);
+  if (lists.length === 0) return null;
+  for (const id of ctx.hitTest(at)) {
+    const e = ctx.doc.get(id);
+    if (e?.type === "insert" && lists.some((l) => itemInList(ctx.doc, l, e) !== null)) return id;
+  }
+  return null;
+}
 
 export class LeaderTool implements Tool {
   private pts: Point[] = [];
@@ -21,6 +35,8 @@ export class LeaderTool implements Tool {
   private number: number | null = null;
   private shape: BalloonShape = "circle";
   private tipRef: ReturnType<typeof refAtPoint> = null;
+  /** The block under the arrow tip when the parts list has a row for it. */
+  private part: EntityId | null = null;
 
   constructor(readonly id: ToolId) {}
 
@@ -29,8 +45,8 @@ export class LeaderTool implements Tool {
   }
 
   prompt(): string {
-    if (this.pts.length === 0) return this.balloon ? "Balloon: click the part to point at" : "Leader: click the arrow tip";
-    return "Click the landing point (Alt-click adds a bend) - Enter finishes, Esc cancels";
+    if (this.pts.length === 0) return this.balloon ? t("leader.balloonTip") : t("leader.tip");
+    return t("leader.landing");
   }
 
   busy(): boolean {
@@ -44,6 +60,7 @@ export class LeaderTool implements Tool {
   cancel(): void {
     this.pts = [];
     this.tipRef = null;
+    this.part = null;
   }
 
   /** Typed command argument: a number or shape for a balloon, the note for a leader. */
@@ -69,7 +86,7 @@ export class LeaderTool implements Tool {
   private make(ctx: ToolContext, pts: Point[], id?: string): DimensionEntity | null {
     const style = ctx.doc.settings.currentDimStyle;
     const content = this.balloon
-      ? { text: String(this.number ?? nextBalloonNumber(ctx.doc.all())), balloon: this.shape }
+      ? { text: this.number !== null ? String(this.number) : this.part ? itemField(this.part) : String(nextBalloonNumber(ctx.doc.all())), balloon: this.shape }
       : { text: this.text };
     return buildLeader(pts, content, { layer: ctx.activeLayer(), ...(style ? { style } : {}), ...(id ? { id } : {}) });
   }
@@ -90,6 +107,7 @@ export class LeaderTool implements Tool {
     if (this.pts.length === 0) {
       this.pts = [p.point];
       this.tipRef = refAtPoint(ctx.doc.all(), p.point);
+      this.part = this.balloon ? listedPart(ctx, p.world) : null;
       return;
     }
     const pts = [...this.pts, p.point];
@@ -129,7 +147,7 @@ export class LeaderAddTool implements Tool {
   private target: DimensionEntity | null = null;
 
   prompt(): string {
-    return this.target ? "Click the arrow tip of the new leader line - Esc finishes" : "Click the leader to add a line to";
+    return this.target ? t("leader.addTip") : t("leader.addTo");
   }
 
   busy(): boolean {

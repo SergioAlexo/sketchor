@@ -13,6 +13,8 @@ import {
   type RegistryEntry,
   type RegistryListing,
 } from "./host/registry";
+import { t } from "../i18n";
+import { coreText } from "../i18n/coreText";
 
 /**
  * The plugins manager: installed third-party plugins, the permissions each was
@@ -21,13 +23,13 @@ import {
  * version-incompatible before this panel ever shows its approval prompt.
  */
 
-const PERMISSION_LABELS: Record<Permission, string> = {
-  "read-document": "Read the drawing",
-  "write-document": "Modify the drawing",
-  network: "Access the network",
-  storage: "Store its own data",
-  filesystem: "Read/write files (desktop)",
-};
+const permissionLabels = (): Record<Permission, string> => ({
+  "read-document": t("plugins.perm.read"),
+  "write-document": t("plugins.perm.write"),
+  network: t("plugins.perm.network"),
+  storage: t("plugins.perm.storage"),
+  filesystem: t("plugins.perm.filesystem"),
+});
 
 interface PendingPrompt {
   info: InstallPromptInfo;
@@ -36,11 +38,11 @@ interface PendingPrompt {
 
 type PluginOrigin = "bundled" | "registry" | "file";
 
-const ORIGIN_LABELS: Record<PluginOrigin, string> = {
-  bundled: "Bundled",
-  registry: "Registry",
-  file: "File",
-};
+const originLabels = (): Record<PluginOrigin, string> => ({
+  bundled: t("plugins.origin.bundled"),
+  registry: t("plugins.origin.registry"),
+  file: t("plugins.origin.file"),
+});
 
 interface PluginRow {
   manifest: PluginManifest;
@@ -101,31 +103,29 @@ export function PluginsPanel({ onClose }: { onClose: () => void }) {
       const asTheme = parseThemeFileText(text);
       if (asTheme.ok || !asTheme.notATheme) {
         // Theme-only bundles carry no code, so they install unsigned (TH-02) — after an explicit confirm.
-        if (!asTheme.ok) return setNotice(`Not installed: ${asTheme.reason}`);
+        if (!asTheme.ok) return setNotice(t("theme.notInstalled", { reason: asTheme.reason }));
         const names = asTheme.titles.join(", ");
-        if (!window.confirm(`Install the unsigned theme${asTheme.titles.length > 1 ? "s" : ""} ${names}?
-
-Themes only change colours and can't run code.`)) {
-          return setNotice("Installation declined.");
+        if (!window.confirm(t("plugins.confirmThemes", { names, count: asTheme.titles.length }))) {
+          return setNotice(t("plugins.declined"));
         }
         installThemeBundle(asTheme.bundle);
-        return setNotice(`Installed ${names}. Pick it from the Themes list below or the topbar theme menu.`);
+        return setNotice(t("plugins.themeInstalled", { names }));
       }
       bundle = parsed as SignedBundle;
     } catch {
-      setNotice("That file isn't a valid Sketchor plugin bundle (expected JSON).");
+      setNotice(t("plugins.notABundle"));
       return;
     }
     const result = await installBundle(bundle, promptFor);
     setPending(null);
-    setNotice(result.ok ? `Installed ${result.pluginId}.` : `Not installed: ${result.reason}`);
+    setNotice(result.ok ? t("plugins.installedName", { name: result.pluginId }) : t("theme.notInstalled", { reason: result.reason }));
   };
 
   const onInstallFromRegistry = async (entry: RegistryEntry) => {
     setNotice(null);
     const result = await installFromRegistry(entry, promptFor);
     setPending(null);
-    setNotice(result.ok ? `Installed ${result.pluginId}.` : `Not installed: ${result.reason}`);
+    setNotice(result.ok ? t("plugins.installedName", { name: result.pluginId }) : t("theme.notInstalled", { reason: result.reason }));
   };
 
   const toggleGrant = (id: string, granted: Permission[], perm: Permission) => {
@@ -138,19 +138,19 @@ Themes only change colours and can't run code.`)) {
   return (
     <aside className="diagpanel dock-left" data-testid="plugins-panel">
       <div className="diagpanel-header">
-        <span>Plugins</span>
-        <button className="btn ghost" onClick={onClose} title="Hide panel">
+        <span>{t("plugins.heading")}</span>
+        <button className="btn ghost" onClick={onClose} title={t("common.hidePanel")}>
           ✕
         </button>
       </div>
 
       <div className="filexplorer-toolbar">
-        <div className="filexplorer-toggle" role="group" aria-label="Plugins view">
+        <div className="filexplorer-toggle" role="group" aria-label={t("plugins.view")}>
           <button className={tab === "installed" ? "active" : ""} onClick={() => setTab("installed")} data-testid="plugins-tab-installed">
-            Installed
+            {t("plugins.installed")}
           </button>
           <button className={tab === "browse" ? "active" : ""} onClick={() => setTab("browse")} data-testid="plugins-tab-browse">
-            Browse
+            {t("plugins.browse")}
           </button>
         </div>
       </div>
@@ -158,7 +158,7 @@ Themes only change colours and can't run code.`)) {
       {tab === "installed" && (
         <div className="diagpanel-actions">
           <button className="btn primary" onClick={() => fileRef.current?.click()} data-testid="install-plugin">
-            Install from file…
+            {t("plugins.installFile")}
           </button>
           <input
             ref={fileRef}
@@ -178,22 +178,22 @@ Themes only change colours and can't run code.`)) {
 
       {tab === "installed" && themes.length > 0 && (
         <div className="diagpanel-list" data-testid="installed-themes">
-          {themes.map((t) => (
-            <div key={t.key} className="plugin-row" data-testid={`theme-${t.key}`}>
+          {themes.map((theme) => (
+            <div key={theme.key} className="plugin-row" data-testid={`theme-${theme.key}`}>
               <div className="plugin-row-head">
-                <strong>{t.title}</strong>
-                <span className="plugin-origin origin-file" title="Colours only — contains no code and isn't signed">Unsigned theme</span>
-                <button className="btn ghost sm" disabled={themeSetting === `custom:${t.key}`} onClick={() => setThemeSetting(`custom:${t.key}`)}>
-                  {themeSetting === `custom:${t.key}` ? "In use" : "Apply"}
+                <strong>{theme.title}</strong>
+                <span className="plugin-origin origin-file" title={t("plugins.themeNote")}>{t("theme.unsigned")}</span>
+                <button className="btn ghost sm" disabled={themeSetting === `custom:${theme.key}`} onClick={() => setThemeSetting(`custom:${theme.key}`)}>
+                  {themeSetting === `custom:${theme.key}` ? t("plugins.inUse") : t("common.apply")}
                 </button>
                 <button
                   className="btn ghost sm"
                   onClick={() => {
-                    if (themeSetting === `custom:${t.key}`) setThemeSetting("system");
-                    uninstallThemePlugin(t.pluginId);
+                    if (themeSetting === `custom:${theme.key}`) setThemeSetting("system");
+                    uninstallThemePlugin(theme.pluginId);
                   }}
                 >
-                  Remove
+                  {t("common.remove")}
                 </button>
               </div>
             </div>
@@ -208,20 +208,20 @@ Themes only change colours and can't run code.`)) {
             return (
               <div key={row.manifest.id} className="plugin-row" data-testid={`plugin-${row.manifest.id}`}>
                 <div className="plugin-row-head">
-                  <strong>{row.manifest.name}</strong>
+                  <strong>{coreText(row.manifest.name)}</strong>
                   <span className="plugin-row-ver">v{row.manifest.version}</span>
                   <span
                     className={`plugin-origin origin-${row.origin}`}
                     data-testid={`plugin-origin-${row.manifest.id}`}
                     title={
                       row.origin === "bundled"
-                        ? "Ships with Sketchor"
+                        ? t("plugins.fromBundled")
                         : row.origin === "registry"
-                          ? "Installed from the registry"
-                          : "Installed from a local file"
+                          ? t("plugins.fromRegistry")
+                          : t("plugins.fromFile")
                     }
                   >
-                    {ORIGIN_LABELS[row.origin]}
+                    {originLabels()[row.origin]}
                   </span>
                   {row.managed && (
                     <button
@@ -229,14 +229,14 @@ Themes only change colours and can't run code.`)) {
                       onClick={() => uninstall(row.manifest.id)}
                       data-testid={`uninstall-${row.manifest.id}`}
                     >
-                      Uninstall
+                      {t("plugins.uninstall")}
                     </button>
                   )}
                 </div>
                 {row.manifest.publisher && <div className="plugin-row-pub">{row.manifest.publisher}</div>}
                 <div className="plugin-perms">
                   {requested.length === 0 ? (
-                    <span className="plugin-perm-none">Requests no permissions.</span>
+                    <span className="plugin-perm-none">{t("plugins.noPermissions")}</span>
                   ) : (
                     requested.map((perm) => (
                       <label key={perm} className={`plugin-perm${row.managed ? "" : " disabled"}`}>
@@ -246,7 +246,7 @@ Themes only change colours and can't run code.`)) {
                           disabled={!row.managed}
                           onChange={() => toggleGrant(row.manifest.id, row.granted, perm)}
                         />
-                        {PERMISSION_LABELS[perm]}
+                        {permissionLabels()[perm]}
                       </label>
                     ))
                   )}
@@ -282,9 +282,9 @@ function BrowseList({
   error: string | null;
   onInstall: (entry: RegistryEntry) => void;
 }) {
-  if (error) return <div className="diagpanel-empty">Couldn't load the registry: {error}</div>;
-  if (entries === null) return <div className="diagpanel-empty">Loading registry…</div>;
-  if (entries.length === 0) return <div className="diagpanel-empty">The registry is empty.</div>;
+  if (error) return <div className="diagpanel-empty">{t("plugins.registryFailed", { error })}</div>;
+  if (entries === null) return <div className="diagpanel-empty">{t("plugins.registryLoading")}</div>;
+  if (entries.length === 0) return <div className="diagpanel-empty">{t("plugins.registryEmpty")}</div>;
 
   const listings: RegistryListing[] = withStatus(entries);
   return (
@@ -296,15 +296,15 @@ function BrowseList({
             <span className="plugin-row-ver">v{entry.version}</span>
             {entry.updateAvailable ? (
               <button className="btn primary sm" onClick={() => onInstall(entry)} data-testid={`update-${entry.id}`}>
-                Update to {entry.version}
+                {t("update.updateTo", { version: entry.version })}
               </button>
             ) : entry.installedVersion ? (
               <button className="btn ghost sm" disabled>
-                Installed
+                {t("plugins.installed")}
               </button>
             ) : (
               <button className="btn primary sm" onClick={() => onInstall(entry)} data-testid={`install-${entry.id}`}>
-                Install
+                {t("plugins.install")}
               </button>
             )}
           </div>
@@ -331,41 +331,41 @@ function InstallPromptDialog({
   return (
     <div className="cmdpalette-backdrop" data-testid="install-prompt">
       <div className="install-dialog" onMouseDown={(e) => e.stopPropagation()}>
-        <h3>Install {info.manifest.name}?</h3>
+        <h3>{t("plugins.confirmInstall", { name: info.manifest.name })}</h3>
         <div className="install-signer">
-          <div>{info.manifest.publisher ?? "Unknown publisher"}</div>
+          <div>{info.manifest.publisher ?? t("plugins.unknownPublisher")}</div>
           <div className="install-fingerprint">
-            Signed by <code>{info.fingerprint}</code>
-            {info.alreadyTrusted ? " (previously trusted)" : " — a new publisher key"}
+            {t("plugins.signedBy")}{" "}<code>{info.fingerprint}</code>
+            {info.alreadyTrusted ? t("plugins.trusted") : t("plugins.newKey")}
           </div>
         </div>
 
         {info.permissions.length > 0 ? (
           <>
-            <p className="install-perm-caption">This plugin is requesting:</p>
+            <p className="install-perm-caption">{t("plugins.requesting")}</p>
             <div className="plugin-perms">
               {PERMISSIONS.filter((perm) => info.permissions.includes(perm)).map((perm) => (
                 <label key={perm} className="plugin-perm">
                   <input type="checkbox" checked={grants.includes(perm)} onChange={() => toggle(perm)} />
-                  {PERMISSION_LABELS[perm]}
+                  {permissionLabels()[perm]}
                 </label>
               ))}
             </div>
           </>
         ) : (
-          <p className="install-perm-caption">This plugin requests no permissions.</p>
+          <p className="install-perm-caption">{t("plugins.requestsNone")}</p>
         )}
 
         <div className="install-actions">
           <button className="btn ghost" onClick={() => onDecision({ approve: false, grantedPermissions: [] })}>
-            Cancel
+            {t("common.cancel")}
           </button>
           <button
             className="btn primary"
             data-testid="install-approve"
             onClick={() => onDecision({ approve: true, grantedPermissions: grants })}
           >
-            Trust &amp; install
+            {t("plugins.trustInstall")}
           </button>
         </div>
       </div>

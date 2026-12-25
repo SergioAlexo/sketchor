@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Point } from "@sketchor/core";
+import { t } from "../i18n";
 
 /**
  * D-02b: the value editor a double-click on a dimension opens (Onshape /
@@ -24,7 +25,8 @@ export function DimValueBox({
   onCancel,
 }: {
   label: string;
-  hint: string;
+  /** What Enter would do with the text typed so far. */
+  hint: (text: string) => string;
   initial: string;
   screen: Point;
   over: string | null;
@@ -70,15 +72,15 @@ export function DimValueBox({
           <div className="typed-input-hint">{over}</div>
           <div className="dim-value-actions">
             <button ref={refBtn} className="btn sm" onClick={onMakeReference} data-testid="dim-value-reference">
-              Make reference
+              {t("constraints.makeReference")}
             </button>
             <button className="btn ghost sm" onClick={onDriveAnyway} data-testid="dim-value-drive">
-              Drive anyway
+              {t("dimvalue.driveAnyway")}
             </button>
           </div>
         </div>
       ) : (
-        <div className="typed-input-hint">{error ?? hint}</div>
+        <div className="typed-input-hint">{error ?? hint(text)}</div>
       )}
     </div>
   );

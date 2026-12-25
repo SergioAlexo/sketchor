@@ -1,3 +1,4 @@
+import { isActive } from "./constraints";
 import type { Entity, EntityId } from "./entities";
 import { migrateDashedEntity } from "./entities";
 import { drivingConstraints } from "./dimensions/driving";
@@ -126,7 +127,7 @@ export class SketchDocument {
 
   /** What the solver is given: the explicit constraints plus those standing for driving dimensions (D-02b). */
   solverConstraints(): Constraint[] {
-    const explicit = this.constraints();
+    const explicit = this.constraints().filter(isActive);
     let hasDim = false;
     for (const e of this.entities.values()) {
       if (e.type === "dimension" && e.driving) {

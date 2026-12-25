@@ -1,7 +1,9 @@
 import type { HatchEntity } from "../entities";
 import { gradientSpec } from "../hatch/gradient";
-import { hatchFillCached } from "../hatch/fillLines";
+import { hatchFillForDisplay } from "../hatch/fillLines";
 import { hatchPolygons, paintedPolygons } from "../hatch/loops";
+import { DOT_RASTER_MIN, drawDotImage } from "./dotRaster";
+import { TINT_BELOW_PX } from "./strokeWriter";
 import { worldToScreen, type View } from "./view";
 
 /**
@@ -11,8 +13,8 @@ import { worldToScreen, type View } from "./view";
  * drawn as a tint instead, so a dense pattern never hangs the UI.
  */
 
-/** Closer than this many screen pixels and the lines read as a tint. */
-const TINT_BELOW_PX = 2.5;
+/** Side of a pattern dot in screen pixels. */
+const DOT_PX = 1.5;
 
 function regionPath(ctx: CanvasRenderingContext2D, view: View, h: HatchEntity): void {
   ctx.beginPath();
@@ -26,17 +28,20 @@ function regionPath(ctx: CanvasRenderingContext2D, view: View, h: HatchEntity): 
   }
 }
 
+function traceSegments(to: Path2D | CanvasRenderingContext2D, s: Float32Array): void {
+  for (let i = 0; i < s.length; i += 4) {
+    to.moveTo(s[i], s[i + 1]);
+    to.lineTo(s[i + 2], s[i + 3]);
+  }
+}
+
 const strokePaths = new WeakMap<object, Path2D>();
 /** The fill's strokes as one world-space Path2D (cached on the fill object, which is replaced whenever the hatch changes). */
 function strokePath(fill: { segments: Float32Array }): Path2D {
   let path = strokePaths.get(fill);
   if (!path) {
     path = new Path2D();
-    const s = fill.segments;
-    for (let i = 0; i < s.length; i += 4) {
-      path.moveTo(s[i], s[i + 1]);
-      path.lineTo(s[i + 2], s[i + 3]);
-    }
+    traceSegments(path, fill.segments);
     strokePaths.set(fill, path);
   }
   return path;
@@ -49,6 +54,11 @@ export function beginHatchFrame(): void {
 }
 export function hatchesTinted(): boolean {
   return tintedThisFrame > 0;
+}
+
+/** For a renderer that drew a hatch as a tint without {@link drawHatchEntity} (the GPU layer). */
+export function noteHatchTinted(): void {
+  tintedThisFrame++;
 }
 
 export interface HatchDrawResult {
@@ -103,7 +113,8 @@ export function drawHatchEntity(ctx: CanvasRenderingContext2D, view: View, h: Ha
       ctx.fill("evenodd");
     }
   } else {
-    const fill = hatchFillCached(h);
+    // H-02: a very large fill may still be generating in a worker; until then it shows as its tint.
+    const fill = hatchFillForDisplay(h);
     ctx.strokeStyle = color;
     if (fill.truncated || fill.minSpacing * view.scale < TINT_BELOW_PX) {
       tinted = true;
@@ -119,16 +130,22 @@ export function drawHatchEntity(ctx: CanvasRenderingContext2D, view: View, h: Ha
         ctx.translate(view.ox, view.oy);
         ctx.scale(view.scale, -view.scale);
         ctx.lineWidth = 1 / view.scale;
-        ctx.stroke(strokePath(fill));
+        if (typeof Path2D !== "undefined") ctx.stroke(strokePath(fill));
+        else {
+          // No Path2D outside a browser (RasterContext): trace it on the context itself.
+          ctx.beginPath();
+          traceSegments(ctx, fill.segments);
+          ctx.stroke();
+        }
         ctx.restore();
       }
       const d = fill.dots;
-      if (d.length > 0) {
+      if (d.length > 0 && !(d.length / 2 >= DOT_RASTER_MIN && drawDotImage(ctx, d, view, DOT_PX, color))) {
         ctx.fillStyle = color;
         ctx.beginPath();
         for (let i = 0; i < d.length; i += 2) {
           const q = worldToScreen(view, { x: d[i], y: d[i + 1] });
-          ctx.rect(q.x - 0.75, q.y - 0.75, 1.5, 1.5);
+          ctx.rect(q.x - DOT_PX / 2, q.y - DOT_PX / 2, DOT_PX, DOT_PX);
         }
         ctx.fill();
       }

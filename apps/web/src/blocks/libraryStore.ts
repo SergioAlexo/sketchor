@@ -27,10 +27,18 @@ export function saveLibrary(entries: LibraryEntry[]): boolean {
 
 /** Adds (or replaces, by block name) one entry. */
 export function addToLibrary(entry: LibraryEntry): boolean {
-  const rest = loadLibrary().filter((e) => e.def.name !== entry.def.name);
-  return saveLibrary([...rest, entry]);
+  const all = loadLibrary();
+  const old = all.find((e) => e.def.name === entry.def.name);
+  const rest = all.filter((e) => e.def.name !== entry.def.name);
+  // Starring a block again refreshes its geometry but keeps the user's tags.
+  return saveLibrary([...rest, old?.tags && !entry.tags ? { ...entry, tags: old.tags } : entry]);
 }
 
 export function removeFromLibrary(name: string): void {
   saveLibrary(loadLibrary().filter((e) => e.def.name !== name));
+}
+
+/** B-06: replaces one entry's tags (an empty list removes them). */
+export function setLibraryTags(name: string, tags: string[]): boolean {
+  return saveLibrary(loadLibrary().map((e) => (e.def.name !== name ? e : tags.length > 0 ? { ...e, tags } : { def: e.def, deps: e.deps })));
 }

@@ -1,17 +1,21 @@
+import { isNarrowScreen } from "../touchMode";
 import type { HighlightMark, TextStyle } from "@sketchor/core";
+import { COMMAND_DESCRIPTIONS, commandSchema, inspectDrawing, startProfiling, stopProfiling, validateCommand } from "@sketchor/core";
 import { create } from "zustand";
 import { modeDefaults } from "../tools/drawingMode";
-import { newEntityId, type Group, type Constraint, type TableRecord, scaleBlockDefinition, scaleEntityKeepingInserts, setActiveBlocks, setActiveDimHost, blockEditChanges, blockEditDocument, getBlock, inPlaceBackdrop, instancesOf, type AttributeDef, type BlockDefinition, type DynamicSpec, dynamicSpecOf, specForSave } from "@sketchor/core";
+import { importCommands, type ImportExtras, newEntityId, type Group, type Constraint, type TableRecord, scaleBlockDefinition, scaleEntityKeepingInserts, setActiveBlocks, setActiveDimHost, blockEditChanges, blockEditDocument, getBlock, inPlaceBackdrop, instancesOf, type AttributeDef, type BlockDefinition, type DynamicSpec, dynamicSpecOf, specForSave } from "@sketchor/core";
 import type { Model3D } from "../model3d/types";
 import {
   displayUnitToDxfCode,
   dxfCodeToDisplayUnit,
-  formatArea,
-  formatLength,
   loadDisplayUnit,
   saveDisplayUnit,
   type DisplayUnit,
 } from "../units";
+import { svgImportUnits, svgReport, reinterpretFactor, type ImportUnits } from "./importUnits";
+import { freeUntitledName, hiddenLayers, isPickable, lockedLayers, sameLayers, uniqueLayerName, type Layer } from "./layerSets";
+import type { MeasureResult } from "./measurement";
+import { straightenTransform, type StraightenAxis, type StraightenPivot, type StraightenPlan } from "./straighten";
 import { getSpaceState, inActiveSpace } from "../layouts/layoutState";
 import { formatOf, magnitudeBucket, reportError, track } from "../metrics/metrics";
 import {
@@ -23,10 +27,7 @@ import {
   DEFAULT_HEAL_OPTIONS,
   DEFAULT_LAYER,
   SketchDocument,
-  centroidOfEntities,
-  arcSweep,
   diffToCommands,
-  dist,
   dxfToSvg,
   fixAllDuplicates,
   fixAllIssues,
@@ -37,44 +38,46 @@ import {
   layerList,
   layerOf,
   layerRecordWith,
-  mid,
   newGroupId,
   PALETTE,
   parseCode,
-  MM_PER_INSUNIT,
   parseDxf,
   parseSvgText,
-  patternCommands,
-  polylineLength,
-  entityLength,
+  createPatternCommands,
+  pathArrayCommands,
+  explodePatternCommands,
+  updatePatternCommands,
   setSplineShowCvs,
-  polylineSegments,
-  reduceToHalfTurn,
   scanForCrossings,
   scanForDuplicates,
   scanForIssues,
   toCode,
   transformed,
   wholeGroupSelected,
-  type ClosedRegion,
   type Command,
+  type PatternExpressions,
   type CrossingIssue,
   type DuplicateIssue,
   type DuplicateOptions,
   type DxfImportReport,
   type DxfParseResult,
-  type DxfUnitSource,
   type Entity,
   type EntityId,
   type GroupId,
   type HealIssue,
   type HealOptions,
   type ParseIssue,
-  type SvgUnits,
-  type PatternSpec,
+  type ArraySpec, type PathPattern, type PatternSpec,
   type Point,
   syncDocPatterns,
 } from "@sketchor/core";
+import { t } from "../i18n";
+
+// The pure parts live in their own modules (tested without a store); the store stays the one place to import them from.
+export { isPickable, type Layer } from "./layerSets";
+export { entityMeasurement, measurementText, type MeasureResult } from "./measurement";
+export type { ImportUnits } from "./importUnits";
+export type { StraightenAxis, StraightenPivot } from "./straighten";
 
 /**
  * Multi-document sessions ("tabs"). Each open drawing gets its own
@@ -110,6 +113,8 @@ export interface DocSession {
   modelError?: string | null;
   /** B-04: set on a tab that edits a block definition of another tab (see {@link beginBlockEdit}). */
   blockEdit?: BlockEditSession;
+  /** Files loaded into this tab so far: what was bound to it (the file a Save overwrites) belongs to one load only. */
+  loads?: number;
 }
 
 /** The state of one block-editor tab: where the definition came from and what it was before editing. */
@@ -209,47 +214,9 @@ export function lastImportedEntities(): Entity[] {
   return lastImportedIds.map((id) => doc.get(id)).filter((e): e is Entity => !!e);
 }
 
-function applyImportedEntities(entities: Entity[], replace: boolean, blocks: BlockDefinition[] = [], textStyles: TextStyle[] = [], extras: { groups?: Group[]; constraints?: Constraint[]; params?: TableRecord[]; foreign?: TableRecord[]; dimStyles?: TableRecord[]; layouts?: TableRecord[]; paperEntities?: Entity[]; sheetSet?: Record<string, string>; annotation?: { scale?: string; scales?: string[]; allVisible?: boolean } } = {}): void {
-  const commands: Command[] = [];
-  if (!replace) {
-    // Ids restored from SKETCHOR XDATA may already exist here: an add-import gets fresh ids, and the id-keyed extras are dropped.
-    entities = entities.map((e) => (doc.get(e.id) ? { ...e, id: newEntityId() } : e));
-    extras = { dimStyles: extras.dimStyles };
-  }
-  if (replace) {
-    const ids = doc.all().map((e) => e.id);
-    if (ids.length) commands.push({ type: "delete-entities", ids });
-    // A fresh file brings its own layers: what was hidden or locked in the old drawing must not carry over by name.
-    for (const r of doc.records("layers")) commands.push({ type: "delete-table-record", table: "layers", name: r.name });
-    for (const r of doc.records("blocks")) commands.push({ type: "delete-table-record", table: "blocks", name: r.name });
-    for (const r of doc.records("textStyles")) commands.push({ type: "delete-table-record", table: "textStyles", name: r.name });
-    for (const r of doc.records("dimStyles")) commands.push({ type: "delete-table-record", table: "dimStyles", name: r.name });
-    for (const r of doc.records("params")) commands.push({ type: "delete-table-record", table: "params", name: r.name });
-    for (const r of doc.records("foreign")) commands.push({ type: "delete-table-record", table: "foreign", name: r.name });
-    for (const r of doc.records("layouts")) commands.push({ type: "delete-table-record", table: "layouts", name: r.name });
-    if (doc.settings.sheetSet) commands.push({ type: "set-settings", patch: { sheetSet: null as unknown as undefined } });
-  }
-  // D-01: the file's text styles; an add-import never overwrites an existing style of the same name.
-  for (const s of textStyles) if (replace || !doc.hasRecord("textStyles", s.name)) commands.push({ type: "put-table-record", table: "textStyles", record: s });
-  // D-10: the file's dimension styles, before the dimensions that name them; an add-import never overwrites one of the same name.
-  for (const r of extras.dimStyles ?? []) if (replace || !doc.hasRecord("dimStyles", r.name)) commands.push({ type: "put-table-record", table: "dimStyles", record: r });
-  // B-07: the file's block definitions come before the inserts that name them; an existing block of the same name is never overwritten by an add-import.
-  for (const b of blocks) if (replace || !doc.hasRecord("blocks", b.name)) commands.push({ type: "put-table-record", table: "blocks", record: b });
-  for (const entity of entities) commands.push({ type: "add-entity", entity });
-  lastImportedIds = [...entities, ...(extras.paperEntities ?? [])].map((e) => e.id);
-  // L-07: the file's layouts, then what is drawn on them (each entity names its layout in `space`); the sheet set's shared attributes.
-  for (const record of extras.layouts ?? []) commands.push({ type: "put-table-record", table: "layouts", record });
-  for (const entity of extras.paperEntities ?? []) commands.push({ type: "add-entity", entity });
-  if (extras.sheetSet) commands.push({ type: "set-settings", patch: { sheetSet: extras.sheetSet } });
-  if (extras.annotation) {
-    const a = extras.annotation;
-    commands.push({ type: "set-settings", patch: { ...(a.scale ? { annotationScale: a.scale } : {}), ...(a.scales ? { annotationScales: a.scales } : {}), ...(a.allVisible !== undefined ? { annoAllVisible: a.allVisible } : {}) } });
-  }
-  // X-05/X-08: groups (parents before children), the `params` table and constraints a Sketchor-written DXF carries.
-  for (const record of extras.params ?? []) commands.push({ type: "put-table-record", table: "params", record });
-  for (const record of extras.foreign ?? []) commands.push({ type: "put-table-record", table: "foreign", record });
-  for (const g of extras.groups ?? []) commands.push({ type: "group-entities", groupId: g.id, ids: g.members, name: g.name, ...(g.parent ? { parent: g.parent } : {}) });
-  for (const constraint of extras.constraints ?? []) commands.push({ type: "add-constraint", constraint });
+function applyImportedEntities(entities: Entity[], replace: boolean, blocks: BlockDefinition[] = [], textStyles: TextStyle[] = [], extras: ImportExtras = {}): void {
+  const { commands, added } = importCommands(doc, entities, replace, blocks, textStyles, extras);
+  lastImportedIds = added;
   if (commands.length === 1) bus.execute(commands[0]);
   else if (commands.length > 1) bus.execute({ type: "batch", commands });
   useApp.getState().syncLayersFromDoc(replace);
@@ -288,21 +255,6 @@ export function ungroupSelection(): boolean {
   return true;
 }
 
-/**
- * The unit a DXF/DWG import was read in, shown on the import banner. A
- * guessed unit (`inferred` / `none`) comes with buttons that re-read the
- * geometry in another unit — see {@link reinterpretImportUnits}.
- */
-export interface ImportUnits {
-  /** `$INSUNITS` code the coordinates were read in (0 = left as-is). */
-  code: number;
-  source: DxfUnitSource | "user" | "svg-assumed";
-  /** mm per raw file unit when that isn't an `$INSUNITS` code — an SVG read at 96 dpi. Overrides `code` when re-reading. */
-  fileUnitMm?: number;
-  /** Set for an overlay import: only that layer is re-read. */
-  layer?: string;
-}
-
 /** `$INSUNITS` code of the active tab's display unit — what a file with no unit hint is read in, so its numbers show up exactly as written. */
 function currentUnitCode(): number {
   return displayUnitToDxfCode(useApp.getState().displayUnit);
@@ -319,7 +271,7 @@ export function importDxfText(text: string, replace = true): { count: number; wa
 /** {@link importDxfText} for an already-parsed file. */
 function importParsedDxf(result: DxfParseResult, replace: boolean): { count: number; warnings: string[] } {
   const { entities, warnings, report, insUnits, unitSource } = result;
-  applyImportedEntities(entities, replace, result.blocks, result.textStyles, { groups: result.groups, constraints: result.constraints, params: result.params, foreign: result.foreign, dimStyles: result.dimStyles, layouts: result.layouts, paperEntities: result.paperEntities, ...(result.sheetSet ? { sheetSet: result.sheetSet } : {}), ...(result.annotation ? { annotation: result.annotation } : {}) });
+  applyImportedEntities(entities, replace, result.blocks, result.textStyles, { groups: result.groups, constraints: result.constraints, params: result.params, configurations: result.configurations, patterns: result.patterns, foreign: result.foreign, dimStyles: result.dimStyles, linetypes: result.linetypes as unknown as TableRecord[], layers: result.layers, layouts: result.layouts, paperEntities: result.paperEntities, ...(result.sheetSet ? { sheetSet: result.sheetSet } : {}), ...(result.annotation ? { annotation: result.annotation } : {}), ...(result.colorNames ? { colorNames: result.colorNames } : {}) });
   useApp.getState().setImportReport(report);
   useApp.getState().setFileWarnings(warnings.filter((w) => !w.startsWith("unsupported entity")));
   useApp.getState().setImportUnits({ code: insUnits, source: unitSource });
@@ -343,7 +295,7 @@ export function reinterpretImportUnits(to: DisplayUnit): void {
   const { importUnits } = useApp.getState();
   if (!importUnits) return;
   const toCode = displayUnitToDxfCode(to);
-  const factor = (MM_PER_INSUNIT[toCode] ?? 1) / (importUnits.fileUnitMm ?? MM_PER_INSUNIT[importUnits.code] ?? 1);
+  const factor = reinterpretFactor(importUnits, toCode);
   if (factor !== 1) {
     const targets = doc.all().filter((e) => importUnits.layer === undefined || layerOf(e) === importUnits.layer);
     const origin = { x: 0, y: 0 };
@@ -362,15 +314,6 @@ export function reinterpretImportUnits(to: DisplayUnit): void {
   useApp.getState().requestFit();
 }
 
-/** Layer name for {@link overlayEntities}: `base` if free, else `base (2)`, `base (3)`, ... */
-function uniqueOverlayLayerName(base: string): string {
-  const used = new Set(useApp.getState().layers.map((l) => l.name));
-  if (!used.has(base)) return base;
-  let i = 2;
-  while (used.has(`${base} (${i})`)) i += 1;
-  return `${base} (${i})`;
-}
-
 /**
  * Adds entities to the current drawing on their own new layer, without
  * replacing anything — used to overlay a second file (e.g. another
@@ -381,7 +324,7 @@ function uniqueOverlayLayerName(base: string): string {
  * document, so the document keeps whatever unit it already had.
  */
 export function overlayEntities(entities: Entity[], label: string, blocks: BlockDefinition[] = []): { count: number; layer: string } {
-  const layer = uniqueOverlayLayerName(label);
+  const layer = uniqueLayerName(label, useApp.getState().layers.map((l) => l.name));
   const tagged = entities.map((e) => ({ ...e, layer }));
   applyImportedEntities(tagged, false, blocks);
   useApp.getState().setActiveLayer(layer);
@@ -397,24 +340,6 @@ export function overlayDxfText(text: string, label: string): { count: number; wa
   return { ...added, warnings };
 }
 
-/** Import report for an SVG: what was read, in the DXF report's shape (an SVG has nothing to skip that we can count). */
-function svgReport(entities: Entity[]): DxfImportReport {
-  const counts = new Map<string, number>();
-  for (const e of entities) counts.set(e.type.toUpperCase(), (counts.get(e.type.toUpperCase()) ?? 0) + 1);
-  return { parsed: [...counts].map(([type, count]) => ({ type, count })), skipped: [] };
-}
-
-/** The banner's unit record for a parsed SVG. A size the file never stated (96 dpi assumed) is amber and re-readable, like a DXF with no $INSUNITS. */
-function svgImportUnits(units: SvgUnits, layer?: string): ImportUnits {
-  const assumed = units.source === "assumed";
-  return {
-    code: assumed ? 4 : (units.insUnits ?? 4),
-    source: assumed ? "svg-assumed" : "insunits",
-    ...(assumed ? { fileUnitMm: units.mmPerUserUnit } : {}),
-    ...(layer !== undefined ? { layer } : {}),
-  };
-}
-
 /**
  * Imports SVG text: replaces the drawing (one undoable step) with geometry at
  * the size the file states — `width`/`height` against `viewBox` — or at
@@ -423,8 +348,8 @@ function svgImportUnits(units: SvgUnits, layer?: string): ImportUnits {
  * `$INSUNITS` does.
  */
 export function importSvgText(text: string): { count: number; warnings: string[] } {
-  const { entities, warnings, units, blocks, groups } = parseSvgText(text, { blocks: "keep", groups: "keep" });
-  applyImportedEntities(entities, true, blocks, [], { groups });
+  const { entities, warnings, units, blocks, groups, textStyles } = parseSvgText(text, { blocks: "keep", groups: "keep" });
+  applyImportedEntities(entities, true, blocks, textStyles, { groups });
   useApp.getState().setImportReport(svgReport(entities));
   useApp.getState().setFileWarnings(warnings);
   useApp.getState().setImportUnits(svgImportUnits(units));
@@ -449,6 +374,15 @@ export function overlaySvgText(text: string, label: string): { count: number; wa
  */
 export function importEpsResult(entities: Entity[], warnings: string[]): { count: number; warnings: string[] } {
   applyImportedEntities(entities, true);
+  useApp.getState().setImportReport(svgReport(entities));
+  useApp.getState().setFileWarnings(warnings);
+  useApp.getState().setImportUnits(null);
+  return { count: entities.length, warnings };
+}
+
+/** IO-01: as {@link importEpsResult}, but the file's constraints come with the geometry. */
+export function importSketchResult(entities: Entity[], constraints: Constraint[], warnings: string[]): { count: number; warnings: string[] } {
+  applyImportedEntities(entities, true, [], [], { constraints });
   useApp.getState().setImportReport(svgReport(entities));
   useApp.getState().setFileWarnings(warnings);
   useApp.getState().setImportUnits(null);
@@ -500,6 +434,9 @@ export type ToolId =
   | "balloon"
   | "leaderadd"
   | "tolerance"
+  | "datum"
+  | "weld"
+  | "eqcurve"
   | "viewport"
   | "pan"
   | "move"
@@ -522,7 +459,8 @@ export type ToolId =
   | "block"
   | "blockbase"
   | "insert"
-  | "attdef";
+  | "attdef"
+  | "table";
 
 export const TOOL_HINTS: Record<ToolId, string> = {
   select: "Click to select (Shift adds; click again to cycle what's underneath) - drag left-to-right to window-select, right-to-left to crossing-select - Alt-drag lassos, Ctrl+Alt-drag fences - drag to move - Del deletes - G groups - U ungroups - Shift+C toggles construction",
@@ -537,6 +475,7 @@ export const TOOL_HINTS: Record<ToolId, string> = {
   slot: "Click the two centres, then type the width or pick a point at half the width from the centreline - Tab switches to an arc slot (center, start, end, width)",
   arc: "Three-point arc: click start, end, then a point on the arc - Tab cycles to center-start-end (Shift-click for clockwise) and tangent arc (click near the end of a line or arc, then the end point)",
   point: "Click to place a point",
+  table: "Click the table's top-left corner - start it with the table / bom command (a parts list of the selected block instances, else all of them)",
   image: "Click where the image goes, then pick a picture file — drops back to the select tool once it's placed",
   measure: "Click two points to measure distance (snaps to endpoints, midpoints, centers, on-line points, intersections) - Ctrl-click a line to set it as the angle reference - Alt-click a line/circle/arc for its whole length/radius, Shift-Alt-click more lines/arcs to total - click inside a closed area for its area+perimeter - Ctrl+C copies the readout",
   straighten: "Select the part with V, switch here, click the reference edge — a line or a straight polyline segment — then Enter to apply",
@@ -558,10 +497,13 @@ export const TOOL_HINTS: Record<ToolId, string> = {
   dimcontinue: "Continue dimension: click an existing linear dimension, then each next point - Esc finishes",
   leader: "Leader: click the arrow tip, then the landing point (Alt-click adds a bend) - type text after the command, e.g. leader NOTE 4",
   viewport: "Viewport (layout tabs only): click two corners - Tab switches to polygon / from-object - the window shows the model at a standard scale (double-click inside to work on the model, outside to return to the sheet)",
+  eqcurve: "Curve from formulas: eqcurve x(t) ; y(t) ; from ; to [; samples], then click the origin",
+  weld: "Weld symbol: type the content after the command (weld fillet 5 | v | around field | MAG), then click the joint and the reference line",
   tolerance: "Feature control frame: type the content after the command (tol position *0.5(M) A B, * = diameter, / = next row), then click where it goes",
+  datum: "Datum feature symbol: click the surface, then where the box goes (Alt-click lets the line lean) - letters count up by themselves, or type one after the command, e.g. datum C",
   leaderadd: "Add leader line: click a leader, then each new arrow tip - Esc finishes",
   balloon: "Balloon: click the part, then where the numbered callout goes (Alt-click adds a bend) - numbers count up by themselves",
-  qdim: "Quick dimension: select objects (or click them), Enter, then place the chain - B baseline, C continued, O ordinate",
+  qdim: "Quick dimension: select objects (or click them), Enter, then place the chain - B baseline, C continued, O ordinate, S staggered, D datum point",
   pan: "Drag to pan the view - pinch with two fingers to zoom - double-tap to fit the drawing",
   move: "Select, then click a base point and a destination - or type @dx,dy or a distance - Ctrl-click the destination to copy instead",
   copy: "Select, then click a base point; every further click places another copy - Enter or Esc stops",
@@ -586,66 +528,10 @@ export const TOOL_HINTS: Record<ToolId, string> = {
   stretch: "Drag a crossing box around the ends to move (two corners), then click a base point and a destination - endpoints inside the box move, the rest stay",
 };
 
-export type StraightenAxis = "horizontal" | "vertical";
-export type StraightenPivot = "center" | "edge-mid" | "edge-start";
-
-/**
- * The pivot the straighten tool rotates the whole selection about,
- * matching the pivot-mode toggle from the spec (selection center by
- * default, or a point on the reference edge itself).
- */
-function straightenPivotPoint(mode: StraightenPivot, selectionEntities: Entity[], edge: { a: Point; b: Point }): Point {
-  switch (mode) {
-    case "edge-mid":
-      return mid(edge.a, edge.b);
-    case "edge-start":
-      return edge.a;
-    case "center":
-    default:
-      return centroidOfEntities(selectionEntities);
-  }
-}
-
-/**
- * The straighten tool's reference edge as a plain `{a, b}` segment — either a
- * whole line, or one straight (non-bulged) segment of a polyline, picked by
- * {@link referenceEdgeSegment} when the user clicked it. Null for anything
- * that isn't a valid straight edge (a curved polyline segment, an out-of-range
- * segment index after the polyline was edited, or any other entity type).
- */
-function referenceEdgeSegmentPoints(ref: Entity, segment: number | null): { a: Point; b: Point } | null {
-  if (ref.type === "line") return { a: ref.a, b: ref.b };
-  if (ref.type === "polyline") {
-    const segs = polylineSegments(ref);
-    const s = segs[segment ?? 0];
-    if (!s || s.bulge !== 0) return null;
-    return { a: s.a, b: s.b };
-  }
-  return null;
-}
-
-/**
- * The rigid rotation the straighten tool would apply right now: one pivot,
- * one angle, for the whole selection — the smallest turn that lands the
- * reference edge on the chosen axis. Null when there's no valid reference
- * edge picked yet. Shared by the live dashed preview and the commit below.
- */
-export function computeStraightenTransform(): { ids: EntityId[]; pivot: Point; rotation: number } | null {
-  const { referenceEdgeId, referenceEdgeSegment, selection, straightenAxis, straightenPivot } = useApp.getState();
-  if (!referenceEdgeId || !selection.includes(referenceEdgeId)) return null;
-  const ref = doc.get(referenceEdgeId);
-  if (!ref) return null;
-  const edge = referenceEdgeSegmentPoints(ref, referenceEdgeSegment);
-  if (!edge) return null;
-
-  const selectionEntities = selection.map((id) => doc.get(id)).filter((e): e is Entity => !!e);
-  if (selectionEntities.length === 0) return null;
-
-  const currentAngle = Math.atan2(edge.b.y - edge.a.y, edge.b.x - edge.a.x);
-  const target = straightenAxis === "horizontal" ? 0 : Math.PI / 2;
-  const rotation = reduceToHalfTurn(target - currentAngle);
-  const pivot = straightenPivotPoint(straightenPivot, selectionEntities, edge);
-  return { ids: selection, pivot, rotation };
+/** {@link straightenTransform} for the active drawing's selection and picked reference edge. */
+export function computeStraightenTransform(): StraightenPlan | null {
+  const s = useApp.getState();
+  return straightenTransform((id) => doc.get(id), { selection: s.selection, edgeId: s.referenceEdgeId, segment: s.referenceEdgeSegment, axis: s.straightenAxis, pivot: s.straightenPivot });
 }
 
 /**
@@ -697,10 +583,12 @@ export function fixAllHeal(): void {
  * (originals plus copies) so it can be moved or patterned again. No-op when
  * nothing is selected or the spec produces no copies.
  */
-export function applyPattern(spec: PatternSpec): number {
+export function applyPattern(spec: PatternSpec, expressions?: PatternExpressions): number {
   const { selection } = useApp.getState();
   if (selection.length === 0) return 0;
-  const commands = patternCommands(doc, selection, spec);
+  // T-46: in Sketch mode the copies stay tied to their originals (size, direction, spacing) - one undo step with the array.
+  // SK-09: the array is recorded, so its count and spacing can be changed afterwards.
+  const commands = createPatternCommands(doc, selection, spec, useApp.getState().drawingMode === "sketch", expressions);
   if (commands.length === 0) return 0;
 
   bus.execute({ type: "batch", commands });
@@ -709,6 +597,29 @@ export function applyPattern(spec: PatternSpec): number {
     .filter((id): id is EntityId => id !== null);
   useApp.getState().setSelection([...selection, ...added]);
   return added.length;
+}
+
+/** T-35: arrays the selection along a path, from the Pattern panel. Returns how many entities were added. */
+export function applyPathArray(spec: PathPattern, linked: boolean, expressions?: PatternExpressions): number {
+  const { selection } = useApp.getState();
+  const commands = pathArrayCommands(doc, selection, spec, linked, expressions);
+  if (commands.length === 0) return 0;
+  bus.execute({ type: "batch", commands });
+  const added = commands.flatMap((c) => (c.type === "add-entity" ? [c.entity.id] : []));
+  useApp.getState().setSelection([...selection.filter((id) => !!doc.get(id)), ...added]);
+  return added.length;
+}
+
+/** SK-09: gives a recorded array new parameters, as one undo step. */
+export function updatePattern(name: string, spec: ArraySpec, expressions: PatternExpressions = {}): void {
+  const commands = updatePatternCommands(doc, name, spec, expressions);
+  if (commands.length) bus.execute({ type: "batch", commands });
+  useApp.getState().setSelection(useApp.getState().selection.filter((id) => !!doc.get(id)));
+}
+
+/** SK-09: forgets a recorded array; its copies stay as ordinary entities. */
+export function explodePattern(name: string): void {
+  bus.execute({ type: "batch", commands: explodePatternCommands(name) });
 }
 
 /* ---------------------------- duplicate geometry -------------------------- */
@@ -723,95 +634,14 @@ export function rescanDuplicates(): void {
 export function fixOneDuplicate(issueId: string): void {
   const issue = useApp.getState().duplicateIssues.find((i) => i.id === issueId);
   if (!issue) return;
-  runCommands(fixDuplicate(issue));
+  runCommands(fixDuplicate(doc, issue));
   rescanDuplicates();
 }
 
 /** Fixes every current finding as one undoable step, then re-scans. */
 export function fixAllDuplicatesAction(): void {
-  runCommands(fixAllDuplicates(useApp.getState().duplicateIssues));
+  runCommands(fixAllDuplicates(doc, useApp.getState().duplicateIssues));
   rescanDuplicates();
-}
-
-/**
- * A live or frozen result from the measure tool. `distance` is the original
- * two-point mode (now also carrying delta X/Y); the rest cover clicking an
- * entity or a closed area directly instead of picking two points.
- */
-export type MeasureResult =
-  | { kind: "distance"; a: Point; b: Point }
-  | { kind: "length"; ids: EntityId[]; total: number }
-  | { kind: "radius"; id: EntityId; center: Point; radius: number; arcLength?: number }
-  | { kind: "area"; region: ClosedRegion };
-
-function wrapDeg(deg: number): number {
-  let d = deg % 360;
-  if (d <= -180) d += 360;
-  if (d > 180) d -= 360;
-  return d;
-}
-
-/** Plain-text rendering of a measurement (status bar readout, and what Ctrl+C copies). `referenceAngleDeg` is the measure tool's Ctrl-clicked reference edge, if any. */
-export function measurementText(m: MeasureResult, unit: DisplayUnit, referenceAngleDeg: number | null = null): string {
-  switch (m.kind) {
-    case "distance": {
-      const d = dist(m.a, m.b);
-      const dx = Math.abs(m.b.x - m.a.x);
-      const dy = Math.abs(m.b.y - m.a.y);
-      const angle = (Math.atan2(m.b.y - m.a.y, m.b.x - m.a.x) * 180) / Math.PI;
-      const angleText = referenceAngleDeg === null ? "" : `  ∠ edge ${wrapDeg(angle - referenceAngleDeg).toFixed(2)}°`;
-      return `distance ${formatLength(d, unit)}  (Δx ${formatLength(dx, unit)}, Δy ${formatLength(dy, unit)})${angleText}`;
-    }
-    case "length":
-      return m.ids.length > 1
-        ? `total length ${formatLength(m.total, unit)} (${m.ids.length} entities)`
-        : `length ${formatLength(m.total, unit)}`;
-    case "radius":
-      return (
-        `radius ${formatLength(m.radius, unit)}  diameter ${formatLength(m.radius * 2, unit)}` +
-        (m.arcLength !== undefined ? `  arc length ${formatLength(m.arcLength, unit)}` : "")
-      );
-    case "area": {
-      let perimeter = 0;
-      const pts = m.region.points;
-      for (let i = 0; i < pts.length; i++) perimeter += dist(pts[i], pts[(i + 1) % pts.length]);
-      return `area ${formatArea(m.region.area, unit)}  perimeter ${formatLength(perimeter, unit)}`;
-    }
-  }
-}
-
-/**
- * The natural dimension of a single entity — length for a line/polyline,
- * radius/diameter(+arc length) for a circle/arc — same shape the measure
- * tool's Alt-click ("whole entity") gesture produces. Null for entity types
- * with no natural length (text, image, point, dimension). Powers the select
- * tool's click-to-copy readout: selecting one line or circle/arc shows its
- * size without switching to the measure tool at all.
- */
-export function entityMeasurement(entity: Entity): MeasureResult | null {
-  switch (entity.type) {
-    case "line":
-      return { kind: "length", ids: [entity.id], total: dist(entity.a, entity.b) };
-    case "polyline":
-      return { kind: "length", ids: [entity.id], total: polylineLength(entity) };
-    case "circle":
-      return { kind: "radius", id: entity.id, center: entity.center, radius: entity.radius };
-    case "arc":
-      return {
-        kind: "radius",
-        id: entity.id,
-        center: entity.center,
-        radius: entity.radius,
-        arcLength: entity.radius * arcSweep(entity.startAngle, entity.endAngle, entity.ccw),
-      };
-    case "ellipse":
-    case "spline": {
-      const total = entityLength(entity);
-      return total === null ? null : { kind: "length", ids: [entity.id], total };
-    }
-    default:
-      return null;
-  }
 }
 
 /** Direction (degrees) of the measure/straighten tool's Ctrl/click-picked reference edge, or null if none/not a line. */
@@ -821,32 +651,14 @@ export function referenceEdgeAngleDeg(): number | null {
   return edge?.type === "line" ? (Math.atan2(edge.b.y - edge.a.y, edge.b.x - edge.a.x) * 180) / Math.PI : null;
 }
 
-/** A named drawing layer with visibility and lock toggles. */
-export interface Layer {
-  name: string;
-  visible: boolean;
-  /**
-   * A locked layer is visible but untouchable: it can't be picked, boxed,
-   * lassoed or edited, and it draws dimmed. This is how you trace over an
-   * imported background without dragging it by accident.
-   */
-  locked?: boolean;
-}
-
 /** Names of layers currently hidden — consulted by the renderer/hit-test. */
 export function hiddenLayerSet(): Set<string> {
-  return new Set(useApp.getState().layers.filter((l) => !l.visible).map((l) => l.name));
+  return hiddenLayers(useApp.getState().layers);
 }
 
 /** Names of layers currently locked — consulted by every selection path. */
 export function lockedLayerSet(): Set<string> {
-  return new Set(useApp.getState().layers.filter((l) => l.locked).map((l) => l.name));
-}
-
-/** True when `entity` is on a layer that is hidden or locked, i.e. not selectable. */
-export function isPickable(entity: Entity, hidden: Set<string>, locked: Set<string>): boolean {
-  const layer = layerOf(entity);
-  return !hidden.has(layer) && !locked.has(layer);
+  return lockedLayers(useApp.getState().layers);
 }
 
 /** Every entity a click, box, lasso or fence is allowed to select right now. */
@@ -1215,7 +1027,7 @@ export const useApp = create<AppState>((set, get) => ({
   editLocked: false,
   enteredGroupId: null,
   setEnteredGroup: (id) => set({ enteredGroupId: id }),
-  fileBrowserVisible: true,
+  fileBrowserVisible: !isNarrowScreen(),
   setFileBrowserVisible: (v) => set({ fileBrowserVisible: v }),
   fileBrowserDesktopDir: null,
   setFileBrowserDesktopDir: (dir) => set({ fileBrowserDesktopDir: dir }),
@@ -1345,7 +1157,9 @@ function syncFromBus(): void {
   useApp.setState((s) => {
     const selection = s.selection.filter((id) => doc.has(id));
     return {
-      revision: doc.revision,
+      // A counter of its own: taking the document's number let a new tab repeat the last one, and panels
+      // that only recompute when it changes (layer counts) then missed the first edit.
+      revision: s.revision + 1,
       selection,
       // `dirty` lives on the session object, which the tab strip reads through
       // getSessions() rather than subscribing to. Bumping the version here is
@@ -1374,12 +1188,7 @@ function syncFromBus(): void {
 // entities moved onto or off it (undoing a layer delete). Re-set only on a real
 // change, so subscribers to `layers` are not woken on every edit.
 function refreshLayers(): void {
-  const next = layerList(doc);
-  const prev = useApp.getState().layers;
-  const same =
-    next.length === prev.length &&
-    next.every((l, i) => l.name === prev[i].name && l.visible === prev[i].visible && !!l.locked === !!prev[i].locked);
-  if (!same) useApp.getState().syncLayersFromDoc();
+  if (!sameLayers(layerList(doc), useApp.getState().layers)) useApp.getState().syncLayersFromDoc();
 }
 
 let unbindBus: (() => void) | null = null;
@@ -1387,7 +1196,7 @@ let unbindBus: (() => void) | null = null;
 function rebindBus(): void {
   unbindBus?.();
   bus.onBlocked = () =>
-    useApp.getState().setSaveNotice({ kind: "error", message: "View-only mode is on — unlock editing (🔒 in the toolbar) to change the drawing", at: Date.now() });
+    useApp.getState().setSaveNotice({ kind: "error", message: t("notice.viewOnly"), at: Date.now() });
   useApp.setState({ editLocked: bus.locked });
   syncDocPatterns(doc);
   unbindBus = bus.onChange(() => {
@@ -1415,10 +1224,7 @@ function isSessionBlank(s: DocSession): boolean {
 }
 
 function nextUntitledName(): string {
-  const used = new Set(sessions.filter((s) => !s.named).map((s) => s.name));
-  let i = 1;
-  while (used.has(`Untitled-${i}`)) i += 1;
-  return `Untitled-${i}`;
+  return freeUntitledName(sessions.filter((s) => !s.named).map((s) => s.name));
 }
 
 /** All open tabs, in order. Re-read this after `sessionsVersion` changes. */
@@ -1456,7 +1262,7 @@ export function switchToSession(id: string): void {
     selection: incoming.selection,
     activeLayer: incoming.activeLayer,
     displayUnit: incoming.displayUnit,
-    revision: incoming.doc.revision,
+    revision: state.revision + 1,
     // Tool-scoped state doesn't carry meaning across a document switch.
     referenceEdgeId: null,
     referenceEdgeSegment: null,
@@ -1485,6 +1291,29 @@ export function newTab(): void {
   bumpSessionsVersion();
 }
 
+/**
+ * QA-01: opens a recovered drawing (`SketchDocument.toJSON()` text) as a new unsaved tab. False when the text cannot be
+ * read as a document, so the caller keeps the snapshot instead of dropping it.
+ */
+export function restoreRecoveredTab(name: string, json: string): boolean {
+  let restored: SketchDocument;
+  try {
+    restored = SketchDocument.fromJSON(JSON.parse(json));
+  } catch {
+    return false;
+  }
+  const s = newSession(name);
+  s.doc = restored;
+  s.bus = new CommandBus(restored);
+  s.dirty = true;
+  sessions.push(s);
+  switchToSession(s.id);
+  useApp.getState().syncLayersFromDoc(true);
+  useApp.getState().requestFit();
+  bumpSessionsVersion();
+  return true;
+}
+
 /** Opens a new, empty tab with a given display name (a plugin's result) and switches to it. */
 export function openNamedTab(name: string): void {
   const s = newSession(name);
@@ -1493,17 +1322,20 @@ export function openNamedTab(name: string): void {
   bumpSessionsVersion();
 }
 
-/** Closes a tab (prompting if it has unsaved changes); always leaves at least one tab open. */
+/** Closes a tab and the block editors opened from it (prompting if any has unsaved changes); always leaves at least one tab open. */
 export function closeTab(id: string): void {
   const idx = sessions.findIndex((s) => s.id === id);
   if (idx === -1) return;
-  if (sessions[idx].dirty) {
-    const ok = window.confirm(`"${sessions[idx].name}" has unsaved changes. Close anyway?`);
+  // A block editor without its drawing has nowhere to save to.
+  const editors = sessions.filter((s) => s.blockEdit?.parentId === id);
+  if (sessions[idx].dirty || editors.some((s) => s.dirty)) {
+    const ok = window.confirm(t("tabs.confirmClose", { name: sessions[idx].name }));
     if (!ok) return;
   }
-  if (sessions[idx].blockEdit) restoreBlockOriginal(sessions[idx]);
-  const wasActive = useApp.getState().activeSessionId === id;
-  sessions.splice(idx, 1);
+  const closing = [sessions[idx], ...editors];
+  for (const s of closing) if (s.blockEdit) restoreBlockOriginal(s);
+  const wasActive = closing.some((s) => s.id === useApp.getState().activeSessionId);
+  for (const s of closing) sessions.splice(sessions.indexOf(s), 1);
   if (sessions.length === 0) sessions.push(newSession(nextUntitledName()));
   if (wasActive) {
     // The closed session is already gone from `sessions`, so switchToSession's
@@ -1517,12 +1349,15 @@ export function closeTab(id: string): void {
 /**
  * Targets a tab for opening a file into: if a tab with this name is already
  * open, switches to it and re-runs `load` there (so re-opening a file never
- * duplicates its tab — reloads it instead). Otherwise reuses the active tab
+ * duplicates its tab — reloads it instead) — unless that tab has unsaved
+ * changes, which a reload would throw away: then the file gets a tab of its
+ * own (it may also be another folder's file of the same name). Otherwise reuses the active tab
  * if it's still blank (a fresh, unmodified "Untitled" tab), else opens a new
  * one — matching Ctrl+O / desktop file-association behavior from the spec.
  */
 export function openIntoSession(name: string, load: () => void): void {
-  const existing = sessions.find((s) => s.named && s.name === name);
+  const unsaved = (s: DocSession) => s.dirty || sessions.some((e) => e.blockEdit?.parentId === s.id);
+  const existing = sessions.find((s) => s.named && s.name === name && !unsaved(s));
   let active: DocSession;
   if (existing) {
     switchToSession(existing.id);
@@ -1539,6 +1374,7 @@ export function openIntoSession(name: string, load: () => void): void {
   // format (extension only), size bucket and how long the load took. Model
   // tabs report from openModelIntoSession once the worker has answered.
   const started = performance.now();
+  active.loads = (active.loads ?? 0) + 1;
   try {
     load();
   } catch (err) {
@@ -1608,13 +1444,13 @@ export function getActiveSession(): DocSession {
   return activeSession();
 }
 
-/** Marks the active tab as saved under `name` (e.g. after a successful Save-as). */
-export function finishSessionSave(name: string): void {
-  const active = sessions.find((s) => s.id === useApp.getState().activeSessionId);
-  if (!active) return;
-  active.name = name;
-  active.named = true;
-  active.dirty = false;
+/** Marks tab `id` as saved under `name`. Writing takes time: anything drawn since `revision`, the state that was written, stays unsaved. */
+export function finishSessionSave(name: string, id: string, revision: number): void {
+  const saved = sessions.find((s) => s.id === id);
+  if (!saved) return;
+  saved.name = name;
+  saved.named = true;
+  saved.dirty = saved.doc.revision !== revision;
   bumpSessionsVersion();
 }
 
@@ -1627,6 +1463,12 @@ declare global {
       bus: CommandBus;
       toCode: typeof sketchToCode;
       applyCode: typeof applySketchCode;
+      /** AG-04: every command's schema; run one (checked, one undo step); summarise the drawing. */
+      commands: () => NonNullable<ReturnType<typeof commandSchema>>[];
+      execute: (command: unknown) => { ok: true } | { ok: false; error: string };
+      inspect: () => ReturnType<typeof inspectDrawing>;
+      /** QA-04: `profile(true)` starts timing; `profile(false)` returns the Chrome trace. */
+      profile: (on: boolean) => ReturnType<typeof stopProfiling>;
       importDxf: typeof importDxfText;
       dxfToSvg: typeof dxfToSvg;
       rescanHeal: typeof rescanHeal;
@@ -1650,6 +1492,24 @@ window.sketchor = {
   bus,
   toCode: sketchToCode,
   applyCode: applySketchCode,
+  // AG-04: the same commands, checks and answers as the `sketchor mcp` tools, on the open drawing.
+  commands: () => Object.keys(COMMAND_DESCRIPTIONS).map((type) => commandSchema(type)!),
+  execute: (command: unknown): { ok: true } | { ok: false; error: string } => {
+    const bad = validateCommand(command);
+    if (bad) return { ok: false, error: bad };
+    try {
+      bus.execute(command as Command);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  },
+  inspect: () => inspectDrawing(doc),
+  profile: (on: boolean) => {
+    if (!on) return stopProfiling();
+    startProfiling();
+    return null;
+  },
   importDxf: importDxfText,
   dxfToSvg,
   rescanHeal,
@@ -1674,7 +1534,8 @@ function liveSyncBlock(editor: DocSession): void {
   const be = editor.blockEdit;
   const parent = be && sessions.find((x) => x.id === be.parentId);
   if (!be || !parent) return;
-  const cur = getBlock(parent.doc, be.name) ?? be.original;
+  const cur = getBlock(parent.doc, be.name);
+  if (!cur) return; // renamed or deleted in the drawing meanwhile: writing here would bring the old block back
   parent.doc._putRecord("blocks", { ...cur, ...blockEditChanges(editor.doc), basePoint: be.basePoint, attributeDefs: be.attributeDefs, dynamic: specForSave(be.dynamic) });
   parent.bus.notify();
 }
@@ -1684,11 +1545,17 @@ function restoreBlockOriginal(editor: DocSession): void {
   if (!be) return;
   be.unbind();
   const parent = sessions.find((x) => x.id === be.parentId);
-  if (parent) {
+  if (parent && getBlock(parent.doc, be.name)) {
     parent.doc._putRecord("blocks", be.original);
     parent.bus.notify();
   }
   editor.blockEdit = undefined;
+}
+
+/** Whether a tab is editing block `name` of the active drawing: it must be finished before the block is renamed or deleted. */
+export function isBlockBeingEdited(name: string): boolean {
+  const parent = activeSession();
+  return sessions.some((s) => s.blockEdit?.parentId === parent.id && s.blockEdit.name === name);
 }
 
 /** The active tab's block-edit session, if it is one. */
@@ -1715,9 +1582,9 @@ export function beginBlockEdit(name: string, contextInsert?: string): string | n
     return null;
   }
   const def = getBlock(parent.doc, name);
-  if (!def) return `No block named '${name}'`;
+  if (!def) return t("blockedit.noBlock", { name });
   const scratch = blockEditDocument(parent.doc, name);
-  if (!scratch) return `No block named '${name}'`;
+  if (!scratch) return t("blockedit.noBlock", { name });
   const s: DocSession = {
     id: newSessionId(),
     name: `Block: ${name}`,
@@ -1769,7 +1636,7 @@ export function toggleBlockEditContext(): boolean {
 export function saveBlockEdit(): string | null {
   const editor = activeSession();
   const be = editor.blockEdit;
-  if (!be) return "Not editing a block";
+  if (!be) return t("blockedit.notEditing");
   const parent = sessions.find((x) => x.id === be.parentId);
   const finish = () => {
     be.unbind();
@@ -1783,15 +1650,17 @@ export function saveBlockEdit(): string | null {
     finish();
     return null;
   }
+  if (parent.bus.locked) return t("notice.viewOnly");
+  if (!getBlock(parent.doc, be.name)) return t("blockedit.noBlock", { name: be.name });
   const changes = { ...blockEditChanges(editor.doc), basePoint: be.basePoint, attributeDefs: be.attributeDefs, dynamic: specForSave(be.dynamic) };
   parent.doc._putRecord("blocks", be.original); // the command's inverse must restore the pre-edit body
   parent.bus.execute({ type: "update-block", name: be.name, changes });
   const saved = getBlock(parent.doc, be.name);
   if (!saved || saved === be.original) {
     liveSyncBlock(editor); // refused (e.g. a cycle): keep the live state and stay in the editor
-    return "The block could not be saved (it would contain itself)";
+    return t("blockedit.selfContained");
   }
-  parent.dirty = true;
+  if (editor.dirty) parent.dirty = true;
   finish();
   return null;
 }
@@ -1814,6 +1683,7 @@ export function setBlockEditBase(p: { x: number; y: number }): void {
   const editor = activeSession();
   if (!editor.blockEdit) return;
   editor.blockEdit.basePoint = { x: p.x, y: p.y };
+  editor.dirty = true;
   liveSyncBlock(editor);
   useApp.setState((s) => ({ sessionsVersion: s.sessionsVersion + 1 }));
 }
@@ -1823,6 +1693,7 @@ export function setBlockEditAttributes(defs: AttributeDef[]): void {
   const editor = activeSession();
   if (!editor.blockEdit) return;
   editor.blockEdit.attributeDefs = defs;
+  editor.dirty = true;
   liveSyncBlock(editor);
   useApp.setState((s) => ({ sessionsVersion: s.sessionsVersion + 1 }));
 }
@@ -1832,6 +1703,7 @@ export function setBlockEditDynamic(spec: DynamicSpec | undefined): void {
   const editor = activeSession();
   if (!editor.blockEdit) return;
   editor.blockEdit.dynamic = spec;
+  editor.dirty = true;
   liveSyncBlock(editor);
   useApp.setState((s) => ({ sessionsVersion: s.sessionsVersion + 1 }));
 }

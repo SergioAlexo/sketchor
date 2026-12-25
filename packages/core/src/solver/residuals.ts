@@ -1,6 +1,8 @@
 import type { Constraint, ConstraintId } from "../constraints";
+import { arcJoints, legTurn, polylineLegs } from "../roundedCorners";
 import { curveEval, footOf } from "./footCurves";
-import { centerOf, directionOf, pointOf, radiusOf, rotationOf, type SketchModel } from "./model";
+import { jointResidual } from "./tangentJoints";
+import { centerOf, directionOf, pointOf, radiusOf, rotationOf, sweepOf, type SketchModel } from "./model";
 import {
   add,
   atan2Num,
@@ -12,7 +14,6 @@ import {
   length,
   mul,
   scale,
-  sinNum,
   sub,
   variable,
   vsub,
@@ -103,6 +104,32 @@ function footTangent(model: SketchModel, c: Extract<Constraint, { type: "tangent
   return [row(pointToLine(ev.p, at, d)), row(sinBetween(ev.d, d))];
 }
 
+/** SK-15: a polyline's rounded corners - every arc leg has the radius, and turns smoothly into the legs beside it. */
+function cornerRows(model: SketchModel, id: string, radius: number): Num[] {
+  const e = model.entities.get(id);
+  if (e?.type !== "polyline") return [];
+  const chords = polylineLegs(e).map(([i, j]) => {
+    const from = pointOf(model, { entityId: id, point: "vertex", index: i });
+    const to = pointOf(model, { entityId: id, point: "vertex", index: j });
+    return from && to && vsub(to, from);
+  });
+  const rows: Num[] = [];
+  chords.forEach((c, i) => {
+    const turn = legTurn(e, i);
+    if (c && turn) rows.push(sub(length(c), konst(2 * radius * Math.abs(Math.sin(turn / 2)))));
+  });
+  for (const [a, b] of arcJoints(e)) {
+    const u = chords[a];
+    const v = chords[b];
+    if (!u || !v) continue;
+    // A leg leaves half its turn before its chord and arrives half its turn after it. An angle, not a sine: a side
+    // pushed inside out is then reported as a conflict instead of passing for parallel.
+    const diff = sub(atan2Num(cross(u, v), dot(u, v)), konst((legTurn(e, a) + legTurn(e, b)) / 2));
+    rows.push(sub(diff, konst(Math.round(diff.v / (Math.PI * 2)) * Math.PI * 2)));
+  }
+  return rows;
+}
+
 /**
  * The equations one constraint contributes, or `[]` when it references
  * geometry the solver can't move (a constraint on a text label, or on an
@@ -150,6 +177,24 @@ export function rowsFor(model: SketchModel, c: Constraint): Row[] {
       const diff = sub(between, konst(c.value));
       return [row(sub(diff, konst(Math.round(diff.v / (Math.PI * 2)) * Math.PI * 2)))];
     }
+    case "anglePoints": {
+      const v = pointOf(model, c.vertex);
+      const a = pointOf(model, c.a);
+      const b = pointOf(model, c.b);
+      if (!v || !a || !b) return [];
+      const u = vsub(a, v);
+      const w = vsub(b, v);
+      const diff = sub(atan2Num(cross(u, w), dot(u, w)), konst(c.value));
+      return [row(sub(diff, konst(Math.round(diff.v / (Math.PI * 2)) * Math.PI * 2)))];
+    }
+    case "arclength": {
+      const radius = radiusOf(model, c.entityId);
+      const sweep = sweepOf(model, c.entityId);
+      if (!radius || !sweep) return [];
+      // Stored angles may be any number of turns apart: the shift that brings the sweep into (0, 2π] is a constant.
+      const turns = Math.ceil(sweep.v / (Math.PI * 2)) - 1;
+      return [row(sub(mul(radius, sub(sweep, konst(turns * Math.PI * 2))), konst(c.value)))];
+    }
     case "distance": {
       const a = pointOf(model, c.a);
       const b = pointOf(model, c.b);
@@ -163,7 +208,7 @@ export function rowsFor(model: SketchModel, c: Constraint): Row[] {
     }
     case "radius": {
       const r = radiusOf(model, c.entityId);
-      return r ? [row(sub(r, konst(c.value)))] : [];
+      return r ? [row(sub(r, konst(c.value)))] : cornerRows(model, c.entityId, c.value).map(row);
     }
     case "equal": {
       const ra = radiusOf(model, c.a);
@@ -177,6 +222,9 @@ export function rowsFor(model: SketchModel, c: Constraint): Row[] {
     case "tangent": {
       const foot = footTangent(model, c, row);
       if (foot) return foot;
+      const joint = model.joints?.get(c.id);
+      const atJoint = joint && jointResidual(model, c.a, c.b, joint);
+      if (atJoint) return [row(atJoint)];
       const ca = centerOf(model, c.a);
       const ra = radiusOf(model, c.a);
       const cb = centerOf(model, c.b);
@@ -235,10 +283,22 @@ export function rowsFor(model: SketchModel, c: Constraint): Row[] {
       // Parallel, and one of the second line's points on the first line.
       return [row(sinBetween(u, v)), row(pointToLine(other, at, u))];
     }
+    case "rigid":
+      return []; // SK-08: held by the model itself (the members share three unknowns)
     case "point-on-curve": {
       const p = pointOf(model, c.point);
       if (!p) return [];
-      if (model.entities.get(c.entityId)?.type === "spline") {
+      const host = model.entities.get(c.entityId);
+      if (host?.type === "polyline") {
+        // SK-07: the infinite line through one leg.
+        const i = c.segment;
+        if (i === undefined || i < 0 || i >= host.points.length) return [];
+        const from = pointOf(model, { entityId: c.entityId, point: "vertex", index: i });
+        const to = pointOf(model, { entityId: c.entityId, point: "vertex", index: (i + 1) % host.points.length });
+        if (!from || !to) return [];
+        return [row(pointToLine(p, from, vsub(to, from)))];
+      }
+      if (host?.type === "spline") {
         // A spline has no closed form: the foot parameter t makes P(t) = p.
         const t = footOf(model, c);
         const ev = t ? curveEval(model, c.entityId, t) : null;
@@ -261,8 +321,10 @@ export function rowsFor(model: SketchModel, c: Constraint): Row[] {
     }
     case "rotation": {
       const r = rotationOf(model, c.entityId);
-      // sin of the misalignment: zero at the target (and its half-turn twin, so the branch nearest the current angle wins), in radians near it.
-      return r ? [row(sinNum(sub(r, konst(c.value))))] : [];
+      if (!r) return [];
+      // The misalignment in radians, less whole turns (a constant): a typed 180 has to turn the text over, not count as already there.
+      const turns = Math.round((r.v - c.value) / (Math.PI * 2));
+      return [row(sub(r, konst(c.value + turns * Math.PI * 2)))];
     }
     case "fix":
       // Handled by freezing the entity's parameters (see model.ts), which

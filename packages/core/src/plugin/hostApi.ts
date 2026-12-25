@@ -292,6 +292,12 @@ export type Unsubscribe = () => void;
 export interface CommandsApi {
   /** Handle a contributed command (a palette/menu action). Matches a `contributes.commands[].id`. */
   register(id: string, handler: CommandHandler): void;
+  /**
+   * Hand data to another plugin (0.13.3): runs its command `id` with `input`, which arrives as the handler's
+   * `ctx.input`. Only commands declared with `handoff: true` can be reached; it rejects for any other, for one that
+   * is not running, and with whatever the handler throws.
+   */
+  run(id: string, input?: unknown): Promise<void>;
 }
 
 export interface GeneratorsApi {
@@ -368,5 +374,12 @@ export interface ImporterContext {
  * 0.13.0 added `ui.highlight(marks)`, ephemeral labelled markers a plugin puts
  * on the open drawing (NF-03b: the nest panels mark open contour ends) — additive.
  * 0.13.1 added the permission-free, picker-scoped report-folder methods.
+ * 0.13.2 added the `info` tone of `ui.highlight` marks; it is also the first
+ * version to promise `app.fitDrawing()` and the `requireFolder` option of
+ * `ui.saveReportFile`, which arrived without a bump — additive. A patch, not a
+ * minor: on 0.x a caret range pins the minor, so 0.14.0 would refuse every
+ * installed plugin that asks for ^0.13.x. 0.13.3 added `commands.run` and the
+ * `handoff` flag of a contributed command (the pallet planner hands its plan to
+ * the load planner) — additive.
  */
-export const HOST_API_VERSION = "0.13.1";
+export const HOST_API_VERSION = "0.13.3";

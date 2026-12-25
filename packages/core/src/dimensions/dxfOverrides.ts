@@ -1,12 +1,12 @@
 import type { TableRecord } from "../tables";
 import type { DimStyle } from "./style";
 import { dimStyleOf } from "./style";
-import { dimStyleFromDxf, dimStyleToDxf, type DxfPair } from "./dxfVars";
+import { HANDLE_CODES, dimStyleFromDxf, dimStyleToDxf, handlesToNames, nameDefault, namesToHandles, type DxfPair } from "./dxfVars";
 
 /**
  * D-10: per-dimension style overrides, as AutoCAD stores them - XDATA under `ACAD` on the DIMENSION (or LEADER):
  * `1000 DSTYLE`, `1002 {`, then pairs of `1070 <DIMSTYLE group code>` and its value (`1040` real, `1070` integer,
- * `1000` string, `1005` handle of an arrow block), `1002 }`. Both directions go through the DIMSTYLE variable
+ * `1000` string, `1005` handle of an arrow block or text style), `1002 }`. Both directions go through the DIMSTYLE variable
  * mapping in `dxfVars.ts`: an override is simply a variable whose value differs from the dimension's style.
  */
 
@@ -15,11 +15,8 @@ export interface RawPair {
   value: string;
 }
 
-/** Arrow-block overrides name a BLOCK_RECORD by handle (DIMBLK/DIMBLK1/DIMBLK2); these are the matching DIMSTYLE name groups. */
-const ARROW_HANDLE_CODES: Record<number, number> = { 342: 5, 343: 6, 344: 7 };
-
-/** The override variables on a record, as DIMSTYLE group pairs. Empty when it has none or the list is malformed. */
-export function readDstyleXdata(pairs: readonly RawPair[], blockName: (handle: string) => string | undefined = () => undefined): RawPair[] {
+/** The override variables on a record, as DIMSTYLE group pairs (handles as names, `name` looks one up). Empty when it has none or the list is malformed. */
+export function readDstyleXdata(pairs: readonly RawPair[], name: (code: number, handle: string) => string | undefined = () => undefined): RawPair[] {
   const out: RawPair[] = [];
   let i = pairs.findIndex((p) => p.code === 1001 && p.value.trim().toUpperCase() === "ACAD");
   if (i < 0) return out;
@@ -31,8 +28,7 @@ export function readDstyleXdata(pairs: readonly RawPair[], blockName: (handle: s
       const code = Number(pairs[j].value);
       const v = pairs[j + 1];
       if (v.code === 1005) {
-        const name = blockName(v.value.trim().toUpperCase());
-        if (ARROW_HANDLE_CODES[code] !== undefined && name !== undefined) out.push({ code: ARROW_HANDLE_CODES[code], value: name });
+        out.push(...handlesToNames([{ code, value: v.value }], name).filter((p) => p.code !== code));
       } else if (v.code === 1040 || v.code === 1070 || v.code === 1000) out.push({ code, value: v.value });
       else break;
     }
@@ -58,6 +54,8 @@ export function overridesFromDstyle(base: TableRecord | undefined, over: readonl
   const resolved = dimStyleOf(base) as Record<string, unknown>;
   // A variable the base style leaves out (an empty prefix, say) compares against the value the style resolves to.
   for (const [key, v] of Object.entries(changed)) if (key !== "name" && v !== (plain[key] ?? resolved[key])) out[key] = v;
+  // A head the dimension's own variables take away again has to be named as gone.
+  for (const key of ["arrowBlock", "arrow1", "arrow2"]) if (resolved[key] && changed[key] === undefined && over.some((p) => p.code === 173 || HANDLE_CODES[p.code] !== undefined)) out[key] = "";
   return out as Partial<DimStyle>;
 }
 
@@ -66,15 +64,19 @@ const isReal = (code: number): boolean => (code >= 40 && code <= 59) || (code >=
 
 /**
  * The `ACAD` XDATA for a dimension's overrides, or "" when no override has a DXF variable. `fileUnitsPerMm` is the
- * writer's scale. Arrow blocks need a block record to point at, so arrow-kind overrides stay in the Sketchor record.
+ * writer's scale, `handle` the record an arrow block or text style has in the file; without one that override stays in the Sketchor record.
  */
-export function dstyleXdata(base: TableRecord | undefined, overrides: Partial<DimStyle> | undefined, fileUnitsPerMm = 1): string {
+export function dstyleXdata(base: TableRecord | undefined, overrides: Partial<DimStyle> | undefined, fileUnitsPerMm = 1, handle: (code: number, name: string) => string | undefined = () => undefined): string {
   if (!overrides || Object.keys(overrides).length === 0) return "";
   const before = new Map(dimStyleToDxf(dimStyleOf(base), fileUnitsPerMm));
   const after = new Map(dimStyleToDxf(dimStyleOf(base, overrides), fileUnitsPerMm));
   const lines: string[] = [];
   for (const code of new Set([...before.keys(), ...after.keys()])) {
-    if (code >= 5 && code <= 7) continue;
+    if (HANDLE_CODES[code] !== undefined) {
+      const name = String(after.get(code) ?? nameDefault(code));
+      if (name !== String(before.get(code) ?? nameDefault(code))) for (const [c, h] of namesToHandles([[code, name]], handle)) lines.push(`1070\n${c}\n1005\n${h}\n`);
+      continue;
+    }
     const value = after.get(code) ?? (STRING_CODES.has(code) ? "" : undefined);
     if (value === undefined || value === before.get(code)) continue;
     const type = STRING_CODES.has(code) ? 1000 : isReal(code) ? 1040 : 1070;

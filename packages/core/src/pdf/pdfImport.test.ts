@@ -10,17 +10,8 @@ import { describe, expect, it } from "vitest";
 import type { Entity, PolylineEntity, SplineEntity, TextEntity } from "../entities";
 import { inflate } from "./inflate";
 import { importPdf } from "./index";
+import { buildPdf, cat, enc, pageDoc } from "./testPdf";
 
-const enc = (s: string): Uint8Array => Uint8Array.from(s, (c) => c.charCodeAt(0) & 255);
-const cat = (...p: Uint8Array[]): Uint8Array => {
-  const out = new Uint8Array(p.reduce((n, b) => n + b.length, 0));
-  let o = 0;
-  for (const b of p) {
-    out.set(b, o);
-    o += b.length;
-  }
-  return out;
-};
 const b64 = (s: string): Uint8Array => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 /** zlib stream made of stored blocks (no compression) - exercises the container, not Huffman. */
 function zstore(d: Uint8Array): Uint8Array {
@@ -36,45 +27,6 @@ function zstore(d: Uint8Array): Uint8Array {
 const FIXED = b64("eJwzUDBQyFUwN1IwUMhRCAYAFG0C5g==");
 const DYN_SRC = Array.from({ length: 60 }, (_, i) => `${i * 3} ${(i * 7) % 50} m ${i * 2 + 5} ${(i * 11) % 90} l S\n`).join("");
 const DYN = b64("eJw9k8uR4DAIRO8bRYcgBAiIY9JY8r9OtZDn5PKzS3p8emGh4Vj4j59/ikAjIHJfD8TQKOx93wtb0PyqeoFs7CRRmA1xqJM43IckbJMEzrlkC6xIChFDDAfN0zMHBM9sbEWN2cKm6XY+L1Fs2u6Ajq4eKH138cZLCkZjFfgY24bRWBVnjM1BYXXECFtCKKyBHGEXuja0ML5u2BQ2gYywB49smPL627wFo7E5n5cojMYW8NfgAwpb4YzwKXa3+T1GODavaPrnCIezC83+jnAklMIekBFOoWvDi+25xGA0PgId4wxQmFIjXAtC4eM4I1zKqTVOIEa4DjaNTyHfThS72/zh7cTavKJZgLylWM42NEZ9UILOEdBxFhHQOYoNGmIsqJECz4eCO9FIpcPs4ILSOx25HlJOr5EBeeRwQxtZHO6gAsVLeOIlukHxUu7REOcmN+oWMCgZh0YF/JmbcOiNKrZqkLGuhixBPHcLrgeZ0mPism4A2SF58j4plBUMxKCXRFnFUQ/7S6Pw2MvOl0dR+CvhfIkU52iHfZmUQLwi4kulFPs2bHIpDOYjL5hssUwNv8sk2XU=");
-
-type Obj = string | { dict: string; data: Uint8Array | string; raw?: boolean };
-
-/** Builds a classic-xref PDF. `objs[n]` is object n+1; object 1 must be the catalog. */
-function buildPdf(objs: Obj[], opts: { brokenXref?: boolean; trailerExtra?: string; noStartxref?: boolean } = {}): Uint8Array {
-  const parts: Uint8Array[] = [enc("%PDF-1.7\n")];
-  let off = parts[0].length;
-  const offsets: number[] = [];
-  objs.forEach((o, i) => {
-    offsets.push(off);
-    let b: Uint8Array;
-    if (typeof o === "string") b = enc(`${i + 1} 0 obj\n${o}\nendobj\n`);
-    else {
-      const d = typeof o.data === "string" ? enc(o.data) : o.data;
-      b = cat(enc(`${i + 1} 0 obj\n<< ${o.dict} /Length ${d.length} >>\nstream\n`), d, enc("\nendstream\nendobj\n"));
-    }
-    parts.push(b);
-    off += b.length;
-  });
-  const xrefAt = opts.brokenXref ? off + 12345 : off;
-  let x = `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
-  for (const o of offsets) x += `${String(o).padStart(10, "0")} 00000 n \n`;
-  x += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R ${opts.trailerExtra ?? ""}>>\n`;
-  if (!opts.noStartxref) x += `startxref\n${xrefAt}\n%%EOF\n`;
-  parts.push(enc(x));
-  return cat(...parts);
-}
-
-/** Single-page document around a content stream. */
-function pageDoc(content: string, extra = "", opts: { compress?: Uint8Array; mediaBox?: string; pageExtra?: string; extraObjs?: Obj[] } = {}): Uint8Array {
-  const data = opts.compress ?? enc(content);
-  return buildPdf([
-    "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    `<< /Type /Page /Parent 2 0 R /MediaBox ${opts.mediaBox ?? "[0 0 200 100]"} /Contents 4 0 R /Resources << ${extra} >> ${opts.pageExtra ?? ""}>>`,
-    { dict: opts.compress ? "/Filter /FlateDecode" : "", data },
-    ...(opts.extraObjs ?? []),
-  ]);
-}
 
 const poly = (es: Entity[]): PolylineEntity[] => es.filter((e): e is PolylineEntity => e.type === "polyline");
 const MM = 25.4 / 72;
@@ -184,10 +136,11 @@ describe("PDF import: paths", () => {
     expect(r.entities.filter((e) => e.type === "hatch")).toHaveLength(1);
   });
 
-  it("clipping paths smaller than the page are reported, not applied", () => {
-    const r = importPdf(pageDoc("10 10 20 20 re W n 0 0 m 100 0 l S"));
-    expect(poly(r.entities)).toHaveLength(1);
-    expect(r.warnings.join("\n")).toMatch(/clipping/);
+  it("clipping paths crop what follows them, inside their q/Q only", () => {
+    const r = importPdf(pageDoc("q 10 10 20 20 re W n 0 20 m 100 20 l S 0 50 m 100 50 l S Q 0 60 m 100 60 l S"));
+    const lines = r.entities.map((e) => (e.type === "polyline" ? e.points.map((p) => [Math.round(p.x / MM), Math.round(p.y / MM)]) : []));
+    expect(lines).toEqual([[[10, 20], [30, 20]], [[0, 60], [100, 60]]]);
+    expect(r.warnings.join("\n")).not.toMatch(/clip/);
   });
 });
 

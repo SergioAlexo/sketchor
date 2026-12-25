@@ -17,6 +17,7 @@ import {
   type TrailerProfile,
   type ValidationFinding,
 } from "@sketchor/plugin-truck-nesting";
+import { addPalletPlanToLoad, hasPalletDrawing } from "@sketchor/plugin-pallet-planning";
 import {
   drawEntitiesToPdf,
   entitiesToSvgDocument,
@@ -26,6 +27,7 @@ import {
   type Entity,
   type PluginModule,
 } from "@sketchor/plugin-sdk";
+import { plannerScript } from "./plannerI18n";
 
 /**
  * Order colours, deliberately *not* the app's shared entity palette.
@@ -58,6 +60,9 @@ const ORDER_COLORS: readonly string[] = [
  * plugin `storage`, feeds the panel the app's display unit, and on each request
  * reads the document, solves, and applies the coloured layout through
  * `document.apply` as one undo step. It never touches `window.sketchor`.
+ *
+ * Everything here is in English whatever the interface language: stored state, drawing, printed sheet, PDF and file
+ * name. Only the panel translates, including the messages it is sent (`plannerI18n/`, UX-01).
  */
 
 interface PalletPreset {
@@ -250,7 +255,12 @@ const plugin: PluginModule = {
     let lastResult: NestResult | null = null;
     let lastFindings: ValidationFinding[] = [];
 
-    const pushInit = () => void sketchor.ui.postMessage({ type: "init", state, unit, palette: ORDER_COLORS });
+    /** Shows an error in the panel, which translates it: a new text needs a pattern in `plannerI18n/en.ts`. */
+    const fail = (text: string) => void sketchor.ui.postMessage({ type: "error", message: text });
+
+    /** What a pallet plan just changed in the load. Kept until the user does something: a panel that was closed only asks once it has loaded. */
+    let notice = "";
+    const pushInit = () => void sketchor.ui.postMessage({ type: "init", state, unit, palette: ORDER_COLORS, notice });
 
     void sketchor.app.onDisplayUnitChange((info) => {
       unit = info;
@@ -259,6 +269,22 @@ const plugin: PluginModule = {
 
     sketchor.commands.register("truck-nesting.open", () => {
       void sketchor.ui.show(PANEL_HTML, { title: "Load Plan", width: 400, height: 640 });
+      pushInit();
+    });
+
+    // The Pallet Size Generator's "Send to load planner". `input` is another plugin's word, so it goes through the plan parser.
+    sketchor.commands.register("truck-nesting.receive-pallets", async ({ input }) => {
+      const free = (used: string[]) => ORDER_COLORS.find((c) => !used.includes(c)) ?? ORDER_COLORS[used.length % ORDER_COLORS.length]!;
+      const load = addPalletPlanToLoad(input, state.orders, free);
+      state = { ...state, orders: load.orders };
+      await sketchor.storage.set(STORAGE_KEY, state).catch(() => undefined);
+      const say = (text: string) => text; // marks the texts for the translation check (plannerI18n.test.ts)
+      notice = [
+        say(`Pallet plan received: ${load.pallets} pallet${load.pallets === 1 ? "" : "s"}, ${load.added} new drop${load.added === 1 ? "" : "s"}, ${load.updated} updated.`),
+        ...(load.added ? [say("Set the city of each new drop, drag the drops into load order, then Auto-nest.")] : []),
+        ...(load.kept ? [say(`${load.kept} pallet row${load.kept === 1 ? "" : "s"} entered by hand kept in the updated drops - delete any the plan replaces.`)] : []),
+      ].join("\n");
+      await sketchor.ui.show(PANEL_HTML, { title: "Load Plan", width: 400, height: 640 });
       pushInit();
     });
 
@@ -274,6 +300,7 @@ const plugin: PluginModule = {
         return;
       }
       if (msg.type === "persist") {
+        notice = "";
         state = asState(msg.state);
         await sketchor.storage.set(STORAGE_KEY, state).catch(() => undefined);
         return;
@@ -296,13 +323,19 @@ const plugin: PluginModule = {
           ? str(msg.textColor)
           : DEFAULT_ANNOTATION_COLOR;
         if (!trailer || orders.length === 0) {
-          void sketchor.ui.postMessage({ type: "error", message: "Add a trailer size and at least one order." });
+          fail("Add a trailer size and at least one order.");
           return;
         }
         try {
           const result: NestResult = nestByOrders(trailer, orders, { palletMargin });
           const findings: ValidationFinding[] = validateNest(result);
-          const model = await sketchor.document.read();
+          let model = await sketchor.document.read();
+          const ownTab = hasPalletDrawing(model);
+          if (ownTab) {
+            // Both drawings start at the origin: the trailer would lie on top of the products.
+            await sketchor.app.openDocumentTab("Load plan");
+            model = await sketchor.document.read();
+          }
           await sketchor.document.apply([
             ...clearPreviousLayout(model),
             ...buildNestLayout(result, {
@@ -313,6 +346,7 @@ const plugin: PluginModule = {
               findings,
             }),
           ]);
+          if (ownTab) await sketchor.app.fitDrawing();
           lastResult = result;
           lastFindings = findings;
           void sketchor.ui.postMessage({ type: "result", result, findings });
@@ -324,7 +358,7 @@ const plugin: PluginModule = {
             { error: errors > 0 },
           );
         } catch (err) {
-          void sketchor.ui.postMessage({ type: "error", message: err instanceof Error ? err.message : String(err) });
+          fail(err instanceof Error ? err.message : String(err));
         }
         return;
       }
@@ -343,7 +377,7 @@ const plugin: PluginModule = {
       }
       if (msg.type === "print") {
         if (!lastResult) {
-          void sketchor.ui.postMessage({ type: "error", message: "Auto-nest a plan before printing it." });
+          fail("Auto-nest a plan before printing it.");
           return;
         }
         // Read the live canvas so a pallet the user dragged by hand after
@@ -756,62 +790,63 @@ export const PANEL_HTML = `<!doctype html>
     </style>
   </head>
   <body>
-    <h4>Trailer</h4>
-    <label>Preset<select id="preset"></select></label>
+    <h4 data-t="trailer"></h4>
+    <label><span data-t="preset"></span><select id="preset"></select></label>
     <div class="grid2">
-      <label>Length (<span class="u"></span>)<input id="t-length" type="number" min="0" step="any" /></label>
-      <label>Width (<span class="u"></span>)<input id="t-width" type="number" min="0" step="any" /></label>
+      <label><span data-t="length"></span> (<span class="u"></span>)<input id="t-length" type="number" min="0" step="any" /></label>
+      <label><span data-t="width"></span> (<span class="u"></span>)<input id="t-width" type="number" min="0" step="any" /></label>
     </div>
-    <label class="mrow"><input type="checkbox" id="m-wall-on" /> From walls (<span class="u"></span>)<input id="m-wall" class="mval" type="number" min="0" step="any" /></label>
-    <label class="mrow"><input type="checkbox" id="m-pallet-on" /> Around pallet (<span class="u"></span>)<input id="m-pallet" class="mval" type="number" min="0" step="any" /></label>
+    <label class="mrow"><input type="checkbox" id="m-wall-on" /> <span><span data-t="fromWalls"></span> (<span class="u"></span>)</span><input id="m-wall" class="mval" type="number" min="0" step="any" /></label>
+    <label class="mrow"><input type="checkbox" id="m-pallet-on" /> <span><span data-t="aroundPallet"></span> (<span class="u"></span>)</span><input id="m-pallet" class="mval" type="number" min="0" step="any" /></label>
     <div class="row">
-      <button class="ghost sm" id="presets-toggle">Manage sizes…</button>
+      <button class="ghost sm" id="presets-toggle" data-t="manageSizes"></button>
     </div>
     <div class="presets" id="presets" hidden></div>
 
-    <h4>Orders — drag <span style="opacity:.6">&#10303;</span> or use &#9650;&#9660; to set load order</h4>
+    <h4 data-t="orders"></h4>
     <div id="orders"></div>
-    <button class="ghost sm" id="order-add">+ Add order</button>
+    <button class="ghost sm" id="order-add" data-t="addOrder"></button>
 
-    <label class="chk"><input type="checkbox" id="dim-each" /> Dimension every pallet on the plan</label>
+    <label class="chk"><input type="checkbox" id="dim-each" /> <span data-t="dimEach"></span></label>
     <div class="mrow">
-      <input type="color" id="text-color" class="swatch" title="Colour of the dimensions and the NOSE / DOOR labels" />
-      <span>Plan text colour</span>
-      <button class="ghost sm" id="text-color-reset" style="margin-left:auto">Reset</button>
+      <input type="color" id="text-color" class="swatch" data-t-title="textColorHint" />
+      <span data-t="textColor"></span>
+      <button class="ghost sm" id="text-color-reset" style="margin-left:auto" data-t="reset"></button>
     </div>
 
     <div class="actions">
-      <button id="nest">Auto-nest</button>
-      <button class="ghost" id="clear">Clear layout</button>
+      <button id="nest" data-t="autoNest"></button>
+      <button class="ghost" id="clear" data-t="clearLayout"></button>
     </div>
     <div id="results"></div>
 
-    <h4>Print</h4>
+    <h4 data-t="print"></h4>
     <div class="grid2">
-      <label>Load name<input id="load-name" placeholder="e.g. Load 42" /></label>
-      <label>Load date<input id="load-date" type="date" /></label>
+      <label><span data-t="loadName"></span><input id="load-name" data-t-placeholder="loadNameHint" /></label>
+      <label><span data-t="loadDate"></span><input id="load-date" type="date" /></label>
     </div>
-    <label>Truck / driver info<input id="truck-info" placeholder="Truck #, driver, plate…" /></label>
+    <label><span data-t="truckInfo"></span><input id="truck-info" data-t-placeholder="truckInfoHint" /></label>
     <div class="folder" id="folder-row" hidden>
-      <button class="ghost sm" id="pick-folder">Choose folder…</button>
+      <button class="ghost sm" id="pick-folder" data-t="chooseFolder"></button>
       <span class="name" id="folder-name"></span>
     </div>
     <div class="actions">
-      <button class="ghost" id="print-load" disabled>Print load plan</button>
+      <button class="ghost" id="print-load" disabled data-t="printLoad"></button>
     </div>
 
-    <script>
+    <script>${plannerScript("truck")}
       const post = (m) => parent.postMessage({ pluginMessage: m }, "*");
       const $ = (id) => document.getElementById(id);
-      const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+      const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+      const te = (key, vars) => esc(tr(key, vars)); // for innerHTML
       const RECT_SVG = '<svg width="14" height="14" viewBox="0 0 14 14"><rect x="2" y="3.5" width="10" height="7" rx="1" fill="none" stroke="#dfe1e5" stroke-width="1.4"/></svg>';
       // Orientation lock. "Auto" is the old behaviour — the nester turns a
       // pallet when that packs tighter. The other two say it can't be
       // turned, because the freight or the forklift says so.
       const ORIENT_OPTS = [
-        { v: "auto", label: "Auto turn" },
-        { v: "fixed", label: "Keep W×L" },
-        { v: "turned", label: "Turn 90°" },
+        { v: "auto", label: "turnAuto" },
+        { v: "fixed", label: "turnFixed" },
+        { v: "turned", label: "turnTurned" },
       ];
       const ROUND_SVG = '<svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="4.6" fill="none" stroke="#dfe1e5" stroke-width="1.4"/></svg>';
 
@@ -869,8 +904,8 @@ export const PANEL_HTML = `<!doctype html>
         document.querySelectorAll(".u").forEach((el) => (el.textContent = unit.label));
         const sel = $("preset");
         sel.innerHTML =
-          state.presets.map((p) => "<option value='" + esc(p.name) + "'>" + esc(p.name) + " — " + toU(p.length) + "×" + toU(p.width) + " " + esc(unit.label) + "</option>").join("") +
-          "<option value='__custom'>Custom…</option>";
+          state.presets.map((p) => "<option value='" + esc(p.name) + "'>" + esc(nameOf(p.name)) + " — " + toU(p.length) + "×" + toU(p.width) + " " + esc(unit.label) + "</option>").join("") +
+          "<option value='__custom'>" + te("customEntry") + "</option>";
         const p = currentPreset();
         sel.value = p ? p.name : "__custom";
         if (p) { $("t-length").value = toU(p.length); $("t-width").value = toU(p.width); }
@@ -950,12 +985,12 @@ export const PANEL_HTML = `<!doctype html>
           .map(
             (p, i) =>
               "<div class='preset-row' data-i='" + i + "'>" +
-              "<button class='preset-default " + cls + "-setdefault" + (p.name === defaultName ? " is-default" : "") + "' title='" + (p.name === defaultName ? "Default" : "Set as default") + "'>" + (p.name === defaultName ? "&#9733;" : "&#9734;") + "</button>" +
-              "<input class='" + cls + "-name' value='" + esc(p.name) + "'>" +
+              "<button class='preset-default " + cls + "-setdefault" + (p.name === defaultName ? " is-default" : "") + "' title='" + te(p.name === defaultName ? "isDefault" : "setDefault") + "'>" + (p.name === defaultName ? "&#9733;" : "&#9734;") + "</button>" +
+              "<input class='" + cls + "-name' value='" + esc(nameOf(p.name)) + "'>" +
               "<input class='" + cls + "-a' type='number' min='0' step='any' value='" + toU(hasShape ? p.width : p.length) + "'>" +
               "<input class='" + cls + "-b' type='number' min='0' step='any' value='" + toU(hasShape ? p.length : p.width) + "'" + (hasShape && p.shape === "round" ? " disabled style='visibility:hidden'" : "") + ">" +
               (hasShape ? "<span class='shape-btn " + cls + "-shape'>" + (p.shape === "round" ? ROUND_SVG : RECT_SVG) + "</span>" : "<span></span>") +
-              "<button class='icon " + cls + "-del' title='Delete'>&#10005;</button>" +
+              "<button class='icon " + cls + "-del' title='" + te("delete") + "'>&#10005;</button>" +
               "</div>",
           )
           .join("");
@@ -963,12 +998,12 @@ export const PANEL_HTML = `<!doctype html>
       function renderPresets() {
         const box = $("presets");
         box.innerHTML =
-          "<div class='muted'>Trailer sizes (L&times;W, " + esc(unit.label) + ") — &#9733; sets the default</div>" +
+          "<div class='muted'>" + te("trailerSizes", { unit: unit.label }) + "</div>" +
           presetRows(state.presets, "tp", false, state.defaultTrailerName) +
-          "<button class='ghost sm' id='tp-add' style='margin:2px 0 8px'>+ New trailer</button>" +
-          "<div class='muted'>Pallet sizes (W&times;L, " + esc(unit.label) + ") — &#9733; sets the default</div>" +
+          "<button class='ghost sm' id='tp-add' style='margin:2px 0 8px'>" + te("addTrailer") + "</button>" +
+          "<div class='muted'>" + te("palletSizes", { unit: unit.label }) + "</div>" +
           presetRows(state.palletPresets, "pp", true, state.defaultPalletName) +
-          "<button class='ghost sm' id='pp-add' style='margin-top:2px'>+ New pallet</button>";
+          "<button class='ghost sm' id='pp-add' style='margin-top:2px'>" + te("addPalletSize") + "</button>";
 
         box.querySelectorAll(".preset-row").forEach((row) => {
           const i = Number(row.dataset.i);
@@ -1022,25 +1057,25 @@ export const PANEL_HTML = `<!doctype html>
               const round = p.shape === "round";
               const known = state.palletPresets.some((x) => x.name === p.name);
               const opts =
-                state.palletPresets.map((x) => "<option value='" + esc(x.name) + "'" + (x.name === p.name ? " selected" : "") + ">" + esc(x.name) + " — " + (x.shape === "round" ? "&#8960;" + toU(x.width) : toU(x.width) + "&times;" + toU(x.length)) + " " + esc(unit.label) + "</option>").join("") +
-                "<option value='__custom'" + (known ? "" : " selected") + ">Custom size</option>";
+                state.palletPresets.map((x) => "<option value='" + esc(x.name) + "'" + (x.name === p.name ? " selected" : "") + ">" + esc(nameOf(x.name)) + " — " + (x.shape === "round" ? "&#8960;" + toU(x.width) : toU(x.width) + "&times;" + toU(x.length)) + " " + esc(unit.label) + "</option>").join("") +
+                "<option value='__custom'" + (known ? "" : " selected") + ">" + te("customSize") + "</option>";
               return (
                 "<div class='pallet' data-p='" + pi + "'>" +
                 "<div class='p-line'>" +
                 "<select class='p-preset'>" + opts + "</select>" +
-                "<span class='shape-btn ps' title='Rectangular / round'>" + (round ? ROUND_SVG : RECT_SVG) + "</span>" +
-                "<input class='p-num pq' type='number' min='1' step='1' title='Quantity' value='" + (p.qty || 1) + "'>" +
-                "<button class='icon dup' title='Duplicate'>&#8865;</button>" +
-                "<button class='icon del' title='Delete'>&#10005;</button>" +
+                "<span class='shape-btn ps' title='" + te("shapeHint") + "'>" + (round ? ROUND_SVG : RECT_SVG) + "</span>" +
+                "<input class='p-num pq' type='number' min='1' step='1' title='" + te("quantity") + "' value='" + (p.qty || 1) + "'>" +
+                "<button class='icon dup' title='" + te("duplicate") + "'>&#8865;</button>" +
+                "<button class='icon del' title='" + te("delete") + "'>&#10005;</button>" +
                 "</div>" +
                 "<div class='p-line'>" +
-                "<input class='p-num pw' type='number' min='0' step='any' title='" + (round ? "Diameter" : "Width") + " (" + esc(unit.label) + ")' value='" + toU(p.width) + "'>" +
-                (round ? "" : "<span class='times'>&times;</span><input class='p-num pl' type='number' min='0' step='any' title='Length (" + esc(unit.label) + ")' value='" + toU(p.length) + "'>") +
-                "<input class='p-tag' placeholder='Tag (e.g. FRAGILE)' value='" + esc(p.tag || "") + "'>" +
+                "<input class='p-num pw' type='number' min='0' step='any' title='" + te(round ? "diameter" : "width") + " (" + esc(unit.label) + ")' value='" + toU(p.width) + "'>" +
+                (round ? "" : "<span class='times'>&times;</span><input class='p-num pl' type='number' min='0' step='any' title='" + te("length") + " (" + esc(unit.label) + ")' value='" + toU(p.length) + "'>") +
+                "<input class='p-tag' placeholder='" + te("tagHint") + "' value='" + esc(p.tag || "") + "'>" +
                 (round
                   ? ""
-                  : "<select class='p-orient' title='Orientation — Auto lets the nester turn it to pack tighter; the others lock it'>" +
-                    ORIENT_OPTS.map((o) => "<option value='" + o.v + "'" + ((p.orientation || "auto") === o.v ? " selected" : "") + ">" + o.label + "</option>").join("") +
+                  : "<select class='p-orient' title='" + te("turnHint") + "'>" +
+                    ORIENT_OPTS.map((o) => "<option value='" + o.v + "'" + ((p.orientation || "auto") === o.v ? " selected" : "") + ">" + te(o.label) + "</option>").join("") +
                     "</select>") +
                 "</div>" +
                 "</div>"
@@ -1050,22 +1085,22 @@ export const PANEL_HTML = `<!doctype html>
 
           card.innerHTML =
             "<div class='order-head'>" +
-            "<span class='handle' title='Drag to reorder'>&#10303;</span>" +
-            "<span class='move'><button class='up' title='Move up'>&#9650;</button><button class='down' title='Move down'>&#9660;</button></span>" +
-            "<input type='color' class='swatch ocolor' value='" + esc(order.color) + "' title='Colour for this drop — re-nest to redraw'>" +
-            "<input class='job' placeholder='Job Number' value='" + esc(order.jobNumber || "") + "'>" +
+            "<span class='handle' title='" + te("dragHint") + "'>&#10303;</span>" +
+            "<span class='move'><button class='up' title='" + te("moveUp") + "'>&#9650;</button><button class='down' title='" + te("moveDown") + "'>&#9660;</button></span>" +
+            "<input type='color' class='swatch ocolor' value='" + esc(order.color) + "' title='" + te("dropColor") + "'>" +
+            "<input class='job' placeholder='" + te("jobNumber") + "' value='" + esc(order.jobNumber || "") + "'>" +
             "<span class='seq'>#" + (oi + 1) + "</span>" +
-            "<button class='icon order-del' title='Remove order'>&#10005;</button>" +
+            "<button class='icon order-del' title='" + te("removeOrder") + "'>&#10005;</button>" +
             "</div>" +
             "<div class='dest-line'>" +
             "<div class='city-wrap'>" +
-            "<input class='city' placeholder='City' value='" + esc(order.city) + "' autocomplete='off'>" +
+            "<input class='city' placeholder='" + te("city") + "' value='" + esc(order.city) + "' autocomplete='off'>" +
             "<div class='city-suggest' hidden></div>" +
             "</div>" +
-            "<input class='state' placeholder='State' maxlength='2' value='" + esc(order.state || "") + "'>" +
+            "<input class='state' placeholder='" + te("state") + "' maxlength='2' value='" + esc(order.state || "") + "'>" +
             "</div>" +
             pallets +
-            "<button class='ghost sm p-add' style='margin-top:6px'>+ Pallet</button>";
+            "<button class='ghost sm p-add' style='margin-top:6px'>" + te("addPallet") + "</button>";
 
           host.appendChild(card);
         });
@@ -1252,22 +1287,25 @@ export const PANEL_HTML = `<!doctype html>
 
       function runNest() {
         post({ type: "nest", trailer: readTrailer(), orders: state.orders, palletMargin: effPallet(), dimensions: !!state.dimensions, textColor: state.textColor || DEFAULT_TEXT_COLOR });
-        $("results").innerHTML = "<div class='muted'>Nesting…</div>";
+        $("results").innerHTML = "<div class='muted'>" + te("nesting") + "</div>";
       }
       $("nest").addEventListener("click", runNest);
-      $("clear").addEventListener("click", () => { setNested(false); post({ type: "clear" }); $("results").innerHTML = ""; });
+      $("clear").addEventListener("click", () => { shown = null; setNested(false); post({ type: "clear" }); $("results").innerHTML = ""; });
 
       // ---- results ----
+      let shown = null; // the message the results box shows, kept for a language change
       function renderResult(m) {
         const box = $("results");
-        if (m.type === "cleared") { setNested(false); box.innerHTML = "<div class='muted'>Layout cleared.</div>"; return; }
-        if (m.type === "error") { box.innerHTML = "<div class='f error'>" + esc(m.message) + "</div>"; return; }
+        shown = m;
+        if (m.type === "cleared") { setNested(false); box.innerHTML = "<div class='muted'>" + te("cleared") + "</div>"; return; }
+        if (m.type === "notice") { box.innerHTML = m.message.split("\\n").map((x) => "<div class='f info'>" + esc(tm(x)) + "</div>").join(""); return; }
+        if (m.type === "error") { box.innerHTML = "<div class='f error'>" + esc(tm(m.message)) + "</div>"; return; }
         setNested(true);
         const r = m.result;
         let html =
-          "<h4>Result</h4><div class='muted'>" + r.placed.length + " placed, " + r.unplaced.length +
-          " unplaced &middot; " + Math.round(toU(r.usedLength)) + " / " + Math.round(toU(r.trailer.length)) + " " + esc(unit.label) + " used</div>";
-        html += "<div class='findings'>" + m.findings.map((f) => "<div class='f " + f.level + "'>" + esc(f.message) + "</div>").join("") + "</div>";
+          "<h4>" + te("result") + "</h4><div class='muted'>" +
+          te("summary", { n: r.placed.length, n2: r.unplaced.length, used: Math.round(toU(r.usedLength)), total: Math.round(toU(r.trailer.length)), unit: unit.label }) + "</div>";
+        html += "<div class='findings'>" + m.findings.map((f) => "<div class='f " + f.level + "'>" + esc(tm(f.message)) + "</div>").join("") + "</div>";
         const dest = (p) => {
           const cs = [p.city, p.state].filter(Boolean).join(", ");
           return [p.jobNumber, cs].filter(Boolean).join(" — ") || "—";
@@ -1279,13 +1317,28 @@ export const PANEL_HTML = `<!doctype html>
           byOrder.set(p.orderId, e);
         });
         const seq = [...byOrder.values()].sort((a, b) => a.index - b.index);
-        if (seq.length) html += "<h4>Load sequence</h4>";
+        if (seq.length) html += "<h4>" + te("sequence") + "</h4>";
         seq.forEach((o) => {
-          html += "<div class='stop' style='border-left-color:" + esc(o.color) + "'>#" + (o.index + 1) + " " + esc(o.dest) + " · " + o.n + " pallet" + (o.n === 1 ? "" : "s") + "</div>";
+          html += "<div class='stop' style='border-left-color:" + esc(o.color) + "'>#" + (o.index + 1) + " " + esc(o.dest) + " · " + te("pallets", { count: o.n }) + "</div>";
         });
-        html += "<div class='muted' style='margin-top:8px'>Use “Print load plan” below for a PDF with the plan, legend and pallet list.</div>";
+        html += "<div class='muted' style='margin-top:8px'>" + te("printHint") + "</div>";
         box.innerHTML = html;
       }
+
+      let folder = {};
+      function renderFolder() {
+        $("folder-row").hidden = !folder.supported;
+        $("folder-name").textContent = folder.folder ? tr(folder.enabled ? "folderOn" : "folderOff", { folder: folder.folder }) : tr("folderNone");
+        $("pick-folder").textContent = tr(folder.folder ? "changeFolder" : "chooseFolder");
+      }
+
+      onLanguage(() => {
+        renderTrailer();
+        renderOrders();
+        renderFolder();
+        if (!$("presets").hidden) renderPresets();
+        if (shown) renderResult(shown);
+      });
 
       window.addEventListener("message", (e) => {
         const m = e.data && e.data.pluginMessage;
@@ -1297,15 +1350,12 @@ export const PANEL_HTML = `<!doctype html>
           renderTrailer();
           renderOrders();
           if (!$("presets").hidden) renderPresets();
+          if (m.notice) renderResult({ type: "notice", message: m.notice });
           return;
         }
         if (m.type === "folder") {
-          const f = m.folder || {};
-          $("folder-row").hidden = !f.supported;
-          $("folder-name").textContent = f.folder
-            ? (f.enabled ? "PDF filed in “" + f.folder + "”" : "Folder “" + f.folder + "” — saving is off")
-            : "No folder — no PDF is kept";
-          $("pick-folder").textContent = f.folder ? "Change…" : "Choose folder…";
+          folder = m.folder || {};
+          renderFolder();
           return;
         }
         if (m.type === "unit") {

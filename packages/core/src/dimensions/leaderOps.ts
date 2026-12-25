@@ -1,6 +1,7 @@
-import type { DimensionEntity } from "../entities";
+import type { DimensionEntity, Entity } from "../entities";
 import type { Point } from "../geometry";
 import { newEntityId } from "../entities";
+import { closestParam, exactPathOf, tangentAt } from "../intersect";
 import type { DimBuildOptions } from "./build";
 import type { BalloonShape } from "./leader";
 
@@ -35,10 +36,64 @@ export function buildLeader(points: readonly Point[], content: LeaderContent = {
   };
 }
 
+/** Letters ISO 5459 and ASME Y14.5 leave out, because they read as digits. */
+const DATUM_LETTERS = "ABCDEFGHJKLMNPRSTUVWXYZ";
+
+/** The letters of the datum feature symbols in `entities`. */
+function datumLetters(entities: Iterable<Entity>): Set<string> {
+  const out = new Set<string>();
+  for (const e of entities) if (e.type === "dimension" && e.kind === "leader" && e.balloon === "square" && e.landing === 0 && e.textOverride) out.add(e.textOverride.trim().toUpperCase());
+  return out;
+}
+
+/** The first datum letter the drawing does not use yet: A..Z without I, O and Q, then AA, AB, ... */
+export function nextDatumLetter(entities: Iterable<Entity>): string {
+  const used = datumLetters(entities);
+  for (const lead of ["", ...DATUM_LETTERS]) for (const l of DATUM_LETTERS) if (!used.has(lead + l)) return lead + l;
+  return "A";
+}
+
+/** The direction square to `e` at the point of it nearest `p`, or null for something without one (a point, a text). */
+function normalAt(e: Entity, p: Point): Point | null {
+  let near = Infinity;
+  let n: Point | null = null;
+  for (const c of exactPathOf(e)?.curves ?? []) {
+    const { t, distance } = closestParam(c, p);
+    if (distance >= near) continue;
+    const u = tangentAt(c, t);
+    const l = Math.hypot(u.x, u.y);
+    if (!(l > 1e-12)) continue;
+    near = distance;
+    n = { x: -u.y / l, y: u.x / l };
+  }
+  return n;
+}
+
+/**
+ * D-06: the datum feature symbol `letter` on `surface` at `tip`, its box towards `to`. The line stands square to the
+ * surface, as the standards draw it; with no surface it runs straight to `to`.
+ */
+export function buildDatumFeature(letter: string, tip: Point, to: Point, surface: Entity | null, o: DimBuildOptions = {}): DimensionEntity | null {
+  const n = surface && normalAt(surface, tip);
+  const along = n ? (to.x - tip.x) * n.x + (to.y - tip.y) * n.y : 0;
+  const end = n ? { x: tip.x + n.x * along, y: tip.y + n.y * along } : to;
+  const d = buildLeader([tip, end], { text: letter, balloon: "square" }, o);
+  return d && { ...d, landing: 0, overrides: { leaderArrow: "datumFilled" } };
+}
+
 /** A multileader gains another line from `tip` to the attach point. */
 export function addLeaderLine(d: DimensionEntity, tip: Point): DimensionEntity {
   if (d.kind !== "leader") return d;
   return { ...d, branches: [...(d.branches ?? []), [{ x: tip.x, y: tip.y }]] };
+}
+
+/** Wraps a leader's text to `width` (mm); null = back to one line per typed line. */
+export function withLeaderWrap(d: DimensionEntity, width: number | null): DimensionEntity {
+  if (d.kind !== "leader") return d;
+  if (width !== null && !(Number.isFinite(width) && width > 0)) return d;
+  const { textWidth, ...rest } = d;
+  if ((textWidth ?? null) === width) return d;
+  return width === null ? rest : { ...rest, textWidth: width };
 }
 
 /** Number of leader lines (the main one plus branches). */

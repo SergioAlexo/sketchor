@@ -1,12 +1,13 @@
 import { setBlockEditBase } from "../state/store";
 import type { Pick, Tool, ToolContext } from "./tool";
+import { t } from "../i18n";
 
 /** B-04: while editing a block, one click sets the block's base point (local coordinates). */
 export class BlockBaseTool implements Tool {
   readonly id = "blockbase" as const;
 
   prompt(): string {
-    return "Block base point: click the point instances are placed by";
+    return t("blockbase.click");
   }
 
   busy(): boolean {

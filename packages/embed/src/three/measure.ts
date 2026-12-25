@@ -64,7 +64,7 @@ export function sameRef(a: SelRef, b: SelRef): boolean {
   return a.kind === b.kind && a.index === b.index;
 }
 
-/** Which part a reference belongs to (for the readout's title and for hiding). */
+/** Which part a reference belongs to (for the readout's title and for hiding); `NO_PART` for a free curve or point. */
 export function partOf(model: Model3D, ref: SelRef): number {
   switch (ref.kind) {
     case "part":
@@ -89,7 +89,7 @@ export function refLabel(model: Model3D, ref: SelRef): string {
       return k === EDGE_CIRCLE ? "Circle" : k === EDGE_ARC ? "Arc" : k === EDGE_LINE ? "Line" : "Edge";
     }
     case "vertex":
-      return "Vertex";
+      return model.free && ref.index >= model.free.nodeStart && ref.index < model.free.nodeStart + model.free.pointCount ? "Point" : "Vertex";
   }
 }
 

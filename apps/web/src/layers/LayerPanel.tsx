@@ -1,8 +1,10 @@
 import { Fragment, useMemo, useState } from "react";
-import { layerOf, DEFAULT_LAYER } from "@sketchor/core";
+import { layerOf, layerRecordWith, DEFAULT_LAYER, type LayerRecord } from "@sketchor/core";
 import { bus, doc, useApp } from "../state/store";
 import { useTargetViewport } from "../layouts/targetViewport";
 import { ViewportLayerOverride } from "./ViewportLayerOverride";
+import { automaticColour, useTheme } from "../theme/themeStore";
+import { t } from "../i18n";
 
 /**
  * Layer panel: lists the drawing's layers with visibility and lock
@@ -48,34 +50,34 @@ export function LayerPanel() {
   return (
     <aside className="layerpanel" data-testid="layer-panel">
       <div className="layerpanel-header">
-        <span>Layers</span>
+        <span>{t("layers.heading")}</span>
         <button
           className="btn ghost"
           onClick={addLayer}
-          title="Add a new layer"
+          title={t("layers.addTitle")}
           data-testid="layer-add"
         >
-          + Add
+          {t("layers.add")}
         </button>
       </div>
       <div className="layerpanel-toolbar">
         <button
           className="btn ghost sm"
           onClick={deleteEmptyLayers}
-          title="Remove every layer with nothing on it"
+          title={t("layers.cleanTitle")}
           data-testid="layer-clean-empty"
           disabled={emptyLayerCount === 0}
         >
-          Clean up{emptyLayerCount > 0 ? ` (${emptyLayerCount})` : ""}
+          {emptyLayerCount > 0 ? t("layers.cleanCount", { count: emptyLayerCount }) : t("layers.clean")}
         </button>
         <button
           className="btn ghost sm"
           onClick={flattenLayers}
-          title="Move everything onto the default layer and remove the rest"
+          title={t("layers.flattenTitle")}
           data-testid="layer-flatten"
           disabled={!canFlatten}
         >
-          Flatten
+          {t("layers.flatten")}
         </button>
       </div>
       <div className="layerpanel-list">
@@ -90,7 +92,7 @@ export function LayerPanel() {
             >
               <button
                 className={`layer-eye ${layer.visible ? "" : "off"}`}
-                title={layer.visible ? "Hide layer" : "Show layer"}
+                title={layer.visible ? t("layers.hide") : t("layers.show")}
                 data-testid={`layer-toggle-${layer.name}`}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -101,7 +103,7 @@ export function LayerPanel() {
               </button>
               <button
                 className={`layer-eye ${layer.locked ? "on" : "off"}`}
-                title={layer.locked ? "Unlock layer" : "Lock layer — visible, but nothing on it can be selected"}
+                title={layer.locked ? t("layers.unlock") : t("layers.lock")}
                 data-testid={`layer-lock-${layer.name}`}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -110,11 +112,12 @@ export function LayerPanel() {
               >
                 {layer.locked ? <LockIcon /> : <UnlockIcon />}
               </button>
+              <LayerColorSwatch name={layer.name} />
 
               {vp && (
                 <button
                   className={`layer-eye ${vp.frozenLayers?.includes(layer.name) ? "on" : "off"}`}
-                  title={vp.frozenLayers?.includes(layer.name) ? "Thaw in this viewport" : "Freeze in this viewport only"}
+                  title={vp.frozenLayers?.includes(layer.name) ? t("layers.vpThaw") : t("layers.vpFreeze")}
                   data-testid={`layer-vpfreeze-${layer.name}`}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -131,7 +134,7 @@ export function LayerPanel() {
               {vp && (
                 <button
                   className={`layer-eye ${vp.layerOverrides?.[layer.name] ? "on" : "off"}`}
-                  title="Colour and linetype in this viewport only"
+                  title={t("layers.vpStyle")}
                   data-testid={`layer-vpstyle-${layer.name}`}
                   style={vp.layerOverrides?.[layer.name]?.color ? { color: vp.layerOverrides[layer.name].color } : undefined}
                   onClick={(e) => {
@@ -165,7 +168,7 @@ export function LayerPanel() {
                     setDraft(layer.name);
                     setEditing(layer.name);
                   }}
-                  title={layer.name === DEFAULT_LAYER ? "Default layer" : "Double-click to rename"}
+                  title={layer.name === DEFAULT_LAYER ? t("layers.default") : t("layers.rename")}
                 >
                   {layer.name}
                 </span>
@@ -176,8 +179,8 @@ export function LayerPanel() {
                 className="layer-del"
                 title={
                   layer.name === DEFAULT_LAYER
-                    ? "The default layer can't be removed"
-                    : "Delete layer (its geometry moves to the default layer)"
+                    ? t("layers.noDelete")
+                    : t("layers.delete")
                 }
                 data-testid={`layer-delete-${layer.name}`}
                 disabled={layer.name === DEFAULT_LAYER}
@@ -195,7 +198,7 @@ export function LayerPanel() {
         })}
       </div>
       <div className="layerpanel-footer">
-        New geometry is drawn on <b>{activeLayer}</b>
+        {t("layers.drawnOn")} <b>{activeLayer}</b>
       </div>
     </aside>
   );
@@ -260,5 +263,38 @@ function TrashIcon() {
         strokeLinejoin="round"
       />
     </svg>
+  );
+}
+
+/**
+ * X-04: the layer's colour - what its BYLAYER entities draw in. Empty swatch = automatic (the canvas colour);
+ * a pick is one undoable `put-table-record`, and right-click puts it back to automatic.
+ */
+function LayerColorSwatch({ name }: { name: string }) {
+  const automatic = useTheme((s) => automaticColour(s.tokens));
+  const rec = doc.getRecord("layers", name) as LayerRecord | undefined;
+  const color = typeof rec?.color === "string" ? rec.color : undefined;
+  const set = (next: string | undefined) => {
+    const base = layerRecordWith(doc, name, {});
+    const { color: _old, ...rest } = base;
+    void _old;
+    bus.execute({ type: "put-table-record", table: "layers", record: next ? { ...rest, color: next } : rest });
+  };
+  return (
+    <label
+      className="layer-eye"
+      title={color ? t("layers.color", { color }) : t("layers.colorAuto")}
+      data-testid={`layer-color-${name}`}
+      onClick={(e) => e.stopPropagation()}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (color) set(undefined);
+      }}
+      style={{ position: "relative", display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+    >
+      <span style={{ width: 10, height: 10, borderRadius: 2, border: "1px solid var(--border, #555)", background: color ?? "transparent" }} />
+      <input type="color" value={color ?? automatic} onChange={(e) => set(e.target.value)} style={{ position: "absolute", inset: 0, opacity: 0, cursor: "pointer" }} />
+    </label>
   );
 }

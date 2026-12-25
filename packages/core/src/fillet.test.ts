@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LineEntity, PolylineEntity } from "./entities";
-import { chamferLines, filletAllCorners, filletLines, filletPolylineCorner } from "./fillet";
+import { chamferAngleDistance, chamferLines, filletAllCorners, filletLines, filletPolylineCorner } from "./fillet";
 import { arcPointAt, bulgeToArc, dist } from "./geometry";
 
 /**
@@ -123,5 +123,24 @@ describe("filletPolylineCorner / filletAllCorners", () => {
     expect(filletPolylineCorner(square, 1, 20)).toBeNull();
     const rounded = filletPolylineCorner(square, 1, 2)!;
     expect(filletPolylineCorner(rounded, 1, 1)).toBeNull();
+  });
+});
+
+describe("chamferAngleDistance", () => {
+  const h = line("h", -10, 0, 10, 0);
+  const near = [{ x: 6, y: 0 }, { x: 0, y: 7 }] as const;
+
+  it("gives the chamfer the asked angle against the first line", () => {
+    const v = line("v", 0, -10, 0, 10);
+    for (const degrees of [30, 45, 60]) {
+      const d2 = chamferAngleDistance(h, v, 2, (degrees * Math.PI) / 180, ...near)!;
+      const c = chamferLines(h, v, 2, d2, ...near)!.chamfer!;
+      expect((Math.atan2(Math.abs(c.b.y - c.a.y), Math.abs(c.b.x - c.a.x)) * 180) / Math.PI).toBeCloseTo(degrees, 9);
+    }
+  });
+
+  it("is null when that chamfer would never meet the second line", () => {
+    expect(chamferAngleDistance(h, line("v", 0, -10, 0, 10), 2, Math.PI / 2, ...near)).toBeNull();
+    expect(chamferAngleDistance(h, line("p", -10, 5, 10, 5), 2, Math.PI / 4, ...near)).toBeNull();
   });
 });

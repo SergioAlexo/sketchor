@@ -72,3 +72,65 @@ export function tileToFamilies(width: number, height: number, segments: readonly
   });
   return { families, issues };
 }
+
+// ---------------------------------------------------------------- tile canvas (H-06)
+
+/** The designer's text form: one `x1,y1, x2,y2` line per segment; lines that are not four finite numbers are skipped. */
+export function parseTileLines(text: string): TileSegment[] {
+  return text
+    .split(/\r?\n/)
+    .map((l) => l.split(/[\s,;]+/).filter(Boolean).map(Number))
+    .filter((n) => n.length === 4 && n.every(Number.isFinite))
+    .map((n) => ({ a: { x: n[0], y: n[1] }, b: { x: n[2], y: n[3] } }));
+}
+
+const num = (v: number): string => String(Math.round(v * 1e6) / 1e6);
+
+/** The inverse of {@link parseTileLines}. */
+export function formatTileLines(segments: readonly TileSegment[]): string {
+  return segments.map((s) => `${num(s.a.x)},${num(s.a.y)}, ${num(s.b.x)},${num(s.b.y)}`).join("\n");
+}
+
+/**
+ * Where a click in the tile lands: clamped to the tile, then pulled to an existing segment end within `reach`,
+ * else to the grid (the tile split `divisions` ways in each direction, 12 by default so halves, thirds and
+ * quarters are all on it). Lines drawn this way meet exactly and repeat cleanly.
+ */
+export function snapTilePoint(p: Point, width: number, height: number, segments: readonly TileSegment[] = [], opts: { divisions?: number; reach?: number } = {}): Point {
+  const n = Math.max(1, Math.round(opts.divisions ?? 12));
+  const reach = opts.reach ?? Math.min(width, height) / (2 * n);
+  const c = { x: Math.min(width, Math.max(0, p.x)), y: Math.min(height, Math.max(0, p.y)) };
+  let best: Point | null = null;
+  let bestD = reach;
+  for (const s of segments) {
+    for (const q of [s.a, s.b]) {
+      const d = Math.hypot(q.x - c.x, q.y - c.y);
+      if (d <= bestD) {
+        bestD = d;
+        best = q;
+      }
+    }
+  }
+  if (best) return { x: best.x, y: best.y };
+  const sx = width / n;
+  const sy = height / n;
+  return { x: Math.round(c.x / sx) * sx, y: Math.round(c.y / sy) * sy };
+}
+
+/** The index of the segment nearest `p` within `reach` (for removing it), or -1. */
+export function nearestTileSegment(p: Point, segments: readonly TileSegment[], reach: number): number {
+  let best = -1;
+  let bestD = reach;
+  segments.forEach((s, i) => {
+    const dx = s.b.x - s.a.x;
+    const dy = s.b.y - s.a.y;
+    const l = dx * dx + dy * dy;
+    const t = l === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - s.a.x) * dx + (p.y - s.a.y) * dy) / l));
+    const d = Math.hypot(p.x - (s.a.x + t * dx), p.y - (s.a.y + t * dy));
+    if (d <= bestD) {
+      bestD = d;
+      best = i;
+    }
+  });
+  return best;
+}

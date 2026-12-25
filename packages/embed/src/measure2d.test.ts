@@ -51,12 +51,25 @@ describe("snapping", () => {
     const z = buildSnapIndex([line("z", 5, 5, 5, 5)]);
     expect(nearestSnap(z, { x: 5, y: 5 }, 1)?.kind).toBe("endpoint");
   });
+  it("on a sheet, model points snap where a window shows them and nowhere else (E-02)", () => {
+    // A 1:10 window that shows x up to 60.
+    const sheet = buildSnapIndex([line("p", 0, 100, 5, 100)], [{ entities: es, place: (p) => (p.x <= 60 ? { x: p.x / 10 + 20, y: p.y / 10 + 20 } : null) }]);
+    expect(nearestSnap(sheet, { x: 25, y: 25 }, 0.1)).toEqual({ point: { x: 25, y: 25 }, kind: "center" });
+    expect(nearestSnap(sheet, { x: 0, y: 100 }, 0.1)?.kind).toBe("endpoint");
+    expect(nearestSnap(sheet, { x: 30, y: 20 }, 0.5)).toBeNull(); // the line's far end is outside the window
+    expect(nearestSnap(sheet, { x: 25, y: 25 }, 0.1, new Set(["B"]))).toBeNull();
+  });
   it("copes with an empty drawing", () => {
     expect(nearestSnap(buildSnapIndex([]), { x: 0, y: 0 }, 10)).toBeNull();
   });
 });
 
 describe("measurePoints", () => {
+  it("through a 1:50 window reads the model's length, at the same angle", () => {
+    const rows = measurePoints({ x: 0, y: 0 }, { x: 3, y: 4 }, 50).rows;
+    expect(rows[0].value).toBe(measurePoints({ x: 0, y: 0 }, { x: 150, y: 200 }).rows[0].value);
+    expect(rows[3].value).toBe(measurePoints({ x: 0, y: 0 }, { x: 3, y: 4 }).rows[3].value);
+  });
   it("reads distance, deltas and angle counter-clockwise from +X", () => {
     const m = measurePoints({ x: 0, y: 0 }, { x: 30, y: 40 });
     expect(m.rows).toEqual([

@@ -2,6 +2,8 @@ import type { Command, Entity, Point } from "@sketchor/core";
 import {
   axisLineFor,
   mirrorConstraints,
+  createPatternCommands,
+  mirrorAxisLine,
   dist,
   mirrored,
   newEntityId,
@@ -11,6 +13,7 @@ import {
 import { associativeOn } from "./autoConstrain";
 import { parseLength } from "./typedInput";
 import type { Pick, Tool, ToolContext } from "./tool";
+import { t } from "../i18n";
 
 /**
  * The modify tools (roadmap T-10..T-14): move, copy, rotate, scale,
@@ -37,7 +40,7 @@ abstract class SelectionTool implements Tool {
   prompt(ctx: ToolContext): string {
     return ctx.selection().length > 0
       ? this.stepPrompt(ctx)
-      : "Click the object to modify (to work on several, select them with the Select tool first)";
+      : t("modify.selectObject");
   }
 
   busy(): boolean {
@@ -85,8 +88,8 @@ export class MoveTool extends SelectionTool {
 
   protected stepPrompt(): string {
     return this.picks.length === 0
-      ? "Move: specify base point"
-      : "Specify destination — or type @dx,dy / a distance (Ctrl-click copies)";
+      ? t("move.base")
+      : t("move.destination");
   }
 
   pick(ctx: ToolContext, p: Pick): void {
@@ -131,8 +134,8 @@ export class CopyTool extends SelectionTool {
 
   protected stepPrompt(): string {
     return this.picks.length === 0
-      ? "Copy: specify base point"
-      : "Specify destination for a copy (again for more) — Enter or Esc to stop";
+      ? t("copy.base")
+      : t("copy.destination");
   }
 
   pick(ctx: ToolContext, p: Pick): void {
@@ -183,10 +186,10 @@ export class RotateTool extends SelectionTool {
   readonly id = "rotate" as const;
 
   protected stepPrompt(): string {
-    if (this.picks.length === 0) return "Rotate: specify the pivot point";
+    if (this.picks.length === 0) return t("rotate.pivot");
     if (this.picks.length === 1)
-      return "Specify a reference point (the direction to rotate from) — or type the angle in degrees";
-    return "Specify the new direction (Ctrl-click copies)";
+      return t("rotate.reference");
+    return t("rotate.direction");
   }
   anchor(): Point | null {
     // Both direction picks measure from the pivot, so polar increments give 15/45° steps.
@@ -277,10 +280,10 @@ export class ScaleTool extends SelectionTool {
   readonly id = "scale" as const;
 
   protected stepPrompt(): string {
-    if (this.picks.length === 0) return "Scale: specify the base point";
+    if (this.picks.length === 0) return t("scale.base");
     if (this.picks.length === 1)
-      return "Type the scale factor — or pick a point to use its distance from the base as the reference length";
-    return "Pick the new end of the reference length — or type the length it should be (Ctrl-click copies)";
+      return t("scale.factor");
+    return t("scale.newLength");
   }
   anchor(): Point | null {
     return this.picks[0] ?? null;
@@ -371,11 +374,19 @@ export class ScaleTool extends SelectionTool {
 /** Mirror: two points define the axis (ortho makes it H/V); the source is kept unless the second pick is Ctrl-clicked. */
 export class MirrorTool extends SelectionTool {
   readonly id = "mirror" as const;
+  /** SK-09: record the mirror so the copies follow the originals (and the axis line, if one was picked). */
+  private linked = false;
 
   protected stepPrompt(): string {
     return this.picks.length === 0
-      ? "Mirror: specify the first point of the mirror line"
-      : "Specify the second point of the mirror line (Ctrl-click to delete the source)";
+      ? t("mirror.first")
+      : t("mirror.second", { state: t(this.linked ? "common.on" : "common.off") });
+  }
+
+  key(_ctx: ToolContext, e: KeyboardEvent): boolean {
+    if (this.picks.length === 0 || e.ctrlKey || e.metaKey || e.altKey || e.key.toLowerCase() !== "k") return false;
+    this.linked = !this.linked;
+    return true;
   }
 
   pick(ctx: ToolContext, p: Pick): void {
@@ -387,6 +398,13 @@ export class MirrorTool extends SelectionTool {
     const a = this.picks[0];
     if (dist(a, p.point) === 0) return;
     const targets = this.targets(ctx);
+    if (this.linked && !p.ctrlKey) {
+      const ids = targets.map((e) => e.id);
+      const line = mirrorAxisLine(ctx.doc, a, p.point, ids);
+      ctx.commit(createPatternCommands(ctx.doc, ids, { kind: "mirror", a, b: p.point, ...(line ? { line } : {}) }));
+      this.picks = [];
+      return;
+    }
     const copies = copiesOf(targets).map((e) => mirrored(e, a, p.point));
     const commands: Command[] = copies.map((entity): Command => ({ type: "add-entity", entity }));
     if (p.ctrlKey)

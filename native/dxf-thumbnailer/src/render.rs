@@ -110,6 +110,15 @@ fn dib_header(size: i32) -> BITMAPINFO {
     bmi
 }
 
+/// GDI leaves the fourth byte of every pixel it draws at 0. The shell reads it
+/// as alpha when the handler runs in its surrogate, `WTSAT_RGB` or not, and
+/// the thumbnail comes out black.
+unsafe fn make_opaque(bits: *mut core::ffi::c_void, size: i32) {
+    let _ = GdiFlush();
+    let pixels = std::slice::from_raw_parts_mut(bits as *mut u8, size as usize * size as usize * 4);
+    pixels.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+}
+
 pub fn render_thumbnail(shapes: &[Shape], size: u32) -> Result<HBITMAP, ()> {
     render_thumbnail_until(shapes, size, std::time::Instant::now() + BUDGET)
 }
@@ -135,7 +144,7 @@ pub fn render_thumbnail_until(shapes: &[Shape], size: u32, deadline: std::time::
         };
         let old = SelectObject(dc, hbmp);
         paint(dc, shapes, size, Some(deadline));
-        let _ = GdiFlush();
+        make_opaque(bits, size);
         SelectObject(dc, old);
         let _ = DeleteDC(dc);
         Ok(hbmp)
@@ -196,6 +205,7 @@ pub fn bitmap_from_rgba(rgba: &[u8], src_size: u32, size: u32) -> Result<HBITMAP
         SetStretchBltMode(dst_dc, HALFTONE);
         let _ = SetBrushOrgEx(dst_dc, 0, 0, None);
         let _ = StretchBlt(dst_dc, 0, 0, dst, dst, src_dc, 0, 0, src, src, SRCCOPY);
+        make_opaque(dst_bits, dst);
         SelectObject(src_dc, old_src);
         SelectObject(dst_dc, old_dst);
         let _ = DeleteObject(src_bmp);

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { diffToCommands, parseCode, toCode, type ParseIssue } from "@sketchor/core";
 import { bus, doc, useApp } from "../state/store";
+import { t } from "../i18n";
+import { coreText } from "../i18n/coreText";
 
 /**
  * Two-way code view of the sketch.
@@ -49,19 +51,19 @@ export function CodePanel() {
   return (
     <aside className="codepanel">
       <div className="codepanel-header">
-        <span>Sketch code</span>
+        <span>{t("code.title")}</span>
         <div className="codepanel-actions">
-          <button className="btn ghost" onClick={revert} disabled={!dirty} title="Discard edits">
-            Revert
+          <button className="btn ghost" onClick={revert} disabled={!dirty} title={t("code.revertTitle")}>
+            {t("code.revert")}
           </button>
           <button
             className="btn primary"
             onClick={apply}
             disabled={!dirty}
-            title="Apply to drawing (Ctrl+Enter)"
+            title={t("code.applyTitle")}
             data-testid="code-apply"
           >
-            Apply
+            {t("common.apply")}
           </button>
         </div>
       </div>
@@ -86,7 +88,7 @@ export function CodePanel() {
         <div className="code-errors" data-testid="code-errors">
           {errors.map((err, i) => (
             <div key={i}>
-              line {err.line}: {err.message}
+              {t("code.error", { line: err.line, message: coreText(err.message) })}
             </div>
           ))}
         </div>
@@ -94,7 +96,8 @@ export function CodePanel() {
       <div className="codepanel-footer">
         <code>line L1 from (x, y) to (x, y)</code>
         <code>circle C1 at (x, y) r 20</code>
-        <span className="soon">soon: param &middot; constraint &middot; dim</span>
+        <code>param width = 100</code>
+        <span className="soon">{t("code.soon")} constraint &middot; dim</span>
       </div>
     </aside>
   );

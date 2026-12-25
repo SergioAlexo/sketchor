@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Viewport rendering cost (README roadmap: rendering scale-up)</title>
+<!--
+  Repeatable measurement of what a big drawing costs to pan and zoom, through the app's own `render()`.
+  Run `npm run dev` and open /bench-render.html (dev only: the production build has index.html as its one entry).
+  "js" is the time spent inside render() (median); "frame" is the time of a whole run divided by its frames, waiting
+  for the GPU to finish the last one, so it counts everything. "worst" is the longest gap between two animation frames. For numbers under 16 ms start the browser with
+  --disable-gpu-vsync --disable-frame-rate-limit, or "frame" stops at the display's refresh rate.
+  No pixel is read back while timing: a few getImageData calls make Chromium move the canvas to the CPU for good.
+  ?n=10000,50000,200000  &kinds=mixed,runs,dashed,dots,hatched  &zoom=fit,mid,close  &frames=40  &gpu=1 (GPU drawing layer)
+  &edit=move|recolor|append|delete: one edit before every frame, whose cost is then in "js".
+  ?look=1 (zoom factor) shows one still frame; with &gpu=1 it is drawn both ways and __bench has how much the pictures differ.
+-->
+<style>
+  body { font: 13px ui-monospace, monospace; background: #111; color: #ddd; margin: 0; }
+  td, th { padding: 2px 10px; text-align: right; }
+  td:first-child { text-align: left; }
+  #stage { position: relative; width: 1920px; height: 1080px; }
+  #stage canvas { position: absolute; inset: 0; width: 1920px; height: 1080px; }
+</style>
+<div id="stage"><canvas id="c"></canvas></div>
+<table id="t"><tr><th>drawing</th><th>zoom</th><th>entities</th><th>js ms</th><th>frame ms</th><th>worst ms</th></tr></table>
+<script type="module" src="/bench/render.ts"></script>

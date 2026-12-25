@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { DocSession } from "../state/store";
+import { paperSpec, STANDARD_VIEWS, viewCommand, viewSheetCommand } from "@sketchor/core";
+import { setActiveLayout } from "../layouts/layoutState";
 import { bus, openNamedTab, useApp } from "../state/store";
 import { matchesBinding } from "../keybindings";
 import { formatArea, formatLength, formatMass, formatVolume } from "../units";
@@ -14,23 +17,31 @@ import {
   HOVER_COLOR,
   SELECT_COLOR,
   STAGE_BACKGROUND,
+  wireColor,
   toBox3,
   type ModelObjects,
   type ViewPreset,
   viewDirection,
+  setHiddenParts,
 } from "./modelScene";
+import { coreCounted, coreText } from "../i18n/coreText";
 import { useTheme } from "../theme/themeStore";
 import { formatBytes } from "./importError";
 import { measureSelection, partOf, refLabel, type MeasureSegment, type SelRef } from "./measure";
-import { faceOutlineBlocker, outlineOfFace, outlineOfView } from "./faceTo2d";
-import { exportBytes, exportFileName, exportProblems, modelToMeshParts, repairParts, type MeshExportFormat, type MeshExportUnit } from "./exportMesh";
+import { ViewCube, type ViewCubeHandle } from "./ViewCube";
+import { anglesOf, directionOf, type Vec } from "./viewCubeMath";
+import { faceOutlineBlocker, outlineOfFace, type ViewRequest } from "./faceTo2d";
+import { drawModelAsync, loadViewPrefs, saveViewPrefs, VIEW_SHEETS, type ViewPrefs } from "./viewTo2d";
+import { decimateParts, exportBytes, exportFileName, exportProblems, modelToMeshParts, repairParts, type MeshExportFormat, type MeshExportUnit } from "./exportMesh";
 import { saveBytesAs } from "../io/saveBytes";
 import { pickEdge, pickVertex, type Projector } from "./picking";
+import { NO_PART } from "./topology";
 import { useOpenLoads } from "./stepImport";
 import type { Model3D } from "./types";
 import { reorientModel, saveUpAxis, savedUpAxis, type UpAxis } from "./upAxis";
 import { isUnitless, MESH_UNITS, MESH_UNIT_LABEL, MM_PER_UNIT, saveMeshUnit, savedMeshUnit, scaleModel, unitHint, type MeshUnit } from "./meshUnits";
 import { useViewer } from "./viewerStore";
+import { t } from "../i18n";
 
 /**
  * The 3D viewer that replaces the drawing canvas in a model tab.
@@ -38,14 +49,14 @@ import { useViewer } from "./viewerStore";
  * Mouse: left-drag orbits, right/middle-drag pans, wheel zooms toward the
  * cursor, double-click frames what is under it. Clicking picks **topology**,
  * the way Onshape does — the vertex, edge or face under the cursor, in that
- * order of preference — and the corner readout says what it measures:
+ * order of preference — and the bottom bar says what it measures:
  * a length, a radius, an area, or the distance and angle between two picks.
- * Shift-click adds to the selection; the Structure panel picks whole parts. Touch: one finger
+ * Each click adds to the selection (again removes it, empty space clears); the Structure panel picks whole parts. Touch: one finger
  * orbits, two fingers pinch-zoom and pan, tap selects, double-tap frames,
  * long-press hides the part under the finger. Keys: F fits all,
  * H hides the selected part, Shift+H shows everything, E toggles edges,
  * M toggles the measure tool, Esc clears the measurement / selection,
- * 1/2/3/4 jump to iso/top/front/right.
+ * 1/2/3/4 jump to iso/top/front/right; the view cube (ViewCube.tsx) does the rest.
  *
  * Measuring is not a separate mode: selecting *is* measuring. One pick
  * reports what that thing is (a length, a radius, an area, a volume); a
@@ -118,12 +129,12 @@ function ModelLoading({ name }: { name: string }) {
   const seconds = load ? Math.floor((Date.now() - load.startedAt) / 1000) : 0;
   const phase =
     load?.phase === "queued"
-      ? "Waiting for a free import worker…"
+      ? t("model.waiting")
       : load?.phase === "cached"
-        ? "Loading from cache…"
+        ? t("model.fromCache")
         : load?.phase === "hashing"
-          ? "Reading file…"
-          : "Reading geometry with OpenCascade…";
+          ? t("model.readingFile")
+          : t("model.readingGeometry");
   return (
     <div className="model-stage model-loading" data-testid="model-loading">
       <div className="model-loading-card">
@@ -131,12 +142,11 @@ function ModelLoading({ name }: { name: string }) {
         <div className="model-loading-title">{name}</div>
         <div className="model-loading-phase">{phase}</div>
         <div className="model-loading-hint">
-          {seconds > 0 ? `${seconds}s · ` : ""}
-          Large assemblies take a while the first time; this file opens instantly afterwards.
+          {t("model.firstTime", { elapsed: seconds > 0 ? `${seconds}s · ` : "" })}
         </div>
         {load && load.bytes > LARGE_FILE_BYTES && (
           <div className="model-loading-hint" data-testid="model-loading-size-hint">
-            Large file ({formatBytes(load.bytes)}) — this can take a few minutes.
+            {t("model.largeFile", { size: formatBytes(load.bytes) })}
           </div>
         )}
       </div>
@@ -148,7 +158,7 @@ function ModelError({ name, message }: { name: string; message: string }) {
   return (
     <div className="model-stage model-loading" data-testid="model-error">
       <div className="model-loading-card error">
-        <div className="model-loading-title">Couldn't open {name}</div>
+        <div className="model-loading-title">{t("model.couldNotOpen", { name })}</div>
         <div className="model-loading-phase">{message}</div>
       </div>
     </div>
@@ -233,13 +243,18 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
   // F-11: the reader's notes for this file, until dismissed (per model, so the next file shows its own).
   const [notesDismissedFor, setNotesFor] = useState<string | null>(null);
   const hint = unit === "mm" ? unitHint(model) : null;
-  const notes = notesDismissedFor === model.hash ? [] : [...(model.importNotes ?? []), ...(hint ? [hint] : [])];
+  const notes = notesDismissedFor === model.hash ? [] : [...(model.importNotes ?? []).map(coreText), ...(hint ? [hint] : [])];
   /** The span the current selection measures; the overlay re-projects it every frame. */
   const segmentRef = useRef<MeasureSegment | null>(null);
   /** The overlay's re-projection, so a new measurement can draw itself without waiting for a frame. */
   const syncOverlayRef = useRef<(() => void) | null>(null);
   const overlayRef = useRef<SVGSVGElement>(null);
+  const [measureSlot, setMeasureSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => setMeasureSlot(document.getElementById("model-measure-slot")), []);
   const labelRef = useRef<HTMLDivElement>(null);
+  const cubeRef = useRef<ViewCubeHandle>(null);
+  /** The running view-cube turn, so a new one or a drag can stop it. */
+  const turnRef = useRef(0);
   const displayUnit = useApp((s) => s.displayUnit);
   /** Surface point under a client position — refreshed every render so the scene's listeners see current hidden parts. */
   const surfaceRef = useRef<(x: number, y: number) => THREE.Vector3 | null>(() => null);
@@ -272,8 +287,15 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
     controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
     // One finger orbits; two fingers pinch-zoom and pan together.
     controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
-    controls.target.copy(framePerspective(camera, model.bounds, "iso"));
-    controls.update();
+    // The opening view. How far back the camera stands depends on the pane's shape, which is only known in `resize`
+    // (and settles as panels appear), so it is framed again there until anything else moves the camera.
+    const openedAt = new THREE.Vector3();
+    const frameOpening = () => {
+      controls.target.copy(framePerspective(camera, model.bounds, "iso"));
+      controls.update();
+      openedAt.copy(camera.position);
+    };
+    frameOpening();
 
     // ---- navigation feel (Onshape / SolidWorks) -----------------------------
     // Orbit pivots on the surface point under the cursor at drag start, and
@@ -372,6 +394,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
         // and a loose one costs depth precision (edges z-fight faces) once you zoom out.
         fitClipPlanes(camera, modelCenter, modelRadius);
         renderer.render(scene, camera);
+        cubeRef.current?.sync(camera.matrixWorldInverse.elements);
         afterRender.current?.();
       });
     };
@@ -385,6 +408,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      if (camera.position.distanceTo(openedAt) <= openedAt.distanceTo(controls.target) * 1e-6) frameOpening();
       requestRender();
     };
     const observer = new ResizeObserver(resize);
@@ -461,6 +485,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
     if (!s) return;
     s.renderer.setClearColor(STAGE_BACKGROUND, 1);
     (s.objects.edges.material as THREE.LineBasicMaterial).color.setHex(EDGE_COLOR);
+    (s.objects.wires?.material as THREE.LineBasicMaterial | undefined)?.color.setHex(wireColor());
     (s.selLines.material as THREE.LineBasicMaterial).color.setHex(highlightSelect());
     (s.selPoints.material as THREE.PointsMaterial).color.setHex(highlightSelect());
     (s.hoverLines.material as THREE.LineBasicMaterial).color.setHex(highlightHover());
@@ -527,26 +552,15 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
     s.requestRender();
   }, [selection, hover, model]);
 
-  // Visibility: hidden parts get degenerate triangles/segments in place, so
-  // every other part's ranges stay where they are.
   useEffect(() => {
     const s = sceneRef.current;
     if (!s) return;
-    const index = s.objects.geometry.getIndex()!;
-    const idx = index.array as Uint32Array;
-    idx.set(model.indices);
-    const edgeAttr = s.objects.edgeGeometry.getAttribute("position") as THREE.BufferAttribute;
-    const edges = edgeAttr.array as Float32Array;
-    edges.set(model.edges);
-    for (const pi of hidden) {
-      const p = model.parts[pi];
-      if (!p) continue;
-      idx.fill(p.vertexStart, p.indexStart, p.indexStart + p.indexCount);
-      edges.fill(0, p.edgeStart * 6, (p.edgeStart + p.edgeCount) * 6);
-    }
-    index.needsUpdate = true;
-    edgeAttr.needsUpdate = true;
+    setHiddenParts(s.objects, model, hidden);
     s.requestRender();
+    // Picks on something that is now hidden would go on being measured.
+    const { selection: picked, setSelection } = useViewer.getState();
+    const kept = picked.filter((r) => !hidden.has(partOf(model, r)));
+    if (kept.length !== picked.length) setSelection(kept);
   }, [hidden, model]);
 
   // The Structure panel can't drive the camera, so it asks through the store.
@@ -622,7 +636,8 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
     const tolPx = touch ? 14 : 7;
     // Only the part the ray actually hit competes for edges and vertices;
     // with nothing hit, the few parts the ray passes near do.
-    const parts = pr.hit ? [pr.hit.part] : pr.candidates.slice(0, 8).map((c) => c.part);
+    // Free curves and points (F-06) are always in reach: they belong to no part a ray could hit.
+    const parts = [...(pr.hit ? [pr.hit.part] : pr.candidates.slice(0, 8).map((c) => c.part)), NO_PART];
     const opts = {
       tolPx,
       maxDepth: pr.hit ? pr.hit.dist + pr.worldPerPixel(pr.hit.dist) * (tolPx + 2) : Infinity,
@@ -731,13 +746,46 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
   const frame = (bounds: Model3D["bounds"], preset?: ViewPreset) => {
     const s = sceneRef.current;
     if (!s) return;
-    const from = preset ?? s.camera.position.clone().sub(s.controls.target).normalize();
+    cancelAnimationFrame(turnRef.current);
+    const from = preset
+      ? new THREE.Vector3(...directionOf(anglesOf(viewDirection(preset).toArray())))
+      : s.camera.position.clone().sub(s.controls.target).normalize();
+    // The orbit controls keep Z up; a different up would tilt every orbit after a top view.
+    s.camera.up.set(0, 0, 1);
     s.controls.target.copy(framePerspective(s.camera, bounds, from));
     s.controls.update();
     s.requestRender();
   };
   const fitAll = (preset?: ViewPreset) => frame(visibleBounds(model, hidden), preset);
   const fitPart = (part: number) => frame(model.parts[part].bounds);
+
+  const viewFrom = (): Vec | null => {
+    const s = sceneRef.current;
+    return s ? s.camera.position.clone().sub(s.controls.target).normalize().toArray() : null;
+  };
+  /** The view cube's turn: swings round what is on screen, keeping the zoom. */
+  const turnTo = (direction: Vec) => {
+    const s = sceneRef.current;
+    const now = viewFrom();
+    if (!s || !now) return;
+    cancelAnimationFrame(turnRef.current);
+    const a = anglesOf(now);
+    const b = anglesOf(direction);
+    const dAz = Math.atan2(Math.sin(b.az - a.az), Math.cos(b.az - a.az));
+    const dist = s.camera.position.distanceTo(s.controls.target);
+    const start = performance.now();
+    const step = () => {
+      const t = Math.min(1, Math.max(0, (performance.now() - start) / 250));
+      const k = t * t * (3 - 2 * t);
+      const d = directionOf({ az: a.az + dAz * k, el: a.el + (b.el - a.el) * k });
+      s.camera.position.set(...d).multiplyScalar(dist).add(s.controls.target);
+      s.controls.update();
+      s.requestRender();
+      if (t < 1) turnRef.current = requestAnimationFrame(step);
+    };
+    turnRef.current = requestAnimationFrame(step);
+  };
+  useEffect(() => () => cancelAnimationFrame(turnRef.current), [model]);
 
   // ---- pointer + keys -----------------------------------------------------
   // Taps and clicks share one path. Touch gets a wider "didn't move" budget
@@ -756,6 +804,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
 
   const onPointerDown = (e: React.PointerEvent) => {
     const touch = e.pointerType === "touch";
+    cancelAnimationFrame(turnRef.current);
     // A second finger means a pinch/pan gesture, never a tap.
     if (downAt.current && touch) {
       downAt.current = null;
@@ -805,7 +854,11 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
       }
       lastTap.current = { at: now, x: e.clientX, y: e.clientY };
     }
-    pickInto(pickRef(e.clientX, e.clientY, d.touch), e.shiftKey || e.ctrlKey || e.metaKey);
+    // As in Onshape: each click adds to the selection (again on the same thing
+    // removes it), and a click on empty space clears it. A modifier keeps the
+    // selection through a miss.
+    const ref = pickRef(e.clientX, e.clientY, d.touch);
+    pickInto(ref, ref !== null || e.shiftKey || e.ctrlKey || e.metaKey);
   };
   const onPointerCancel = () => {
     cancelLongPress();
@@ -845,7 +898,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
           break;
         case "h": {
           const last = selection[selection.length - 1];
-          if (last) hidePart(partOf(model, last));
+          if (last && partOf(model, last) !== NO_PART) hidePart(partOf(model, last));
           break;
         }
         case "H":
@@ -854,7 +907,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
         case "i":
         case "I": {
           // Isolate what is selected; with nothing selected, show everything.
-          const parts = [...new Set(selection.map((r) => partOf(model, r)))];
+          const parts = partsOf(model, selection);
           if (parts.length > 0) isolateParts(parts);
           else showAllParts();
           break;
@@ -888,7 +941,8 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
   const size = useMemo(() => sizeOf(model.bounds), [model, displayUnit]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const shown = hover ?? selection[selection.length - 1] ?? null;
-  const statusPart = shown ? partOf(model, shown) : null;
+  const shownPart = shown ? partOf(model, shown) : NO_PART;
+  const statusPart = shownPart === NO_PART ? null : shownPart;
   const measurement = useMemo(
     () =>
       measureSelection(model, selection, {
@@ -932,7 +986,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
     if (flatFace === null) return;
     const r = outlineOfFace(model, flatFace);
     if ("error" in r) {
-      window.alert(r.error);
+      window.alert(coreText(r.error));
       return;
     }
     openNamedTab(r.name);
@@ -944,62 +998,87 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
   /** F-11: the visible parts as STL or 3MF, after a warning if a slicer would object to them. */
   const [exportMenu, setExportMenu] = useState(false);
   const [exportUnit, setExportUnit] = useState<MeshExportUnit>("mm");
+  const [exportKeep, setExportKeep] = useState(1);
   const exportAs = async (format: MeshExportFormat) => {
     setExportMenu(false);
     let parts = modelToMeshParts(model, hidden);
     if (parts.length === 0) {
-      useApp.getState().setSaveNotice({ kind: "error", message: "Nothing to export: every part is hidden", at: Date.now() });
+      useApp.getState().setSaveNotice({ kind: "error", message: t("model.nothingToExport"), at: Date.now() });
       return;
     }
     const problems = exportProblems(parts);
     let repairNote = "";
     if (problems.length > 0) {
-      const list = problems.slice(0, 8).join("\n") + (problems.length > 8 ? `\n…and ${problems.length - 8} more` : "");
-      if (window.confirm(`Some parts may not print as they are:\n\n${list}\n\nRepair them before exporting? (OK repairs; Cancel offers to export them as they are)`)) {
+      const list = problems.slice(0, 8).join("\n") + (problems.length > 8 ? t("model.andMore", { count: problems.length - 8 }) : "");
+      if (window.confirm(t("model.confirmRepair", { list }))) {
         const fixed = repairParts(parts);
         parts = fixed.parts;
         repairNote = fixed.summary.join("; ");
-      } else if (!window.confirm("Export without repairing?")) return;
+      } else if (!window.confirm(t("model.confirmNoRepair"))) return;
+    }
+    let decimateNote = "";
+    if (exportKeep < 1) {
+      const reduced = decimateParts(parts, exportKeep);
+      parts = reduced.parts;
+      decimateNote = reduced.summary;
     }
     try {
       const bytes = await exportBytes(model, parts, format, exportUnit);
       const is3mf = format === "3mf";
-      const saved = await saveBytesAs(exportFileName(model, format), bytes, is3mf ? { description: "3MF model", mime: "model/3mf", ext: "3mf" } : { description: "STL mesh", mime: "model/stl", ext: "stl" });
-      if (saved && repairNote) useApp.getState().setSaveNotice({ kind: "saved", message: `Exported a repaired copy — ${repairNote}`, at: Date.now() });
+      const saved = await saveBytesAs(exportFileName(model, format), bytes, is3mf ? { description: t("model.type3mf"), mime: "model/3mf", ext: "3mf" } : { description: t("model.typeStl"), mime: "model/stl", ext: "stl" });
+      const notes = [repairNote && t("model.repaired", { parts: repairNote }), decimateNote].filter(Boolean).join("; ");
+      if (saved && notes) useApp.getState().setSaveNotice({ kind: "saved", message: t("model.exported", { notes }), at: Date.now() });
     } catch (err) {
-      useApp.getState().setSaveNotice({ kind: "error", message: `Export failed: ${(err as Error).message}`, at: Date.now() });
+      useApp.getState().setSaveNotice({ kind: "error", message: t("model.exportFailed", { error: (err as Error).message }), at: Date.now() });
     }
   };
-  /** F-07: project the visible parts along a view preset (or the current camera) into a new 2D tab. */
+  /** F-07 / DR-04: project the visible parts along a view preset, the current camera, or all three standard views into a new 2D tab. */
   const [viewMenu, setViewMenu] = useState(false);
-  const viewTo2d = (preset: ViewPreset | "current") => {
+  const [viewPrefs, setViewPrefs] = useState(loadViewPrefs);
+  const [projecting, setProjecting] = useState(false);
+  const changeViewPrefs = (patch: Partial<ViewPrefs>) => {
+    const next = { ...viewPrefs, ...patch };
+    setViewPrefs(next);
+    saveViewPrefs(next);
+  };
+  const viewTo2d = async (preset: keyof typeof STANDARD_VIEWS | "current" | "three") => {
     setViewMenu(false);
-    const s = sceneRef.current;
-    let dir: [number, number, number];
-    let up: [number, number, number];
-    if (preset === "current") {
+    if (projecting) return;
+    let req: ViewRequest;
+    if (preset === "three") req = { kind: "three", angle: viewPrefs.angle };
+    else if (preset === "current") {
+      const s = sceneRef.current;
       if (!s) return;
       const d = s.camera.position.clone().sub(s.controls.target).normalize();
-      dir = [d.x, d.y, d.z];
-      up = [s.camera.up.x, s.camera.up.y, s.camera.up.z];
+      // A top or bottom view sits a hair off the pole; project it exactly, so circles stay circles.
+      const pole = Math.abs(d.z) > 0.999999 ? Math.sign(d.z) : 0;
+      req = pole
+        ? { kind: "view", dir: [0, 0, pole], up: [0, pole, 0], label: "current" }
+        : { kind: "view", dir: [d.x, d.y, d.z], up: [s.camera.up.x, s.camera.up.y, s.camera.up.z], label: "current" };
     } else {
-      const d = viewDirection(preset);
-      dir = [d.x, d.y, d.z];
-      up = preset === "top" ? [0, 1, 0] : preset === "bottom" ? [0, -1, 0] : [0, 0, 1];
+      const { dir, up } = STANDARD_VIEWS[preset];
+      req = { kind: "view", dir: [...dir], up: [...up], label: preset };
     }
-    const r = outlineOfView(model, hidden, dir, up, preset === "current" ? "current" : preset);
+    setProjecting(true);
+    const r = await drawModelAsync(model, hidden, req);
+    setProjecting(false);
     if ("error" in r) {
-      window.alert(r.error);
+      window.alert(coreText(r.error));
       return;
     }
     openNamedTab(r.name);
-    bus.execute({ type: "batch", commands: r.entities.map((entity) => ({ type: "add-entity" as const, entity })) });
+    if (viewPrefs.sheet) {
+      const made = viewSheetCommand(r, { hidden: viewPrefs.hiddenLines, paper: paperSpec(viewPrefs.sheet, "landscape"), title: r.name });
+      bus.execute(made.command);
+      if (made.layout) setActiveLayout(made.layout);
+    } else bus.execute(viewCommand(r, { hidden: viewPrefs.hiddenLines }));
     useApp.getState().syncLayersFromDoc();
     useApp.getState().requestFit();
   };
   const readoutTitle = selection
     .slice(-2)
-    .map((r) => refLabel(model, r))
+    // A part goes by its name in the file; only the words for faces, edges and points are ours.
+    .map((r) => (r.kind === "part" ? refLabel(model, r) : coreText(refLabel(model, r))))
     .join(" ↔ ");
 
   return (
@@ -1031,57 +1110,53 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
       {notes.length > 0 && (
         <div className="import-banner warn model-import-notes" data-testid="model-import-notes" role="status">
           <span className="import-banner-summary">{notes.join(" · ")}</span>
-          <button className="btn ghost" onClick={() => setNotesFor(model.hash)} title="Dismiss">
+          <button className="btn ghost" onClick={() => setNotesFor(model.hash)} title={t("common.dismiss")}>
             ✕
           </button>
         </div>
       )}
+      <ViewCube ref={cubeRef} direction={viewFrom} onDirection={turnTo} onNamed={(p) => fitAll(p)} onFit={() => fitAll()} />
       <div className="model-toolbar" data-testid="model-toolbar">
-        <ToolButton title="Isometric (1)" label="Iso" icon={ICONS.iso} onClick={() => fitAll("iso")} testId="model-view-iso" />
-        <ToolButton title="Top (2)" label="Top" icon={ICONS.top} onClick={() => fitAll("top")} testId="model-view-top" />
-        <ToolButton title="Front (3)" label="Front" icon={ICONS.front} onClick={() => fitAll("front")} testId="model-view-front" />
-        <ToolButton title="Right (4)" label="Right" icon={ICONS.right} onClick={() => fitAll("right")} testId="model-view-right" />
         <ToolButton
-          title="Exported Y-up (SolidWorks)? Toggle which axis is up"
-          label={up === "z" ? "Z up" : "Y up"}
+          title={t("model.upAxisTitle")}
+          label={up === "z" ? t("model.zUp") : t("model.yUp")}
           icon={ICONS.upAxis}
           active={up === "y"}
           onClick={onToggleUp}
           testId="model-up-axis"
         />
         <span className="model-toolbar-sep" />
-        <ToolButton title="Fit everything visible (F)" label="Fit" icon={ICONS.fit} onClick={() => fitAll()} testId="model-fit" />
+        <ToolButton title={t("model.fitTitle")} label={t("model.fit")} icon={ICONS.fit} onClick={() => fitAll()} testId="model-fit" />
         <ToolButton
-          title="Toggle B-rep edges (E)"
-          label="Edges"
+          title={t("model.edgesTitle")}
+          label={t("model.edges")}
           icon={ICONS.edges}
           active={showEdges}
           onClick={() => setShowEdges((v) => !v)}
           testId="model-edges"
         />
         <ToolButton
-          title="Isolate the selected part — everything else is hidden (I)"
-          label="Isolate"
+          title={t("model.isolateTitle")}
+          label={t("model.isolate")}
           icon={ICONS.isolate}
           active={hidden.size > 0 && hidden.size === model.parts.length - visiblePartCount}
-          disabled={selection.length === 0}
-          onClick={() => isolateParts([...new Set(selection.map((r) => partOf(model, r)))])}
+          disabled={partsOf(model, selection).length === 0}
+          onClick={() => isolateParts(partsOf(model, selection))}
           testId="model-isolate"
         />
         <ToolButton
-          title="Hide the selected part (H)"
-          label="Hide"
+          title={t("model.hideTitle")}
+          label={t("common.hide")}
           icon={ICONS.hide}
-          disabled={selection.length === 0}
+          disabled={!lastRef || partOf(model, lastRef) === NO_PART}
           onClick={() => {
-            const last = selection[selection.length - 1];
-            if (last) hidePart(partOf(model, last));
+            if (lastRef) hidePart(partOf(model, lastRef));
           }}
           testId="model-hide"
         />
         <ToolButton
-          title={flatFace === null ? "Select a flat face, then send its outline to a new 2D tab" : "Send the selected flat face's outline to a new 2D tab (true size, at the origin) - save it as DXF for the laser"}
-          label="To 2D"
+          title={flatFace === null ? t("model.to2dSelect") : t("model.to2dTitle")}
+          label={t("model.to2d")}
           icon={ICONS.to2d}
           disabled={flatFace === null}
           onClick={faceTo2d}
@@ -1089,27 +1164,48 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
         />
         <span style={{ position: "relative", display: "inline-flex" }}>
           <ToolButton
-            title="Project the visible parts into a new 2D tab (hidden lines removed): top, front, right, iso or the current view"
-            label="View to 2D"
+            title={t("model.viewTo2dTitle")}
+            label={projecting ? t("model.projecting") : t("model.viewTo2d")}
+            disabled={projecting}
             icon={ICONS.to2d}
             active={viewMenu}
             onClick={() => setViewMenu((v) => !v)}
             testId="model-view-to-2d"
           />
           {viewMenu && (
-            <div className="model-view-menu" style={{ position: "absolute", top: "100%", left: 0, zIndex: 20, display: "flex", flexDirection: "column", background: "var(--panel, #25262b)", border: "1px solid var(--border, #444)", borderRadius: 6, padding: 4 }}>
-              {(["top", "front", "right", "iso", "current"] as const).map((p) => (
-                <button key={p} className="btn ghost sm" onClick={() => viewTo2d(p)} data-testid={`model-view-to-2d-${p}`}>
-                  {p === "current" ? "Current view" : p[0].toUpperCase() + p.slice(1)}
+            <div className="model-view-menu" data-testid="model-view-to-2d-menu" style={{ position: "absolute", top: "100%", left: 0, zIndex: 20, display: "flex", flexDirection: "column", minWidth: 190, background: "var(--panel, #25262b)", border: "1px solid var(--border, #444)", borderRadius: 6, padding: 4 }}>
+              {(["current", "front", "top", "right", "iso", "three"] as const).map((p) => (
+                <button key={p} className="btn ghost sm" onClick={() => void viewTo2d(p)} data-testid={`model-view-to-2d-${p}`}>
+                  {p === "current" ? t("model.currentView") : p === "three" ? t("model.threeViews") : coreText(p[0].toUpperCase() + p.slice(1))}
                 </button>
               ))}
+              <label style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 8px", fontSize: 12 }} title={t("model.hiddenLinesTitle")}>
+                <input type="checkbox" checked={viewPrefs.hiddenLines} onChange={(e) => changeViewPrefs({ hiddenLines: e.target.checked })} data-testid="model-view-hidden-lines" />
+                {t("model.hiddenLines")}
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 8px", fontSize: 12 }} title={t("model.angleTitle")}>
+                {t("model.viewsIn")}
+                <select value={viewPrefs.angle} onChange={(e) => changeViewPrefs({ angle: e.target.value === "third" ? "third" : "first" })} data-testid="model-view-angle">
+                  <option value="first">{t("model.firstAngle")}</option>
+                  <option value="third">{t("model.thirdAngle")}</option>
+                </select>
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 8px", fontSize: 12 }} title={t("model.viewSheetTitle")}>
+                {t("model.viewSheet")}
+                <select value={viewPrefs.sheet} onChange={(e) => changeViewPrefs({ sheet: e.target.value })} data-testid="model-view-sheet">
+                  <option value="">{t("model.viewSheetNone")}</option>
+                  {VIEW_SHEETS.map((s) => (
+                    <option key={s}>{s}</option>
+                  ))}
+                </select>
+              </label>
             </div>
           )}
         </span>
         <span style={{ position: "relative", display: "inline-flex" }}>
           <ToolButton
-            title="Export the visible parts as STL or 3MF, for printing or another program"
-            label="Export"
+            title={t("model.exportTitle")}
+            label={t("common.export")}
             icon={ICONS.export}
             active={exportMenu}
             onClick={() => setExportMenu((v) => !v)}
@@ -1117,29 +1213,38 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
           />
           {exportMenu && (
             <div className="model-view-menu" data-testid="model-export-menu" style={{ position: "absolute", top: "100%", right: 0, zIndex: 20, display: "flex", flexDirection: "column", gap: 2, background: "var(--panel, #25262b)", border: "1px solid var(--border, #444)", borderRadius: 6, padding: 4, minWidth: 170 }}>
-              <button className="btn ghost sm" onClick={() => void exportAs("3mf")} data-testid="model-export-3mf" title="Sizes, names and colours kept; opens in PrusaSlicer, Bambu Studio, Cura and 3D Builder">
-                3MF (recommended)
+              <button className="btn ghost sm" onClick={() => void exportAs("3mf")} data-testid="model-export-3mf" title={t("model.export3mfTitle")}>
+                {t("model.export3mf")}
               </button>
               <button className="btn ghost sm" onClick={() => void exportAs("stl")} data-testid="model-export-stl">
-                STL (binary)
+                {t("model.exportStl")}
               </button>
               <button className="btn ghost sm" onClick={() => void exportAs("stl-ascii")} data-testid="model-export-stl-ascii">
-                STL (text)
+                {t("model.exportStlText")}
               </button>
               <label className="model-export-unit" style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 8px", fontSize: 12 }}>
-                Units
+                {t("core.Units")}
                 <select value={exportUnit} onChange={(e) => setExportUnit(e.target.value as MeshExportUnit)} data-testid="model-export-unit">
-                  <option value="mm">mm</option>
-                  <option value="in">inch</option>
+                  <option value="mm">{t("core.mm")}</option>
+                  <option value="in">{t("core.inch")}</option>
                   <option value="m">m</option>
+                </select>
+              </label>
+              <label className="model-export-unit" style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 8px", fontSize: 12 }} title={t("model.trianglesTitle")}>
+                {t("model.triangles")}
+                <select value={exportKeep} onChange={(e) => setExportKeep(Number(e.target.value))} data-testid="model-export-decimate">
+                  <option value={1}>{t("model.trianglesAll")}</option>
+                  <option value={0.5}>50 %</option>
+                  <option value={0.25}>25 %</option>
+                  <option value={0.1}>10 %</option>
                 </select>
               </label>
             </div>
           )}
         </span>
         <ToolButton
-          title="Show all hidden parts (Shift+H)"
-          label={`Show all${hidden.size > 0 ? ` (${hidden.size})` : ""}`}
+          title={t("model.showAllTitle")}
+          label={t("model.showAll", { hidden: hidden.size > 0 ? ` (${hidden.size})` : "" })}
           icon={ICONS.showAll}
           disabled={hidden.size === 0}
           onClick={showAllParts}
@@ -1147,9 +1252,9 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
         />
       </div>
       <div className="model-status" data-testid="model-status">
-        <span>{model.parts.length} parts</span>
-        <span>{model.triangleCount.toLocaleString()} triangles</span>
-        <span title={statusPart !== null ? "Part bounding box, X × Y × Z" : "Bounding box, X × Y × Z"}>
+        <span>{t("model.parts", { count: model.parts.length })}</span>
+        <span>{t("model.triangleCount", { triangles: model.triangleCount.toLocaleString() })}</span>
+        <span title={statusPart !== null ? t("model.partBox") : t("model.box")}>
           {statusPart !== null ? sizeOf(model.parts[statusPart].bounds) : size}
         </span>
         {statusPart !== null && (
@@ -1159,47 +1264,42 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
         )}
         {hidden.size > 0 && (
           <span className="model-status-part" data-testid="model-status-hidden">
-            {hidden.size} hidden
+            {t("model.hidden", { count: hidden.size })}
           </span>
         )}
         {unit !== null && (
-          <label className="model-status-units" title="This format stores no units: choose what the file's numbers mean">
-            Units
+          <label className="model-status-units" title={t("model.unitsTitle")}>
+            {t("core.Units")}
             <select value={unit} onChange={(e) => onUnit(e.target.value as MeshUnit)} data-testid="model-units">
               {MESH_UNITS.map((u) => (
                 <option key={u} value={u}>
-                  {MESH_UNIT_LABEL[u]}
+                  {coreText(MESH_UNIT_LABEL[u])}
                 </option>
               ))}
             </select>
           </label>
         )}
       </div>
-      {/* The corner readout: what the current picks measure. */}
-      {rows.length > 0 && (
+      {/* What the current picks measure, in the app's bottom bar. */}
+      {rows.length > 0 && measureSlot && createPortal(
         <div className="model-measure-panel" data-testid="model-measure-panel">
-          <div className="model-measure-panel-head">
-            <span className="model-measure-panel-title" title={readoutTitle}>
-              {readoutTitle}
-            </span>
-            <button className="btn ghost sm" title="Clear the selection (Esc)" onClick={() => pickInto(null, false)}>
-              ✕
-            </button>
-          </div>
+          <span className="model-measure-panel-title" title={readoutTitle}>
+            {readoutTitle}
+          </span>
           {rows.map((r) => (
             <div className="model-measure-row" key={r.label}>
-              <span className="model-measure-key">{r.label}</span>
-              <span className="model-measure-value" title={r.approx ? "Approximate — measured on the tessellation" : undefined}>
+              <span className="model-measure-key">{coreCounted(r.label)}</span>
+              <span className="model-measure-value" title={r.approx ? t("model.approx") : undefined}>
                 {r.approx ? "≈ " : ""}
                 {r.value}
               </span>
             </div>
           ))}
           {/* Mass depends on a material nobody told the viewer — shown right
-              under the row it feeds, so the number and its assumption stay together. */}
+              after the value it feeds, so the number and its assumption stay together. */}
           {rows.some((r) => r.label === "Mass" || r.label.startsWith("Total mass")) && (
-            <div className="model-measure-row model-measure-density">
-              <span className="model-measure-key">Density</span>
+            <div className="model-measure-row">
+              <span className="model-measure-key">{t("model.density")}</span>
               <span>
                 <input
                   type="number"
@@ -1212,13 +1312,16 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
                     const v = Number(e.target.value);
                     if (Number.isFinite(v) && v > 0) setDensity(v);
                   }}
-                  title="Material density used for Mass — assumed, not read from the file"
-                />{" "}
-                g/cm³
+                  title={t("model.densityTitle")}
+                />{" "}{t("model.densityUnit")}
               </span>
             </div>
           )}
-        </div>
+          <button className="btn ghost sm" title={t("model.clearSelection")} onClick={() => pickInto(null, false)}>
+            ✕
+          </button>
+        </div>,
+        measureSlot,
       )}
     </div>
   );
@@ -1258,24 +1361,6 @@ const ICONS = {
   iso: (
     <svg viewBox="0 0 24 24" width="18" height="18">
       <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12L4 7.5M12 12v9" {...stroke} />
-    </svg>
-  ),
-  top: (
-    <svg viewBox="0 0 24 24" width="18" height="18">
-      <rect x="4" y="4" width="16" height="16" rx="1.5" {...stroke} />
-      <path d="M4 9h16" {...stroke} />
-    </svg>
-  ),
-  front: (
-    <svg viewBox="0 0 24 24" width="18" height="18">
-      <rect x="4" y="4" width="16" height="16" rx="1.5" {...stroke} />
-      <path d="M4 15h16" {...stroke} />
-    </svg>
-  ),
-  right: (
-    <svg viewBox="0 0 24 24" width="18" height="18">
-      <rect x="4" y="4" width="16" height="16" rx="1.5" {...stroke} />
-      <path d="M15 4v16" {...stroke} />
     </svg>
   ),
   upAxis: (
@@ -1326,6 +1411,9 @@ const ICONS = {
     </svg>
   ),
 };
+
+/** The parts a selection touches; free curves and points (F-06) belong to none, so they can't be hidden or isolated. */
+const partsOf = (model: Model3D, refs: readonly SelRef[]): number[] => [...new Set(refs.map((r) => partOf(model, r)))].filter((p) => p !== NO_PART);
 
 function visibleBounds(model: Model3D, hidden: Set<number>) {
   const parts = model.parts.filter((_, i) => !hidden.has(i));

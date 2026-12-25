@@ -2,17 +2,20 @@ import type { Command, Constraint, Entity, LineEntity, Point, PolylineEntity, Tr
 import {
   newConstraintId,
   trimConstraints,
+  withRepointedDimensions,
+  virtualSharpCommands,
   alignTransform,
   applyAlign,
   chamferLines,
   dist,
   extendTo,
   lengthen,
-  filletAllCorners,
+  filletCorners,
+  polylineCornerCommands,
   filletConstraints,
   filletCurveConstraints,
   offsetConstraints,
-  chamferCurves,
+  chamferAngleDistance, chamferCurves,
   filletCurves,
   filletLines,
   filletPolylineCorner,
@@ -32,8 +35,9 @@ import {
 } from "@sketchor/core";
 import { hiddenLayerSet, shownEntity } from "../state/store";
 import { associativeOn } from "./autoConstrain";
-import { parseLength } from "./typedInput";
+import { parseLength, parseLengthChange } from "./typedInput";
 import type { Pick, Tool, ToolContext } from "./tool";
+import { t } from "../i18n";
 
 /**
  * The geometry-editing tools (roadmap T-15/T-16/T-17): trim/extend, split,
@@ -116,7 +120,7 @@ function replaceAll(
     for (const id of changes.remove) commands.push({ type: "remove-constraint", id });
     for (const constraint of [...changes.add, ...(extra?.(finals) ?? [])]) commands.push({ type: "add-constraint", constraint });
   }
-  ctx.commit(commands);
+  ctx.commit(withRepointedDimensions(ctx.doc, commands));
 }
 
 function replaceWith(ctx: ToolContext, original: Entity, pieces: Entity[], extra?: (finals: TrimReplacement[]) => Constraint[]): void {
@@ -135,7 +139,7 @@ export class TrimTool implements Tool {
   private message: string | null = null;
 
   prompt(): string {
-    return this.message ?? "Trim: click or drag a stroke across the pieces to remove (everything visible cuts) — Shift-click near an end to extend it instead";
+    return this.message ?? t("trim.prompt");
   }
   busy(): boolean {
     return false;
@@ -152,7 +156,7 @@ export class TrimTool implements Tool {
     this.message = null;
     const r = trimByFence(visible(ctx), path);
     if (!r) {
-      this.message = "The stroke didn't cross anything that a cutting edge bounds — drag across the pieces to remove";
+      this.message = t("trim.strokeMissed");
       return;
     }
     // Pieces carry placeholder ids `<original>#n`; group them back under their original.
@@ -171,7 +175,7 @@ export class TrimTool implements Tool {
     if (p.shiftKey) {
       const extended = extendTo(target, others, p.world);
       if (!extended) {
-        this.message = "Nothing in the way to extend to — Shift-click nearer the end that should grow, toward a boundary";
+        this.message = t("trim.noBoundary");
         return;
       }
       ctx.execute({ type: "update-entity", entity: extended });
@@ -181,7 +185,7 @@ export class TrimTool implements Tool {
       // H-08: the cutters divide the hatch; the piece under the click goes, the rest stay as hatches.
       const pieces = trimHatch(target, others, p.world);
       if (!pieces) {
-        this.message = "Nothing cuts this hatch here - it needs a boundary or line crossing it to be trimmed";
+        this.message = t("trim.hatchUncut");
         return;
       }
       ctx.commit([{ type: "delete-entities", ids: [target.id] }, ...pieces.map((entity): Command => ({ type: "add-entity", entity }))]);
@@ -189,7 +193,7 @@ export class TrimTool implements Tool {
     }
     const result = trimAt(target, others, p.world);
     if (!result) {
-      this.message = "Nothing cuts this entity here — it needs to cross something to be trimmed";
+      this.message = t("trim.uncut");
       return;
     }
     replaceWith(ctx, target, result.pieces);
@@ -204,7 +208,7 @@ export class TrimTool implements Tool {
 export class SplitTool implements Tool {
   readonly id = "split" as const;
   prompt(): string {
-    return "Split: click the point on a line, arc, circle or polyline where it should be cut";
+    return t("split.click");
   }
   busy(): boolean {
     return false;
@@ -246,9 +250,9 @@ export class FilletTool implements Tool {
 
   prompt(): string {
     if (this.message) return this.message;
-    const r = this.radius > 0 ? `radius ${fmt(this.radius)}` : "radius 0 (sharp corner)";
-    if (this.first) return `Fillet (${r}): click the second line on the side to keep — or type a new radius`;
-    return `Fillet (${r}): type a radius, then click the first line on the side to keep — or click a polyline corner (Enter rounds every corner of the selected polylines)`;
+    const radius = this.radius > 0 ? t("common.radius", { value: fmt(this.radius) }) : t("fillet.sharp");
+    if (this.first) return t("fillet.second", { radius });
+    return t("fillet.first", { radius });
   }
   busy(): boolean {
     return this.first !== null;
@@ -277,10 +281,14 @@ export class FilletTool implements Tool {
       .map((id) => ctx.doc.get(id))
       .filter((en): en is PolylineEntity => !!en && en.type === "polyline");
     if (targets.length === 0 || this.radius <= 0) {
-      this.message = targets.length === 0 ? "Select a polyline first, then Enter rounds all its corners" : "Type a radius first";
+      this.message = targets.length === 0 ? t("fillet.selectPolyline") : t("fillet.typeRadius");
       return true;
     }
-    ctx.commit(targets.map((pl): Command => ({ type: "update-entity", entity: filletAllCorners(pl, this.radius) })));
+    const rounded = targets.map((before) => ({ before, ...filletCorners(before, this.radius) }));
+    ctx.execute({
+      type: "batch",
+      commands: [...rounded.map((r): Command => ({ type: "update-entity", entity: r.polyline })), ...polylineCornerCommands(ctx.doc, rounded)],
+    });
     this.message = null;
     return true;
   }
@@ -293,20 +301,20 @@ export class FilletTool implements Tool {
       const vertex = nearestVertex(target, p.world);
       if (vertex === null) return;
       if (this.radius <= 0) {
-        this.message = "Type a radius to round a polyline corner";
+        this.message = t("fillet.typeRadiusCorner");
         return;
       }
       const rounded = filletPolylineCorner(target, vertex, this.radius);
       if (!rounded) {
-        this.message = "That corner can't take this radius (leg too short, already an arc, or an open end)";
+        this.message = t("fillet.badCorner");
         return;
       }
-      ctx.execute({ type: "update-entity", entity: rounded });
+      ctx.execute({ type: "batch", commands: [{ type: "update-entity", entity: rounded }, ...polylineCornerCommands(ctx.doc, [{ before: target, cut: [vertex] }])] });
       this.first = null;
       return;
     }
     if (target.type !== "line" && target.type !== "arc" && target.type !== "circle" && target.type !== "ellipse" && target.type !== "spline") {
-      this.message = "Fillet works between lines, arcs, circles, ellipses and splines, or on a polyline corner";
+      this.message = t("fillet.unsupported");
       return;
     }
     if (!this.first) {
@@ -317,7 +325,7 @@ export class FilletTool implements Tool {
     if (this.first.entity.type !== "line" || target.type !== "line") {
       const c = filletCurves(this.first.entity, target, this.radius, this.first.at, p.world);
       if (!c) {
-        this.message = "Can't fillet these: no tangent circle of that radius touches both";
+        this.message = t("fillet.noTangent");
         this.first = null;
         return;
       }
@@ -334,7 +342,7 @@ export class FilletTool implements Tool {
     }
     const r = filletLines(this.first.entity, target, this.radius, this.first.at, p.world);
     if (!r) {
-      this.message = "Can't fillet these: parallel lines, or the radius is too large for them";
+      this.message = t("fillet.parallel");
       this.first = null;
       return;
     }
@@ -344,6 +352,8 @@ export class FilletTool implements Tool {
     ];
     const arc = r.arc ? { ...r.arc, id: newEntityId() } : null;
     if (arc) commands.push({ type: "add-entity", entity: arc });
+    // SK-07: what was measured to the old corner stays on it.
+    if (r.arc) commands.push(...virtualSharpCommands(ctx.doc, [this.first.entity, target], [r.line1, r.line2]));
     // T-46: tangent + coincident (+ radius dimension) so the corner stays rounded when the lines move.
     if (associativeOn())
       for (const constraint of filletConstraints(r.line1, r.line2, arc, true)) commands.push({ type: "add-constraint", constraint });
@@ -360,13 +370,24 @@ export class FilletTool implements Tool {
 export class ChamferTool implements Tool {
   readonly id = "chamfer" as const;
   distance = 0;
+  /** Distance along the second line when it differs ("5;8"; a comma would read as a typed point); null = the same as the first. */
+  second: number | null = null;
+  /** Distance + angle ("5<45"): degrees between the chamfer and the first line, instead of a second distance. */
+  angle: number | null = null;
   private first: { entity: Entity; at: Point } | null = null;
   private message: string | null = null;
 
   prompt(): string {
     if (this.message) return this.message;
-    const d = `distance ${fmt(this.distance)}`;
-    return this.first ? `Chamfer (${d}): click the second line on the side to keep` : `Chamfer (${d}): type a distance, then click the first line on the side to keep`;
+    const size =
+      this.angle !== null
+        ? t("chamfer.distanceAngle", { distance: fmt(this.distance), angle: fmt(this.angle) })
+        : this.second === null
+          ? t("common.distance", { value: fmt(this.distance) })
+          : t("chamfer.distances", { first: fmt(this.distance), second: fmt(this.second) });
+    return this.first
+      ? t("chamfer.second", { size })
+      : t("chamfer.first", { size });
   }
   busy(): boolean {
     return this.first !== null;
@@ -379,17 +400,31 @@ export class ChamferTool implements Tool {
     this.message = null;
   }
   typed(ctx: ToolContext, text: string): boolean {
-    const d = parseLength(text, ctx.displayUnit());
-    if (d === null || d < 0) return false;
+    if (text.includes("<")) {
+      const [length, degrees, extra] = text.split("<");
+      const d = parseLength(length, ctx.displayUnit());
+      const a = degrees.trim() === "" ? NaN : Number(degrees);
+      if (extra !== undefined || d === null || !(d >= 0) || !(a > 0 && a < 180)) return false;
+      this.distance = d;
+      this.second = null;
+      this.angle = a;
+      this.message = null;
+      return true;
+    }
+    const parts = text.split(";").map((t) => parseLength(t, ctx.displayUnit()));
+    const [d, e] = parts;
+    if (parts.length > 2 || parts.some((v) => v === null || v < 0) || d === null || d === undefined) return false;
     this.distance = d;
+    this.second = e === undefined || e === d ? null : e;
+    this.angle = null;
     this.message = null;
     return true;
   }
   pick(ctx: ToolContext, p: Pick): void {
     this.message = null;
     const target = entityAt(ctx, p.world);
-    if (!target || (target.type !== "line" && target.type !== "arc" && target.type !== "circle")) {
-      if (target) this.message = "Chamfer works between lines, arcs and circles";
+    if (!target || !["line", "arc", "circle", "ellipse", "spline"].includes(target.type)) {
+      if (target) this.message = t("chamfer.unsupported");
       return;
     }
     if (!this.first) {
@@ -397,15 +432,26 @@ export class ChamferTool implements Tool {
       return;
     }
     if (this.first.entity.id === target.id) return;
-    if (this.distance <= 0) {
-      this.message = "Type a chamfer distance first";
+    let d2 = this.second ?? this.distance;
+    if (this.angle !== null && this.distance > 0) {
+      const first = this.first.entity;
+      const computed = first.type === "line" && target.type === "line" ? chamferAngleDistance(first, target, this.distance, (this.angle * Math.PI) / 180, this.first.at, p.world) : null;
+      if (computed === null) {
+        this.message = first.type === "line" && target.type === "line" ? t("chamfer.angleMisses") : t("chamfer.angleLines");
+        this.first = null;
+        return;
+      }
+      d2 = computed;
+    }
+    if (this.distance <= 0 || d2 <= 0) {
+      this.message = t("chamfer.typeDistance");
       return;
     }
     if (this.first.entity.type !== "line" || target.type !== "line") {
-      // T-17: distances are measured along each curve from where they meet; a circle is not trimmed.
-      const c = chamferCurves(this.first.entity, target, this.distance, this.distance, this.first.at, p.world);
+      // T-17: distances are measured along each curve from where they meet; a closed curve is not trimmed.
+      const c = chamferCurves(this.first.entity, target, this.distance, d2, this.first.at, p.world);
       if (!c) {
-        this.message = "Can't chamfer these: they don't meet, or the distance is too large for them";
+        this.message = t("chamfer.noMeet");
         this.first = null;
         return;
       }
@@ -417,9 +463,9 @@ export class ChamferTool implements Tool {
       this.first = null;
       return;
     }
-    const r = chamferLines(this.first.entity as LineEntity, target, this.distance, this.distance, this.first.at, p.world);
+    const r = chamferLines(this.first.entity as LineEntity, target, this.distance, d2, this.first.at, p.world);
     if (!r || !r.chamfer) {
-      this.message = "Can't chamfer these: parallel lines, or the distance is too large for them";
+      this.message = t("chamfer.parallel");
       this.first = null;
       return;
     }
@@ -427,6 +473,8 @@ export class ChamferTool implements Tool {
       { type: "update-entity", entity: r.line1 },
       { type: "update-entity", entity: r.line2 },
       { type: "add-entity", entity: { ...r.chamfer, id: newEntityId() } },
+      // SK-07: what was measured to the old corner stays on it.
+      ...virtualSharpCommands(ctx.doc, [this.first.entity as LineEntity, target as LineEntity], [r.line1, r.line2]),
     ]);
     this.first = null;
   }
@@ -467,15 +515,15 @@ export class OffsetTool implements Tool {
 
   prompt(): string {
     if (this.message) return this.message;
-    const g = this.gap === "round" ? ", round corners" : "";
-    const tabs = " (Tab: distance/through, Shift+Tab: round/extend corners)";
+    const corners = this.gap === "round" ? t("offset.round") : "";
+    const modes = t("offset.modes");
     if (this.through) {
-      if (this.target) return `Offset through point${g}: click the point the copy passes through`;
-      return `Offset through point${g}: click the entity to offset${tabs}`;
+      if (this.target) return t("offset.throughPoint", { corners });
+      return t("offset.throughEntity", { corners, modes });
     }
-    const d = this.distance > 0 ? `distance ${fmt(this.distance)}` : "no distance yet";
-    if (this.target) return `Offset (${d}${g}): click the side the copy goes on`;
-    return `Offset (${d}${g}): type the distance, then click the entity to offset${tabs}`;
+    const distance = this.distance > 0 ? t("common.distance", { value: fmt(this.distance) }) : t("offset.noDistance");
+    if (this.target) return t("offset.side", { distance, corners });
+    return t("offset.entity", { distance, corners, modes });
   }
   key(ctx: ToolContext, e: KeyboardEvent): boolean {
     if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey) return false;
@@ -507,13 +555,13 @@ export class OffsetTool implements Tool {
     this.message = null;
     if (!this.target) {
       if (this.distance <= 0 && !this.through) {
-        this.message = "Type the offset distance first (or Tab for through-point mode)";
+        this.message = t("offset.typeDistance");
         return;
       }
       const e = entityAt(ctx, p.world);
       if (!e) return;
       if (!["line", "circle", "arc", "polyline"].includes(e.type)) {
-        this.message = "Offset works on lines, arcs, circles and polylines";
+        this.message = t("offset.unsupported");
         return;
       }
       this.target = e;
@@ -522,8 +570,8 @@ export class OffsetTool implements Tool {
     const copy = this.copyFor(this.target, this.through ? p.point : p.world);
     if (!copy) {
       this.message = this.through
-        ? "That point is on the entity, or the offset collapses the shape"
-        : "That offset collapses the shape — try a smaller distance or the other side";
+        ? t("offset.badPoint")
+        : t("offset.collapses");
       this.target = null;
       return;
     }
@@ -552,7 +600,7 @@ export class ZoomWindowTool implements Tool {
   readonly id = "zoom" as const;
   private first: Point | null = null;
   prompt(): string {
-    return this.first ? "Specify the opposite corner of the area to zoom into" : "Zoom window: specify the first corner";
+    return this.first ? t("zoomwindow.second") : t("zoomwindow.first");
   }
   busy(): boolean {
     return this.first !== null;
@@ -596,8 +644,8 @@ export class DivideTool implements Tool {
   private message: string | null = null;
   prompt(): string {
     if (this.message) return this.message;
-    const how = this.spacing > 0 ? `every ${fmt(this.spacing)}` : `${this.divisions} equal parts`;
-    return `Divide (${how}): type a count or a spacing, then click a line, arc, circle or polyline`;
+    const how = this.spacing > 0 ? t("common.every", { spacing: fmt(this.spacing) }) : t("divide.parts", { count: this.divisions });
+    return t("divide.click", { how });
   }
   busy(): boolean {
     return false;
@@ -628,7 +676,7 @@ export class DivideTool implements Tool {
     if (!target) return;
     const points = pointsAlong(target, this.spacing > 0 ? { spacing: this.spacing } : { divisions: this.divisions });
     if (points.length === 0) {
-      this.message = "Nothing to divide here";
+      this.message = t("divide.nothing");
       return;
     }
     const layer = target.layer !== undefined ? { layer: target.layer } : {};
@@ -652,13 +700,13 @@ export class AlignTool implements Tool {
   private picks: Point[] = [];
 
   prompt(ctx: ToolContext): string {
-    if (ctx.selection().length === 0) return "Align: select what to align first (click an object)";
+    if (ctx.selection().length === 0) return t("align.selectFirst");
     const n = this.picks.length;
     return [
-      "Align: specify the first source point (on the selection)",
-      "Specify its destination",
-      "Specify the second source point",
-      "Specify its destination (Ctrl-click to scale so both pairs match exactly)",
+      t("align.source1"),
+      t("align.destination1"),
+      t("align.source2"),
+      t("align.destination2"),
     ][n];
   }
   busy(): boolean {
@@ -715,8 +763,8 @@ export class LengthenTool implements Tool {
   prompt(): string {
     if (this.message) return this.message;
     const m = this.mode;
-    const how = m.kind === "percent" ? `to ${m.value}%` : m.kind === "total" ? `to ${fmt(m.value)} total` : `by ${m.value >= 0 ? "+" : ""}${fmt(m.value)}`;
-    return `Lengthen (${how}): type +delta, -delta, a total length or a percentage, then click a line or arc near the end to change`;
+    const how = m.kind === "percent" ? t("lengthen.percent", { value: m.value }) : m.kind === "total" ? t("lengthen.total", { value: fmt(m.value) }) : t("lengthen.delta", { value: `${m.value >= 0 ? "+" : ""}${fmt(m.value)}` });
+    return t("lengthen.click", { how });
   }
   busy(): boolean {
     return false;
@@ -728,17 +776,9 @@ export class LengthenTool implements Tool {
     this.message = null;
   }
   typed(ctx: ToolContext, text: string): boolean {
-    const t = text.trim();
-    if (t.endsWith("%")) {
-      const v = Number(t.slice(0, -1));
-      if (!Number.isFinite(v) || v <= 0) return false;
-      this.mode = { kind: "percent", value: v };
-      return true;
-    }
-    const signed = t.startsWith("+") || t.startsWith("-");
-    const v = parseLength(signed ? t.slice(1) : t, ctx.displayUnit());
-    if (v === null || v <= 0) return false;
-    this.mode = signed ? { kind: "delta", value: t.startsWith("-") ? -v : v } : { kind: "total", value: v };
+    const mode = parseLengthChange(text, ctx.displayUnit());
+    if (!mode) return false;
+    this.mode = mode;
     this.message = null;
     return true;
   }
@@ -748,7 +788,7 @@ export class LengthenTool implements Tool {
     if (!target) return;
     const out = lengthen(target, this.mode, p.world);
     if (!out) {
-      this.message = "Can't lengthen that: closed shape, or the change would remove it entirely";
+      this.message = t("lengthen.fails");
       return;
     }
     ctx.execute({ type: "update-entity", entity: out });
@@ -771,10 +811,10 @@ export class StretchTool implements Tool {
 
   prompt(): string {
     return [
-      "Stretch: specify the first corner of the crossing box (around the ends to move)",
-      "Specify the opposite corner",
-      "Specify the base point",
-      "Specify the destination — or type @dx,dy / a distance",
+      t("stretch.first"),
+      t("common.oppositeCorner"),
+      t("stretch.base"),
+      t("stretch.destination"),
     ][this.picks.length];
   }
   busy(): boolean {
@@ -830,8 +870,8 @@ export class MatchTool implements Tool {
 
   prompt(): string {
     return this.source
-      ? `Match: click the entities that should take ${describeProps(this.source)} (Esc when done)`
-      : "Match properties: click the source entity";
+      ? t("match.targets", { properties: describeProps(this.source) })
+      : t("match.source");
   }
   busy(): boolean {
     return this.source !== null;
@@ -864,10 +904,10 @@ export class MatchTool implements Tool {
 }
 
 function describeProps(e: Entity): string {
-  const parts = [`layer ${layerOf(e)}`];
-  if (e.color) parts.push(`colour ${e.color}`);
-  if (e.linetype) parts.push(`linetype ${e.linetype}`);
-  if (e.construction) parts.push("construction");
+  const parts = [t("match.layer", { name: layerOf(e) })];
+  if (e.color) parts.push(t("match.color", { color: e.color }));
+  if (e.linetype) parts.push(t("match.linetype", { name: e.linetype }));
+  if (e.construction) parts.push(t("match.construction"));
   return parts.join(", ");
 }
 

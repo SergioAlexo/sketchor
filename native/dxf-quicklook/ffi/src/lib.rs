@@ -7,6 +7,8 @@
 //! separately heap-allocated. The caller must hand the exact pointer back to
 //! `dxf_projection_free` once; passing null is a no-op.
 
+mod preview;
+
 use std::ptr::slice_from_raw_parts_mut;
 use std::slice;
 
@@ -59,8 +61,12 @@ pub unsafe extern "C" fn dxf_project(
         return std::ptr::null_mut();
     };
 
-    let shapes = dxf_parse::parse(s);
-    let proj = dxf_parse::project(&shapes, size, pad);
+    projection(&dxf_parse::parse(s), size, pad)
+}
+
+/// Fits `shapes` into the box and hands them over as the C struct.
+fn projection(shapes: &[dxf_parse::Shape], size: f64, pad: f64) -> *mut DxfProjection {
+    let proj = dxf_parse::project(shapes, size, pad);
 
     let lines: Box<[DxfLine]> = proj
         .lines

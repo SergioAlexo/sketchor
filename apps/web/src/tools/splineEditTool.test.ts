@@ -56,6 +56,16 @@ describe("SplineEditTool", () => {
     expect(commands).toEqual([]);
   });
 
+  it("claims its own words from the command line only with a spline to act on, and `polyline 0.1` converts it", () => {
+    const { ctx, commands } = setup();
+    const tool = new SplineEditTool();
+    for (const line of ["polyline 0.1", "polyline", "CV", " rebuild 8"]) expect(tool.claims(ctx, line), line).toBe(true);
+    for (const line of ["pl", "line", "polygon", "10,20", ""]) expect(tool.claims(ctx, line), line).toBe(false);
+    expect(tool.claims(setup([]).ctx, "polyline")).toBe(false);
+    expect(tool.typed(ctx, "polyline 0.1")).toBe(true);
+    expect(commands.map((c) => c.type)).toEqual(["delete-entities", "add-entity"]);
+  });
+
   it("typed rebuild N rewrites the selected spline with N control points; junk is refused", () => {
     const { ctx, commands } = setup();
     const tool = new SplineEditTool();

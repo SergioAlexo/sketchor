@@ -3,7 +3,8 @@ import { BUILTIN_LINETYPES } from "./linetypes";
 /**
  * SVG styling (SV-03): the pure half of how an imported element gets its
  * stroke / fill / dash / width. Presentation attributes < `<style>` rules
- * (by specificity, then source order) < the `style=""` attribute. Selector
+ * (by specificity, then source order) < the `style=""` attribute, then the
+ * `!important` ones of the rules and of `style=""` in the same order. Selector
  * *matching* is the browser's own `Element.matches` (see svg.ts) — this file
  * only parses the sheet and orders the rules, so there is no CSS engine here.
  */
@@ -13,7 +14,24 @@ export type Declarations = Record<string, string>;
 /** The properties the importer maps; everything else in a style is ignored. */
 export const STYLE_PROPS = ["stroke", "fill", "stroke-width", "stroke-dasharray", "display", "visibility", "opacity", "color", "fill-opacity", "stroke-opacity", "font-size", "text-anchor", "font-family"] as const;
 /** Inherited through `<g>` (display and opacity are not). */
-export const INHERITED_PROPS = new Set(["stroke", "fill", "stroke-width", "stroke-dasharray", "visibility", "color", "font-size", "text-anchor", "font-family"]);
+export const INHERITED_PROPS = new Set(["stroke", "fill", "stroke-width", "stroke-dasharray", "visibility", "color", "fill-opacity", "stroke-opacity", "font-size", "text-anchor", "font-family"]);
+
+/** Just the declarations of `text` marked `!important`: they win over every one that is not, wherever it stands. */
+export function importantDeclarations(text: string): Declarations {
+  return parseDeclarations(
+    text
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .split(";")
+      .filter((d) => /!\s*important\s*$/i.test(d))
+      .join(";"),
+  );
+}
+
+/** An SVG opacity (`0.5`, `50%`), clamped to 0…1; anything else is opaque. */
+export function parseOpacity(value: string | undefined): number {
+  const m = /^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(%?)\s*$/i.exec(value ?? "");
+  return m ? Math.min(1, Math.max(0, parseFloat(m[1]) / (m[2] ? 100 : 1))) : 1;
+}
 
 /** `a:b; c:d` → `{a:"b", c:"d"}` (lower-cased names, `!important` stripped, tolerant of junk). */
 export function parseDeclarations(text: string): Declarations {
@@ -34,6 +52,8 @@ export function parseDeclarations(text: string): Declarations {
 export interface StyleRule {
   selector: string;
   decls: Declarations;
+  /** The `!important` ones among them. */
+  important: Declarations;
   specificity: number;
   order: number;
 }
@@ -79,9 +99,10 @@ export function parseStyleSheet(text: string, firstOrder = 0): StyleRule[] {
     const close = css.indexOf("}", open);
     if (close < 0) break;
     const decls = parseDeclarations(css.slice(open + 1, close));
+    const important = importantDeclarations(css.slice(open + 1, close));
     for (const sel of css.slice(i, open).split(",")) {
       const selector = sel.trim();
-      if (selector && Object.keys(decls).length) rules.push({ selector, decls, specificity: specificity(selector), order: order++ });
+      if (selector && Object.keys(decls).length) rules.push({ selector, decls, important, specificity: specificity(selector), order: order++ });
     }
     i = close + 1;
   }
@@ -155,6 +176,20 @@ export function nearestLinetype(dashMm: number[]): string {
     }
   }
   return best;
+}
+
+/**
+ * SV-04: a CSS `font-family` list → the text style an imported text should use: the first family (quotes and
+ * `!important` stripped) as a system font (`ttf:<family>`), named after the family with the characters a DXF
+ * table name cannot hold replaced. Null when the list is empty or unusable.
+ */
+export function fontFamilyStyle(value: string | undefined): { name: string; font: string } | null {
+  if (!value) return null;
+  const first = value.replace(/!important/i, "").split(",")[0]?.trim().replace(/^(['"])(.*)\1$/, "$2").trim() ?? "";
+  if (!first || first.length > 64 || /^(inherit|initial|unset|revert)$/i.test(first)) return null;
+  const name = first.replace(/[<>/\\":;?*|,=`\r\n]/g, "_");
+  if (name.toLowerCase() === "standard") return null;
+  return { name, font: `ttf:${first}` };
 }
 
 /** A CSS `font-size` in user units (px = unitless; pt/mm/cm/in converted at 96 dpi, `em` against 16); null when unusable. */

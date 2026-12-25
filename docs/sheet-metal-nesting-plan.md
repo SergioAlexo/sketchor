@@ -48,7 +48,7 @@ G-code follows the app's own global unit. N-44's round-trip (emit → the existi
 profiles** (LinuxCNC/Mach3/4/plasma — no profile picker or editor UI yet), and
 **N-43's on-canvas toolpath preview** with dashed rapids (export-only, no preview).
 
-**Critical fix found while building N-14's own perf test** (`packages/plugin-nest/src/nfp.ts`):
+**Critical fix found while building N-14's own perf test** (`packages/plugin-nest/src/trueShape/nfp.ts`):
 the engine's NFP-vertex candidates were computed with no spacing/kerf allowance at
 all, so the instant `spacing > 0` — the ordinary case, every real job has *some*
 kerf or handling gap — every touching candidate was rejected by the spacing-aware
@@ -61,7 +61,7 @@ N-10/12/13/30/31/40/41 — the existing overlap/inside-sheet tests never caught 
 because 4 correctly-non-overlapping parts still "pass" those checks; only a
 packing-*density* assertion (now in `trueNest.test.ts`) catches it.
 
-**N-14** (`packages/plugin-nest/src/search.ts`) — Quick/Normal/Thorough search.
+**N-14** (`packages/plugin-nest/src/trueShape/search.ts`) — Quick/Normal/Thorough search.
 "Quick" is exactly the previous single deterministic pass (no behaviour change
 unless a job opts in). "Normal"/"Thorough" spend a time budget (3s/15s) trying
 alternate instance orderings (area-ascending, bbox-descending, then seeded
@@ -110,7 +110,7 @@ Goal: select parts, enter quantities, nest them true-shape onto any number of sh
 
 | Piece | Where | State |
 |---|---|---|
-| Nesting engine | `packages/plugin-nest/src/nest.ts` | Bottom-left-fill on bounding-box candidates; holes ignored; one sheet size; one global rotation mode; 400-instance cap |
+| Nesting engine | `packages/plugin-nest/src/nest.ts` (removed 2026-12-24, RN-90) | Bottom-left-fill on bounding-box candidates; holes ignored; one sheet size; one global rotation mode; 400-instance cap |
 | Nest panel | `apps/web/src/plugins/builtins/nestPlugin.ts` | Sheet presets, spacing, "Nest" layer output |
 | G-code | `packages/plugin-gcode/src/parse.ts` | Reader only — no writer |
 | PDF | `packages/core/src/pdf.ts`, `entitiesPdf.ts` (`PdfBuilder`, `drawEntitiesToPdf`) | Tested, used by the truck planner |

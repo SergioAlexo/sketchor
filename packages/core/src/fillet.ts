@@ -119,13 +119,27 @@ export function chamferLines(l1: LineEntity, l2: LineEntity, d1: number, d2: num
   };
 }
 
-function inherit(e: LineEntity): { layer?: string; color?: string; linetype?: string; lineweight?: number; linetypeScale?: number; construction?: boolean } {
-  const out: { layer?: string; color?: string; linetype?: string; lineweight?: number; linetypeScale?: number; construction?: boolean } = {};
+/**
+ * The distance to cut along `l2` so the chamfer, starting `d1` from the corner along `l1`, makes `angle` radians
+ * with `l1` (the distance + angle method). Null when the lines have no corner or that chamfer would never reach `l2`.
+ */
+export function chamferAngleDistance(l1: LineEntity, l2: LineEntity, d1: number, angle: number, near1: Point, near2: Point): number | null {
+  const c = cornerOf(l1, l2, near1, near2);
+  if (!c || !(d1 > 0) || !(angle > 0)) return null;
+  const corner = Math.acos(Math.max(-1, Math.min(1, c.d1.x * c.d2.x + c.d1.y * c.d2.y)));
+  // The triangle's third angle has to be left over.
+  if (corner + angle >= Math.PI - 1e-9) return null;
+  return (d1 * Math.sin(angle)) / Math.sin(corner + angle);
+}
+
+function inherit(e: LineEntity): { layer?: string; color?: string; linetype?: string; lineweight?: number; linetypeScale?: number; transparency?: number; construction?: boolean } {
+  const out: { layer?: string; color?: string; linetype?: string; lineweight?: number; linetypeScale?: number; transparency?: number; construction?: boolean } = {};
   if (e.layer !== undefined) out.layer = e.layer;
   if (e.color !== undefined) out.color = e.color;
   if (e.linetype !== undefined) out.linetype = e.linetype;
   if (e.lineweight !== undefined) out.lineweight = e.lineweight;
   if (e.linetypeScale !== undefined) out.linetypeScale = e.linetypeScale;
+  if (e.transparency !== undefined) out.transparency = e.transparency;
   if (e.construction !== undefined) out.construction = e.construction;
   return out;
 }
@@ -174,7 +188,13 @@ export function filletPolylineCorner(pl: PolylineEntity, vertex: number, radius:
 
 /** Rounds every corner of a polyline that can take the radius; corners that can't are left sharp. */
 export function filletAllCorners(pl: PolylineEntity, radius: number): PolylineEntity {
+  return filletCorners(pl, radius).polyline;
+}
+
+/** {@link filletAllCorners} that also says which of the original vertices were rounded. */
+export function filletCorners(pl: PolylineEntity, radius: number): { polyline: PolylineEntity; cut: number[] } {
   let out = pl;
+  const cut: number[] = [];
   // Each success inserts a vertex; walk by original corner, adjusting the index.
   let i = 0;
   let remaining = pl.points.length;
@@ -182,11 +202,12 @@ export function filletAllCorners(pl: PolylineEntity, radius: number): PolylineEn
     const r = filletPolylineCorner(out, i, radius);
     if (r) {
       out = r;
+      cut.push(pl.points.length - remaining);
       i += 2;
     } else {
       i += 1;
     }
     remaining -= 1;
   }
-  return out;
+  return { polyline: out, cut };
 }

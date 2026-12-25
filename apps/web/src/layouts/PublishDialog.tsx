@@ -2,6 +2,7 @@ import { useState } from "react";
 import { layoutList, type PlotStyle } from "@sketchor/core";
 import { doc } from "../state/store";
 import { publishLayouts } from "./publish";
+import { t } from "../i18n";
 
 /**
  * L-06: which sheets go into the PDF, and optionally one plot style for all of them. Pages come out in tab order,
@@ -23,12 +24,12 @@ export function PublishDialog({ current, onClose }: { current: string | null; on
 
   return (
     <div className="fill-panel" data-testid="publish-dialog" style={{ minWidth: 300, top: "15%", position: "fixed" }}>
-      <strong>Publish sheets to one PDF</strong>
+      <strong>{t("publish.heading")}</strong>
       <div className="fill-row">
-        <button className="btn ghost sm" data-testid="publish-all" onClick={() => setPicked(new Set(names))}>All</button>
-        <button className="btn ghost sm" data-testid="publish-none" onClick={() => setPicked(new Set())}>None</button>
+        <button className="btn ghost sm" data-testid="publish-all" onClick={() => setPicked(new Set(names))}>{t("publish.all")}</button>
+        <button className="btn ghost sm" data-testid="publish-none" onClick={() => setPicked(new Set())}>{t("publish.none")}</button>
         {current && (
-          <button className="btn ghost sm" data-testid="publish-current" onClick={() => setPicked(new Set([current]))}>Current only</button>
+          <button className="btn ghost sm" data-testid="publish-current" onClick={() => setPicked(new Set([current]))}>{t("publish.current")}</button>
         )}
       </div>
       {names.map((n) => (
@@ -40,20 +41,20 @@ export function PublishDialog({ current, onClose }: { current: string | null; on
       ))}
       <div className="fill-row">
         <label>
-          Plot style{" "}
+          {t("pagesetup.plotStyle")}{" "}
           <select value={style} data-testid="publish-style" onChange={(e) => setStyle(e.target.value as PlotStyle | "")}>
-            <option value="">As each page setup says</option>
-            <option value="as displayed">As displayed</option>
-            <option value="monochrome">Monochrome</option>
-            <option value="grayscale">Grayscale</option>
+            <option value="">{t("publish.asPage")}</option>
+            <option value="as displayed">{t("publish.asDisplayed")}</option>
+            <option value="monochrome">{t("publish.monochrome")}</option>
+            <option value="grayscale">{t("publish.grayscale")}</option>
           </select>
         </label>
       </div>
       <div className="fill-row">
         <button className="btn" data-testid="publish-ok" disabled={chosen.length === 0} onClick={publish}>
-          Publish {chosen.length} sheet{chosen.length === 1 ? "" : "s"}
+          {t("publish.go", { count: chosen.length })}
         </button>
-        <button className="btn ghost" onClick={onClose}>Cancel</button>
+        <button className="btn ghost" onClick={onClose}>{t("common.cancel")}</button>
       </div>
     </div>
   );

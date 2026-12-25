@@ -2,6 +2,22 @@
 
 Modern parametric 2D sketching — web-first, desktop-capable, designed for AI integration from day one.
 
+## Android
+
+Sketchor also builds as an Android app (Android 7+) with the same UI. Open files with its Open button, or
+from another app with "Open with" / "Share". Saving asks where to put the file each time, and printing
+opens the system print dialog. Updates are not installed for you: "Open download page" fetches the new APK,
+and Android asks you to install it.
+
+```bash
+cd apps/web
+npx tauri android build --apk --target aarch64
+```
+
+This needs the Android SDK and NDK (`ANDROID_HOME`, `NDK_HOME`) and `rustup target add aarch64-linux-android`.
+The `android` GitHub workflow builds the APK too. Without a release key the APK is signed with the build
+machine's debug key, so Android will not install it over an APK built on another machine.
+
 ## Run it
 
 ```bash
@@ -122,9 +138,11 @@ plus spacing) or **around a circle** (count, sweep angle, centre, and whether
 copies rotate to follow the arc). A full 360° sweep divides by the instance
 count rather than count−1, so it doesn't stack a duplicate on the original.
 
-Copies are ordinary independent entities added in a single undoable step —
-there's no live array object linking them back to the source, so each copy is
-editable afterwards like anything else.
+Copies are ordinary entities added in a single undoable step, so each can be
+edited like anything else. The array is also remembered: select any of its
+members and the panel shows its values again — **Update** respaces or recounts
+it (existing copies keep their identity), **Explode** forgets the array and
+keeps the copies. Editing an original updates its copies.
 
 ### Measure tool
 
@@ -152,8 +170,8 @@ apps/web/src-tauri  Tauri 2 shell -> same UI as a local desktop app
 The one rule that everything else hangs on: **the document is only ever
 mutated through serializable `Command` values** (`add-entity`,
 `delete-entities`, `move-entities`, ...). The `CommandBus` applies them,
-derives inverses for undo/redo, and notifies subscribers. Tools, the future
-constraint solver, and the future AI assistant are all just command
+derives inverses for undo/redo, and notifies subscribers. Tools, the
+constraint solver and the AI assistant are all just command
 producers — none of them get special access.
 
 Try it in the browser console: `window.sketchor.bus.execute({...})`.
@@ -197,6 +215,28 @@ constraint tangent L1 C1   # geometric relationship
 dim L1 length = width      # driven/driving dimension
 ```
 
+## Assistant
+
+The speech-bubble button (or `ai` on the command line, or the command palette)
+opens a chat with Claude about the drawing in the current tab: "draw a 40x20
+slot centered on the origin". It works on a copy. What it suggests is drawn
+dashed over the drawing - new, changed and removed parts each in their own
+colour - and nothing changes until you press **Accept**, which is one undo
+step. If the drawing changed meanwhile in a way that matters, the suggestion is
+dropped instead of applied.
+
+- It needs your own Anthropic API key, and usage is billed to that account. The
+  key is kept for the session only; "Remember on this device" stores it
+  **unencrypted** in the browser's or app's local storage, and "Forget key"
+  removes it. It is never saved with a drawing or sent anywhere but to
+  `api.anthropic.com`.
+- Nothing is sent until you press Send. Then your messages and what the
+  assistant reads of this drawing (geometry, text, names, layers, the selection)
+  go to Anthropic. Pictures and file names do not.
+- It has no access to files, the network or other tabs. Text inside a drawing is
+  treated as data, but a drawing from a stranger can still try to mislead it:
+  look at the preview before accepting.
+
 ## File formats
 
 Sketchor has no proprietary file format — everything is a standard interchange
@@ -229,7 +269,8 @@ elsewhere. Opening a file that's already open in a tab switches to that tab
 - **BREP / 3DM** - OpenCascade `.brep`/`.brp` (same wasm as STEP) and Rhino
   `.3dm` (rhino3dm, MIT - see `/NOTICE.md`). A 3dm shows its Breps through
   the render meshes Rhino saved (each Brep face stays one pickable face),
-  plus meshes and extrusions; curves, points, blocks and SubD are not drawn yet.
+  meshes, extrusions, block instances, curves and points (both can be picked and measured),
+  and SubD as an approximate mesh; annotations are not drawn.
 - **2D from 3D** - select a flat face in a model tab and press *To 2D*: its
   outline (lines, arcs, circles at true size, at the origin) opens in a new
   2D tab, ready to save as DXF for the laser.
@@ -322,14 +363,33 @@ same shell extension that previews DXF: for any model Sketchor has rendered
 once (opened, or browsed past) it's the exact shaded isometric picture;
 for a STEP file it has never seen, a wireframe read straight from the file's
 edges — assembly placements resolved — so the icon still shows the shape.
-Opening the file upgrades the icon to the shaded version. Windows needs a
+Opening the file upgrades the icon to the shaded version. **STL and 3MF**
+files get a shaded picture right away (a 3MF shows the thumbnail its slicer
+saved, if it has one), and **Rhino 3DM** files the preview Rhino saved in them.
+If another program already previews one of these (Windows itself does 3MF), its
+picture stays. Windows needs a
 one-time administrator approval before Explorer will consult the handler
 for a file type: the installer asks for it, and if that was skipped (or the
 update arrived silently) Sketchor asks at its next launch — one "Registry
 Editor" prompt, then never again. Declining is respected for a week.
 
-There is no SAT or Parasolid support: those are proprietary kernels with no
-open-source reader. Export STEP from the source CAD instead (Onshape does).
+**SolidWorks and Inventor** files open too, with limits:
+
+| File | What you see |
+|---|---|
+| `.sldprt` | the 3D display mesh SolidWorks saved in the file (not exact geometry) |
+| `.sldasm` | the same meshes, placed as a component tree; suppressed and hidden components are left out |
+| `.slddrw`, `.ipt`, `.iam`, `.idw` | the preview picture saved in the file, only |
+
+Their thumbnails in the file browser are that saved preview, and so are their
+Windows Explorer icons unless the CAD program's own thumbnail handler is
+installed, which keeps precedence. Finder icons are not covered. Parasolid (`.x_t`, `.x_b`) and SAT are not
+supported yet: export STEP from the source CAD instead.
+
+**Double-click** opens DXF, DWG, SVG, EPS/AI, STEP, IGES, STL, 3MF and 3DM files
+in the desktop app. A theme file named `*.sketchor-theme` opens too, and asks
+before it is installed. Windows looks only at the last extension, so a
+`*.sketchor-theme.json` needs "Open with", a drop on the window, or renaming.
 
 ### The file browser
 
@@ -465,17 +525,18 @@ never which one. Dev builds send nothing unless `VITE_METRICS_DEV=1`.
 
 ## Roadmap
 
-1. **More geometry** — ellipses and splines; hatch patterns; blocks.
-2. **Parametric constraints** — *the solver is in* (see below). What is
-   left is the layer above it: tools to create constraints by picking
-   geometry, glyphs that show which constraints exist, and driving
-   dimensions you can double-click and retype.
-3. **AI assistant** — a chat panel backed by the Claude API with tool
-   definitions that emit `Command[]` proposals ("draw a 40x20 slot centered
-   on the origin"). Proposals render as dashed previews; the user accepts or
-   rejects. The command log doubles as conversation context.
-4. **Rendering scale-up** — swap the Canvas2D renderer for WebGPU behind the
-   same `render()` interface once drawings get large.
+Ellipses, splines, hatches, blocks, constraints with driving dimensions, and
+the command line / MCP server for AI agents (`packages/cli`) are in. The
+detailed plans, with what is done and what is still open, are
+[`docs/cad-fidelity-plan.md`](docs/cad-fidelity-plan.md),
+[`docs/sketching-tools-roadmap.md`](docs/sketching-tools-roadmap.md) and
+[`docs/peer-research-roadmap.md`](docs/peer-research-roadmap.md). One larger
+thing is still open: **rendering scale-up**. The bulk strokes of big drawings can
+be drawn with WebGPU behind the same `render()` interface ("GPU drawing
+(experimental)" in the update menu, off by default). It covers hatch
+patterns and solid fills too, and an edit updates only what changed. Open: turning
+it on by default, which needs checks on more graphics cards and browsers. Text stays
+on the canvas.
 
 ## Contributing
 

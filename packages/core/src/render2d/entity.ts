@@ -1,16 +1,24 @@
-import type { Entity } from "../entities";
-import { entityPoints, polylineSegments, textWidth } from "../entities";
-import { bulgeToArc } from "../geometry";
-import { kindTessellate } from "../kinds/registry";
+import { shownText } from "../dimensions/context";
+import type { DimensionEntity, Entity, TextEntity } from "../entities";
+import { entityPoints, ownColor, textWidth } from "../entities";
+import type { Point } from "../geometry";
 import { insertContents } from "../kinds/insert";
 import { builtinLinetype, effectiveLtscale, screenDashPattern } from "../linetypes";
+import { flowSegment, type MTextPart } from "../mtext/flow";
 import { layoutMText } from "../mtext/layout";
 import { layoutOf } from "../dimensions/resolve";
+import "../dimensions/arrowBlock";
+import { dimTextEntities } from "../dimensions/explode";
+import { dimRunColor, dimTextFillBox, type DimLayout } from "../dimensions/layout";
+import { shxFontFor, type ShxFont } from "../shx";
+import { textAsShxStrokes } from "../textOutline";
 import type { TableRecord } from "../tables";
 import { canvasFontFamily, resolveTextLook } from "../textStyle";
 import { GREEK_TEXT_PX } from "./cull";
 import { drawHatchEntity } from "./hatch";
-import { worldToScreen, type View } from "./view";
+import { traceStroke } from "./strokeBatch";
+import { entityOpacity } from "../transparency";
+import { turnCanvas, worldToScreen, type View } from "./view";
 
 /**
  * E-01: Canvas 2D drawing of one entity, shared by the app's viewport, the
@@ -28,6 +36,33 @@ export interface DrawEnv {
   textStyle?: (name: string) => TableRecord | undefined;
   /** A decoded bitmap for an image entity, or null while it isn't ready (a dashed frame is drawn instead). */
   image?: (dataUrl: string) => CanvasImageSource | null;
+  /** AI-01: a screen dash (px) for every outline in place of its linetype, for a preview that must read as one. */
+  dash?: readonly number[];
+}
+
+const shxCache = new WeakMap<TextEntity, { key: string; strokes: Point[][] | null }>();
+
+/** A text's SHX lettering in world coordinates, cached per entity object and font / shape (null: a character has no shape). */
+function shxCanvasStrokes(e: TextEntity, font: ShxFont, widthFactor: number, oblique: number): Point[][] | null {
+  const key = `${font.name}|${widthFactor}|${oblique}`;
+  const hit = shxCache.get(e);
+  if (hit && hit.key === key) return hit.strokes;
+  const geo = textAsShxStrokes({ ...e, widthFactor, oblique }, font);
+  const strokes = geo ? geo.map((g) => (g.type === "polyline" ? g.points : [])) : null;
+  shxCache.set(e, { key, strokes });
+  return strokes;
+}
+
+const dimTextCache = new WeakMap<DimensionEntity, { key: string; texts: TextEntity[] }>();
+
+/** A dimension's texts as TEXT entities, the same objects until they change, so their lettering stays cached. */
+function styledDimText(e: DimensionEntity, layout: DimLayout): TextEntity[] {
+  const texts = dimTextEntities(e, layout);
+  const key = JSON.stringify(texts);
+  const hit = dimTextCache.get(e);
+  if (hit?.key === key) return hit.texts;
+  dimTextCache.set(e, { key, texts });
+  return texts;
 }
 
 /** Traces `pts` (world) into the current path, screen-mapped. */
@@ -55,12 +90,30 @@ export function drawEntity(
   linetypeName: string | undefined = entity.linetype,
   ltscale = 1,
 ): void {
+  if (view.rot) {
+    ctx.save();
+    drawEntity(ctx, turnCanvas(ctx, view, 0, 0).view, entity, color, lineWidth, env, linetypeName, ltscale);
+    ctx.restore();
+    return;
+  }
+  const opacity = entity.type === "hatch" ? 1 : entityOpacity(entity); // a hatch applies its own
+  if (opacity < 1) {
+    ctx.save();
+    ctx.globalAlpha *= opacity;
+    drawOpaque(ctx, view, entity, color, lineWidth, env, linetypeName, ltscale);
+    ctx.restore();
+    return;
+  }
+  drawOpaque(ctx, view, entity, color, lineWidth, env, linetypeName, ltscale);
+}
+
+function drawOpaque(ctx: CanvasRenderingContext2D, view: View, entity: Entity, color: string, lineWidth: number, env: DrawEnv, linetypeName: string | undefined, ltscale: number): void {
   ctx.strokeStyle = color;
   ctx.lineWidth = lineWidth;
 
   if (entity.type === "insert") {
     // B-01: draw what the block stands for; a sub-entity keeps its own colour unless the instance is highlighted.
-    const plain = color === (entity.color ?? env.ink);
+    const plain = color === (ownColor(entity) ?? env.ink);
     for (const part of insertContents(entity)) {
       if (part.fill) drawFillHatch(ctx, view, part, part.fill);
       drawEntity(ctx, view, part, plain ? (part.color ?? color) : color, lineWidth, env, part.linetype ?? linetypeName, ltscale);
@@ -78,7 +131,7 @@ export function drawEntity(
     const px = entity.height * view.scale;
     if (px < GREEK_TEXT_PX) {
       // Greeked: a faint stroke where the string sits, so a zoomed-out sheet keeps its texture without drawing glyphs nobody can read.
-      const w = textWidth(entity.text, entity.height) * view.scale;
+      const w = textWidth(shownText(entity.text), entity.height) * view.scale;
       const x0 = entity.halign === "center" ? -w / 2 : entity.halign === "right" ? -w : 0;
       const yMid = entity.valign === "top" ? px / 2 : entity.valign === "middle" ? 0 : -px / 2;
       ctx.save();
@@ -94,12 +147,24 @@ export function drawEntity(
       ctx.restore();
       return;
     }
+    // D-01: the named style's font/shape, with the entity's own overrides on top.
+    const look = resolveTextLook(entity, env.textStyle);
+    // A loaded SHX shape font draws its own single-stroke lettering (what laser SVG and TXTEXP produce).
+    const shx = look.font.startsWith("shx:") ? shxFontFor(look.font) : undefined;
+    const strokes = shx ? shxCanvasStrokes({ ...entity, text: shownText(entity.text) }, shx, look.widthFactor, look.oblique) : null;
+    if (strokes) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lineWidth;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      for (const s of strokes) tracePath(ctx, view, s);
+      ctx.stroke();
+      return;
+    }
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.rotate(-entity.rotation); // world CCW → screen CW
     ctx.fillStyle = color;
-    // D-01: the named style's font/shape, with the entity's own overrides on top.
-    const look = resolveTextLook(entity, env.textStyle);
     ctx.textBaseline = entity.valign === "middle" ? "middle" : entity.valign === "top" ? "top" : entity.valign === "bottom" ? "bottom" : "alphabetic";
     ctx.textAlign = entity.halign ?? "left";
     ctx.font = `${Math.max(1, entity.height * view.scale)}px ${canvasFontFamily(look.font)}`;
@@ -107,7 +172,7 @@ export function drawEntity(
     if (look.widthFactor !== 1 || look.backwards || look.upsideDown) {
       ctx.scale(look.widthFactor * (look.backwards ? -1 : 1), look.upsideDown ? -1 : 1);
     }
-    ctx.fillText(entity.text, 0, 0);
+    ctx.fillText(shownText(entity.text), 0, 0);
     ctx.restore();
     return;
   }
@@ -124,26 +189,44 @@ export function drawEntity(
     const look = resolveTextLook({ style: entity.style } as never, env.textStyle);
     ctx.textBaseline = "alphabetic";
     ctx.textAlign = "left";
-    for (const r of lay.runs) {
-      const p = worldToScreen(view, r.at);
-      ctx.save();
-      ctx.translate(p.x, p.y);
-      ctx.rotate(-r.rotation);
-      ctx.fillStyle = r.color && r.color.startsWith("#") ? r.color : color;
+    // Neighbouring words are drawn as the font sets them: the layout's word positions are an estimate (flow.ts).
+    const setFont = (r: MTextPart, height: number): number => {
+      const px = Math.max(1, height * view.scale);
       const family = r.font && !/^sketchor/i.test(r.font) ? `"${r.font}", ${canvasFontFamily(look.font)}` : canvasFontFamily(look.font);
-      ctx.font = `${r.italic ? "italic " : ""}${r.bold ? "bold " : ""}${Math.max(1, r.height * view.scale)}px ${family}`;
-      const wf = (r.widthFactor ?? 1) * look.widthFactor;
-      if (wf !== 1) ctx.scale(wf, 1);
-      ctx.fillText(r.text, 0, 0);
-      ctx.restore();
-    }
+      ctx.font = `${r.italic ? "italic " : ""}${r.bold ? "bold " : ""}${px}px ${family}`;
+      return px;
+    };
+    const wf = (r: MTextPart) => (r.widthFactor ?? 1) * look.widthFactor;
+    const measure = (r: MTextPart, text: string, height: number) => {
+      const px = setFont(r, height);
+      return (ctx.measureText(text).width / px) * height * wf(r);
+    };
     ctx.strokeStyle = color;
     ctx.lineWidth = Math.max(1, entity.height * view.scale * 0.06);
     ctx.setLineDash([]);
-    for (const seg of lay.lines) {
-      ctx.beginPath();
-      tracePath(ctx, view, seg);
-      ctx.stroke();
+    for (const seg of lay.segments) {
+      const p = worldToScreen(view, seg.at);
+      const k = view.scale;
+      const flow = flowSegment(seg, measure);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(-seg.rotation);
+      for (const t of flow.texts) {
+        setFont(t.part, t.height);
+        ctx.fillStyle = t.part.color && t.part.color.startsWith("#") ? t.part.color : color;
+        ctx.save();
+        ctx.translate(t.x * k, -t.y * k);
+        if (wf(t.part) * t.scaleX !== 1) ctx.scale(wf(t.part) * t.scaleX, 1);
+        ctx.fillText(t.text, 0, 0);
+        ctx.restore();
+      }
+      for (const r of flow.rules) {
+        ctx.beginPath();
+        ctx.moveTo(r.x0 * k, -r.y * k);
+        ctx.lineTo(r.x1 * k, -r.y * k);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
     return;
   }
@@ -151,29 +234,49 @@ export function drawEntity(
   if (entity.type === "dimension") {
     // D-02a: the same layout the exporters use (core dimensions/layout.ts) — strokes, filled arrow heads, centred text.
     const layout = layoutOf(entity);
+    // D-10: the style's part colours (DIMCLRD/E/T) apply only while the dimension is drawn in its own colour, so a highlight still wins (as for insert parts).
+    const own = color === (entity.color ?? env.ink) ? layout : { ...layout, colors: undefined };
     ctx.strokeStyle = color;
-    ctx.fillStyle = color;
+    ctx.fillStyle = dimRunColor(own, -1) ?? color;
     ctx.lineWidth = lineWidth;
-    ctx.setLineDash([]);
-    for (const run of layout.lines) {
+    ctx.setLineDash([...(env.dash ?? [])]);
+    layout.lines.forEach((run, i) => {
+      ctx.strokeStyle = dimRunColor(own, i) ?? color;
       ctx.beginPath();
       tracePath(ctx, view, run);
       ctx.stroke();
-    }
+    });
+    ctx.setLineDash([]);
     for (const poly of layout.fills) {
       ctx.beginPath();
       tracePath(ctx, view, poly, true);
       ctx.fill();
     }
-    if (layout.text && layout.text.text) {
-      const p = worldToScreen(view, layout.text.at);
+    const texts = layout.text ? [layout.text, ...(layout.more ?? [])] : [];
+    if (layout.textFill) {
+      ctx.fillStyle = layout.textFill.color === "background" ? env.bg : layout.textFill.color;
+      for (const t of texts) {
+        if (!t.text) continue;
+        ctx.beginPath();
+        tracePath(ctx, view, dimTextFillBox(t, layout.textFill.pad), true);
+        ctx.fill();
+      }
+    }
+    if (layout.textStyle) {
+      for (const t of styledDimText(entity, layout)) drawEntity(ctx, view, t, own.colors?.text ?? color, lineWidth, env);
+      return;
+    }
+    ctx.fillStyle = own.colors?.text ?? color;
+    for (const t of texts) {
+      if (!t.text) continue;
+      const p = worldToScreen(view, t.at);
       ctx.save();
       ctx.translate(p.x, p.y);
-      ctx.rotate(-layout.text.rotation);
+      ctx.rotate(-t.rotation);
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.font = `${Math.max(1, layout.text.height * view.scale)}px ui-sans-serif, system-ui, sans-serif`;
-      ctx.fillText(layout.text.text, 0, 0);
+      ctx.font = `${Math.max(1, t.height * view.scale)}px ui-sans-serif, system-ui, sans-serif`;
+      ctx.fillText(t.text, 0, 0);
       ctx.restore();
     }
     return;
@@ -203,28 +306,19 @@ export function drawEntity(
 
   // Infinite construction lines always draw dashed, regardless of linetype — they're a drawing aid, not real geometry.
   ctx.setLineDash(
-    entity.type === "line" && entity.infinite ? [6, 4] : screenDashPattern(builtinLinetype(linetypeName).pattern, effectiveLtscale(ltscale, entity), view.scale),
+    env.dash ? [...env.dash] : entity.type === "line" && entity.infinite ? [6, 4] : screenDashPattern(builtinLinetype(linetypeName).pattern, effectiveLtscale(ltscale, entity), view.scale),
   );
   ctx.beginPath();
-  if (entity.type === "line") {
-    let a = worldToScreen(view, entity.a);
-    let b = worldToScreen(view, entity.b);
-    if (entity.infinite) {
-      // Extend far past any screen the canvas could be; the browser clips the rest.
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const l = Math.hypot(dx, dy) || 1;
-      const reach = 1e5;
-      const ux = (dx / l) * reach;
-      const uy = (dy / l) * reach;
-      a = { x: a.x - ux, y: a.y - uy };
-      b = { x: b.x + ux, y: b.y + uy };
-    }
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-  } else if (entity.type === "circle") {
-    const c = worldToScreen(view, entity.center);
-    ctx.arc(c.x, c.y, entity.radius * view.scale, 0, Math.PI * 2);
+  if (entity.type === "line" && entity.infinite) {
+    // Extend far past any screen the canvas could be; the browser clips the rest.
+    const a = worldToScreen(view, entity.a);
+    const b = worldToScreen(view, entity.b);
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const l = Math.hypot(dx, dy) || 1;
+    const reach = 1e5;
+    ctx.moveTo(a.x - (dx / l) * reach, a.y - (dy / l) * reach);
+    ctx.lineTo(b.x + (dx / l) * reach, b.y + (dy / l) * reach);
   } else if (entity.type === "point") {
     // Fixed screen size regardless of zoom, like a CAD PDMODE marker.
     const p = worldToScreen(view, entity.p);
@@ -232,31 +326,8 @@ export function drawEntity(
     ctx.lineTo(p.x + 5, p.y);
     ctx.moveTo(p.x, p.y - 5);
     ctx.lineTo(p.x, p.y + 5);
-  } else if (entity.type === "arc") {
-    // World angles increase CCW in a Y-up plane; screen Y is flipped, so
-    // angles negate and the sweep direction flips (canvas's own
-    // "counterclockwise" flag already matches our ccw once negated).
-    const c = worldToScreen(view, entity.center);
-    ctx.arc(c.x, c.y, entity.radius * view.scale, -entity.startAngle, -entity.endAngle, entity.ccw);
-  } else if (entity.type !== "polyline") {
-    // A kind outside the built-in seven (kinds/registry.ts): its tessellation to ~half a pixel.
-    for (const run of kindTessellate(entity, 0.5 / view.scale)) tracePath(ctx, view, run);
   } else {
-    // One continuous stroke through every vertex; a bulged segment draws as
-    // its real arc rather than the straight chord.
-    polylineSegments(entity).forEach((seg, i) => {
-      const a = worldToScreen(view, seg.a);
-      if (i === 0) ctx.moveTo(a.x, a.y);
-      const bulgeArc = bulgeToArc(seg.a, seg.b, seg.bulge);
-      if (!bulgeArc) {
-        const b = worldToScreen(view, seg.b);
-        ctx.lineTo(b.x, b.y);
-        return;
-      }
-      const c = worldToScreen(view, bulgeArc.center);
-      ctx.arc(c.x, c.y, bulgeArc.radius * view.scale, -bulgeArc.startAngle, -bulgeArc.endAngle, bulgeArc.ccw);
-    });
-    if (entity.closed) ctx.closePath();
+    traceStroke(ctx, view, entity);
   }
   ctx.stroke();
   ctx.setLineDash([]);
@@ -271,6 +342,7 @@ export function drawEntity(
  */
 export function drawFillHatch(ctx: CanvasRenderingContext2D, view: View, entity: Entity, fill: string): void {
   ctx.save();
+  if (view.rot) view = turnCanvas(ctx, view, 0, 0).view;
   ctx.beginPath();
   if (entity.type === "circle") {
     const c = worldToScreen(view, entity.center);
@@ -297,7 +369,7 @@ export function drawFillHatch(ctx: CanvasRenderingContext2D, view: View, entity:
   const span = maxX - minX + (maxY - minY);
   const gap = 7;
   ctx.strokeStyle = fill;
-  ctx.globalAlpha = 0.32;
+  ctx.globalAlpha = 0.32 * entityOpacity(entity);
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let d = -span; d <= span; d += gap) {

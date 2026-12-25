@@ -140,6 +140,15 @@ export function trimConstraints(
       case "rotation":
         ids.push(c.entityId);
         break;
+      case "rigid":
+        ids.push(...c.entityIds);
+        break;
+      case "anglePoints":
+        ids.push(c.vertex.entityId, c.a.entityId, c.b.entityId);
+        break;
+      case "arclength":
+        ids.push(c.entityId);
+        break;
       default:
         ids.push(c.a, c.b);
     }
@@ -205,6 +214,11 @@ export function trimConstraints(
         break;
       case "rotation":
         break; // texts and inserts are never trimmed
+      case "rigid": {
+        const entityIds = c.entityIds.flatMap((id) => expand(id, () => true));
+        if (entityIds.length >= 2) add.push(fresh({ ...c, entityIds }));
+        break;
+      }
       case "parallel":
       case "perpendicular":
       case "collinear":

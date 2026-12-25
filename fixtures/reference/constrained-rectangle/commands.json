@@ -1,0 +1,11 @@
+[
+  { "type": "add-constraint", "constraint": { "id": "f", "type": "fix", "entityId": "@L1" } },
+  { "type": "add-constraint", "constraint": { "id": "c1", "type": "coincident", "a": { "entityId": "@L1", "point": "b" }, "b": { "entityId": "@L2", "point": "a" } } },
+  { "type": "add-constraint", "constraint": { "id": "c2", "type": "coincident", "a": { "entityId": "@L2", "point": "b" }, "b": { "entityId": "@L3", "point": "a" } } },
+  { "type": "add-constraint", "constraint": { "id": "c3", "type": "coincident", "a": { "entityId": "@L3", "point": "b" }, "b": { "entityId": "@L4", "point": "a" } } },
+  { "type": "add-constraint", "constraint": { "id": "c4", "type": "coincident", "a": { "entityId": "@L4", "point": "b" }, "b": { "entityId": "@L1", "point": "a" } } },
+  { "type": "add-constraint", "constraint": { "id": "v2", "type": "vertical", "entityId": "@L2" } },
+  { "type": "add-constraint", "constraint": { "id": "h3", "type": "horizontal", "entityId": "@L3" } },
+  { "type": "add-constraint", "constraint": { "id": "v4", "type": "vertical", "entityId": "@L4" } },
+  { "type": "add-constraint", "constraint": { "id": "h", "type": "distance", "a": { "entityId": "@L2", "point": "a" }, "b": { "entityId": "@L2", "point": "b" }, "value": 20 } }
+]

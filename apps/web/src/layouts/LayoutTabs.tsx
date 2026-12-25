@@ -29,9 +29,10 @@ import { setActiveLayout, setMspace, useSpaceState } from "./layoutState";
 import { PageSetupDialog } from "./PageSetupDialog";
 import { SheetsDialog } from "./SheetsDialog";
 import { LayoutWizard } from "./LayoutWizard";
-import { publishLayouts } from "./publish";
+import { publishLayouts, saveLayoutSvg } from "./publish";
 import { loadContributedTemplates } from "./templateStore";
 import { PublishDialog } from "./PublishDialog";
+import { t } from "../i18n";
 
 /**
  * L-02: the bottom strip of a drawing tab: Model | Layout1 | Layout2 | +.
@@ -44,10 +45,19 @@ export function LayoutTabs() {
   const layouts = layoutList(doc);
   const [menu, setMenu] = useState<{ x: number; y: number; name: string } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
-  const [setup, setSetup] = useState<string | null>(null);
-  const [sheets, setSheets] = useState(false);
-  const [wizard, setWizard] = useState(false);
-  const [publishing, setPublishing] = useState(false);
+  // One dialog at a time: they sit over each other and have no backdrop.
+  const [dialog, setDialog] = useState<{ kind: "setup"; name: string } | { kind: "sheets" | "wizard" | "template" | "publish" } | null>(null);
+  const closeDialog = () => setDialog(null);
+  useEffect(() => {
+    if (!dialog) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      setDialog(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [dialog]);
 
   // A layout can disappear under the user (delete, undo of its creation): fall back to Model.
   const gone = space.layout !== null && !doc.hasRecord(LAYOUTS_TABLE, space.layout);
@@ -104,14 +114,14 @@ export function LayoutTabs() {
   };
 
   const remove = (name: string) => {
-    if (layoutEntities(doc, name).length > 0 && !window.confirm(`Delete layout "${name}" and everything drawn on it?`)) return;
+    if (layoutEntities(doc, name).length > 0 && !window.confirm(t("layouts.confirmDelete", { name }))) return;
     bus.execute({ type: "delete-layout", name });
   };
 
   return (
     <div className="layout-tabs" data-testid="layout-tabs">
       <button className={`layout-tab ${space.layout === null ? "active" : ""}`} data-testid="layout-tab-model" onClick={() => setActiveLayout(null)}>
-        Model
+        {t("layouts.model")}
       </button>
       {layouts.map((l) =>
         renaming === l.name ? (
@@ -143,17 +153,17 @@ export function LayoutTabs() {
           </button>
         ),
       )}
-      <button className="layout-tab add" data-testid="layout-tab-add" onClick={add} title="New layout">
+      <button className="layout-tab add" data-testid="layout-tab-add" onClick={add} title={t("layouts.new")}>
         +
       </button>
-      <button className="layout-tab" data-testid="layout-from-model" onClick={() => setWizard(true)} title="Create a layout from the model: paper, title block, scale or fit, one viewport">
-        From model...
+      <button className="layout-tab" data-testid="layout-from-model" onClick={() => setDialog({ kind: "wizard" })} title={t("layouts.fromModelTitle")}>
+        {t("layouts.fromModel")}
       </button>
       {space.layout === null && (
         <select
           className="layout-select"
           data-testid="annotation-scale"
-          title="Annotation scale: annotative text, dimensions and hatches are drawn at this scale in model space"
+          title={t("layouts.annoScaleTitle")}
           value={currentAnnotationScale(doc.settings)}
           onChange={(e) => {
             const cmds = setAnnotationScaleCommands(doc, e.target.value);
@@ -169,59 +179,64 @@ export function LayoutTabs() {
         <button
           className="layout-tab"
           data-testid="layout-title-block"
-          title="Insert a border and a title block (fields: sheet, scale, date, project...)"
+          title={t("layouts.titleBlockTitle")}
           onClick={() => {
             const cmds = planTitleBlock(doc, space.layout!);
             if (cmds) bus.execute({ type: "batch", commands: cmds });
-            else window.alert("The printable area is too small for the title block.");
+            else window.alert(t("layouts.titleBlockTooSmall"));
           }}
         >
-          Title block
+          {t("layouts.titleBlock")}
         </button>
       )}
       {space.layout && (
-        <button className="layout-tab" data-testid="layout-sheets" title="Edit project, client, drawn by... for every sheet at once" onClick={() => setSheets(true)}>
-          Sheets...
+        <button className="layout-tab" data-testid="layout-sheets" title={t("layouts.sheetsTitle")} onClick={() => setDialog({ kind: "sheets" })}>
+          {t("layouts.sheets")}
         </button>
       )}
       {space.layout && (
-        <button className="layout-tab" data-testid="layout-plot" title="Plot this layout to PDF at its paper size (1:1)" onClick={() => publishLayouts([space.layout!])}>
-          Plot
+        <button className="layout-tab" data-testid="layout-plot" title={t("layouts.plotTitle")} onClick={() => publishLayouts([space.layout!])}>
+          {t("layouts.plot")}
+        </button>
+      )}
+      {space.layout && (
+        <button className="layout-tab" data-testid="layout-svg" title={t("layouts.svgTitle")} onClick={() => void saveLayoutSvg(space.layout!)}>
+          SVG
         </button>
       )}
       {layouts.length > 1 && (
-        <button className="layout-tab" data-testid="layout-publish" title="Publish chosen layouts as the pages of one PDF" onClick={() => setPublishing(true)}>
-          Publish...
+        <button className="layout-tab" data-testid="layout-publish" title={t("layouts.publishTitle")} onClick={() => setDialog({ kind: "publish" })}>
+          {t("layouts.publish")}
         </button>
       )}
       {space.layout && (
-        <button className="layout-tab setup" data-testid="layout-page-setup" onClick={() => setSetup(space.layout)} title="Page setup">
-          Page setup
+        <button className="layout-tab setup" data-testid="layout-page-setup" onClick={() => setDialog({ kind: "setup", name: space.layout! })} title={t("layouts.pageSetup")}>
+          {t("layouts.pageSetup")}
         </button>
       )}
+      {space.layout && <ViewportControls layout={space.layout} />}
       {menu && (
         <div className="layout-menu" style={{ left: menu.x, bottom: window.innerHeight - menu.y + 4 }} onPointerDown={(e) => e.stopPropagation()}>
-          <button onClick={() => { setRenaming(menu.name); setMenu(null); }}>Rename</button>
-          <button onClick={() => { duplicate(menu.name); setMenu(null); }}>Duplicate</button>
-          <button onClick={() => { move(menu.name, -1); setMenu(null); }}>Move left</button>
-          <button onClick={() => { move(menu.name, 1); setMenu(null); }}>Move right</button>
-          <button onClick={() => { setSetup(menu.name); setMenu(null); }}>Page setup...</button>
-          <button onClick={() => { remove(menu.name); setMenu(null); }}>Delete</button>
-          {/* L-02 / L-09: an installed sheet template in one click; with none installed the wizard offers to install one. */}
-          {loadContributedTemplates().slice(0, 8).map((t, i) => (
-            <button key={`${t.title}:${i}`} data-testid={`layout-menu-template-${i}`} onClick={() => { addFromTemplate(t); setMenu(null); }}>
-              New from template: {t.title}
+          <button onClick={() => { setRenaming(menu.name); setMenu(null); }}>{t("common.rename")}</button>
+          <button onClick={() => { duplicate(menu.name); setMenu(null); }}>{t("common.duplicate")}</button>
+          <button onClick={() => { move(menu.name, -1); setMenu(null); }}>{t("layouts.moveLeft")}</button>
+          <button onClick={() => { move(menu.name, 1); setMenu(null); }}>{t("layouts.moveRight")}</button>
+          <button onClick={() => { setDialog({ kind: "setup", name: menu.name }); setMenu(null); }}>{t("layouts.pageSetupMenu")}</button>
+          <button onClick={() => { remove(menu.name); setMenu(null); }}>{t("common.delete")}</button>
+          {/* L-02 / L-09: an installed sheet template in one click, or the wizard to choose, preview and install templates. */}
+          {loadContributedTemplates().slice(0, 8).map((tpl, i) => (
+            <button key={`${tpl.title}:${i}`} data-testid={`layout-menu-template-${i}`} onClick={() => { addFromTemplate(tpl); setMenu(null); }}>
+              {t("layouts.newFromTemplate", { template: tpl.title })}
             </button>
           ))}
-          {loadContributedTemplates().length === 0 && (
-            <button data-testid="layout-menu-template" onClick={() => { setWizard(true); setMenu(null); }}>New from template...</button>
-          )}
+          <button data-testid="layout-menu-template" onClick={() => { setDialog({ kind: "template" }); setMenu(null); }}>{t("layouts.fromTemplate")}</button>
         </div>
       )}
-      {publishing && <PublishDialog current={space.layout} onClose={() => setPublishing(false)} />}
-      {wizard && <LayoutWizard onClose={() => setWizard(false)} />}
-      {sheets && <SheetsDialog onClose={() => setSheets(false)} />}
-      {setup && <PageSetupDialog name={setup} onClose={() => setSetup(null)} />}
+      {dialog?.kind === "publish" && <PublishDialog current={space.layout} onClose={closeDialog} />}
+      {dialog?.kind === "wizard" && <LayoutWizard onClose={closeDialog} />}
+      {dialog?.kind === "template" && <LayoutWizard fromTemplate onClose={closeDialog} />}
+      {dialog?.kind === "sheets" && <SheetsDialog onClose={closeDialog} />}
+      {dialog?.kind === "setup" && <PageSetupDialog key={dialog.name} name={dialog.name} onClose={closeDialog} />}
     </div>
   );
 }
@@ -269,13 +284,13 @@ function ViewportControls({ layout }: { layout: string }) {
   const current = vp ? (standardScaleName(vp.scale) ?? scaleLabel(vp.scale)) : "";
   return (
     <div className="layout-vpbar" data-testid="layout-vpbar">
-      <button className="layout-tab" data-testid="layout-viewport-tool" title="Draw a viewport (rectangle / polygon / from object)" onClick={() => useApp.getState().setTool("viewport")}>
-        Viewport
+      <button className="layout-tab" data-testid="layout-viewport-tool" title={t("layouts.viewportTitle")} onClick={() => useApp.getState().setTool("viewport")}>
+        {t("layouts.viewport")}
       </button>
-      <select className="layout-select" value="" data-testid="layout-vp-preset" title="Tile the sheet with 1-4 viewports" onChange={(e) => preset(Number(e.target.value))}>
-        <option value="">Viewports...</option>
+      <select className="layout-select" value="" data-testid="layout-vp-preset" title={t("layouts.presetTitle")} onChange={(e) => preset(Number(e.target.value))}>
+        <option value="">{t("layouts.viewports")}</option>
         {[1, 2, 3, 4].map((n) => (
-          <option key={n} value={n}>{n} viewport{n > 1 ? "s" : ""}</option>
+          <option key={n} value={n}>{t("layouts.viewportCount", { count: n })}</option>
         ))}
       </select>
       {vp && (
@@ -284,11 +299,11 @@ function ViewportControls({ layout }: { layout: string }) {
             className="layout-select"
             value={current}
             data-testid="layout-vp-scale"
-            title="Scale of the viewport (paper : model)"
+            title={t("layouts.vpScaleTitle")}
             disabled={!!vp.locked}
             onChange={(e) => {
               if (e.target.value === "custom") {
-                const text = window.prompt("Scale (paper:model), e.g. 1:75", current);
+                const text = window.prompt(t("layouts.vpScalePrompt"), current);
                 const v = text ? parseScale(text) : null;
                 if (v) update({ scale: v });
               } else {
@@ -301,19 +316,19 @@ function ViewportControls({ layout }: { layout: string }) {
             {STANDARD_SCALES.map((s) => (
               <option key={s}>{s}</option>
             ))}
-            <option value="custom">Custom...</option>
+            <option value="custom">{t("layouts.vpScaleCustom")}</option>
           </select>
           <select
             className="layout-select"
             value={vp.annotationScale ?? ""}
             data-testid="layout-vp-annoscale"
-            title="Annotation scale of the viewport: annotative objects are drawn at this scale (default: the viewport's own scale)"
+            title={t("layouts.vpAnnoTitle")}
             onChange={(e) => {
               const { annotationScale: _a, ...rest } = vp;
               bus.execute({ type: "update-entity", entity: e.target.value ? { ...rest, annotationScale: e.target.value } : rest });
             }}
           >
-            <option value="">Annotation: {viewportAnnotationScale({ scale: vp.scale })} (view)</option>
+            <option value="">{t("layouts.vpAnno", { scale: viewportAnnotationScale({ scale: vp.scale }) })}</option>
             {annotationScaleList(doc.settings).map((s) => (
               <option key={s}>{s}</option>
             ))}
@@ -321,16 +336,16 @@ function ViewportControls({ layout }: { layout: string }) {
           <button
             className={`layout-tab ${doc.settings.annoAllVisible ? "active" : ""}`}
             data-testid="layout-anno-all"
-            title="Show annotative objects that do not support the viewport's scale (ANNOALLVISIBLE)"
+            title={t("layouts.annoAllTitle")}
             onClick={() => bus.execute({ type: "set-settings", patch: { annoAllVisible: doc.settings.annoAllVisible ? null : true } as never })}
           >
-            All annotative
+            {t("layouts.annoAll")}
           </button>
-          <button className={`layout-tab ${vp.locked ? "active" : ""}`} data-testid="layout-vp-lock" title="Lock the viewport's pan/zoom" onClick={() => update({ locked: !vp.locked })}>
-            {vp.locked ? "Locked" : "Lock"}
+          <button className={`layout-tab ${vp.locked ? "active" : ""}`} data-testid="layout-vp-lock" title={t("layouts.vpLockTitle")} onClick={() => update({ locked: !vp.locked })}>
+            {vp.locked ? t("layouts.vpLocked") : t("layouts.vpLock")}
           </button>
-          <button className={`layout-tab ${space.mspace ? "active" : ""}`} data-testid="layout-mspace" title="Work on the model through the viewport (double-click inside it) / back to the sheet (double-click outside)" onClick={() => setMspace(space.mspace ? null : vp.id)}>
-            {space.mspace ? "Model (MS)" : "Paper (PS)"}
+          <button className={`layout-tab ${space.mspace ? "active" : ""}`} data-testid="layout-mspace" title={t("layouts.mspaceTitle")} onClick={() => setMspace(space.mspace ? null : vp.id)}>
+            {space.mspace ? t("layouts.mspace") : t("layouts.pspace")}
           </button>
         </>
       )}

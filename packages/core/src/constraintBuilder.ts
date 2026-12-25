@@ -1,3 +1,4 @@
+import { polylineCornerRadius } from "./roundedCorners";
 import type { Constraint, ConstraintId, PointRef } from "./constraints";
 import { ellipsePointAt, isFullEllipse } from "./ellipse";
 import type { Entity, EntityId } from "./entities";
@@ -47,6 +48,7 @@ export const CONSTRAINT_KINDS: ConstraintKind[] = [
   "angle",
   "rotation",
   "fix",
+  "rigid",
 ];
 
 /** What each constraint needs, for the button's tooltip. */
@@ -63,11 +65,14 @@ export const CONSTRAINT_HINTS: Record<ConstraintKind, string> = {
   midpoint: "A point and a line",
   symmetric: "Two points and a line to mirror them about",
   "point-on-curve": "A point and a line, circle, arc, ellipse or spline",
-  radius: "A circle or arc — locks its current radius",
+  radius: "A circle, an arc or a polyline with equal rounded corners — locks its current radius",
   distance: "Two entities — locks the current distance between their nearest ends",
   angle: "Two lines — locks the current angle between them",
+  anglePoints: "Made by a driving three-point angle dimension",
+  arclength: "Made by a driving arc length dimension",
   rotation: "Text or a block insert — locks its current rotation",
   fix: "Any geometry — pins it where it is",
+  rigid: "Two or more entities — they keep their shape and only move or turn together",
 };
 
 const isLine = (e: Entity) => e.type === "line";
@@ -162,6 +167,7 @@ function directionOf(e: Entity): Point | null {
 }
 
 function radiusOf(e: Entity): number | null {
+  if (e.type === "polyline") return polylineCornerRadius(e);
   return e.type === "circle" || e.type === "arc" ? e.radius : null;
 }
 
@@ -270,11 +276,10 @@ export function buildConstraints(kind: ConstraintKind, selection: readonly Entit
       return { constraints: [{ id: ctx.newId(), type: "point-on-curve", point, entityId: curve!.id }] };
     }
     case "radius": {
-      const bad = need(curves.length > 0 && curves.length === sel.length);
+      const radii = sel.map(radiusOf);
+      const bad = need(sel.length > 0 && !radii.includes(null));
       if (bad) return bad;
-      return {
-        constraints: curves.map((c) => ({ id: ctx.newId(), type: "radius", entityId: c.id, value: radiusOf(c)! })),
-      };
+      return { constraints: sel.map((c, i) => ({ id: ctx.newId(), type: "radius", entityId: c.id, value: radii[i]! })) };
     }
     case "distance": {
       const bad = need(sel.length === 2);
@@ -295,6 +300,9 @@ export function buildConstraints(kind: ConstraintKind, selection: readonly Entit
       const value = Math.atan2(u.x * v.y - u.y * v.x, u.x * v.x + u.y * v.y);
       return { constraints: [{ id: ctx.newId(), type: "angle", a: usable[0].id, b: usable[1].id, value }] };
     }
+    case "anglePoints":
+    case "arclength":
+      return { error: CONSTRAINT_HINTS[kind] };
     case "rotation": {
       const usable = sel.filter((e) => e.type === "text" || e.type === "insert");
       const bad = need(usable.length > 0 && usable.length === sel.length);
@@ -302,6 +310,11 @@ export function buildConstraints(kind: ConstraintKind, selection: readonly Entit
       return {
         constraints: usable.map((e) => ({ id: ctx.newId(), type: "rotation" as const, entityId: e.id, value: (e as { rotation: number }).rotation })),
       };
+    }
+    case "rigid": {
+      const bad = need(sel.length >= 2);
+      if (bad) return bad;
+      return { constraints: [{ id: ctx.newId(), type: "rigid", entityIds: sel.map((e) => e.id) }] };
     }
     case "fix": {
       const usable = sel.filter((e) => attachPoints(e).length > 0 || isCurve(e));

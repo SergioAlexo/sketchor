@@ -78,6 +78,22 @@ export function outlineOf(entity: Entity): { points: Point[]; closed: boolean } 
   }
 }
 
+/** Everything a lasso/fence tests: {@link outlineOf}, or every run of a kind that is drawn in several (a dimension, a block, a hatch). */
+function outlinesOf(entity: Entity): { points: Point[]; closed: boolean }[] {
+  switch (entity.type) {
+    case "point":
+    case "line":
+    case "circle":
+    case "arc":
+    case "polyline":
+    case "text":
+    case "image":
+      return [outlineOf(entity)];
+    default:
+      return kindTessellate(entity as Entity).filter((run) => run.length > 0).map((points) => ({ points, closed: false }));
+  }
+}
+
 function arcSteps(sweep: number): number {
   return Math.max(4, Math.ceil((Math.abs(sweep) / (Math.PI * 2)) * CIRCLE_STEPS));
 }
@@ -124,21 +140,22 @@ function* segmentsOf(points: Point[], closed: boolean): Generator<[Point, Point]
   for (let i = 0; i < count; i++) yield [points[i], points[(i + 1) % n]];
 }
 
+function crosses(outline: { points: Point[]; closed: boolean }, path: Point[], closed: boolean): boolean {
+  for (const [a, b] of segmentsOf(outline.points, outline.closed)) {
+    for (const [c, d] of segmentsOf(path, closed)) if (segmentsIntersect(a, b, c, d)) return true;
+  }
+  return false;
+}
+
 /** Whether `entity` qualifies for selection inside `polygon` under `mode`. A polygon of fewer than 3 points never matches. */
 export function entityInPolygon(entity: Entity, polygon: Point[], mode: PolygonSelectMode): boolean {
   if (polygon.length < 3) return false;
-  const outline = outlineOf(entity);
-  if (outline.points.length === 0) return false;
-  const inside = outline.points.map((p) => pointInPolygon(p, polygon));
-  if (mode === "window") return inside.every(Boolean);
-  if (inside.some(Boolean)) return true;
+  const outlines = outlinesOf(entity);
+  if (outlines.length === 0) return false;
+  if (mode === "window") return outlines.every((o) => o.points.every((p) => pointInPolygon(p, polygon)));
+  if (outlines.some((o) => o.points.some((p) => pointInPolygon(p, polygon)))) return true;
   // Nothing inside: it still counts if the outline cuts across the lasso.
-  for (const [a, b] of segmentsOf(outline.points, outline.closed)) {
-    for (const [c, d] of segmentsOf(polygon, true)) {
-      if (segmentsIntersect(a, b, c, d)) return true;
-    }
-  }
-  return false;
+  return outlines.some((o) => crosses(o, polygon, true));
 }
 
 /** Every entity id qualifying inside `polygon` under `mode`. */
@@ -149,14 +166,7 @@ export function entitiesInPolygon(entities: Entity[], polygon: Point[], mode: Po
 /** Whether the open path `fence` crosses `entity`. A point entity can't be crossed, only enclosed, so it never matches. */
 export function entityCrossedByFence(entity: Entity, fence: Point[]): boolean {
   if (fence.length < 2) return false;
-  const outline = outlineOf(entity);
-  if (outline.points.length < 2) return false;
-  for (const [a, b] of segmentsOf(outline.points, outline.closed)) {
-    for (const [c, d] of segmentsOf(fence, false)) {
-      if (segmentsIntersect(a, b, c, d)) return true;
-    }
-  }
-  return false;
+  return outlinesOf(entity).some((o) => crosses(o, fence, false));
 }
 
 /** Every entity id the open path `fence` crosses. */

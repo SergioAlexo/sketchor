@@ -22,6 +22,8 @@ export type AppCommandId =
   | "join"
   | "explode"
   | "simplify"
+  | "dogbone"
+  | "tbone"
   | "group"
   | "ungroup"
   | "fit"
@@ -37,7 +39,11 @@ export type AppCommandId =
   | "attEdit"
   | "attExport"
   | "dimStyles"
+  | "assistant"
   | "textStyles"
+  | "autoscale"
+  | "autoConstrain"
+  | "areaLabel"
   | "dimTextReset"
   | "dimTextLeader"
   | "dimFlip"
@@ -48,9 +54,14 @@ export type AppCommandId =
   | "leaderRemove"
   | "leaderAlign"
   | "leaderCollect"
+  | "leaderWrap"
+  | "balloonLink"
+  | "dimConvert"
   | "drawOrder"
   | "textToFront"
-  | "hatchToBack";
+  | "hatchToBack"
+  | "textExplode"
+  | "partsTable";
 
 export type ParsedCommand =
   /** Activate a tool; `argument` is the rest of the line (a radius, a distance), passed on as typed input. */
@@ -133,6 +144,10 @@ export const TOOL_ALIASES: Record<string, ToolId> = {
   tolerance: "tolerance",
   gdt: "tolerance",
   fcf: "tolerance",
+  datum: "datum",
+  dfs: "datum",
+  weld: "weld",
+  eqcurve: "eqcurve",
   leaderadd: "leaderadd",
   mleaderadd: "leaderadd",
   centerline: "dimcenterline",
@@ -207,11 +222,15 @@ export const APP_ALIASES: Record<string, AppCommandId> = {
   selectall: "selectAll",
   invert: "invertSelection",
   similar: "selectSimilar",
+  autoconstrain: "autoConstrain",
+  arealabel: "areaLabel",
   j: "join",
   join: "join",
   x: "explode",
   explode: "explode",
   simplify: "simplify",
+  dogbone: "dogbone",
+  tbone: "tbone",
   g: "group",
   group: "group",
   ung: "ungroup",
@@ -235,8 +254,11 @@ export const APP_ALIASES: Record<string, AppCommandId> = {
   ate: "attEdit",
   attout: "attExport",
   eattext: "attExport",
+  autoscale: "autoscale",
   style: "textStyles",
   textstyle: "textStyles",
+  assistant: "assistant",
+  ai: "assistant",
   dimstyle: "dimStyles",
   ddim: "dimStyles",
   dimstyles: "dimStyles",
@@ -253,10 +275,18 @@ export const APP_ALIASES: Record<string, AppCommandId> = {
   mleaderalign: "leaderAlign",
   leadercollect: "leaderCollect",
   mleadercollect: "leaderCollect",
+  leaderwrap: "leaderWrap",
+  balloonlink: "balloonLink",
+  dimconvert: "dimConvert",
   draworder: "drawOrder",
   dr: "drawOrder",
   texttofront: "textToFront",
   hatchtoback: "hatchToBack",
+  txtexp: "textExplode",
+  textexplode: "textExplode",
+  table: "partsTable",
+  partslist: "partsTable",
+  bom: "partsTable",
 };
 
 /** Anything that looks like a coordinate or a measurement rather than a word. */

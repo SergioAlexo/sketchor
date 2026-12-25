@@ -31,6 +31,9 @@ export const EDGE_CURVE = 3;
 /** `EdgeTable.faceA/faceB` when an edge has no second face (a sheet boundary). */
 export const NO_FACE = 0xffffffff;
 
+/** `EdgeTable.part` / `VertexTable.part` of a free curve or point, which belongs to no solid (F-06). */
+export const NO_PART = 0xffffffff;
+
 /* ----------------------------- per-mesh build ----------------------------- */
 
 /**
@@ -325,6 +328,18 @@ export function circleThrough(a: Vec3, b: Vec3, c: Vec3): { center: Vec3; radius
   return { center, radius: norm(offset), normal: scale(n, 1 / Math.sqrt(n2)) };
 }
 
+/** Length of a fitted chain: exact on a circle or an arc, else the sum of its chords. */
+export function chainLength(pts: Vec3[], fit: { kind: number; center: Vec3; radius: number }): number {
+  let sum = 0;
+  let swept = 0;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const chord = distance(pts[i], pts[i + 1]);
+    sum += chord;
+    if (fit.radius > 0) swept += 2 * Math.asin(Math.min(1, chord / (2 * fit.radius)));
+  }
+  return fit.kind === EDGE_CIRCLE || fit.kind === EDGE_ARC ? swept * fit.radius : sum;
+}
+
 function chainSpan(pts: Vec3[]): number {
   const min: Vec3 = [Infinity, Infinity, Infinity];
   const max: Vec3 = [-Infinity, -Infinity, -Infinity];
@@ -335,6 +350,58 @@ function chainSpan(pts: Vec3[]): number {
     }
   }
   return Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
+}
+
+/* --------------------------------- seams --------------------------------- */
+
+/**
+ * Marks the straight edges that only cut one cylinder into pieces: both faces
+ * lie on the same cylinder, so there is nothing to see there. CAD exporters
+ * split round faces like this; drawn, it reads as a line across a smooth
+ * surface. A flat face meeting a round one tangentially (a fillet) is not a
+ * seam and stays.
+ */
+export function cylinderSeams(positions: Float32Array, normals: Float32Array, indices: Uint32Array, topo: MeshTopology): Uint8Array {
+  const out = new Uint8Array(topo.edgeKind.length);
+  for (let e = 0; e < out.length; e++) {
+    const fa = topo.edgeFaceA[e];
+    const fb = topo.edgeFaceB[e];
+    if (topo.edgeKind[e] !== EDGE_LINE || fa === NO_FACE || fb === NO_FACE || fa === fb) continue;
+    if (topo.facePlanar[fa] || topo.facePlanar[fb]) continue;
+    const verts: number[] = [];
+    for (const f of [fa, fb]) {
+      const start = topo.faceTriStart[f] * 3;
+      for (let i = start; i < start + topo.faceTriCount[f] * 3; i++) verts.push(indices[i]);
+    }
+    if (onOneCylinder(positions, normals, verts, read3(topo.edgeNormal, e))) out[e] = 1;
+  }
+  return out;
+}
+
+/** True when every vertex and its normal fit a single cylinder along `axis`. */
+function onOneCylinder(positions: Float32Array, normals: Float32Array, verts: number[], axis: Vec3): boolean {
+  if (verts.length === 0) return false;
+  const flat = (v: Vec3): Vec3 => sub(v, scale(axis, dot(v, axis)));
+  const p0 = flat(read3(positions, verts[0]));
+  const n0 = flat(read3(normals, verts[0]));
+  // The vertex whose normal differs most from the first gives the radius.
+  let p1 = p0;
+  let n1 = n0;
+  for (const i of verts) {
+    const n = read3(normals, i);
+    if (Math.abs(dot(n, axis)) > 0.01) return false;
+    if (distance(flat(n), n0) > distance(n1, n0)) {
+      n1 = flat(n);
+      p1 = flat(read3(positions, i));
+    }
+  }
+  const dn = sub(n1, n0);
+  if (dot(dn, dn) < 1e-4) return false;
+  // Signed: negative for a hole, whose normals point at the axis.
+  const radius = dot(sub(p1, p0), dn) / dot(dn, dn);
+  const center = sub(p0, scale(n0, radius));
+  const tol = Math.abs(radius) * 1e-3;
+  return verts.every((i) => distance(sub(flat(read3(positions, i)), scale(flat(read3(normals, i)), radius)), center) <= tol);
 }
 
 /* ------------------------------ face tables ------------------------------ */

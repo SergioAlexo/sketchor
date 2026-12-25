@@ -1,3 +1,4 @@
+import { deleteStorage, readStorage, storageKeys, writeStorage } from "./pluginStorage";
 import {
   projectDocument,
   sanitizeHighlightMarks,
@@ -8,10 +9,12 @@ import {
   type SaveFileFilter,
   type SaveFileResult,
   type UiShowOptions,
+  validateCommand,
 } from "@sketchor/core";
 import { bus, doc, openNamedTab, useApp } from "../../state/store";
 import { factorFromMm, type DisplayUnit } from "../../units";
 import { hidePanel, isPanelOpen, onPanelsChange, postToPanel, showPanel, subscribeToPanel } from "./uiManager";
+import { runHandoff } from "./registries";
 import { printHtml } from "../../print/printHtml";
 import { listDirectory, readPickedFile, type DirHandleLike } from "./pickedFolder";
 import {
@@ -164,6 +167,9 @@ export function assertCommands(value: unknown): asserts value is Command[] {
       throw new Error(`invalid command: ${JSON.stringify(c)}`);
     }
     if ((c as Command).type === "batch") assertCommands((c as { commands: unknown }).commands);
+    // AG-03: the shape too - a missing field or a NaN coordinate would otherwise reach the drawing.
+    const bad = validateCommand(c);
+    if (bad) throw new Error(`invalid command: ${bad}`);
   }
 }
 
@@ -196,7 +202,7 @@ export async function dispatchCall(ctx: HostContext, method: string, args: unkno
       writeStorage(ctx.pluginId, String(args[0]), args[1]);
       return undefined;
     case "storage.delete":
-      localStorage.removeItem(storageKey(ctx.pluginId, String(args[0])));
+      deleteStorage(ctx.pluginId, String(args[0]));
       return undefined;
     case "storage.keys":
       return storageKeys(ctx.pluginId);
@@ -267,6 +273,10 @@ export async function dispatchCall(ctx: HostContext, method: string, args: unkno
       prunePluginHighlightsWithPanels();
       // With its panel closed a plugin has nothing on screen to explain markers, so it can't place any.
       useApp.getState().setPluginHighlight(ctx.pluginId, isPanelOpen(ctx.pluginId) ? sanitizeHighlightMarks(args[0]) : []);
+      return undefined;
+
+    case "commands.run":
+      await runHandoff(String(args[0]), args[1]);
       return undefined;
 
     case "app.displayUnit":
@@ -367,36 +377,6 @@ export function dispatchPost(ctx: HostContext, method: string, args: unknown[]):
     default:
       throw new Error(`Unhandled post method "${method}"`);
   }
-}
-
-// --- storage (localStorage, namespaced per plugin) ---
-
-function storageKey(pluginId: string, key: string): string {
-  return `sketchor.plugin.${pluginId}.${key}`;
-}
-
-function readStorage(pluginId: string, key: string): unknown {
-  const raw = localStorage.getItem(storageKey(pluginId, key));
-  if (raw === null) return undefined;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return raw;
-  }
-}
-
-function writeStorage(pluginId: string, key: string, value: unknown): void {
-  localStorage.setItem(storageKey(pluginId, key), JSON.stringify(value ?? null));
-}
-
-function storageKeys(pluginId: string): string[] {
-  const prefix = storageKey(pluginId, "");
-  const out: string[] = [];
-  for (let i = 0; i < localStorage.length; i++) {
-    const k = localStorage.key(i);
-    if (k && k.startsWith(prefix)) out.push(k.slice(prefix.length));
-  }
-  return out;
 }
 
 // --- network ---

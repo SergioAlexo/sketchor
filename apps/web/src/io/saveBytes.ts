@@ -1,4 +1,5 @@
 import { useApp } from "../state/store";
+import { t } from "../i18n";
 
 interface SavePickerWindow {
   showSaveFilePicker?: (opts: { suggestedName?: string; types?: { description: string; accept: Record<string, string[]> }[] }) => Promise<{
@@ -21,7 +22,7 @@ export async function saveBytesAs(name: string, bytes: Uint8Array, type: { descr
       const out = await handle.createWritable();
       await out.write(bytes as BlobPart);
       await out.close();
-      notice({ kind: "saved", message: `Exported ${handle.name}`, at: Date.now() });
+      notice({ kind: "saved", message: t("notice.exportedFile", { name: handle.name }), at: Date.now() });
       return true;
     } catch (err) {
       if ((err as DOMException)?.name === "AbortError") return false;
@@ -34,6 +35,6 @@ export async function saveBytesAs(name: string, bytes: Uint8Array, type: { descr
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  notice({ kind: "saved", message: `Exported ${name}`, at: Date.now() });
+  notice({ kind: "saved", message: t("notice.exportedFile", { name }), at: Date.now() });
   return true;
 }

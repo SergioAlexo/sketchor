@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import type { Entity, HatchEntity, ImageEntity, PolylineEntity, SplineEntity } from "../entities";
 import { kindTessellate } from "../kinds/registry";
 import "../kinds/builtin";
-import { ascii85 } from "./interp";
+import { ascii85 } from "../image/filters";
 import { hasDosHeader, parseDosHeader, parseEpsHeader, splitEps } from "./dsc";
 import { importEps } from "./index";
 import { decodeTiff } from "./tiff";
@@ -386,9 +386,9 @@ grestore
 describe("helpers", () => {
   it("decodes ASCII85 with z and partial groups", () => {
     const s = enc("87cURD]i,\"Ebo80~>");
-    expect(String.fromCharCode(...ascii85(s, 0, s.length - 2))).toBe("Hello World!");
+    expect(String.fromCharCode(...ascii85(s.subarray(0, s.length - 2)))).toBe("Hello World!");
     const z = enc("z");
-    expect(Array.from(ascii85(z, 0, 1))).toEqual([0, 0, 0, 0]);
+    expect(Array.from(ascii85(z))).toEqual([0, 0, 0, 0]);
   });
 
   it("writes a PNG with a valid signature and IHDR", () => {

@@ -37,7 +37,36 @@ export function newStyleCommand(existing: readonly TableRecord[], source: TableR
   const n = name.trim();
   if (!n || existing.some((r) => r.name === n)) return null;
   const copy = dimStyleRecord(dimStyleOf(source));
+  if (copy.mleader) {
+    // D-05: the copy of a leader style goes by its own name.
+    const { name: _old, ...extras } = copy.mleader as Record<string, unknown>;
+    copy.mleader = extras;
+  }
   return { type: "put-table-record", table: "dimStyles", record: { ...copy, name: n } };
+}
+
+/**
+ * D-03 "Import from file": the dimension styles of another drawing (e.g. `parseDxf(text).dimStyles`) as one batch.
+ * A style whose name is already here is skipped, never overwritten (renaming would orphan nothing but surprise the
+ * user); "Standard" is skipped too. Returns the command (null when nothing is new) and what was added / skipped.
+ */
+export function importStylesCommand(existing: readonly TableRecord[], incoming: readonly TableRecord[]): { command: Command | null; added: string[]; skipped: string[] } {
+  const have = new Set(existing.map((r) => r.name.toUpperCase()));
+  const added: string[] = [];
+  const skipped: string[] = [];
+  const commands: Command[] = [];
+  for (const r of incoming) {
+    const key = r.name.trim().toUpperCase();
+    if (!key || key === "STANDARD" || have.has(key)) {
+      if (key) skipped.push(r.name);
+      continue;
+    }
+    have.add(key);
+    added.push(r.name);
+    commands.push({ type: "put-table-record", table: "dimStyles", record: { ...r } });
+  }
+  const command: Command | null = commands.length === 0 ? null : commands.length === 1 ? commands[0] : { type: "batch", commands };
+  return { command, added, skipped };
 }
 
 /** Commands that bring the built-in preset `name` into a drawing (nothing when it is missing or already there). */

@@ -1,0 +1,93 @@
+name: android
+
+# Builds the Android APK once the tests pass. Run it by hand from the Actions tab, or push a version
+# tag to also attach the APK to that tag's GitHub Release.
+#
+# Optional secrets for a stable release signature (without them the APK is signed
+# with a throwaway debug key and cannot update an earlier install):
+#   ANDROID_KEYSTORE_BASE64   base64 of the keystore file
+#   ANDROID_KEY_ALIAS         key alias
+#   ANDROID_KEY_PASSWORD      keystore and key password
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  # Nothing is built or published unless the tests pass on this commit.
+  tests:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/test.yml
+
+  apk:
+    needs: tests
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/web/src-tauri
+
+      - name: Install Android SDK packages
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Add the release key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+            printf 'storeFile=%s\nkeyAlias=%s\npassword=%s\n' "$RUNNER_TEMP/release.jks" "$ALIAS" "$PASSWORD" \
+              > apps/web/src-tauri/gen/android/keystore.properties
+          fi
+
+      - name: Build the APK
+        working-directory: apps/web
+        run: npx tauri android build --apk --target aarch64 armv7
+
+      - name: Name the APK
+        run: cp apps/web/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk "Sketchor-${GITHUB_REF_NAME//\//-}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sketchor-apk
+          path: Sketchor-*.apk
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # release.yml (Windows) creates the release with its notes; wait for it.
+          for _ in $(seq 90); do
+            gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && break
+            sleep 30
+          done
+          gh release upload "$GITHUB_REF_NAME" Sketchor-*.apk --clobber

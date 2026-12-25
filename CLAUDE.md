@@ -11,6 +11,7 @@ isn't obvious from the README: how things are wired and how to build/run them.
 packages/core        framework-free document model, command bus, DXF/SVG/DWG IO, geometry analysis (pure TS)
 apps/web             React UI + custom Canvas2D viewport
 apps/web/src/model3d STEP/IGES viewer: OpenCascade wasm in a worker pool, three.js, IndexedDB cache
+packages/cli         `sketchor` headless CLI over core (scripts, sketch code, convert, inspect); see its README
 packages/embed       <sketchor-view> embed (E-xx) + the shared pure 3D renderer in src/three/
 apps/site            sketchor.sergioalexo.com (Next.js, not a workspace): landing page + web app at /app + embed at /embed; see its README
 apps/web/src-tauri   Tauri 2 desktop shell (Rust); same UI as a native app
@@ -34,6 +35,16 @@ reachable at runtime as `window.sketchor.toCode()` / `applyCode(text)`.
 Named parameters are `param name = expression` lines
 (`sketchParams.ts`; code with no `param` line leaves them alone);
 `constraint`/`dim` keywords are still reserved.
+
+## Assistant (`packages/core/src/assistant/`, `apps/web/src/assistant/`)
+
+The model's tools (`tools.ts`) act on a scratch copy; the outcome is one `Proposal` (`proposal.ts`), always rebuilt by
+replaying *all* its commands as one batch, so preview and Accept solve alike. `acceptProposal` replays it on the current
+document and refuses unless the diff equals the previewed one. A scratch `CommandBus` claims the active block/dim/linetype
+slots: wrap such work in `withActiveDocument`. No tool may reach outside the document, and a `dataUrl` from the model is
+refused (the canvas would fetch it). Wire history is append-only (the API binds thinking blocks to it); a turn that does not
+finish is rolled back whole (`turn.ts`, `conversations.ts`). The API key lives only in `apiKey.ts` (closure, optionally
+localStorage): never put it in a store, IndexedDB (plugin workers share the origin), an error or metrics.
 
 ## Entity kinds (`packages/core/src/kinds/`)
 
@@ -68,15 +79,35 @@ D-05: leaders, multileaders and balloons are `DimensionEntity` kind `leader` (`d
 
 D-06: GD&T feature control frames are `DimensionEntity` kind `tolerance` (`defPoints[0]` = left edge of the first row, `angle`, content in `textOverride` as `position|Ø0.5(M)|A|B` rows); `dimensions/gdt.ts` is the pure parse/layout (strokes only)/DXF-string code, AC1032 writes a real TOLERANCE, tool `tolerance` (`tol`/`gdt`) takes the typed content.
 
+Lay dimensions out through `layoutOf`, never bare `layoutDimension`: `dimensions/resolve.ts` (`layoutInStyle`, `drawnDimStyle`) looks up the style's text style and arrow block. `dimTextAt(layout)` is where the text sits (`text.at` is only the upper row of a stack). `arrowBlock.ts`: tip at the base point, body towards -X, one unit = the arrow size, the same numbers in any DXF unit. `styleFile.ts` imports styles with their text styles and arrow blocks.
+
+**Variables:** a new place that stores an expression must register a rewriter in `paramRename.ts` (constraints: `registerConstraintRefRewriter`), or renaming a variable freezes it. Numeric UI fields go through `typedNumber`.
+
 ## Draw order (`drawOrder.ts`, H-08)
 
 Every entity may carry `drawOrder` (absent = 0, lower paints first, ties in document order). Anything new that
 paints or writes a list of entities must sort it with `inDrawOrder` (or group with `layerRuns` when it groups by
 layer), and anything picking at a point should prefer the higher one.
 
+## Drawing big drawings fast (`packages/core/src/render2d/`)
+
+`displayListOf(doc, space, anno)` (order, colours, linetypes, bounds, a block instance's plain parts) is rebuilt only when `doc.revision` changes; a
+new thing that affects how an entity looks must bump the revision or be read per frame. `StrokeBatcher` shares one path between
+entities that look alike without changing what paints over what (`PaintGrid`); anything that is not a plain stroke goes through
+`other(bounds, draw)`. The opt-in "GPU drawing (experimental)" (`apps/web/src/viewport/gpu/`, off by default, switch in the update popover)
+draws `strokeBuffers.ts` data with WebGPU in stages between which the canvas draws its entities; the layer is copied into the one 2D
+canvas, so `render()` stays the interface, and any failure falls back to the canvas. `STROKE_WORDS`/flags are mirrored in `strokes.wgsl.ts`.
+Change how strokes look in both. Measure with `apps/web/bench-render.html` (never `getImageData` the measured canvas: Chromium moves it to the CPU).
+
 ## MTEXT (`packages/core/src/mtext/`, plan D-04)
 
 `MTextEntity.text` holds the MTEXT inline codes verbatim; `parse.ts` (`parseMtext`/`serializeMtext`, never throws) is the grammar, `layout.ts` (`layoutMText`) the one pure word-wrap layout (text measured by `setMTextMetrics`, default = stroke-font estimate) that the canvas draws and `explode.ts` turns into TEXT runs + rules + solid HATCH background. `explodeDimensions` also explodes MTEXT, which is how R12 DXF, SVG, PDF and EPS show it; AC1032 writes a real MTEXT (`dxfw/entities.ts`). The web editor (`apps/web/src/mtext/`) is a contentEditable bridged by `domCodec.ts` - the DOM is a view of the codes, never the source of truth.
+
+`layoutMText().runs` are estimated word positions for exporters; canvases draw `.segments` through `flowSegment` (`mtext/flow.ts`), which follows the real font. Paragraph properties are `MParagraph.props`; columns are `MTextEntity.columns` (`mtext/dxfColumns.ts`).
+
+## Transparency (`transparency.ts`, SV-03)
+
+`transparency` (absent or 0 = opaque, 1 = invisible, -1 = BYBLOCK). Anything deriving an entity copies it, as it does `linetypeScale`; transparent entities are not `isPlainStroke`; a hatch applies its own. `dxfLosses.ts` finds what an import would drop silently; a new `dxf.ts` warning needs its message in all three languages.
 
 ## Hatching (`packages/core/src/hatch/`, plan §6)
 
@@ -88,7 +119,7 @@ is a list of `.pat`-style line families (`pat.ts` parse/write); `fillLines.ts`
 (`hatchFill`) clips them to the loops under the island style with dash phase
 anchored to the family origin, and returns a density-guard result
 (`truncated`/`inkPerArea`) instead of strokes when a region would need more than
-200k — the renderer then draws a tint (`viewport/hatchRender.ts`). The built-in
+200k — the renderer then draws a tint (`viewport/hatchRender.ts`). The canvas asks `hatchFillForDisplay`, which hands fills estimated over 20k strokes to `viewport/hatchFill.worker.ts` (installed by `hatchOffload.ts`) and draws the tint until they land. The built-in
 library (`hatch/library/*.ts`, 70 patterns) is authored clean-room through the
 `fam()`/`dots()` DSL — never paste acad.pat/LibreCAD pattern numbers (licence,
 plan §0.9). `boundary.ts` (`detectBoundary`, `boundaryFromObjects`) finds the
@@ -133,11 +164,11 @@ treats "a tab" as a file (save, `isSessionBlank`) must respect `session.blockEdi
 
 ## Paper space (`packages/core/src/layouts/`, plan §10 L-xx)
 
-A layout is a `layouts` table record (`LayoutRecord`: paper size/orientation/units, margins, plot settings); an entity is on a sheet when its `space` field names it (absent = model space; read it with `spaceOf`, never `e.space` on the union). Commands `add-layout / rename-layout / delete-layout / reorder-layouts / move-to-space` are macros in `layouts/ops.ts`. `CommandBus.activeSpace` stamps every new `add-entity` that names no space, so tools and plugins draw on whichever sheet is showing; paste drops the copied `space` for the same reason. Model-space exports (`modelEntities`) skip paper entities. UI state (which tab, which viewport is entered) is `apps/web/src/layouts/layoutState.ts` - not saved, not a command; `inActiveSpace` filters selection, snapping and rendering. `ViewportEntity` (L-03: window centre/size in paper mm, `viewCenter` + `scale` = paper per model unit, optional `clip` polygon, `frozenLayers`, `locked`; no rotation) draws the model clipped through `viewportScreenView` (`viewport/sheetRender.ts`) - a plain scale+offset, so the whole model renderer is reused. MSPACE keeps `viewRef` = the entered viewport's model view and the sheet fixed at `paperViewRef`; `syncMspace` turns any zoom/pan into the viewport's own scale/centre (debounced `update-entity`). L-04: title-block fields are `blocks/fields.ts` expansions; an insert with a `space` is evaluated under `layoutFieldContext` (`layouts/fields.ts`: sheet = layout index, scale = viewport under the insert, `{{param:NAME}}`, sheet-set attributes from `settings.sheetSet` + the layout record's `attributes`), and `planTitleBlock` / `planSheetSet` (`layouts/titleBlock.ts`) are the pure edits behind the layout bar's "Title block" and "Sheets..." buttons. DXF: AC1032 writes paper space in plot units (`paperScale`: inches for inch/foot drawings, else mm) and model space in file units, so a paper insert's scale carries the ratio; the reader mirrors it. L-08: `planLayoutFromModel` (`layouts/fromModel.ts`) builds layout + title block + framed viewport as one batch (web: `LayoutWizard.tsx`, "From model..."). L-09: `contributes.layoutTemplates` = data-only `.dxf`/`.sketchor` sheets (`plugin/layoutTemplateBundle.ts`, host API 0.12.0, installed via `layouts/templateStore.ts`); `planFromTemplate` adds their layouts + paper entities (fresh ids) + missing blocks and refits viewports to the drawing.
+A layout is a `layouts` table record (`LayoutRecord`: paper size/orientation/units, margins, plot settings); an entity is on a sheet when its `space` field names it (absent = model space; read it with `spaceOf`, never `e.space` on the union). Commands `add-layout / rename-layout / delete-layout / reorder-layouts / move-to-space` are macros in `layouts/ops.ts`. `CommandBus.activeSpace` stamps every new `add-entity` that names no space, so tools and plugins draw on whichever sheet is showing; paste drops the copied `space` for the same reason. Model-space exports (`modelEntities`) skip paper entities. UI state (which tab, which viewport is entered) is `apps/web/src/layouts/layoutState.ts` - not saved, not a command; `inActiveSpace` filters selection, snapping and rendering. `ViewportEntity` (L-03: window centre/size in paper mm, `viewCenter` + `scale` = paper per model unit, optional `clip` polygon, `frozenLayers`, `locked`, `twist`) draws the model clipped through `viewportScreenView` (`viewport/sheetRender.ts`); `View.rot` is the twist (L-07). `worldToScreen`/`screenToWorld` handle it; code that draws more than points must go through `turnCanvas` (`drawEntity` and `withPass` do), culling uses `viewportModelWindow`, and `viewTurnedTo` restores the turn after a fit. MSPACE keeps `viewRef` = the entered viewport's model view and the sheet fixed at `paperViewRef`; `syncMspace` turns any zoom/pan into the viewport's own scale/centre (debounced `update-entity`). L-04: title-block fields are `blocks/fields.ts` expansions; an insert with a `space` is evaluated under `layoutFieldContext` (`layouts/fields.ts`: sheet = layout index, scale = viewport under the insert, `{{param:NAME}}`, sheet-set attributes from `settings.sheetSet` + the layout record's `attributes`), and `planTitleBlock` / `planSheetSet` (`layouts/titleBlock.ts`) are the pure edits behind the layout bar's "Title block" and "Sheets..." buttons. DXF: AC1032 writes paper space in plot units (`paperScale`: inches for inch/foot drawings, else mm) and model space in file units, so a paper insert's scale carries the ratio; the reader mirrors it. L-08: `planLayoutFromModel` (`layouts/fromModel.ts`) builds layout + title block + framed viewport as one batch (web: `LayoutWizard.tsx`, "From model..."). L-09: `contributes.layoutTemplates` = data-only `.dxf`/`.sketchor` sheets (`plugin/layoutTemplateBundle.ts`, host API 0.12.0, installed via `layouts/templateStore.ts`); `planFromTemplate` adds their layouts + paper entities (fresh ids) + missing blocks and refits viewports to the drawing.
 
 ## Annotative scaling (`packages/core/src/annotative/`, plan D-08 / L-05)
 
-`annotative` + `annoScales` (names; absent = every scale) on text, mtext, hatch, insert and dimension (leaders/centre marks are dimensions) store the *paper* size. `annotatedFor(entity, scaleName, {allVisible})` is the one place that turns that into what is drawn at a scale (text/mtext height, hatch pattern scale, insert scale, dimension `scale` x model-per-paper factor) or `null` = hidden; the canvas (`renderer.ts`: model space at `settings.annotationScale`, each viewport at `viewportAnnotationScale(vp)` = its explicit `annotationScale` else its own ratio), the layout PDF (`layouts/plot.ts`) and print all call it, so a new renderer must too. Picking, snapping, grips and zoom measure the drawn size too (`annotationViewOf`/`shownIn`; web `shownEntity`/`selectableShapes` - never write those copies back, a grip edit returns through `fromAnnotated`); SVG and EPS export it. `annoAllVisible` (ANNOALLVISIBLE): absent = shown in model space, hidden in viewports. DXF keeps flags + scales in the SKETCHOR record (`annotative`, `annotation`), not AutoCAD object-context data.
+`annotative` + `annoScales` (names; absent = every scale) on text, mtext, hatch, insert and dimension (leaders/centre marks are dimensions) store the *paper* size. `annotatedFor(entity, scaleName, {allVisible})` is the one place that turns that into what is drawn at a scale (text/mtext height, hatch pattern scale, insert scale, dimension `scale` x model-per-paper factor) or `null` = hidden; the canvas (`renderer.ts`: model space at `settings.annotationScale`, each viewport at `viewportAnnotationScale(vp)` = its explicit `annotationScale` else its own ratio), the layout PDF (`layouts/plot.ts`) and print all call it, so a new renderer must too. Picking, snapping, grips and zoom measure the drawn size too (`annotationViewOf`/`shownIn`; web `shownEntity`/`selectableShapes` - never write those copies back, a grip edit returns through `fromAnnotated`); SVG and EPS export it. `annoAllVisible` (ANNOALLVISIBLE): absent = shown in model space, hidden in viewports. `annoOffsets` (per-scale position overrides) are applied in `annotatedFor` and undone in `fromAnnotated`, like the size. DXF keeps flags + scales in the SKETCHOR record (`annotative`, `annotation`), not AutoCAD object-context data.
 
 ## Document tables and settings (`packages/core/src/tables.ts`)
 
@@ -183,6 +214,31 @@ records land in the `foreign` table and are re-emitted by the AC1032 writer
 (only when the output unit equals the source's). Binary DXF is converted to
 ASCII text in `dxfBinary.ts` before parsing.
 
+**Handles that point at other records.** `dxfw/index.ts` writes `handleRef(...)` placeholders where a record names one
+that has no handle yet (hatch 330 sources, SORTENTSTABLE rows) and `resolve` fills them last; `dxfw/golden.test.ts` fails
+on a duplicate handle or a pointer to nothing. Any new entity field holding another entity's id must join
+`rewireReferences` (`clipboard.ts`), or a copy stays tied to the original. A leader's `contentInsert` is the insert it
+shows: both are written as one MULTILEADER with block content and read back as two entities. Colour `BYBLOCK` is legal
+only inside a block definition: draw with `ownColor`/`resolveColor`, never `e.color` alone. Colour-book names (group 430)
+are `settings.colorNames`, keyed by hex. `ViewportEntity.twist` is kept for the file and warned about, never drawn.
+Tables stay a block (no ACAD_TABLE is written): ezdxf's auditor accepts even a nonsense record, so nothing here can vouch
+for one.
+
+## Saving
+
+A save target is bound to one file load of a tab (`DocSession.loads`), not to the tab. Desktop writes go through
+`src-tauri/src/save_file.rs` (temporary file, then swap). `print/printHtml.ts`: a print body holding the
+`PDF_FRAME_ID` iframe prints that PDF, not the page.
+
+## GPU strokes (opt-in, `render2d/stroke*.ts`, `viewport/gpu/`)
+
+`updateStrokeBuffers(prev, list, opts)` shares untouched blocks and must equal `buildStrokeBuffers`
+(`strokeUpdate.test.ts`); a block's `geo` is immutable, and `strokeMemory.ts` places blocks in GPU buffers. Display
+lists are compared by entity identity, so never mutate an entity; `lineage` marks lists of one document and space.
+Flags and record layout in `strokeWriter.ts` are mirrored in `gpu/strokes.wgsl.ts`: change both. `hatchStrokes.ts`
+decides which hatches the GPU draws. Bench: `bench-render.html?gpu=1&edit=move|recolor|append|delete`,
+`kinds=hatched`; `?look=1&gpu=1` compares the two pictures.
+
 ## Theming
 
 `packages/core/src/theme.ts`'s `ThemeTokens` (`ui`/`canvas`/`model3d`/`code`)
@@ -200,13 +256,20 @@ are deliberately identical in both themes. `Viewport.tsx`'s and
 `ModelViewport.tsx`'s redraw effects both depend on the resolved theme so a
 switch repaints immediately.
 
+**`sketchor://theme?theme=<id | https URL>`** (TH-05) is the desktop twin of `/app?theme=`. The scheme is declared only in
+`tauri.windows.conf.json` (`plugins.deep-link`): the bundler writes and removes the registry keys, there is no deep-link
+plugin, and the link arrives in argv (`launch_request` in `lib.rs`, also for a second launch). A command line that holds a
+link never opens a file. `theme/themeLink.ts` holds the rules: the user confirms before the switch, the download and the install.
+
 ## Linetypes, lineweight and construction (Z-04)
 
 `dashed: boolean` is gone — split into `linetype?: string` (a name into
 `packages/core/src/linetypes.ts`'s nine built-ins: CONTINUOUS, DASHED,
 HIDDEN, CENTER, PHANTOM, DOT, DASHDOT, BORDER, DIVIDE, authored clean-room
-from ISO 128; a custom/imported name is kept verbatim and just renders solid
-via `builtinLinetype`'s fallback), `lineweight?: number` (mm), and
+from ISO 128; a custom name is a record of the `linetypes` table (`.lin`
+import via `parseLin`, or a DXF LTYPE record) that `builtinLinetype` resolves
+through the active document - `setActiveLinetypes`, set by `CommandBus` like
+the block/dim-style contexts - and an unknown name renders solid), `lineweight?: number` (mm), and
 `construction?: boolean` (excluded-from-export-weight, independent of
 linetype now). Absent `linetype`/`lineweight` means BYLAYER:
 `layerTable.ts`'s `resolveLinetype`/`resolveLineweight` walk entity → the
@@ -227,8 +290,11 @@ each format's own units. Both DXF writers (`dxfExport.ts`, `dxfw/`) write a
 real `LTYPE` table (CONTINUOUS + every linetype actually used) and groups 6
 (name, BYLAYER when absent)/370 (lineweight, hundredths of a mm); `dxf.ts`
 reads both back (`rawLinetype`/`rawLineweight`), preferring neither over a
-layer default it has no way to resolve at parse time. Layer *colour* is
-still unmodeled (X-04 is entity colour only).
+layer default it has no way to resolve at parse time. X-04: `LayerRecord.color`
+is the BYLAYER colour (`resolveColor`; the canvas and `withByLayerStyle` use
+it), and the AC1032 writer / reader round-trip the LAYER table (colour, off =
+negative ACI, locked, default linetype and lineweight) via `layerRecords` /
+`ParseResult.layers`; R12 writes the same state with nearest ACI (`entitiesToDxf(..., layerRecords)`).
 
 `linetypeScale` (N-43) is AutoCAD's per-entity "Linetype scale" (DXF group
 48, absent = 1). Every pattern-to-dashes conversion goes through
@@ -280,7 +346,9 @@ preview becomes an image entity; PDF-based `.ai` → a message, no crash).
 `apps/web/src/io/epsImport.ts` reads files in **ranges** (`RangeReader`; Rust
 `read_file_range`) — never `arrayBuffer()` a whole EPS: Photoshop ones reach
 260 MB. Real customer files are never copied into the repo; tests use inline
-synthetic fixtures (`eps.test.ts`). `export.ts` writes EPS (`entitiesToEps`, and `entitiesToEpsFile` with an optional DOS header + TIFF preview): geometry is translated to the lower-left corner and `%%SketchorOrigin x y mm` carries the offset so the importer restores absolute positions — `export.test.ts` pins the 0.001 mm round trip; keep it green when touching either side.
+synthetic fixtures (`eps.test.ts`). `export.ts` writes EPS (`entitiesToEps`, and `entitiesToEpsFile` with an optional DOS header + TIFF preview): geometry is translated to the lower-left corner and `%%SketchorOrigin x y mm` carries the offset so the importer restores absolute positions — `export.test.ts` pins the 0.001 mm round trip; keep it green when touching either side. It also writes hatch lines, gradients (`shfill`) and pictures.
+
+**Pictures and embedded fonts (shared by EPS and PDF).** `packages/core/src/image/` decodes and re-encodes raster data (JPEG bytes pass through, everything else becomes a compressed PNG; `place.ts` turns a matrix into an image entity) under one pixel budget per file. `type1.ts`, `cff.ts` and `ttf.ts` read embedded fonts; `eps/glyphs.ts` turns glyph outlines into entities. EPS text in an embedded font becomes outlines, else stays TEXT; PDF text becomes outlines *only* when it has no Unicode mapping. Font and PDF fixtures are built by `testFonts.ts` and `pdf/testPdf.ts` - never commit a real font.
 
 ## PDF import (`packages/core/src/pdf/`, plan F-08)
 
@@ -292,15 +360,16 @@ hybrid `/XRefStm`, object streams, filters Flate/LZW/ASCIIHex/ASCII85/RunLength
 with PNG/TIFF predictors, page tree with inheritance, and a **linear rebuild
 scan** when the xref is wrong or missing), `inflate.ts` (own *synchronous*
 DEFLATE, output-capped — `DecompressionStream` is async-only), `font.ts`
-(ToUnicode CMaps, `/Differences`, `/Widths`/`/W` advances; no glyph outlines),
+(ToUnicode CMaps, `/Differences`, `/Widths`/`/W` advances; `GlyphDrawer` = outlines as a fallback),
 `interp.ts` (content-stream interpreter). Painting goes through `eps/paint.ts`
 exactly like the EPS importer (polyline / exact cubic spline / circle / solid
 hatch; B = one entity carrying fill + stroke; black stays automatic). Form
 XObjects recurse (depth + cycle guard); optional-content groups (`/OC … BDC`,
 `/OCProperties /OFF`) name the layer and hidden ones are skipped; text becomes
-one TEXT entity per `Tj`/`TJ` (composite fonts without ToUnicode are skipped
-with a warning). Not imported (counted in `warnings`): raster images,
-shadings, pattern fills, clip *effects* (cropping clips are reported only).
+one TEXT entity per `Tj`/`TJ` (composite fonts without ToUnicode fall back
+to glyph outlines when the font is embedded, else a warning). Pictures become image
+entities; tiling patterns become the nearest hatch line families (`tiling.ts`) or an
+average colour. Not imported (counted in `warnings`): JPX/CCITT/JBIG2 pictures.
 Encrypted files return `error` ("password-protected…") — never decrypted. It
 never throws: failures come back as `result.error` (also in `warnings`).
 Hostile input terminates: op budget (20 M), entity cap, q-depth 256, Form depth
@@ -336,9 +405,18 @@ the `.dll` resource, the PowerShell `beforeBuildCommand`) live in
 `tauri.windows.conf.json`, which Tauri auto-merges on Windows. macOS-specific
 Info.plist keys live in `apps/web/src-tauri/Info.plist` (Tauri merges it).
 
-The Rust shell (`src-tauri/src/main.rs`) is fully cross-platform: it emits opened
+The Rust shell (`src-tauri/src/lib.rs`) is fully cross-platform: it emits opened
 files to the UI (DXF/SVG as text, DWG and STEP/IGES as base64) and exposes
 `list_drawings_in_dir` / `read_drawing_file` / `write_drawing_file` commands.
+
+## Android
+
+`src-tauri/src/lib.rs` is the shell for both desktop and Android (`main.rs` only calls it); updater, process and
+single-instance are desktop-only. The generated project `src-tauri/gen/android` is committed and hand-edited:
+`MainActivity.kt` (files from "Open with"/"Share", the save dialog, insets, Back), the intent filters in
+`AndroidManifest.xml`, and release signing in `app/build.gradle.kts`. A new format with its own MIME type goes
+in both intent filters. The web half is `src/android/androidBridge.ts`; file inputs need
+`pickerAccept(...)`, or Android greys out `.dxf` and friends. Window side panels are drawers under 700 px.
 
 ## 3D model tabs (`apps/web/src/model3d/`)
 
@@ -425,7 +503,7 @@ the worker imports the vendored `.mjs`/`.wasm` directly. So:
   B-rep edge extractor that resolves NAUO/CDSR/ITEM_DEFINED_TRANSFORMATION
   placements and MAPPED_ITEMs (both rep_1/rep_2 orderings seen in the wild
   are handled by matching against the child's representations). The DLL
-  registers `.dxf .step .stp .iges .igs .eps .ai` (`EXTENSIONS` in lib.rs; `.eps`/`.ai` read the DOS-EPS TIFF preview directly — `eps.rs` — and their HKLM markers are created only when missing, so Illustrator's handler is never overwritten). Verify
+  registers `.dxf .step .stp .iges .igs .eps .ai` (`EXTENSIONS` in lib.rs; `.eps`/`.ai` read the DOS-EPS TIFF preview directly — `eps.rs` — and their HKLM markers are created only when missing, so Illustrator's handler is never overwritten). It also serves the saved preview of `.ipt .iam .idw .sldprt .sldasm .slddrw` (`mcad.rs`, mirrors `core/mcad/preview.ts`), registered so the CAD program's own handler wins. Verify
   end-to-end with `cargo run --release --example verify_shell_thumb -- file.step out.png`;
   the shell caches by path+mtime, so test a fresh copy after changing a sidecar.
 - **Two Explorer gotchas that cost a release (0.14.2):** (1) Explorer keeps
@@ -460,8 +538,10 @@ Mesh files carry no unit (mm assumed; glTF is metres, 3MF has a `unit`).
 lazy-imported in the worker; wasm via `?url`): Brep faces use Rhino's stored
 render meshes (one `brep_faces` range per face; a Brep saved without render
 meshes is skipped with a warning because rhino3dm has no mesher), meshes and
-extrusions go through `segmentMesh`, units scale to mm. Curves/points/blocks/
-SubD are counted and not drawn.
+extrusions go through `segmentMesh`, units scale to mm. Curves and
+points are *free geometry* (`Model3D.free`): they sit at the end of `edges`/`edgeTable`/`nodes` with part `NO_PART`, so
+measuring, highlighting, `reorientModel`, `scaleModel` and View to 2D treat them as ordinary edges - code that
+indexes `model.parts[...]` with `partOf()` must check for `NO_PART`. A SubD is its refined control net (approximate).
 
 **2D from 3D (F-07).** `packages/core/src/projection/outline.ts` is the pure
 part: `planeBasis` (right-handed, `u x v = n`), `projectEdge` (lines, exact
@@ -472,6 +552,18 @@ tables; the model toolbar's "To 2D" opens the result with `openNamedTab` + one
 `batch` of `add-entity`. Not built: view-plane silhouette/hidden-line projection.
 
 Debug: `window.sketchor.openModel(name, arrayBuffer)` / `getModel()`.
+
+**SolidWorks and Inventor (`packages/core/src/mcad/`).** `streams.ts` reads both
+envelopes (OLE2 compound file; SolidWorks 2015+ ZIP-like blocks with
+nibble-swapped names), `preview.ts` the saved preview picture, `displayList.ts`
+SolidWorks' cached per-face triangle strips. `assembly.ts`
+places an assembly's per-component meshes (`FaceTessellations/`) with the
+transforms in `swXmlContents/COMPINSTANCETREE`. `.sldprt/.sldasm` go through the
+model worker (`swModel.ts`); `.slddrw/.ipt/.iam/.idw` never reach it -
+`openModelBytes` opens their preview as an image in a drawing tab. File-browser
+thumbnails are the saved preview. Not read: exact B-rep (Parasolid / ASM),
+drawing geometry. Test files are public samples
+(e.g. cadmpeg's corpus) and are not committed; tests build fixtures inline.
 
 ## Printing and autosave (`apps/web/src/print/`, `io/autosaveFolder.ts`)
 
@@ -502,7 +594,7 @@ Chromium only (`showDirectoryPicker`); the controls are simply absent
 where the API isn't there, and printing behaves as before.
 
 **The PDF is written here, not by the OS dialog** (`packages/core/src/pdf.ts`,
-`entitiesPdf.ts`): a hand-rolled PDF 1.4 writer — paths, solid fills and the
+`entitiesPdf.ts`): a hand-rolled PDF 1.4 writer — paths, solid fills, JPEG/PNG pictures (`PdfBuilder.image`) and the
 base-14 Helvetica, no dependency — because `window.print()` can only reach a
 PDF through the dialog, where the user picks the folder every time, which is
 the whole thing autosave exists to avoid. `PdfBuilder` takes page points with
@@ -525,6 +617,14 @@ lettering is light (`DEFAULT_ANNOTATION_COLOR`) because the workspace is
 dark, and the panel lets the user change it — as it does each drop's colour,
 which defaults to the Okabe–Ito set (distinct for colour-blind readers and
 in grayscale).
+
+**Sheet Nesting reads its layout tab back.** `readManualNest` (`plugins/builtins/nestManual.ts`) compares the layout
+tab with the nest on every edit; report, sheet DXFs, G-code and toolpaths all go through `currentNest()`, never the raw
+`lastNest`. The plugin has one highlight set (`showMarks`): flags on the layout tab, job parts (tone `info`) elsewhere.
+
+## Interface languages (`apps/web/src/i18n/`, plan UX-01)
+
+UI text is `t("id")` with the same ids in `locales/{en,uk,es}.json`; `hardcoded.test.ts` fails on English typed into a component. `@sketchor/core` and the plugins always write English, and only the screen translates it: `coreText(english)` looks up `core.*` (fixed text) and `corev.*` (patterns with values, `{Name}` = itself translated), so rewording a core message means rewording its entry (`coreText.test.ts` finds the forgotten ones). Never parse, compare or store a translated string. Plugin panels get the app's language as `window.sketchorLocale` + a `sketchorlocale` event (`plugins/host/panelLocale.ts`); the planners' and Sheet Nesting's tables (`plugins/builtins/plannerI18n/`, `nestI18n/`) use the shared matcher `panelTranslate.ts`. Drawings, reports, PDFs and file names stay English.
 
 ## Tools (`apps/web/src/tools/`)
 
@@ -581,6 +681,17 @@ exports only `solveSketch` so the engine stays replaceable.
   entity parameters (`SketchModel.aux`, started at the nearest contact each
   solve, never written back). A new curve kind joins by adding a `curveEval`
   case (point + derivative as `Num`s); `solve.ts` calls `addFootParams` once.
+
+**Rigid groups** (SK-08): a `rigid` constraint gives its members three shared unknowns (`model.ts` `RigidGroup`)
+instead of their own, so no solver code elsewhere knows about them; `rigidCarry.ts` (bus middleware, before the
+solve) carries members a command left behind when another was moved or turned.
+
+**Rounded corners** (SK-15): a `radius` constraint on a *polyline* holds all its arc legs at that radius and tangent
+to their neighbours (`roundedCorners.ts`, rows in `residuals.ts`); bulges never change in a solve.
+
+**Patterns on variables** (T-46): `ArrayRecord.expressions` keeps the text of a count/spacing/sweep
+(`patternExpressions.ts`); the bus re-spaces the array inside `put-param`/`delete-param` (`followPatternParams`).
+Anything the bus *adds* there needs a repeatable id, because redo runs it again.
 
 **Creating them** (T-41) is selection-driven, as in Onshape: select the
 geometry, then press the constraint. `constraintBuilder.ts` (pure, tested)
@@ -682,6 +793,13 @@ viewer's touch handling is OrbitControls plus tap/double-tap/long-press.
 `pointer: coarse` media query, toggle in the topbar) that puts `.app.touch`
 on the root — the tool rail moves to the bottom as big labelled buttons, and
 so does the model toolbar. A "pan" tool exists so one finger can pan too.
+## Drawings outside the browser, and plugins handing over data
+
+`render2d/raster.ts` (`RasterContext`) is the canvas for Node (CLI and MCP PNG): a new `ctx` call in `render2d` must
+be added there (`raster.test.ts` fails otherwise). `commands.run` reaches only plugin commands declared
+`handoff: true`; the receiver must validate its input. Pass the job's `joinTolerance` to `buildCutPlan`, or a nested
+part can go uncut; `machineTimeSec`'s `onMove` drives the toolpath playback, so clock and quote cannot differ.
+
 ## Usage statistics (`apps/web/src/metrics/`)
 
 Opt-out PostHog analytics; `README.md` says what is sent. The rules that
@@ -785,8 +903,10 @@ Both platforms preview DXF geometry on the file icon, sharing one renderer:
   the shell's dllhost surrogate. Never bring back `DisableProcessIsolation` or
   make it file-path-only: inside OneDrive/cloud sync roots the shell only uses
   stream handlers and returns `WTS_E_EXTRACTIONPENDING` for anything else.
-  Anything it draws must work from bytes (`dxf_parse::parse_bytes` reads ASCII
-  and binary DXF). Check with `examples/verify_stream.rs` and
+  Anything it draws must work from a `Read + Seek`, never a path
+  (`read_content` in `lib.rs`, `embedded_in`/`rendered_from` in `native/file-preview`).
+  Every bitmap needs alpha 255 (`make_opaque`): GDI leaves 0, and the surrogate
+  then shows black while reporting success. Check with `examples/verify_stream.rs` and
   `test-shell-thumbnail.ps1`.
 - **macOS** (`native/dxf-quicklook`): a `QLThumbnailProvider` `.appex`. Rust FFI
   (`ffi/`, a `staticlib` over `dxf-parse`) does parse+project; Swift

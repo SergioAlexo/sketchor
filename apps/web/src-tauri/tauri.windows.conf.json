@@ -3,6 +3,13 @@
   "build": {
     "beforeBuildCommand": "powershell -NoProfile -ExecutionPolicy Bypass -File ../../native/build-shell-extensions.ps1 && npm run build"
   },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["sketchor"]
+      }
+    }
+  },
   "bundle": {
     "targets": ["nsis"],
     "resources": [
@@ -13,5 +20,18 @@
         "installerHooks": "installer-hooks.nsh"
       }
     }
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Sketchor",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 800,
+        "minHeight": 500,
+        "dragDropEnabled": false,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --autoplay-policy=no-user-gesture-required --disable-direct-composition"
+      }
+    ]
   }
 }

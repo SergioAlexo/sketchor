@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { ACTIONS, FIXED_SHORTCUTS, bindingLabel, comboFromEvent, modifierComboFor, useKeybindings, type ActionDef } from "./keybindings";
+import { t } from "./i18n";
+import { coreText } from "./i18n/coreText";
 
 /**
  * The keyboard-shortcuts reference and settings surface: every rebindable
@@ -57,59 +59,58 @@ export function ShortcutsPanel({ open, onClose }: { open: boolean; onClose: () =
     <div className="cmdpalette-backdrop" onMouseDown={onClose} data-testid="shortcuts-panel">
       <div className="shortcuts-panel" onMouseDown={(e) => e.stopPropagation()}>
         <div className="shortcuts-panel-head">
-          <h2>Keyboard shortcuts</h2>
-          <button className="shortcuts-panel-close" onClick={onClose} aria-label="Close">
+          <h2>{t("shortcuts.title")}</h2>
+          <button className="shortcuts-panel-close" onClick={onClose} aria-label={t("common.close")}>
             &#10005;
           </button>
         </div>
         <div className="shortcuts-panel-body">
           <div className="shortcuts-row">
             <span className="shortcuts-desc">
-              Click a shortcut to rebind it (press the new key combo, or Esc to cancel) — or right-click any toolbar
-              button that has one.
+              {t("shortcuts.help")}
             </span>
           </div>
           {[...groups].map(([group, actions]) => (
             <div className="shortcuts-group" key={group}>
-              <h3>{group}</h3>
+              <h3>{coreText(group)}</h3>
               {actions.map((a) => (
                 <div className="shortcuts-row" key={a.id}>
                   <span className="shortcuts-keys">
                     <button
                       className="shortcuts-rebind"
-                      title="Click to change"
+                      title={t("shortcuts.change")}
                       onClick={() => setCapturing(a.id)}
                     >
                       {capturing === a.id ? (
-                        <kbd className="shortcut-key">{a.id.startsWith("mouse.") ? "Press Shift/Ctrl/Alt…" : "Press a key…"}</kbd>
+                        <kbd className="shortcut-key">{a.id.startsWith("mouse.") ? t("shortcuts.pressModifier") : t("shortcuts.pressKey")}</kbd>
                       ) : bindings[a.id] ? (
                         <kbd className="shortcut-key">{bindingLabel(bindings[a.id])}</kbd>
                       ) : (
-                        <span className="shortcuts-desc">unbound</span>
+                        <span className="shortcuts-desc">{t("shortcuts.unbound")}</span>
                       )}
                     </button>
                     {bindings[a.id] && (
-                      <button className="shortcuts-panel-close" title="Clear" onClick={() => clearBinding(a.id)}>
+                      <button className="shortcuts-panel-close" title={t("common.clear")} onClick={() => clearBinding(a.id)}>
                         &#10005;
                       </button>
                     )}
-                    <button className="shortcuts-panel-close" title="Reset to default" onClick={() => resetBinding(a.id)}>
+                    <button className="shortcuts-panel-close" title={t("shortcuts.resetDefault")} onClick={() => resetBinding(a.id)}>
                       &#8635;
                     </button>
                   </span>
-                  <span className="shortcuts-desc">{a.label}</span>
+                  <span className="shortcuts-desc">{coreText(a.label)}</span>
                 </div>
               ))}
             </div>
           ))}
           <div className="shortcuts-group">
-            <h3>Fixed (not editable)</h3>
+            <h3>{t("shortcuts.fixed")}</h3>
             {FIXED_SHORTCUTS.map((s) => (
               <div className="shortcuts-row" key={s.label}>
                 <span className="shortcuts-keys">
-                  <kbd className="shortcut-key shortcut-key-fixed">{s.label}</kbd>
+                  <kbd className="shortcut-key shortcut-key-fixed">{coreText(s.label)}</kbd>
                 </span>
-                <span className="shortcuts-desc">{s.description}</span>
+                <span className="shortcuts-desc">{coreText(s.description)}</span>
               </div>
             ))}
           </div>

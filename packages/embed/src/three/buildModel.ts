@@ -1,5 +1,5 @@
-import type { Bounds3, EdgeTable, FaceTable, MeshTopology, Model3D, ModelFormat, ModelNode, ModelPart, OcctMesh, OcctNode, OcctResult, VertexTable } from "./types";
-import { extractTopology, NO_FACE } from "./topology";
+import type { Bounds3, EdgeTable, FaceTable, MeshTopology, Model3D, ModelFormat, ModelNode, ModelPart, OcctMesh, OcctNode, OcctResult, Vec3, VertexTable } from "./types";
+import { chainLength, cylinderSeams, extractTopology, fitChain, NO_FACE, NO_PART } from "./topology";
 
 /**
  * Flattens an occt-import-js result into a `Model3D`: one merged buffer set
@@ -29,13 +29,12 @@ interface PreparedMesh {
   colors: Uint8Array;
   indices: Uint32Array;
   topo: MeshTopology;
+  seams: Uint8Array;
   bounds: Bounds3;
 }
 
 export function buildModel(result: OcctResult, name: string, hash: string, format: ModelFormat): Model3D {
-  // F-06: free curves/points, kept only when there are whole segments of finite numbers.
-  const rawWires = result?.wires;
-  const wires = rawWires instanceof Float32Array && rawWires.length >= 6 && rawWires.length % 6 === 0 ? rawWires : undefined;
+  const free = freeGeometry(result);
   const source: (OcctMesh | undefined)[] = Array.isArray(result?.meshes) ? result.meshes : [];
   // Index into `source` -> index into `prepared` (skipped meshes have none),
   // so the hierarchy can still point at the parts that survived.
@@ -68,6 +67,11 @@ export function buildModel(result: OcctResult, name: string, hash: string, forma
     edgeRefTotal += m.topo.edgeLength.length;
     nodeTotal += m.topo.vertices.length / 3;
   }
+
+  const freeStart = { segStart: edgeTotal / 6, edgeStart: edgeRefTotal, nodeStart: nodeTotal };
+  for (const c of free.curves) edgeTotal += (c.length - 1) * 6;
+  edgeRefTotal += free.curves.length;
+  nodeTotal += free.nodes.length;
 
   const positions = new Float32Array(vertexTotal * 3);
   const normals = new Float32Array(vertexTotal * 3);
@@ -119,6 +123,7 @@ export function buildModel(result: OcctResult, name: string, hash: string, forma
       edgeTable.segCount[ei] = t.edgeSegCount[e];
       edgeTable.length[ei] = t.edgeLength[e];
       edgeTable.kind[ei] = t.edgeKind[e];
+      edgeTable.seam[ei] = m.seams[e];
       edgeTable.radius[ei] = t.edgeRadius[e];
       copy3(edgeTable.a, ei, t.edgeA, e);
       copy3(edgeTable.b, ei, t.edgeB, e);
@@ -165,6 +170,43 @@ export function buildModel(result: OcctResult, name: string, hash: string, forma
     ed += t.edges.length;
   });
 
+  // F-06: the free curves and points, after every part's own.
+  const partBounds = parts.map((p) => p.bounds);
+  const bounds = unionBounds(free.bounds ? [...partBounds, free.bounds] : partBounds);
+  const extent = () => Math.hypot(...[0, 1, 2].map((k) => bounds.max[k] - bounds.min[k]));
+  if (free.bounds && extent() === 0) {
+    // A single point has no size to fit a camera to.
+    for (let k = 0; k < 3; k++) {
+      bounds.min[k] -= 1;
+      bounds.max[k] += 1;
+    }
+  }
+  const diag = extent();
+  for (const pts of free.curves) {
+    const fit = fitChain(pts, diag);
+    edgeTable.part[ei] = NO_PART;
+    edgeTable.segStart[ei] = ed / 6;
+    edgeTable.segCount[ei] = pts.length - 1;
+    edgeTable.length[ei] = chainLength(pts, fit);
+    edgeTable.kind[ei] = fit.kind;
+    edgeTable.radius[ei] = fit.radius;
+    edgeTable.faceA[ei] = edgeTable.faceB[ei] = NO_FACE;
+    edgeTable.a.set(pts[0], ei * 3);
+    edgeTable.b.set(pts[pts.length - 1], ei * 3);
+    edgeTable.center.set(fit.center, ei * 3);
+    edgeTable.normal.set(fit.normal, ei * 3);
+    for (let i = 0; i + 1 < pts.length; i++, ed += 6) {
+      edges.set(pts[i], ed);
+      edges.set(pts[i + 1], ed + 3);
+      edgeOfSegment[ed / 6] = ei;
+    }
+    ei++;
+  }
+  for (const p of free.nodes) {
+    nodes.part[ni] = NO_PART;
+    nodes.xyz.set(p, ni++ * 3);
+  }
+
   return {
     name,
     hash,
@@ -181,10 +223,33 @@ export function buildModel(result: OcctResult, name: string, hash: string, forma
     edgeOfSegment,
     parts,
     tree: buildTree(result?.root, partIndexOf, parts, name),
-    bounds: unionBounds([...parts.map((p) => p.bounds), ...(wires ? [wireBounds(wires)] : [])]),
+    bounds,
     triangleCount: indexTotal / 3,
-    ...(wires ? { wires } : {}),
+    ...(free.nodes.length > 0 ? { free: { ...freeStart, pointCount: free.pointCount } } : {}),
   };
+}
+
+/** The result's free curves and points as finite vectors: a curve needs two different points, an odd one out is dropped. */
+function freeGeometry(result: OcctResult | undefined): { curves: Vec3[][]; nodes: Vec3[]; pointCount: number; bounds: Bounds3 | null } {
+  const read = (a: unknown): Vec3[] => {
+    const out: Vec3[] = [];
+    if (!(a instanceof Float32Array)) return out;
+    for (let i = 0; i + 2 < a.length; i += 3) if (Number.isFinite(a[i] + a[i + 1] + a[i + 2])) out.push([a[i], a[i + 1], a[i + 2]]);
+    return out;
+  };
+  const nodes = read(result?.points);
+  const pointCount = nodes.length;
+  const curves: Vec3[][] = [];
+  for (const raw of Array.isArray(result?.curves) ? result.curves : []) {
+    const pts = read(raw).filter((p, i, all) => i === 0 || p.some((v, k) => v !== all[i - 1][k]));
+    if (pts.length < 2) continue;
+    curves.push(pts);
+    const [a, b] = [pts[0], pts[pts.length - 1]];
+    nodes.push(a);
+    if (a.some((v, k) => v !== b[k])) nodes.push(b);
+  }
+  const bounds = nodes.length > 0 ? boundsOf(Float32Array.from([...nodes, ...curves.flat()].flat())) : null;
+  return { curves, nodes, pointCount, bounds };
 }
 
 function copy3(target: Float32Array, ti: number, source: Float32Array, si: number): void {
@@ -213,6 +278,7 @@ function emptyEdgeTable(n: number): EdgeTable {
     segCount: new Uint32Array(n),
     length: new Float32Array(n),
     kind: new Uint8Array(n),
+    seam: new Uint8Array(n),
     a: new Float32Array(n * 3),
     b: new Float32Array(n * 3),
     center: new Float32Array(n * 3),
@@ -295,13 +361,15 @@ function prepareMesh(mesh: OcctMesh | undefined): PreparedMesh | null {
   }
 
   const bounds = boundsOf(positions);
+  const topo = extractTopology(positions, keptIndices, faceOfTri, Math.max(1, faces.length), bounds);
   return {
     name: typeof mesh.name === "string" && mesh.name.trim() ? mesh.name.trim() : "Part",
     positions,
     normals,
     colors,
     indices: keptIndices,
-    topo: extractTopology(positions, keptIndices, faceOfTri, Math.max(1, faces.length), bounds),
+    topo,
+    seams: cylinderSeams(positions, normals, keptIndices, topo),
     bounds,
   };
 }
@@ -409,21 +477,6 @@ function boundsOf(positions: Float32Array): Bounds3 {
     }
   }
   return { min, max };
-}
-
-/** Bounds of xyz points (non-finite ones skipped). */
-function wireBounds(w: Float32Array): Bounds3 {
-  const min: [number, number, number] = [Infinity, Infinity, Infinity];
-  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i + 2 < w.length; i += 3) {
-    for (let k = 0; k < 3; k++) {
-      const v = w[i + k];
-      if (!Number.isFinite(v)) continue;
-      if (v < min[k]) min[k] = v;
-      if (v > max[k]) max[k] = v;
-    }
-  }
-  return Number.isFinite(min[0]) ? { min, max } : EMPTY_BOUNDS();
 }
 
 export function unionBounds(list: Bounds3[]): Bounds3 {

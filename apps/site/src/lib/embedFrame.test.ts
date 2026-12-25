@@ -6,7 +6,9 @@
  * means a pasted link never becomes a preview.
  */
 import { describe, expect, it } from "vitest";
-import { attrsForPastedUrl, frameAttrs, frameUrl, oembedFor, SITE } from "./embedFrame";
+import { readFileSync } from "node:fs";
+import { DRAWING_FORMATS, PREVIEW_FORMATS } from "../../../../packages/embed/src/load";
+import { attrsForPastedUrl, FRAME_PARAMS, frameAttrs, frameUrl, oembedFor, SITE } from "./embedFrame";
 
 describe("frameAttrs", () => {
   it("needs an http(s) src and resolves site-relative ones", () => {
@@ -51,6 +53,13 @@ describe("frameAttrs", () => {
     expect(at({ "fit-padding": "wide" })["fit-padding"]).toBeUndefined();
     expect(at({ layers: '<b onclick="x">' }).layers).toBe("b onclick=x");
   });
+  it("passes layout through, cleaned (E-02)", () => {
+    const at = (q: Record<string, string>) => (frameAttrs({ src: "https://c/a.dxf", ...q }) as { attrs: Record<string, string> }).attrs;
+    expect(at({ layout: " Sheet 1 " }).layout).toBe("Sheet 1");
+    expect(at({ layout: "2" }).layout).toBe("2");
+    expect(at({ layout: '"><script>' }).layout).toBe("script");
+    expect(at({ layout: "  " }).layout).toBeUndefined();
+  });
 
   it("takes the first of repeated parameters", () => {
     expect(frameAttrs({ src: ["https://c/a.stl", "https://c/b.stl"] })).toEqual({ ok: true, attrs: { src: "https://c/a.stl" } });
@@ -71,6 +80,19 @@ describe("pasted URLs", () => {
     expect(attrsForPastedUrl(`${SITE}/`)).toBeNull();
     expect(attrsForPastedUrl("not a url")).toBeNull();
     expect(attrsForPastedUrl("ftp://c/a.stl")).toBeNull();
+  });
+});
+
+describe("formats and the WordPress shortcode", () => {
+  it("a pasted link to anything the embed draws becomes a preview", () => {
+    for (const ext of [...PREVIEW_FORMATS, ...DRAWING_FORMATS]) expect(attrsForPastedUrl(`https://c/part.${ext}`)).toEqual({ src: `https://c/part.${ext}` });
+    expect(attrsForPastedUrl("https://c/part.step")).toBeNull();
+  });
+  it("the shortcode passes on exactly the attributes the iframe endpoint takes", () => {
+    const php = readFileSync(new URL("../../../../packages/embed/wordpress/sketchor-view.php", import.meta.url), "utf8");
+    const table = php.slice(php.indexOf("function sketchor_view_attributes"), php.indexOf("function sketchor_view_url"));
+    const names = [...table.matchAll(/^\t\t'([a-z-]+)'\s*=>/gm)].map((m) => m[1]);
+    expect(["src", ...names].sort()).toEqual([...FRAME_PARAMS].sort());
   });
 });
 

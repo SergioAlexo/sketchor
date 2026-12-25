@@ -1,6 +1,7 @@
-import { checkMesh, describeMeshCheck, describeRepair, repairChangedNothing, repairMesh, write3mf, writeStl, type MeshPart } from "@sketchor/core";
+import { checkMesh, decimateMesh, describeMeshCheck, describeRepair, repairChangedNothing, repairMesh, write3mf, writeStl, type MeshPart } from "@sketchor/core";
 import { DEFAULT_PART_RGB } from "./buildModel";
 import type { Model3D } from "./types";
+import { t } from "../i18n";
 
 /**
  * F-11: the 3D view's export — the parts on screen as an STL or a 3MF.
@@ -66,4 +67,17 @@ export function repairParts(parts: readonly MeshPart[]): { parts: MeshPart[]; su
     return r.part;
   });
   return { parts: out, summary };
+}
+
+/** F-11: every part decimated to `keep` of its triangles; the summary gives the total before → after. */
+export function decimateParts(parts: readonly MeshPart[], keep: number): { parts: MeshPart[]; summary: string } {
+  let before = 0;
+  let after = 0;
+  const out = parts.map((p) => {
+    const r = decimateMesh(p, { ratio: keep });
+    before += r.report.trianglesBefore;
+    after += r.report.trianglesAfter;
+    return r.part;
+  });
+  return { parts: out, summary: t("model.trianglesReduced", { before: before.toLocaleString("en-US"), after: after.toLocaleString("en-US") }) };
 }

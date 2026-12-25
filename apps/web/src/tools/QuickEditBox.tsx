@@ -1,9 +1,11 @@
 import { useState } from "react";
 import type { Point } from "@sketchor/core";
+import { t } from "../i18n";
 
 /**
- * The post-commit quick-edit box (T-08): after a line, circle or arc is
- * drawn it sits beside the new entity showing its length/radius. F2 or a
+ * The post-commit quick-edit box (T-08): after a line, circle, arc,
+ * rectangle or polyline is drawn it sits beside the new entity showing its
+ * length, radius, width x height or last segment's length. F2 or a
  * click focuses it; Enter applies the typed value (`quickEditCommands`),
  * Esc or the next canvas press dismisses it. Not focused by default so
  * drawing on is never interrupted. Styled like the coordinate box.
@@ -44,7 +46,7 @@ export function QuickEditBox({
           ev.stopPropagation();
         }}
       />
-      <div className="typed-input-hint">{label} · F2 to edit · Enter applies</div>
+      <div className="typed-input-hint">{t("quickedit.hint", { label })}</div>
     </div>
   );
 }

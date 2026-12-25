@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react";
 import type { DimensionEntity } from "@sketchor/core";
-import { evaluateValue, paramEnv, PARAMS_TABLE, resolveParams, validateParam } from "@sketchor/core";
+import { activateConfiguration, captureConfiguration, configurations, matchesConfiguration, evaluateValue, paramEnv, PARAMS_TABLE, renameParamError, resolveParams, validateParam } from "@sketchor/core";
 import { bus, doc, useApp } from "../state/store";
+import { t } from "../i18n";
+import { coreText } from "../i18n/coreText";
 
 /**
  * The Variables panel (T-45): named parameters (`width = 100`, `half = width/2`)
@@ -13,7 +15,16 @@ import { bus, doc, useApp } from "../state/store";
 function ParamRow({ name, expression, comment }: { name: string; expression: string; comment?: string }) {
   const [text, setText] = useState(expression);
   const [error, setError] = useState<string | null>(null);
+  const [newName, setNewName] = useState(name);
+  const [nameError, setNameError] = useState<string | null>(null);
   const resolved = resolveParams(doc.records(PARAMS_TABLE)).get(name);
+  /** T-46: everything that reads the variable follows the new name, in one undo step. */
+  const rename = () => {
+    const to = newName.trim();
+    const err = to === name ? null : renameParamError(doc, name, to);
+    setNameError(err);
+    if (!err && to !== name) bus.execute({ type: "rename-table-record", table: PARAMS_TABLE, from: name, to });
+  };
   const commit = () => {
     if (text === expression) return;
     const err = validateParam(doc.records(PARAMS_TABLE), name, text);
@@ -22,18 +33,34 @@ function ParamRow({ name, expression, comment }: { name: string; expression: str
   };
   return (
     <div className="variable-row" data-testid={`variable-${name}`}>
-      <span className="variable-name">{name}</span>
+      <input
+        className="propspanel-input variable-name"
+        value={newName}
+        spellCheck={false}
+        data-testid={`variable-rename-${name}`}
+        onChange={(e) => setNewName(e.target.value)}
+        onBlur={rename}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") rename();
+          else if (e.key === "Escape") {
+            setNewName(name);
+            setNameError(null);
+          }
+        }}
+        title={nameError ? coreText(nameError) : t("variables.renameTitle")}
+        aria-invalid={!!nameError}
+      />
       <input
         className="propspanel-input"
         value={text}
         onChange={(e) => setText(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => e.key === "Enter" && commit()}
-        title={error ?? resolved?.error ?? comment ?? ""}
+        title={error || resolved?.error ? coreText(error ?? resolved!.error!) : (comment ?? "")}
         aria-invalid={!!(error ?? resolved?.error)}
       />
       <span className="variable-value">{resolved?.value !== undefined ? String(Math.round(resolved.value * 1e6) / 1e6) : "!"}</span>
-      <button className="btn ghost sm" title="Delete variable" onClick={() => bus.execute({ type: "delete-param", name })}>
+      <button className="btn ghost sm" title={t("variables.delete")} onClick={() => bus.execute({ type: "delete-param", name })}>
         ✕
       </button>
     </div>
@@ -59,19 +86,68 @@ function DimensionExpression({ dim }: { dim: DimensionEntity }) {
   };
   return (
     <div className="variable-row" data-testid="dim-expression">
-      <span className="variable-name">value =</span>
+      <span className="variable-name">{t("variables.value")}</span>
       <input
         className="propspanel-input"
-        placeholder={angular ? "e.g. 90 or ang" : "e.g. width / 2 + 5"}
+        placeholder={angular ? t("variables.exampleAngle") : t("variables.exampleLength")}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => e.key === "Enter" && commit()}
-        title={error ?? ""}
+        title={coreText(error ?? "")}
         aria-invalid={!!error}
       />
-      {error && <span className="variable-value">{error}</span>}
+      {error && <span className="variable-value">{coreText(error)}</span>}
     </div>
+  );
+}
+
+/** SK-12: named rows of the values above; picking one re-drives the sketch in one undo step. */
+function Configurations() {
+  useApp((s) => s.revision);
+  const [name, setName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const rows = configurations(doc);
+  const save = (rowName: string) => {
+    const commands = captureConfiguration(doc, rowName);
+    if (commands.length) bus.execute({ type: "batch", commands });
+    setName("");
+  };
+  const use = (rowName: string) => {
+    const r = activateConfiguration(doc, rowName);
+    setError("error" in r ? r.error : null);
+    if ("commands" in r && r.commands.length) bus.execute({ type: "batch", commands: r.commands });
+  };
+  return (
+    <>
+      <div className="constraint-listhead">
+        <span>{t("variables.configurations")}</span>
+      </div>
+      {rows.map((row) => (
+        <div className="variable-row" key={row.name} data-testid={`configuration-${row.name}`}>
+          <span className="variable-name" title={Object.entries(row.values).map(([k, v]) => `${k} = ${v}`).join("\n")}>
+            {matchesConfiguration(doc, row.name) ? "● " : ""}
+            {row.name}
+          </span>
+          <button className="btn ghost sm" data-testid="configuration-use" onClick={() => use(row.name)}>
+            {t("variables.use")}
+          </button>
+          <button className="btn ghost sm" title={t("variables.updateTitle")} onClick={() => save(row.name)}>
+            {t("variables.update")}
+          </button>
+          <button className="btn ghost sm" title={t("variables.deleteConfiguration")} onClick={() => bus.execute({ type: "delete-table-record", table: "configurations", name: row.name })}>
+            ✕
+          </button>
+        </div>
+      ))}
+      <div className="variable-row">
+        <input className="propspanel-input" placeholder={t("variables.configurationName")} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && save(name)} data-testid="configuration-name" />
+        <button className="btn sm" onClick={() => save(name)} data-testid="configuration-save">
+          {t("variables.saveCurrent")}
+        </button>
+      </div>
+      {error && <div className="constraint-listhead">{coreText(error)}</div>}
+    </>
   );
 }
 
@@ -101,36 +177,37 @@ export function VariablesPanel({ onClose }: { onClose: () => void }) {
   return (
     <aside className="propspanel" data-testid="variables-panel">
       <div className="layerpanel-header">
-        <span>Variables</span>
-        <button className="btn ghost sm" onClick={onClose} title="Close">
+        <span>{t("variables.heading")}</span>
+        <button className="btn ghost sm" onClick={onClose} title={t("common.close")}>
           ✕
         </button>
       </div>
       <div className="constraint-listhead">
-        <span>{records.length} defined — mm and radians; units: mm cm m in ft deg rad</span>
+        <span>{t("variables.defined", { count: records.length })}</span>
       </div>
       {records.map((r) => (
         <ParamRow key={`${r.name}:${String(r.expression)}`} name={r.name} expression={String(r.expression ?? "")} comment={typeof r.comment === "string" ? r.comment : undefined} />
       ))}
       <div className="variable-row">
-        <input className="propspanel-input" placeholder="name" value={name} onChange={(e) => setName(e.target.value)} data-testid="variable-new-name" />
+        <input className="propspanel-input" placeholder={t("variables.name")} value={name} onChange={(e) => setName(e.target.value)} data-testid="variable-new-name" />
         <input
           className="propspanel-input"
-          placeholder="expression"
+          placeholder={t("variables.expression")}
           value={expr}
           onChange={(e) => setExpr(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && add()}
           data-testid="variable-new-expr"
         />
         <button className="btn sm" onClick={add} data-testid="variable-add">
-          Add
+          {t("common.add")}
         </button>
       </div>
-      {error && <div className="constraint-listhead">{error}</div>}
+      {error && <div className="constraint-listhead">{coreText(error)}</div>}
+      {records.length > 0 && <Configurations />}
       {dim && (
         <>
           <div className="constraint-listhead">
-            <span>Selected dimension</span>
+            <span>{t("variables.selectedDimension")}</span>
           </div>
           <DimensionExpression key={`${dim.id}:${dim.expression ?? ""}`} dim={dim} />
         </>

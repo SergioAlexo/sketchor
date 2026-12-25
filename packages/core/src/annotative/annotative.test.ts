@@ -3,12 +3,17 @@ import { CommandBus } from "../commands";
 import { SketchDocument } from "../document";
 import { entitiesToDxf2018 } from "../dxfw";
 import { parseDxf } from "../dxf";
-import type { Entity, TextEntity } from "../entities";
+import { diffToCommands, parseCode, toCode } from "../sketchtext";
+import type { Entity, InsertEntity, TextEntity } from "../entities";
+import { flattenInserts } from "../blocks/evaluate";
+import { insertContents } from "../kinds/insert";
+import { entitiesToSvgDocument } from "../svg";
 import "../kinds/builtin";
 import { kindHitDistance } from "../kinds/registry";
 import {
   addScaleCommands, annotatedFor, annotationFactor, annotationScaleList, annotationViewOf, fromAnnotated, shownIn, parseAnnotationScale, removeScaleCommands,
   sameAnnotationScale, scaledForAnnotation, setAnnotationScaleCommands, setAnnotativeCommands, supportsScale, viewportAnnotationScale, withScaleRemoved,
+  moveAtScaleCommands, resetScaleOffsetsCommands, scaleOffsetOf, withAnnotative, withScaleOffset,
 } from "./annotative";
 
 /**
@@ -191,5 +196,164 @@ describe("picking and editing at the drawn size", () => {
     const back = fromAnnotated({ ...shownDim, textOverride: "x" } as Entity, dim, shownDim);
     expect("scale" in back).toBe(false);
     expect(back).toMatchObject({ textOverride: "x" });
+  });
+});
+
+describe("per-scale position overrides", () => {
+  const two = (o: Partial<TextEntity> = {}) => text({ annoScales: ["1:50", "1:100"], ...o });
+
+  it("an override moves the object at its own scale only, and is matched like the scale list", () => {
+    const t = withScaleOffset(two(), "1:100", { x: 30, y: -10 }) as TextEntity;
+    expect((annotatedFor(t, "1:100") as TextEntity).at).toEqual({ x: 35, y: -5 });
+    expect((annotatedFor(t, "1 : 100") as TextEntity).at).toEqual({ x: 35, y: -5 });
+    expect((annotatedFor(t, "1:50") as TextEntity).at).toEqual({ x: 5, y: 5 });
+    expect(t.at).toEqual({ x: 5, y: 5 });
+    // Same object back on every frame (caches downstream key on identity).
+    expect(annotatedFor(t, "1:100")).toBe(annotatedFor(t, "1:100"));
+  });
+
+  it("offsets accumulate; moving back to zero drops the entry, and nothing is set where the object does not show", () => {
+    let t = withScaleOffset(two(), "1:100", { x: 3, y: 0 })!;
+    t = withScaleOffset(t, "1:100", { x: 2, y: 1 })!;
+    expect(scaleOffsetOf(t, "1:100")).toEqual({ x: 5, y: 1 });
+    t = withScaleOffset(t, "1:100", { x: -5, y: -1 })!;
+    expect("annoOffsets" in t).toBe(false);
+    expect(withScaleOffset(two(), "1:20", { x: 1, y: 1 })).toBeNull();
+    expect(withScaleOffset(two({ annotative: false }), "1:100", { x: 1, y: 1 })).toBeNull();
+  });
+
+  it("a dimension's override moves its line location and moved text, not the measured points", () => {
+    const d: Entity = { id: "d", type: "dimension", kind: "linear", defPoints: [{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 20, y: 8 }], textPos: { x: 20, y: 9 }, angle: 0, driving: false, annotative: true };
+    const shown = annotatedFor(withScaleOffset(d, "1:10", { x: 0, y: 5 })!, "1:10")!;
+    expect(shown.type === "dimension" && shown.defPoints).toEqual([{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 20, y: 13 }]);
+    expect(shown.type === "dimension" && shown.textPos).toEqual({ x: 20, y: 14 });
+  });
+
+  it("a grip edit on the shown copy moves the stored object and keeps the override (no double offset)", () => {
+    const t = withScaleOffset(two(), "1:100", { x: 30, y: 0 }) as TextEntity;
+    const shown = annotatedFor(t, "1:100") as TextEntity;
+    const moved = { ...shown, at: { x: shown.at.x + 1, y: shown.at.y + 2 } };
+    const back = fromAnnotated(moved, t, shown) as TextEntity;
+    expect(back.at).toEqual({ x: 6, y: 7 });
+    expect(back.height).toBe(2.5);
+    expect(back.annoOffsets).toEqual(t.annoOffsets);
+  });
+
+  it("removing a scale drops its override, turning annotative off drops them all", () => {
+    const t = withScaleOffset(withScaleOffset(two(), "1:100", { x: 1, y: 0 })!, "1:50", { x: 2, y: 0 })!;
+    const r = withScaleRemoved(t, "1:100") as TextEntity;
+    expect(Object.keys(r.annoOffsets!)).toEqual(["1:50"]);
+    expect("annoOffsets" in withAnnotative(t, false, "1:50")).toBe(false);
+  });
+
+  it("move-at-scale and reset are one undo step each", () => {
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    bus.execute({ type: "add-entity", entity: two() });
+    for (const c of moveAtScaleCommands(doc, ["t1"], "1:100", { x: 4, y: 4 })) bus.execute(c);
+    expect(scaleOffsetOf(doc.get("t1")!, "1:100")).toEqual({ x: 4, y: 4 });
+    for (const c of resetScaleOffsetsCommands(doc, ["t1"])) bus.execute(c);
+    expect(scaleOffsetOf(doc.get("t1")!, "1:100")).toBeUndefined();
+    bus.undo();
+    expect(scaleOffsetOf(doc.get("t1")!, "1:100")).toEqual({ x: 4, y: 4 });
+    bus.undo();
+    expect(scaleOffsetOf(doc.get("t1")!, "1:100")).toBeUndefined();
+  });
+
+  it("overrides survive an AC1032 round trip (SKETCHOR record)", () => {
+    const t = withScaleOffset(two(), "1:100", { x: 12.5, y: -3 }) as TextEntity;
+    const back = parseDxf(entitiesToDxf2018([t])).entities.find((e) => e.id === "t1") as TextEntity;
+    expect(back.annoOffsets).toEqual({ "1:100": { x: 12.5, y: -3 } });
+  });
+});
+
+describe("per-scale overrides and sketch code", () => {
+  it("a code edit of the text keeps its overrides (code has no word for them)", () => {
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    bus.execute({ type: "add-entity", entity: withScaleOffset(text({ name: "T1", text: "Note", annoScales: ["1:50", "1:100"] }), "1:100", { x: 7, y: 0 })! });
+    const code = toCode(doc).replace("Note", "Changed");
+    for (const c of diffToCommands(doc, parseCode(code).entities)) bus.execute(c);
+    const t = doc.get("t1") as TextEntity;
+    expect(t.text).toBe("Changed");
+    expect(t.annotative).toBe(true);
+    expect(t.annoScales).toEqual(["1:50", "1:100"]);
+    expect(t.annoOffsets).toEqual({ "1:100": { x: 7, y: 0 } });
+  });
+});
+
+// D-08: a detail marker or label block whose text is annotative printed 2.5 mm tall in a
+// 1:50 window only if the text was loose; inside a block it came out 0.05 mm tall.
+describe("annotative objects inside a block", () => {
+  const def = (name: string, entities: Entity[]) => ({ name, basePoint: { x: 0, y: 0 }, entities, attributeDefs: [], explodable: true, scaleUniformly: false });
+  const ins = (id: string, block: string, o: Partial<InsertEntity> = {}): InsertEntity => ({ id, type: "insert", block, insert: { x: 100, y: 0 }, scale: { x: 1, y: 1 }, rotation: 0, attributes: {}, ...o });
+  const frame: Entity = { id: "f", type: "line", a: { x: 0, y: 0 }, b: { x: 10, y: 0 } };
+  const label = text({ annoScales: undefined });
+  const only50 = text({ id: "t2", text: "B" });
+  function setup() {
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    const put = (record: ReturnType<typeof def>) => bus.execute({ type: "put-table-record", table: "blocks", record });
+    put(def("TAG", [frame, label, only50]));
+    put(def("OUTER", [ins("n", "TAG")]));
+    put(def("PLAIN", [frame]));
+    return { doc, bus, put };
+  }
+  const heights = (e: Entity | null) => insertContents(e as InsertEntity).flatMap((c) => (c.type === "text" ? [c.height] : []));
+
+  it("grows them to the view's scale, leaves the rest of the block alone, and hides unsupported ones", () => {
+    setup();
+    const shown = annotatedFor(ins("i", "TAG"), "1:50");
+    expect(heights(shown)).toEqual([125, 125]);
+    expect(insertContents(shown as InsertEntity).find((c) => c.type === "line")).toMatchObject({ a: { x: 100, y: 0 }, b: { x: 110, y: 0 } });
+    expect(heights(annotatedFor(ins("i", "TAG"), "1:10"))).toEqual([25]);
+    expect(heights(annotatedFor(ins("i", "TAG"), "1:10", { allVisible: true }))).toEqual([25, 125]);
+    expect(heights(ins("i", "TAG"))).toEqual([2.5, 2.5]);
+  });
+
+  it("reaches through nested blocks and follows the insert's own scale; an annotative block scales once, as a whole", () => {
+    setup();
+    expect(heights(annotatedFor(ins("i", "OUTER"), "1:50"))).toEqual([125, 125]);
+    expect(heights(annotatedFor(ins("i", "TAG", { scale: { x: 2, y: 2 } }), "1:50"))).toEqual([250, 250]);
+    expect(heights(annotatedFor(ins("i", "TAG", { annotative: true }), "1:50"))).toEqual([125, 125]);
+  });
+
+  it("gives the same object back per view, a plain block unchanged, and notices an edited definition", () => {
+    const { put } = setup();
+    const e = ins("i", "TAG");
+    const plain = ins("p", "PLAIN");
+    expect(annotatedFor(e, "1:50")).toBe(annotatedFor(e, "1:50"));
+    expect(annotatedFor(plain, "1:50")).toBe(plain);
+    put(def("PLAIN", [label]));
+    expect(heights(annotatedFor(plain, "1:50"))).toEqual([125]);
+  });
+
+  it("picking measures the drawn size, and a grip edit does not store the view", () => {
+    setup();
+    const e = ins("i", "TAG");
+    const shown = shownIn(e, { scale: "1:50" })!;
+    expect(kindHitDistance(shown, { x: 130, y: 60 })).toBe(0);
+    expect(kindHitDistance(e, { x: 130, y: 60 })).toBeGreaterThan(10);
+    const back = fromAnnotated({ ...(shown as InsertEntity), insert: { x: 7, y: 7 } }, e, shown);
+    expect(back).toEqual({ ...e, insert: { x: 7, y: 7 } });
+    expect("annoView" in back).toBe(false);
+  });
+
+  it("SVG draws the shown size with and without shared symbols, and frames it", () => {
+    const { doc } = setup();
+    const shown = annotatedFor(ins("i", "TAG"), "1:50")!;
+    for (const svg of [entitiesToSvgDocument([shown], { blocks: doc.records("blocks") as never }), entitiesToSvgDocument(flattenInserts(doc, [shown]))]) {
+      expect(svg).toContain('font-size="125"');
+      expect(svg).not.toContain('font-size="2.5"');
+      expect(Number(/viewBox="\S+ \S+ \S+ (\S+)"/.exec(svg)![1])).toBeGreaterThan(125);
+    }
+  });
+
+  it("DXF keeps the flags, scales and offsets of a definition's objects", () => {
+    const { doc, put } = setup();
+    put(def("TAG", [frame, { ...label, annoOffsets: { "1:50": { x: 3, y: 4 } } }, only50]));
+    const back = parseDxf(entitiesToDxf2018([ins("i", "TAG")], { blocks: doc.records("blocks") as never })).blocks!.find((b) => b.name === "TAG")!;
+    const texts = back.entities.filter((e): e is TextEntity => e.type === "text");
+    expect(texts.map((t) => [t.annotative, t.annoScales, t.annoOffsets])).toEqual([[true, undefined, { "1:50": { x: 3, y: 4 } }], [true, ["1:50"], undefined]]);
   });
 });

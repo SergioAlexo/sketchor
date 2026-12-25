@@ -128,6 +128,7 @@ function fromSingle(e: Entity): PolylineEntity {
     ...(e.linetype !== undefined ? { linetype: e.linetype } : {}),
     ...(e.lineweight !== undefined ? { lineweight: e.lineweight } : {}),
     ...(e.linetypeScale !== undefined ? { linetypeScale: e.linetypeScale } : {}),
+    ...(e.transparency !== undefined ? { transparency: e.transparency } : {}),
     ...(e.construction !== undefined ? { construction: e.construction } : {}),
   };
   if (e.type === "line") return { id: e.id, type: "polyline", ...props, points: [e.a, e.b], closed: false };
@@ -149,6 +150,7 @@ export function explodePolyline(pl: PolylineEntity): (LineEntity | ArcEntity)[] 
     ...(pl.linetype !== undefined ? { linetype: pl.linetype } : {}),
     ...(pl.lineweight !== undefined ? { lineweight: pl.lineweight } : {}),
     ...(pl.linetypeScale !== undefined ? { linetypeScale: pl.linetypeScale } : {}),
+    ...(pl.transparency !== undefined ? { transparency: pl.transparency } : {}),
     ...(pl.construction !== undefined ? { construction: pl.construction } : {}),
   };
   const out: (LineEntity | ArcEntity)[] = [];

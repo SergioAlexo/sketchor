@@ -4,6 +4,7 @@
  * display unit never touches the document, only how numbers are formatted
  * for the user (footer, measure readouts, canvas-drawn measurement labels).
  */
+import { t, tOr } from "./i18n";
 export type DisplayUnit = "mm" | "cm" | "m" | "in" | "ft";
 
 export const DISPLAY_UNITS: { id: DisplayUnit; label: string }[] = [
@@ -106,10 +107,11 @@ export function dxfCodeToDisplayUnit(code: number): DisplayUnit | null {
 
 /** Human name of a DXF `$INSUNITS` code, for telling the user what a file was read in. */
 export function dxfUnitName(code: number): string {
-  return DXF_UNIT_NAMES[code] ?? "unitless";
+  return DXF_UNIT_NAMES[code] ? tOr(`unitname.${code}`, DXF_UNIT_NAMES[code]) : t("unitname.none");
 }
 
-const DXF_UNIT_NAMES: Record<number, string> = {
+/** English; the interface shows `unitname.<code>` (UX-01). */
+export const DXF_UNIT_NAMES: Record<number, string> = {
   1: "inches",
   2: "feet",
   3: "miles",

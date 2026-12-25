@@ -15,7 +15,7 @@ import { kindApplyGrip, kindGrips } from "./kinds/registry";
  */
 
 /** `tangent`: a fit spline's end-tangent handle (index 0 start, 1 end). `cv`: a control vertex shown on a fit spline ("Show CVs"). `rotate`: an insert's rotation handle. `param`: a dynamic block parameter handle (index = position in `paramGrips`, B-22). */
-export type GripKind = "end" | "mid" | "center" | "quadrant" | "vertex" | "insert" | "tangent" | "cv" | "rotate" | "param" | "choice";
+export type GripKind = "end" | "mid" | "center" | "quadrant" | "vertex" | "insert" | "tangent" | "cv" | "rotate" | "param" | "choice" | "attribute";
 
 export interface Grip {
   point: Point;
@@ -110,8 +110,7 @@ export function applyGrip(e: Entity, grip: Grip, to: Point): Entity {
 
 /**
  * The constrainable point a grip stands for, or null when it doesn't
- * stand for one (a circle's quadrant is a radius, not a point; a
- * polyline's middle vertices have no name a `PointRef` can hold yet).
+ * stand for one (a circle's quadrant is a radius, not a point).
  *
  * This is what lets a grip drag become a *solve* rather than a move: the
  * solver is told "this point wants to be at the cursor" and everything
@@ -133,7 +132,7 @@ export function gripPointRef(entity: Entity, grip: Grip): PointRef | null {
     case "polyline": {
       if (grip.kind !== "vertex") return null;
       if (grip.index === 0) return ref("a");
-      return grip.index === entity.points.length - 1 ? ref("b") : null;
+      return grip.index === entity.points.length - 1 ? ref("b") : { entityId: entity.id, point: "vertex", index: grip.index };
     }
     case "ellipse": {
       // The centre, and the major-axis end when it is the parameter-0 point (what `a` names).

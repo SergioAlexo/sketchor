@@ -54,13 +54,28 @@ export interface Model3D {
   triangleCount: number;
   /** Up axis guessed from the STEP header (upAxis.ts); the viewer starts there unless the user overrode it for this file. Absent = Z. */
   detectedUp?: "z" | "y";
-  /** F-06: free curves and points (xyz pairs) drawn as lines in the edge colour; not parts, not pickable. */
-  wires?: Float32Array;
+  /**
+   * F-06: curves and points that belong to no solid (Rhino's). They sit at the end of `edges`, `edgeTable`
+   * and `nodes` with `NO_PART` as their part, so everything that reads an edge or a vertex (measuring,
+   * highlighting, View to 2D, turning, scaling) works on them unchanged.
+   */
+  free?: FreeGeometry;
   /** F-11: what the reader had to say about the file (a truncated STL, support objects left out, textures not shown). Shown once in the viewer. */
   importNotes?: string[];
 }
 
-export type ModelFormat = "step" | "iges" | "brep" | "3dm" | "stl" | "obj" | "ply" | "3mf" | "gltf" | "glb";
+/** Where the free curves and points begin; each range runs to the end of its table. */
+export interface FreeGeometry {
+  /** First segment in `edges`. */
+  segStart: number;
+  /** First edge in `edgeTable`. */
+  edgeStart: number;
+  /** First vertex in `nodes`: the points, then the ends of the curves. */
+  nodeStart: number;
+  pointCount: number;
+}
+
+export type ModelFormat = "step" | "iges" | "brep" | "3dm" | "stl" | "obj" | "ply" | "3mf" | "gltf" | "glb" | "sldprt" | "sldasm";
 
 export interface ModelPart {
   name: string;
@@ -116,6 +131,8 @@ export interface EdgeTable {
   length: Float32Array;
   /** EDGE_LINE / EDGE_CIRCLE / EDGE_ARC / EDGE_CURVE (topology.ts). */
   kind: Uint8Array;
+  /** 1 = only splits one cylinder in two (topology.ts `cylinderSeams`): not drawn, not pickable. */
+  seam: Uint8Array;
   /** End points, xyz triplets (equal for a closed circle). */
   a: Float32Array;
   b: Float32Array;
@@ -179,8 +196,10 @@ export interface OcctResult {
   success: boolean;
   root?: OcctNode;
   meshes?: OcctMesh[];
-  /** F-06: free curves and points as line segments (xyz pairs, mm) — e.g. Rhino curves. Drawn, not picked. */
-  wires?: Float32Array;
+  /** F-06: free curves, each one an xyz polyline in mm (one edge apiece). */
+  curves?: Float32Array[];
+  /** F-06: free points, xyz triplets in mm. */
+  points?: Float32Array;
 }
 
 export interface OcctNode {
@@ -213,7 +232,6 @@ export function modelArrays(m: Model3D): ArrayBufferView[] {
     ...Object.values(m.faces),
     ...Object.values(m.edgeTable),
     ...Object.values(m.nodes),
-    ...(m.wires ? [m.wires] : []),
   ];
 }
 

@@ -1,16 +1,30 @@
-import { TEXT_STYLE_PRESETS } from "@sketchor/core";
-import { useEffect, useMemo, useState } from "react";
+import { TEXT_STYLE_PRESETS, withTransparency } from "@sketchor/core";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { dynamicSpecOf, paramFields, resetParams, withParamValue } from "@sketchor/core";
 import type { BlockDefinition, BlockTreeNode, Command, Entity, HatchEntity, InsertEntity, PolylineEntity, SplineEntity } from "@sketchor/core";
-import { GRADIENT_NAMES, blockTree, editableAttributes, isMirroredInsert, withAttributeValues, withInsertArray, withInsertScale, explodeHatchCommands, recreateBoundaryCommands, drawOrderCommands, sameVariantIds, entityArea, entityLength, arcPointAt, arcSweep, bulgeToArc, BUILTIN_LINETYPES, dist, ellipseSweep, nurbsDomain, nurbsPointAt, findClosedRegions, isFullEllipse, layerOf, polylineLength, addSplinePoint, polylineToSpline, rebuildSpline, refitSpline, removeSplinePoint, splineToControlPoints, splineToPolyline } from "@sketchor/core";
-import { canBeAnnotative, isAnnotative, withAnnotative, withScaleAdded, withScaleRemoved } from "@sketchor/core";
+import { parseLin, resetAttributePositions } from "@sketchor/core";
+import { typedNumber, type TypedNumberKind } from "@sketchor/core";
+import { changeEquation, curveText, paramEnv, PARAMS_TABLE } from "@sketchor/core";
+import { GRADIENT_NAMES, blockTree, editableAttributes, isMirroredInsert, withAttributeValues, withInsertArray, withInsertScale, explodeHatchCommands, recreateBoundaryCommands, drawOrderCommands, sameVariantIds, entityArea, entityLength, arcPointAt, arcSweep, bulgeToArc, BUILTIN_LINETYPES, dist, ellipseSweep, nurbsDomain, nurbsPointAt, findClosedRegions, isFullEllipse, layerOf, polylineLength, addSplinePoint, polylineToSpline, rebuildSpline, refitSpline, removeSplinePoint, splineToControlPoints, splineToPolyline, relieveCorners, type ReliefStyle } from "@sketchor/core";
+import { TableCells } from "./TableCells";
+import { DimOverrides } from "../dimstyles/DimOverrides";
+import { CornerRelief } from "../tools/CornerRelief";
+import { canBeAnnotative, isAnnotative, scaleOffsetOf, withAnnotative, withScaleAdded, withScaleOffset, withScaleOffsetsReset, withScaleRemoved } from "@sketchor/core";
 import { cannotDrive, dimEditValue, dimValueKind, drivingCheck, withDriving, type DimensionEntity } from "@sketchor/core";
+import { dimStyleFor, FCF_MODIFIERS, fcfToggleTolerance, fcfWithSymbol, GDT_SYMBOLS, gdtSymbolSvgPath, parseFcf, toleranceWithTextHeight } from "@sketchor/core";
 import { bus, doc, selectableEntities, useApp } from "../state/store";
 import { workingAnnotationScale } from "../layouts/annotationScale";
 import { settingsFromHatch } from "../tools/hatchTool";
 import { parseLength } from "../tools/typedInput";
 import { useTextStyleUi } from "../textstyles/textStyleUi";
 import { factorFromMm, formatArea, formatLength, type DisplayUnit } from "../units";
+import { automaticColour, useTheme } from "../theme/themeStore";
+import { t, tOr, type MessageId } from "../i18n";
+import { coreText } from "../i18n/coreText";
+
+/** File-format keyword and frame syntax: the same in every language. */
+const BYLAYER = "BYLAYER";
+const FCF_EXAMPLE = "position|Ø0.5(M)|A|B";
 
 /**
  * Properties panel (roadmap T-28): what's selected, as numbers you can
@@ -25,6 +39,7 @@ import { factorFromMm, formatArea, formatLength, type DisplayUnit } from "../uni
  * degrees. A field commits on Enter or blur and reverts on Escape.
  */
 export function PropertiesPanel({ onClose }: { onClose: () => void }) {
+  const automatic = useTheme((s) => automaticColour(s.tokens));
   const selection = useApp((s) => s.selection);
   const revision = useApp((s) => s.revision);
   const layers = useApp((s) => s.layers);
@@ -51,23 +66,26 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
     return values.size === 1 ? [...values][0] : null;
   };
 
+  const transparencies = new Set(entities.map((e) => e.transparency ?? 0));
+  const transparency = transparencies.size === 1 ? [...transparencies][0] : null;
+
   return (
     <aside className="propspanel" data-testid="properties-panel">
       <div className="layerpanel-header">
-        <span>Properties</span>
-        <button className="btn ghost sm" onClick={onClose} title="Close">
+        <span>{t("props.heading")}</span>
+        <button className="btn ghost sm" onClick={onClose} title={t("common.close")}>
           ✕
         </button>
       </div>
       {entities.length === 0 ? (
-        <div className="propspanel-empty">Select something to see and edit its properties.</div>
+        <div className="propspanel-empty">{t("props.empty")}</div>
       ) : (
         <div className="propspanel-body">
           <div className="propspanel-summary" data-testid="properties-summary">
             {summarize(entities)}
           </div>
-          <Section title="Common">
-            <Row label="Layer">
+          <Section title={t("props.common")}>
+            <Row label={t("props.layer")}>
               <select
                 className="propspanel-input"
                 value={common("layer") ?? ""}
@@ -77,7 +95,7 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
                   applyAll((en) => (layer === "0" ? stripKey(en, "layer") : { ...en, layer }));
                 }}
               >
-                {common("layer") === null && <option value="">(varies)</option>}
+                {common("layer") === null && <option value="">{t("props.varies")}</option>}
                 {layers.map((l) => (
                   <option key={l.name} value={l.name}>
                     {l.name}
@@ -85,22 +103,22 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
                 ))}
               </select>
             </Row>
-            <Row label="Colour">
+            <Row label={t("props.color")}>
               <TextField
                 value={common("color") ?? ""}
-                placeholder={common("color") === null ? "(varies)" : "default"}
+                placeholder={common("color") === null ? t("props.varies") : t("props.colorDefault")}
                 testId="prop-color"
                 onCommit={(v) => applyAll((en) => (v.trim() ? { ...en, color: v.trim() } : stripKey(en, "color")))}
               />
               <input
                 type="color"
                 className="propspanel-swatch"
-                value={cssToHex(common("color") ?? "") ?? cssToHex(getComputedStyle(document.documentElement).getPropertyValue("--text").trim()) ?? "#dfe1e5"}
+                value={cssToHex(common("color") ?? "") ?? automatic}
                 onChange={(e) => applyAll((en) => ({ ...en, color: e.target.value }))}
-                title="Pick a colour"
+                title={t("props.pickColor")}
               />
             </Row>
-            <Row label="Linetype">
+            <Row label={t("props.linetype")}>
               <select
                 className="propspanel-input"
                 value={common("linetype") ?? ""}
@@ -110,37 +128,54 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
                   applyAll((en) => (linetype ? { ...en, linetype } : stripKey(en, "linetype")));
                 }}
               >
-                <option value="">BYLAYER</option>
+                <option value="">{BYLAYER}</option>
                 {Object.values(BUILTIN_LINETYPES).map((lt) => (
                   <option key={lt.name} value={lt.name}>
                     {lt.name}
                   </option>
                 ))}
+                {doc.records("linetypes").map((lt) => (
+                  <option key={`custom-${lt.name}`} value={lt.name}>
+                    {lt.name}
+                  </option>
+                ))}
               </select>
+              <LoadLinButton />
             </Row>
-            <Row label="Lineweight (mm)">
+            <Row label={t("props.lineweight")}>
               <TextField
                 value={common("lineweight") ?? ""}
-                placeholder={common("lineweight") === null ? "(varies)" : "BYLAYER"}
+                placeholder={common("lineweight") === null ? t("props.varies") : BYLAYER}
                 testId="prop-lineweight"
                 onCommit={(v) => {
-                  const n = v.trim() === "" ? null : Number(v);
-                  applyAll((en) => (n !== null && Number.isFinite(n) && n >= 0 ? { ...en, lineweight: n } : stripKey(en, "lineweight")));
+                  if (!v.trim()) return applyAll((en) => stripKey(en, "lineweight"));
+                  return commitNumber(v, "number", (n) => applyAll((en) => (n >= 0 ? { ...en, lineweight: n } : stripKey(en, "lineweight"))));
                 }}
               />
             </Row>
-            <Row label="Linetype scale">
+            <Row label={t("props.linetypeScale")}>
               <TextField
                 value={common("linetypeScale") ?? ""}
-                placeholder={common("linetypeScale") === null ? "(varies)" : "1"}
+                placeholder={common("linetypeScale") === null ? t("props.varies") : "1"}
                 testId="prop-linetype-scale"
                 onCommit={(v) => {
-                  const n = v.trim() === "" ? null : Number(v);
-                  applyAll((en) => (n !== null && Number.isFinite(n) && n > 0 && n !== 1 ? { ...en, linetypeScale: n } : stripKey(en, "linetypeScale")));
+                  if (!v.trim()) return applyAll((en) => stripKey(en, "linetypeScale"));
+                  return commitNumber(v, "number", (n) => applyAll((en) => (n > 0 && n !== 1 ? { ...en, linetypeScale: n } : stripKey(en, "linetypeScale"))));
                 }}
               />
             </Row>
-            <Row label="Construction">
+            <Row label={t("props.transparencyPct")}>
+              <TextField
+                value={transparency === null || transparency <= 0 ? "" : String(Math.round(transparency * 1000) / 10)}
+                placeholder={transparency === null ? t("props.varies") : "0"}
+                testId="prop-transparency"
+                onCommit={(v) => {
+                  const n = v.trim() === "" ? 0 : Number(v.replace("%", ""));
+                  if (Number.isFinite(n)) applyAll((en) => withTransparency(en, Math.min(100, Math.max(0, n)) / 100));
+                }}
+              />
+            </Row>
+            <Row label={t("props.construction")}>
               <input
                 type="checkbox"
                 data-testid="prop-dashed"
@@ -152,17 +187,27 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
               />
             </Row>
             <div className="propspanel-row propspanel-actions">
-              <button className="btn ghost sm" data-testid="prop-draw-front" title="Draw over other geometry (DRAWORDER front)" onClick={() => reorder("front")}>
-                Bring to front
+              <button className="btn ghost sm" data-testid="prop-draw-front" title={t("props.frontTitle")} onClick={() => reorder("front")}>
+                {t("props.front")}
               </button>
-              <button className="btn ghost sm" data-testid="prop-draw-back" title="Draw behind other geometry (DRAWORDER back)" onClick={() => reorder("back")}>
-                Send to back
+              <button className="btn ghost sm" data-testid="prop-draw-back" title={t("props.backTitle")} onClick={() => reorder("back")}>
+                {t("props.back")}
               </button>
             </div>
           </Section>
           <CustomBlockParams entities={entities} applyAll={applyAll} />
-          <AnnotativeSection entities={entities} applyAll={applyAll} />
+          {entities.length === 1 && entities[0]!.type === "insert" && <TableCells insert={entities[0] as InsertEntity} />}
+          <AnnotativeSection entities={entities} applyAll={applyAll} unit={unit} />
+          {entities.length === 1 && entities[0].type === "dimension" && entities[0].kind === "tolerance" && <ToleranceFrame key={entities[0].id} dim={entities[0]} />}
+          {entities.length === 1 && entities[0].type === "dimension" && entities[0].kind === "weld" && (
+            <div className="propspanel-row" title={t("props.weldTitle")}>
+              <span>{t("props.weld")}</span>
+              <input key={entities[0].id + entities[0].textOverride} type="text" data-testid="prop-weld" defaultValue={entities[0].textOverride ?? ""} onBlur={(e) => e.target.value !== (entities[0] as DimensionEntity).textOverride && bus.execute({ type: "update-entity", entity: { ...(entities[0] as DimensionEntity), textOverride: e.target.value } })} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
+            </div>
+          )}
           {entities.length === 1 && entities[0].type === "dimension" && <DimensionDriving key={entities[0].id} dim={entities[0]} unit={unit} />}
+          <DimOverrides />
+          <CornerRelief />
           {entities.length === 1 && <Geometry entity={entities[0]} unit={unit} />}
         </div>
       )}
@@ -170,17 +215,21 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
   );
 }
 
-function stripKey(e: Entity, key: "layer" | "color" | "construction" | "linetype" | "lineweight" | "linetypeScale" | "style" | "halign" | "valign" | "widthFactor" | "oblique"): Entity {
+function stripKey(e: Entity, key: "layer" | "color" | "construction" | "linetype" | "lineweight" | "linetypeScale" | "style" | "halign" | "valign" | "widthFactor" | "oblique" | "twist"): Entity {
   const copy = { ...e } as Record<string, unknown>;
   delete copy[key];
   return copy as unknown as Entity;
 }
 
 function summarize(entities: Entity[]): string {
-  if (entities.length === 1) return `1 ${entities[0].type}${entities[0].name ? ` · ${entities[0].name}` : ""}`;
+  if (entities.length === 1) return `${kindCount(entities[0].type, 1)}${entities[0].name ? ` · ${entities[0].name}` : ""}`;
   const counts = new Map<string, number>();
   for (const e of entities) counts.set(e.type, (counts.get(e.type) ?? 0) + 1);
-  return `${entities.length} selected: ${[...counts].map(([t, n]) => `${n} ${t}${n > 1 ? "s" : ""}`).join(", ")}`;
+  return t("props.selected", { count: entities.length, list: [...counts].map(([type, n]) => kindCount(type, n)).join(", ") });
+}
+
+function kindCount(type: string, count: number): string {
+  return tOr(`kind.${type}`, `${count} ${type}`, { count });
 }
 
 function cssToHex(c: string): string | null {
@@ -198,11 +247,11 @@ function Geometry({ entity, unit }: { entity: Entity; unit: DisplayUnit }) {
       const len = dist(entity.a, entity.b);
       const ang = Math.atan2(entity.b.y - entity.a.y, entity.b.x - entity.a.x);
       return (
-        <Section title="Line">
-          <PointRow label="Start" p={entity.a} unit={unit} onCommit={(p) => update({ ...entity, a: p })} testId="prop-a" />
-          <PointRow label="End" p={entity.b} unit={unit} onCommit={(p) => update({ ...entity, b: p })} testId="prop-b" />
+        <Section title={t("props.line")}>
+          <PointRow label={t("props.start")} p={entity.a} unit={unit} onCommit={(p) => update({ ...entity, a: p })} testId="prop-a" />
+          <PointRow label={t("props.end")} p={entity.b} unit={unit} onCommit={(p) => update({ ...entity, b: p })} testId="prop-b" />
           <LengthRow
-            label="Length"
+            label={t("props.length")}
             value={len}
             unit={unit}
             testId="prop-length"
@@ -212,7 +261,7 @@ function Geometry({ entity, unit }: { entity: Entity; unit: DisplayUnit }) {
             }}
           />
           <NumberRow
-            label="Angle"
+            label={t("common.angle")}
             value={deg(ang)}
             suffix="°"
             testId="prop-angle"
@@ -223,32 +272,32 @@ function Geometry({ entity, unit }: { entity: Entity; unit: DisplayUnit }) {
     }
     case "circle":
       return (
-        <Section title="Circle">
-          <PointRow label="Center" p={entity.center} unit={unit} onCommit={(p) => update({ ...entity, center: p })} testId="prop-center" />
-          <LengthRow label="Radius" value={entity.radius} unit={unit} testId="prop-radius" onCommit={(v) => v > 0 && update({ ...entity, radius: v })} />
-          <LengthRow label="Diameter" value={entity.radius * 2} unit={unit} testId="prop-diameter" onCommit={(v) => v > 0 && update({ ...entity, radius: v / 2 })} />
-          <ReadRow label="Circumference" value={formatLength(2 * Math.PI * entity.radius, unit)} />
-          <ReadRow label="Area" value={formatArea(Math.PI * entity.radius * entity.radius, unit)} />
+        <Section title={t("props.circle")}>
+          <PointRow label={t("props.center")} p={entity.center} unit={unit} onCommit={(p) => update({ ...entity, center: p })} testId="prop-center" />
+          <LengthRow label={t("props.radius")} value={entity.radius} unit={unit} testId="prop-radius" onCommit={(v) => v > 0 && update({ ...entity, radius: v })} />
+          <LengthRow label={t("props.diameter")} value={entity.radius * 2} unit={unit} testId="prop-diameter" onCommit={(v) => v > 0 && update({ ...entity, radius: v / 2 })} />
+          <ReadRow label={t("props.circumference")} value={formatLength(2 * Math.PI * entity.radius, unit)} />
+          <ReadRow label={t("props.area")} value={formatArea(Math.PI * entity.radius * entity.radius, unit)} />
         </Section>
       );
     case "arc": {
       const sweep = arcSweep(entity.startAngle, entity.endAngle, entity.ccw);
       return (
-        <Section title="Arc">
-          <PointRow label="Center" p={entity.center} unit={unit} onCommit={(p) => update({ ...entity, center: p })} testId="prop-center" />
-          <LengthRow label="Radius" value={entity.radius} unit={unit} testId="prop-radius" onCommit={(v) => v > 0 && update({ ...entity, radius: v })} />
-          <NumberRow label="Start" value={deg(entity.startAngle)} suffix="°" testId="prop-start" onCommit={(v) => update({ ...entity, startAngle: rad(v) })} />
-          <NumberRow label="End" value={deg(entity.endAngle)} suffix="°" testId="prop-end" onCommit={(v) => update({ ...entity, endAngle: rad(v) })} />
-          <Row label="Direction">
+        <Section title={t("props.arc")}>
+          <PointRow label={t("props.center")} p={entity.center} unit={unit} onCommit={(p) => update({ ...entity, center: p })} testId="prop-center" />
+          <LengthRow label={t("props.radius")} value={entity.radius} unit={unit} testId="prop-radius" onCommit={(v) => v > 0 && update({ ...entity, radius: v })} />
+          <NumberRow label={t("props.start")} value={deg(entity.startAngle)} suffix="°" testId="prop-start" onCommit={(v) => update({ ...entity, startAngle: rad(v) })} />
+          <NumberRow label={t("props.end")} value={deg(entity.endAngle)} suffix="°" testId="prop-end" onCommit={(v) => update({ ...entity, endAngle: rad(v) })} />
+          <Row label={t("props.direction")}>
             <select className="propspanel-input" value={entity.ccw ? "ccw" : "cw"} onChange={(e) => update({ ...entity, ccw: e.target.value === "ccw" })}>
-              <option value="ccw">counterclockwise</option>
-              <option value="cw">clockwise</option>
+              <option value="ccw">{t("props.ccw")}</option>
+              <option value="cw">{t("props.cw")}</option>
             </select>
           </Row>
-          <ReadRow label="Sweep" value={`${round(deg(sweep))}°`} />
-          <ReadRow label="Length" value={formatLength(entity.radius * sweep, unit)} />
-          <ReadRow label="Start point" value={fmtPoint(arcPointAt(entity.center, entity.radius, entity.startAngle), unit)} />
-          <ReadRow label="End point" value={fmtPoint(arcPointAt(entity.center, entity.radius, entity.endAngle), unit)} />
+          <ReadRow label={t("props.sweep")} value={`${round(deg(sweep))}°`} />
+          <ReadRow label={t("props.length")} value={formatLength(entity.radius * sweep, unit)} />
+          <ReadRow label={t("props.startPoint")} value={fmtPoint(arcPointAt(entity.center, entity.radius, entity.startAngle), unit)} />
+          <ReadRow label={t("props.endPoint")} value={fmtPoint(arcPointAt(entity.center, entity.radius, entity.endAngle), unit)} />
         </Section>
       );
     }
@@ -259,20 +308,20 @@ function Geometry({ entity, unit }: { entity: Entity; unit: DisplayUnit }) {
       const setMajor = (length: number, angleDeg: number) =>
         length > 0 && update({ ...entity, majorAxis: { x: length * Math.cos(rad(angleDeg)), y: length * Math.sin(rad(angleDeg)) } });
       return (
-        <Section title={full ? "Ellipse" : "Elliptical arc"}>
-          <PointRow label="Center" p={entity.center} unit={unit} onCommit={(p) => update({ ...entity, center: p })} testId="prop-center" />
-          <LengthRow label="Major radius" value={major} unit={unit} testId="prop-major" onCommit={(v) => setMajor(v, rotation)} />
-          <LengthRow label="Minor radius" value={major * entity.ratio} unit={unit} testId="prop-minor" onCommit={(v) => v > 0 && major > 0 && update({ ...entity, ratio: Math.min(1, v / major) })} />
-          <NumberRow label="Rotation" value={round(rotation)} suffix="°" testId="prop-rotation" onCommit={(v) => setMajor(major, v)} />
+        <Section title={full ? t("props.ellipse") : t("props.ellipticalArc")}>
+          <PointRow label={t("props.center")} p={entity.center} unit={unit} onCommit={(p) => update({ ...entity, center: p })} testId="prop-center" />
+          <LengthRow label={t("props.majorRadius")} value={major} unit={unit} testId="prop-major" onCommit={(v) => setMajor(v, rotation)} />
+          <LengthRow label={t("props.minorRadius")} value={major * entity.ratio} unit={unit} testId="prop-minor" onCommit={(v) => v > 0 && major > 0 && update({ ...entity, ratio: Math.min(1, v / major) })} />
+          <NumberRow label={t("props.rotation")} value={round(rotation)} suffix="°" testId="prop-rotation" onCommit={(v) => setMajor(major, v)} />
           {full ? null : (
             <>
-              <NumberRow label="Start" value={deg(entity.start)} suffix="°" testId="prop-start" onCommit={(v) => update({ ...entity, start: rad(v) })} />
-              <NumberRow label="End" value={deg(entity.end)} suffix="°" testId="prop-end" onCommit={(v) => update({ ...entity, end: rad(v) })} />
-              <ReadRow label="Sweep" value={`${round(deg(ellipseSweep(entity)))}°`} />
+              <NumberRow label={t("props.start")} value={deg(entity.start)} suffix="°" testId="prop-start" onCommit={(v) => update({ ...entity, start: rad(v) })} />
+              <NumberRow label={t("props.end")} value={deg(entity.end)} suffix="°" testId="prop-end" onCommit={(v) => update({ ...entity, end: rad(v) })} />
+              <ReadRow label={t("props.sweep")} value={`${round(deg(ellipseSweep(entity)))}°`} />
             </>
           )}
-          <ReadRow label={full ? "Perimeter" : "Length"} value={formatLength(entityLength(entity) ?? 0, unit)} />
-          {full && <ReadRow label="Area" value={formatArea(entityArea(entity) ?? 0, unit)} />}
+          <ReadRow label={full ? t("props.perimeter") : t("props.length")} value={formatLength(entityLength(entity) ?? 0, unit)} />
+          {full && <ReadRow label={t("props.area")} value={formatArea(entityArea(entity) ?? 0, unit)} />}
         </Section>
       );
     }
@@ -280,18 +329,19 @@ function Geometry({ entity, unit }: { entity: Entity; unit: DisplayUnit }) {
       const [lo, hi] = nurbsDomain(entity);
       const rational = entity.weights?.some((w) => w !== 1) ?? false;
       return (
-        <Section title="Spline">
-          <ReadRow label="Degree" value={String(entity.degree)} />
-          <ReadRow label="Control points" value={String(entity.controlPoints.length)} />
-          <ReadRow label="Fit points" value={entity.fitPoints ? String(entity.fitPoints.length) : "none (edited by control points)"} />
-          <ReadRow label="Kind" value={rational ? "rational (NURBS)" : "non-rational"} />
-          <ReadRow label="Length" value={formatLength(entityLength(entity) ?? 0, unit)} />
-          {entityArea(entity) !== null && <ReadRow label="Area" value={formatArea(entityArea(entity) ?? 0, unit)} />}
-          <ReadRow label="Start point" value={fmtPoint(nurbsPointAt(entity, lo), unit)} />
-          <ReadRow label="End point" value={fmtPoint(nurbsPointAt(entity, hi), unit)} />
-          <Row label="Closed">
+        <Section title={t("props.spline")}>
+          <ReadRow label={t("props.degree")} value={String(entity.degree)} />
+          <ReadRow label={t("props.controlPoints")} value={String(entity.controlPoints.length)} />
+          <ReadRow label={t("props.fitPoints")} value={entity.fitPoints ? String(entity.fitPoints.length) : t("props.noFitPoints")} />
+          <ReadRow label={t("props.kind")} value={rational ? t("props.rational") : t("props.nonRational")} />
+          <ReadRow label={t("props.length")} value={formatLength(entityLength(entity) ?? 0, unit)} />
+          {entityArea(entity) !== null && <ReadRow label={t("props.area")} value={formatArea(entityArea(entity) ?? 0, unit)} />}
+          <ReadRow label={t("props.startPoint")} value={fmtPoint(nurbsPointAt(entity, lo), unit)} />
+          <ReadRow label={t("props.endPoint")} value={fmtPoint(nurbsPointAt(entity, hi), unit)} />
+          <Row label={t("props.closed")}>
             <input type="checkbox" checked={entity.closed} data-testid="prop-closed" onChange={(e) => update({ ...entity, closed: e.target.checked })} />
           </Row>
+          {entity.equation && <SplineEquation key={entity.id} entity={entity} />}
           <SplineActions entity={entity} />
           <SplineHandles entity={entity} unit={unit} />
         </Section>
@@ -300,14 +350,15 @@ function Geometry({ entity, unit }: { entity: Entity; unit: DisplayUnit }) {
     case "hatch": {
       const p = entity.paint;
       return (
-        <Section title="Hatch">
-          <ReadRow label="Loops" value={String(entity.loops.length)} />
+        <Section title={t("props.hatch")}>
+          <ReadRow label={t("props.loops")} value={String(entity.loops.length)} />
+          {entityArea(entity) !== null && <ReadRow label={t("props.area")} value={formatArea(entityArea(entity)!, unit)} />}
           {entity.sources && entity.sources.length > 0 && (
-            <ReadRow label="Boundary" value={entity.boundaryLost ? "lost (open)" : entity.associative ? "associative" : "not associative"} />
+            <ReadRow label={t("props.boundary")} value={entity.boundaryLost ? t("props.boundaryLost") : entity.associative ? t("props.associative") : t("props.notAssociative")} />
           )}
           {p.kind === "pattern" ? (
             <>
-              <Row label="Pattern">
+              <Row label={t("props.pattern")}>
                 <TextField
                   value={p.name}
                   testId="prop-hatch-pattern"
@@ -318,14 +369,14 @@ function Geometry({ entity, unit }: { entity: Entity; unit: DisplayUnit }) {
                   }}
                 />
               </Row>
-              <NumberRow label="Scale" value={p.scale} testId="prop-hatch-scale" onCommit={(v) => v > 0 && update({ ...entity, paint: { ...p, scale: v } })} />
-              <NumberRow label="Angle" value={round(p.angle)} suffix="°" testId="prop-hatch-angle" onCommit={(v) => update({ ...entity, paint: { ...p, angle: v } })} />
+              <NumberRow label={t("common.scale")} value={p.scale} testId="prop-hatch-scale" onCommit={(v) => v > 0 && update({ ...entity, paint: { ...p, scale: v } })} />
+              <NumberRow label={t("common.angle")} value={round(p.angle)} suffix="°" testId="prop-hatch-angle" onCommit={(v) => update({ ...entity, paint: { ...p, angle: v } })} />
             </>
           ) : p.kind === "solid" ? (
-            <ReadRow label="Solid colour" value={p.color} />
+            <ReadRow label={t("props.solidColor")} value={p.color} />
           ) : (
             <>
-              <Row label="Gradient">
+              <Row label={t("props.gradient")}>
                 <select value={p.name.toUpperCase()} data-testid="prop-hatch-gradient" onChange={(e) => update({ ...entity, paint: { ...p, name: e.target.value } })}>
                   {GRADIENT_NAMES.map((n) => (
                     <option key={n} value={n}>
@@ -334,31 +385,30 @@ function Geometry({ entity, unit }: { entity: Entity; unit: DisplayUnit }) {
                   ))}
                 </select>
               </Row>
-              <NumberRow label="Angle" value={round(p.angle)} suffix="°" testId="prop-hatch-grad-angle" onCommit={(v) => update({ ...entity, paint: { ...p, angle: v } })} />
-              <Row label="Colour 1">
+              <NumberRow label={t("common.angle")} value={round(p.angle)} suffix="°" testId="prop-hatch-grad-angle" onCommit={(v) => update({ ...entity, paint: { ...p, angle: v } })} />
+              <Row label={t("props.colorN", { n: 1 })}>
                 <TextField value={p.colors[0]} testId="prop-hatch-grad-c1" onCommit={(v) => v && update({ ...entity, paint: { ...p, colors: [v, p.colors[1]] } })} />
               </Row>
-              <Row label="Colour 2">
+              <Row label={t("props.colorN", { n: 2 })}>
                 <TextField value={p.colors[1] ?? ""} testId="prop-hatch-grad-c2" onCommit={(v) => update({ ...entity, paint: { ...p, colors: v ? [p.colors[0], v] : [p.colors[0]] } })} />
               </Row>
             </>
           )}
-          <NumberRow label="Transparency" value={Math.round((entity.transparency ?? 0) * 100)} suffix="%" testId="prop-hatch-transparency" onCommit={(v) => update(withTransparency(entity, Math.max(0, Math.min(100, v)) / 100))} />
           {p.kind === "pattern" && (
-            <Row label="Background">
+            <Row label={t("props.background")}>
               <TextField value={entity.backgroundColor ?? ""} testId="prop-hatch-bg" onCommit={(v) => update(withBackground(entity, v))} />
             </Row>
           )}
-          {p.kind === "pattern" && <PointRow label="Origin" p={p.origin ?? { x: 0, y: 0 }} unit={unit} testId="prop-hatch-origin" onCommit={(o) => update({ ...entity, paint: { ...p, origin: o } })} />}
-          <Row label="Islands">
+          {p.kind === "pattern" && <PointRow label={t("props.origin")} p={p.origin ?? { x: 0, y: 0 }} unit={unit} testId="prop-hatch-origin" onCommit={(o) => update({ ...entity, paint: { ...p, origin: o } })} />}
+          <Row label={t("props.islands")}>
             <select
               value={entity.style}
               data-testid="prop-hatch-style"
               onChange={(e) => update({ ...entity, style: e.target.value as typeof entity.style })}
             >
-              <option value="normal">Normal</option>
-              <option value="outer">Outer</option>
-              <option value="ignore">Ignore</option>
+              <option value="normal">{t("props.islandNormal")}</option>
+              <option value="outer">{t("props.islandOuter")}</option>
+              <option value="ignore">{t("props.islandIgnore")}</option>
             </select>
           </Row>
           <HatchActions entity={entity} />
@@ -369,20 +419,20 @@ function Geometry({ entity, unit }: { entity: Entity; unit: DisplayUnit }) {
       return <PolylineGeometry entity={entity} unit={unit} />;
     case "point":
       return (
-        <Section title="Point">
-          <PointRow label="Position" p={entity.p} unit={unit} onCommit={(p) => update({ ...entity, p })} testId="prop-p" />
+        <Section title={t("props.point")}>
+          <PointRow label={t("props.position")} p={entity.p} unit={unit} onCommit={(p) => update({ ...entity, p })} testId="prop-p" />
         </Section>
       );
     case "text":
       return (
-        <Section title="Text">
-          <Row label="Text">
+        <Section title={t("props.text")}>
+          <Row label={t("props.text")}>
             <TextField value={entity.text} testId="prop-text" onCommit={(v) => update({ ...entity, text: v })} />
           </Row>
-          <PointRow label="Position" p={entity.at} unit={unit} onCommit={(p) => update({ ...entity, at: p })} testId="prop-at" />
-          <LengthRow label="Height" value={entity.height} unit={unit} testId="prop-height" onCommit={(v) => v > 0 && update({ ...entity, height: v })} />
-          <NumberRow label="Rotation" value={deg(entity.rotation)} suffix="°" testId="prop-rotation" onCommit={(v) => update({ ...entity, rotation: rad(v) })} />
-          <Row label="Style">
+          <PointRow label={t("props.position")} p={entity.at} unit={unit} onCommit={(p) => update({ ...entity, at: p })} testId="prop-at" />
+          <LengthRow label={t("common.height")} value={entity.height} unit={unit} testId="prop-height" onCommit={(v) => v > 0 && update({ ...entity, height: v })} />
+          <NumberRow label={t("props.rotation")} value={deg(entity.rotation)} suffix="°" testId="prop-rotation" onCommit={(v) => update({ ...entity, rotation: rad(v) })} />
+          <Row label={t("props.style")}>
             <select
               className="propspanel-input"
               value={entity.style ?? "Standard"}
@@ -401,11 +451,11 @@ function Geometry({ entity, unit }: { entity: Entity; unit: DisplayUnit }) {
                 <option key={n} value={n}>{n}</option>
               ))}
             </select>
-            <button className="btn ghost sm" data-testid="prop-text-styles" title="Add and edit text styles (command: style)" onClick={() => useTextStyleUi.getState().setOpen(true)}>
-              Manage...
+            <button className="btn ghost sm" data-testid="prop-text-styles" title={t("props.stylesTitle")} onClick={() => useTextStyleUi.getState().setOpen(true)}>
+              {t("props.manage")}
             </button>
           </Row>
-          <Row label="Align">
+          <Row label={t("props.align")}>
             <select
               className="propspanel-input"
               value={`${entity.halign ?? "left"}/${entity.valign ?? "baseline"}`}
@@ -417,25 +467,26 @@ function Geometry({ entity, unit }: { entity: Entity; unit: DisplayUnit }) {
               }}
             >
               {["left", "center", "right"].flatMap((h) => ["baseline", "bottom", "middle", "top"].map((v) => (
-                <option key={`${h}/${v}`} value={`${h}/${v}`}>{h} / {v}</option>
+                <option key={`${h}/${v}`} value={`${h}/${v}`}>{t(`props.align.${h}` as MessageId)} / {t(`props.align.${v}` as MessageId)}</option>
               )))}
             </select>
           </Row>
-          <NumberRow label="Width factor" value={entity.widthFactor ?? 1} testId="prop-text-width" onCommit={(v) => update(v > 0 && v !== 1 ? { ...entity, widthFactor: v } : stripKey(entity, "widthFactor"))} />
-          <NumberRow label="Oblique" value={entity.oblique ?? 0} suffix="°" testId="prop-text-oblique" onCommit={(v) => update(v ? { ...entity, oblique: v } : stripKey(entity, "oblique"))} />
+          <NumberRow label={t("props.widthFactor")} value={entity.widthFactor ?? 1} testId="prop-text-width" onCommit={(v) => update(v > 0 && v !== 1 ? { ...entity, widthFactor: v } : stripKey(entity, "widthFactor"))} />
+          <NumberRow label={t("props.oblique")} value={entity.oblique ?? 0} suffix="°" testId="prop-text-oblique" onCommit={(v) => update(v ? { ...entity, oblique: v } : stripKey(entity, "oblique"))} />
         </Section>
       );
     case "viewport":
       return (
-        <Section title="Viewport">
-          <PointRow label="Centre" p={entity.center} unit={unit} onCommit={(p) => update({ ...entity, center: p })} testId="prop-center" />
-          <LengthRow label="Width" value={entity.width} unit={unit} testId="prop-width" onCommit={(v) => v > 0 && update({ ...entity, width: v })} />
-          <LengthRow label="Height" value={entity.height} unit={unit} testId="prop-height" onCommit={(v) => v > 0 && update({ ...entity, height: v })} />
-          <NumberRow label="Scale (paper:model)" value={entity.scale} testId="prop-vp-scale" onCommit={(v) => v > 0 && update({ ...entity, scale: v })} />
-          <Row label="Locked">
+        <Section title={t("props.viewport")}>
+          <PointRow label={t("props.viewportCenter")} p={entity.center} unit={unit} onCommit={(p) => update({ ...entity, center: p })} testId="prop-center" />
+          <LengthRow label={t("props.width")} value={entity.width} unit={unit} testId="prop-width" onCommit={(v) => v > 0 && update({ ...entity, width: v })} />
+          <LengthRow label={t("common.height")} value={entity.height} unit={unit} testId="prop-height" onCommit={(v) => v > 0 && update({ ...entity, height: v })} />
+          <NumberRow label={t("props.viewportScale")} value={entity.scale} testId="prop-vp-scale" onCommit={(v) => v > 0 && update({ ...entity, scale: v })} />
+          <NumberRow label={t("props.viewportTwist")} value={((entity.twist ?? 0) * 180) / Math.PI} suffix="°" testId="prop-vp-twist" onCommit={(v) => update(v % 360 ? { ...entity, twist: (v * Math.PI) / 180 } : stripKey(entity, "twist"))} />
+          <Row label={t("props.locked")}>
             <input type="checkbox" checked={!!entity.locked} data-testid="prop-vp-locked" onChange={(ev) => update(ev.target.checked ? { ...entity, locked: true } : (({ locked: _l, ...rest }) => rest)(entity))} />
           </Row>
-          <Row label="Frozen layers">
+          <Row label={t("props.frozenLayers")}>
             <input
               type="text"
               defaultValue={(entity.frozenLayers ?? []).join(", ")}
@@ -451,11 +502,11 @@ function Geometry({ entity, unit }: { entity: Entity; unit: DisplayUnit }) {
       );
     case "image":
       return (
-        <Section title="Image">
-          <PointRow label="Insert" p={entity.insert} unit={unit} onCommit={(p) => update({ ...entity, insert: p })} testId="prop-insert" />
-          <LengthRow label="Width" value={entity.width} unit={unit} testId="prop-width" onCommit={(v) => v > 0 && update({ ...entity, width: v })} />
-          <LengthRow label="Height" value={entity.height} unit={unit} testId="prop-height" onCommit={(v) => v > 0 && update({ ...entity, height: v })} />
-          <NumberRow label="Rotation" value={deg(entity.rotation)} suffix="°" testId="prop-rotation" onCommit={(v) => update({ ...entity, rotation: rad(v) })} />
+        <Section title={t("props.image")}>
+          <PointRow label={t("props.insert")} p={entity.insert} unit={unit} onCommit={(p) => update({ ...entity, insert: p })} testId="prop-insert" />
+          <LengthRow label={t("props.width")} value={entity.width} unit={unit} testId="prop-width" onCommit={(v) => v > 0 && update({ ...entity, width: v })} />
+          <LengthRow label={t("common.height")} value={entity.height} unit={unit} testId="prop-height" onCommit={(v) => v > 0 && update({ ...entity, height: v })} />
+          <NumberRow label={t("props.rotation")} value={deg(entity.rotation)} suffix="°" testId="prop-rotation" onCommit={(v) => update({ ...entity, rotation: rad(v) })} />
         </Section>
       );
     case "insert":
@@ -484,8 +535,8 @@ function InsertGeometry({ entity, unit }: { entity: InsertEntity; unit: DisplayU
       </div>
     ));
   return (
-    <Section title="Block">
-      <Row label="Block">
+    <Section title={t("props.block")}>
+      <Row label={t("props.block")}>
         <select
           value={entity.block}
           data-testid="prop-block"
@@ -494,7 +545,7 @@ function InsertGeometry({ entity, unit }: { entity: InsertEntity; unit: DisplayU
             if (to && to !== entity.block) update({ ...entity, block: to });
           }}
         >
-          {!def && <option value={entity.block}>{entity.block} (missing)</option>}
+          {!def && <option value={entity.block}>{t("props.missingBlock", { name: entity.block })}</option>}
           {names.map((n) => (
             <option key={n} value={n}>
               {n}
@@ -502,20 +553,20 @@ function InsertGeometry({ entity, unit }: { entity: InsertEntity; unit: DisplayU
           ))}
         </select>
       </Row>
-      <PointRow label="Insert" p={entity.insert} unit={unit} onCommit={(p) => update({ ...entity, insert: p })} testId="prop-insert" />
-      <NumberRow label="Scale X" value={entity.scale.x} testId="prop-scale-x" onCommit={(v) => update(withInsertScale(entity, def, "x", v, lock))} />
-      <NumberRow label="Scale Y" value={entity.scale.y} testId="prop-scale-y" onCommit={(v) => update(withInsertScale(entity, def, "y", v, lock))} />
-      <Row label="Uniform">
+      <PointRow label={t("props.insert")} p={entity.insert} unit={unit} onCommit={(p) => update({ ...entity, insert: p })} testId="prop-insert" />
+      <NumberRow label={t("props.scaleX")} value={entity.scale.x} testId="prop-scale-x" onCommit={(v) => update(withInsertScale(entity, def, "x", v, lock))} />
+      <NumberRow label={t("props.scaleY")} value={entity.scale.y} testId="prop-scale-y" onCommit={(v) => update(withInsertScale(entity, def, "y", v, lock))} />
+      <Row label={t("props.uniform")}>
         <input type="checkbox" checked={lock || !!def?.scaleUniformly} disabled={!!def?.scaleUniformly} data-testid="prop-scale-lock" onChange={(e) => setLock(e.target.checked)} />
-        {isMirroredInsert(entity) && <span className="straighten-hint"> mirrored</span>}
+        {isMirroredInsert(entity) && <span className="straighten-hint"> {t("props.mirrored")}</span>}
       </Row>
-      <NumberRow label="Rotation" suffix="°" value={deg(entity.rotation)} testId="prop-rotation" onCommit={(v) => update({ ...entity, rotation: (v * Math.PI) / 180 })} />
-      <NumberRow label="Columns" value={arr?.cols ?? 1} testId="prop-array-cols" onCommit={(v) => update(withInsertArray(entity, { cols: v }))} />
-      <NumberRow label="Rows" value={arr?.rows ?? 1} testId="prop-array-rows" onCommit={(v) => update(withInsertArray(entity, { rows: v }))} />
+      <NumberRow label={t("props.rotation")} suffix="°" value={deg(entity.rotation)} testId="prop-rotation" onCommit={(v) => update({ ...entity, rotation: (v * Math.PI) / 180 })} />
+      <NumberRow label={t("props.columns")} value={arr?.cols ?? 1} testId="prop-array-cols" onCommit={(v) => update(withInsertArray(entity, { cols: v }))} />
+      <NumberRow label={t("props.rows")} value={arr?.rows ?? 1} testId="prop-array-rows" onCommit={(v) => update(withInsertArray(entity, { rows: v }))} />
       {arr && (
         <>
-          <NumberRow label={`Column spacing (${unit})`} value={arr.colSpacing * f} testId="prop-array-colsp" onCommit={(v) => update(withInsertArray(entity, { colSpacing: v / f }))} />
-          <NumberRow label={`Row spacing (${unit})`} value={arr.rowSpacing * f} testId="prop-array-rowsp" onCommit={(v) => update(withInsertArray(entity, { rowSpacing: v / f }))} />
+          <NumberRow label={`${t("props.columnSpacing")} (${unit})`} value={arr.colSpacing * f} testId="prop-array-colsp" onCommit={(v) => update(withInsertArray(entity, { colSpacing: v / f }))} />
+          <NumberRow label={`${t("props.rowSpacing")} (${unit})`} value={arr.rowSpacing * f} testId="prop-array-rowsp" onCommit={(v) => update(withInsertArray(entity, { rowSpacing: v / f }))} />
         </>
       )}
       {attrs.map((a) => (
@@ -528,9 +579,16 @@ function InsertGeometry({ entity, unit }: { entity: InsertEntity; unit: DisplayU
           />
         </Row>
       ))}
+      {entity.attributePositions && (
+        <div className="propspanel-row propspanel-actions">
+          <button className="btn ghost sm" data-testid="prop-attr-reset-positions" title={t("props.resetTextsTitle")} onClick={() => update(resetAttributePositions(entity))}>
+            {t("props.resetTexts")}
+          </button>
+        </div>
+      )}
       {tree.length > 0 && (
         <div data-testid="prop-block-tree">
-          <div className="straighten-hint">Contains</div>
+          <div className="straighten-hint">{t("props.contains")}</div>
           {renderTree(tree)}
         </div>
       )}
@@ -542,17 +600,17 @@ function InsertGeometry({ entity, unit }: { entity: InsertEntity; unit: DisplayU
  * D-08/L-05: the "Annotative" section: a flag on text, mtext, dimensions, leaders, hatches and block inserts, the scales the
  * object supports, and "Add current scale" (the model-space annotation scale). Applies to the whole selection.
  */
-function AnnotativeSection({ entities, applyAll }: { entities: Entity[]; applyAll: (patch: (e: Entity) => Entity) => void }) {
+function AnnotativeSection({ entities, applyAll, unit }: { entities: Entity[]; applyAll: (patch: (e: Entity) => Entity) => void; unit: DisplayUnit }) {
   const able = entities.filter(canBeAnnotative);
   if (able.length === 0) return null;
   const current = workingAnnotationScale();
   const on = able.filter(isAnnotative).length;
-  const lists = new Set(able.filter(isAnnotative).map((e) => (e.annoScales?.length ? e.annoScales.join(", ") : "all")));
+  const lists = new Set(able.filter(isAnnotative).map((e) => (e.annoScales?.length ? e.annoScales.join(", ") : t("props.allScales"))));
   const only = (fn: (e: Entity) => Entity | null) => applyAll((e) => (canBeAnnotative(e) ? (fn(e) ?? e) : e));
   return (
-    <Section title="Annotative">
+    <Section title={t("props.annotative")}>
       <div data-testid="prop-annotative">
-        <Row label="Annotative">
+        <Row label={t("props.annotative")}>
           <input
             type="checkbox"
             data-testid="prop-annotative-flag"
@@ -565,15 +623,35 @@ function AnnotativeSection({ entities, applyAll }: { entities: Entity[]; applyAl
         </Row>
         {on > 0 && (
           <>
-            <ReadRow label="Scales" value={lists.size === 1 ? [...lists][0] : "mixed"} />
+            <ReadRow label={t("props.scales")} value={lists.size === 1 ? [...lists][0] : t("props.mixedScales")} />
             <div className="propspanel-row propspanel-actions">
-              <button className="btn ghost sm" data-testid="prop-annotative-add" title={`Also show the selection at ${current}`} onClick={() => only((en) => withScaleAdded(en, current))}>
-                Add {current}
+              <button className="btn ghost sm" data-testid="prop-annotative-add" title={t("props.addScaleTitle", { scale: current })} onClick={() => only((en) => withScaleAdded(en, current))}>
+                {t("props.addScale", { scale: current })}
               </button>
-              <button className="btn ghost sm" data-testid="prop-annotative-remove" title={`Stop showing the selection at ${current}`} onClick={() => only((en) => withScaleRemoved(en, current))}>
-                Remove {current}
+              <button className="btn ghost sm" data-testid="prop-annotative-remove" title={t("props.removeScaleTitle", { scale: current })} onClick={() => only((en) => withScaleRemoved(en, current))}>
+                {t("props.removeScale", { scale: current })}
               </button>
             </div>
+            {able.length === 1 && able[0].type !== "hatch" && (
+              // D-08: where this object sits at the current scale only (a per-scale position override).
+              <PointRow
+                label={t("props.offsetAt", { scale: current })}
+                p={scaleOffsetOf(able[0], current) ?? { x: 0, y: 0 }}
+                unit={unit}
+                testId="prop-annotative-offset"
+                onCommit={(p) => {
+                  const was = scaleOffsetOf(able[0], current) ?? { x: 0, y: 0 };
+                  only((en) => withScaleOffset(en, current, { x: p.x - was.x, y: p.y - was.y }));
+                }}
+              />
+            )}
+            {able.some((e) => isAnnotative(e) && e.annoOffsets) && (
+              <div className="propspanel-row propspanel-actions">
+                <button className="btn ghost sm" data-testid="prop-annotative-reset" title={t("props.resetScalesTitle")} onClick={() => only(withScaleOffsetsReset)}>
+                  {t("props.resetScales")}
+                </button>
+              </div>
+            )}
           </>
         )}
       </div>
@@ -596,10 +674,10 @@ function CustomBlockParams({ entities, applyAll }: { entities: Entity[]; applyAl
   const set = (key: string, value: number | string) => applyAll((e) => (e.type === "insert" ? withParamValue(def, e, key, value) : e));
   const deg = (r: number) => Math.round(((r * 180) / Math.PI) * 1000) / 1000;
   return (
-    <Section title="Custom">
+    <Section title={t("props.custom")}>
       <div data-testid="prop-custom">
         {fields.map((f) => (
-          <Row key={f.key} label={f.label}>
+          <Row key={f.key} label={paramLabel(f)}>
             {f.control === "choice" || (f.control === "number" && f.options) ? (
               <select
                 className="propspanel-input"
@@ -619,30 +697,32 @@ function CustomBlockParams({ entities, applyAll }: { entities: Entity[]; applyAl
               <TextField
                 value={String(f.control === "angle" ? deg(Number(f.value)) : round(Number(f.value)))}
                 testId={`prop-param-${f.key}`}
-                onCommit={(v) => {
-                  const n = Number(v.trim());
-                  if (Number.isFinite(n)) set(f.key, f.control === "angle" ? (n * Math.PI) / 180 : n);
-                }}
+                onCommit={(v) => commitNumber(v, f.control === "angle" ? "degrees" : "number", (n) => set(f.key, f.control === "angle" ? (n * Math.PI) / 180 : n))}
               />
             )}
           </Row>
         ))}
         <Row label="">
           <button className="btn ghost sm" data-testid="prop-param-reset" onClick={() => applyAll((e) => (e.type === "insert" ? resetParams(e) : e))}>
-            Reset block
+            {t("props.resetBlock")}
           </button>
           <button
             className="btn ghost sm"
             data-testid="prop-param-select-same"
-            title="Select every instance of this block with these values"
+            title={t("props.selectSameTitle")}
             onClick={() => useApp.getState().setSelection(sameVariantIds(def, selectableEntities(), entities))}
           >
-            Select same values
+            {t("props.selectSame")}
           </button>
         </Row>
       </div>
     </Section>
   );
+}
+
+/** The core names a polar parameter's second field "<name> angle"; the name is the user's own. */
+function paramLabel(f: { key: string; label: string }): string {
+  return f.key.endsWith(".angle") && f.label.endsWith(" angle") ? t("props.paramAngle", { name: f.label.slice(0, -" angle".length) }) : f.label;
 }
 
 /** Show-CVs toggle and the end-tangent handles of a fit spline (C-07). */
@@ -654,30 +734,48 @@ function SplineHandles({ entity, unit }: { entity: SplineEntity; unit: DisplayUn
   const last = entity.fitPoints?.[entity.fitPoints.length - 1];
   return (
     <>
-      <Row label="Show CVs">
+      <Row label={t("props.showCvs")}>
         <input type="checkbox" checked={showCvs} data-testid="prop-show-cvs" onChange={(e) => setShowCvs(e.target.checked)} />
       </Row>
       {entity.fitPoints && !entity.closed && first && last && (
         <>
-          <ReadRow label="Start tangent" value={entity.startTangent ? fmtPoint(entity.startTangent, unit) : "free (drag its handle)"} />
-          <ReadRow label="End tangent" value={entity.endTangent ? fmtPoint(entity.endTangent, unit) : "free (drag its handle)"} />
+          <ReadRow label={t("props.startTangent")} value={entity.startTangent ? fmtPoint(entity.startTangent, unit) : t("props.freeTangent")} />
+          <ReadRow label={t("props.endTangent")} value={entity.endTangent ? fmtPoint(entity.endTangent, unit) : t("props.freeTangent")} />
           {(entity.startTangent || entity.endTangent) && (
             <Row label="">
               <button
                 className="btn ghost sm"
-                title="Release both end tangents"
+                title={t("props.clearTangentsTitle")}
                 data-testid="prop-clear-tangents"
                 onClick={() => {
                   const { startTangent: _s, endTangent: _e, ...rest } = entity;
                   update(refitSpline(rest as SplineEntity, entity.fitPoints!));
                 }}
               >
-                Clear tangents
+                {t("props.clearTangents")}
               </button>
             </Row>
           )}
         </>
       )}
+    </>
+  );
+}
+
+/** SK-14: the formulas of a curve drawn from them; a change redraws it in place. */
+function SplineEquation({ entity }: { entity: SplineEntity }) {
+  const [error, setError] = useState("");
+  const commit = (text: string) => {
+    const r = changeEquation(entity, text, paramEnv(doc.records(PARAMS_TABLE)));
+    setError("error" in r ? r.error : "");
+    if ("spline" in r) bus.execute({ type: "update-entity", entity: r.spline });
+  };
+  return (
+    <>
+      <Row label={t("props.formulas")}>
+        <TextField value={curveText(entity.equation!)} onCommit={commit} testId="prop-equation" placeholder={t("props.formulasExample")} />
+      </Row>
+      {error && <ReadRow label="" value={coreText(error)} />}
     </>
   );
 }
@@ -703,24 +801,24 @@ function SplineActions({ entity }: { entity: SplineEntity }) {
     <>
       <div className="propspanel-row propspanel-actions">
         {entity.fitPoints && (
-          <button className="btn ghost sm" title="Drop the fit points; edit the control points instead" data-testid="prop-to-cvs" onClick={() => update(splineToControlPoints(entity))}>
-            Convert to CVs
+          <button className="btn ghost sm" title={t("props.toCvsTitle")} data-testid="prop-to-cvs" onClick={() => update(splineToControlPoints(entity))}>
+            {t("props.toCvs")}
           </button>
         )}
-        <button className="btn ghost sm" title={`Add a ${entity.fitPoints ? "fit point" : "control point"} in the widest gap`} data-testid="prop-add-point" onClick={addAtWidestGap}>
-          Add point
+        <button className="btn ghost sm" title={entity.fitPoints ? t("props.addFitTitle") : t("props.addControlTitle")} data-testid="prop-add-point" onClick={addAtWidestGap}>
+          {t("props.addPoint")}
         </button>
-        <button className="btn ghost sm" title="Remove the last point" data-testid="prop-remove-point" onClick={() => update(removeSplinePoint(entity, points.length - 1))}>
-          Remove point
+        <button className="btn ghost sm" title={t("props.removePointTitle")} data-testid="prop-remove-point" onClick={() => update(removeSplinePoint(entity, points.length - 1))}>
+          {t("props.removePoint")}
         </button>
       </div>
       <div className="propspanel-row propspanel-actions">
         <input type="number" min={2} max={500} value={count} data-testid="prop-rebuild-count" style={{ width: 56 }} onChange={(e) => setCount(Number(e.target.value))} />
-        <button className="btn ghost sm" title="Refit as a cubic with this many control points" data-testid="prop-rebuild" onClick={() => update(rebuildSpline(entity, count))}>
-          Rebuild
+        <button className="btn ghost sm" title={t("props.rebuildTitle")} data-testid="prop-rebuild" onClick={() => update(rebuildSpline(entity, count))}>
+          {t("props.rebuild")}
         </button>
-        <button className="btn ghost sm" title="Replace with a polyline within 0.05 mm of the curve (arcs are refitted)" data-testid="prop-to-polyline" onClick={() => update(splineToPolyline(entity, 0.05))}>
-          Convert to polyline
+        <button className="btn ghost sm" title={t("props.toPolylineTitle")} data-testid="prop-to-polyline" onClick={() => update(splineToPolyline(entity, 0.05))}>
+          {t("props.toPolyline")}
         </button>
       </div>
     </>
@@ -731,38 +829,61 @@ function PolylineGeometry({ entity, unit }: { entity: PolylineEntity; unit: Disp
   const update = (e: Entity) => bus.execute({ type: "update-entity", entity: e });
   const area = useMemo(() => (entity.closed ? findClosedRegions([entity])[0]?.area ?? null : null), [entity]);
   const [showVertices, setShowVertices] = useState(false);
+  const [cutter, setCutter] = useState("6");
+  const [reliefNote, setReliefNote] = useState<string | null>(null);
+  const relieve = (style: ReliefStyle) => {
+    const typed = typedNumber(cutter, "length", paramEnv(doc.records(PARAMS_TABLE)), 1 / factorFromMm(unit));
+    const diameter = typed.ok ? typed.value : 0;
+    if (!(diameter > 0)) return setReliefNote(t("props.cutterFirst"));
+    const r = relieveCorners(entity, diameter / 2, style);
+    if (r.relieved) update(r.entity);
+    setReliefNote(t("props.relieved", { count: r.relieved, skipped: r.skipped ? t("props.relievedSkipped", { n: r.skipped }) : "" }));
+  };
   return (
-    <Section title="Polyline">
-      <ReadRow label="Vertices" value={String(entity.points.length)} />
-      <Row label="Closed">
+    <Section title={t("props.polyline")}>
+      <ReadRow label={t("props.vertices")} value={String(entity.points.length)} />
+      <Row label={t("props.closed")}>
         <input type="checkbox" checked={entity.closed} data-testid="prop-closed" onChange={(e) => update({ ...entity, closed: e.target.checked })} />
       </Row>
-      <ReadRow label="Length" value={formatLength(polylineLength(entity), unit)} />
-      {area !== null && <ReadRow label="Area" value={formatArea(area, unit)} />}
+      <ReadRow label={t("props.length")} value={formatLength(polylineLength(entity), unit)} />
+      {area !== null && <ReadRow label={t("props.area")} value={formatArea(area, unit)} />}
       <div className="propspanel-row propspanel-actions">
         <button
           className="btn ghost sm"
-          title="Replace with a smooth spline through the vertices"
+          title={t("props.toSplineTitle")}
           data-testid="prop-to-spline"
           onClick={() => {
             const s = polylineToSpline(entity);
             if (s) update(s);
           }}
         >
-          Convert to spline
+          {t("props.toSpline")}
         </button>
         <button className="btn ghost sm" onClick={() => setShowVertices((v) => !v)} data-testid="prop-vertices-toggle">
-          {showVertices ? "Hide vertices" : `Vertices (${entity.points.length})`}
+          {showVertices ? t("props.hideVertices") : t("props.verticesCount", { n: entity.points.length })}
         </button>
         <button
           className="btn ghost sm"
-          title="Reverse the vertex order (flips the direction offset and arc legs follow)"
+          title={t("props.reverseTitle")}
           data-testid="prop-reverse"
           onClick={() => update(reversePolyline(entity))}
         >
-          Reverse
+          {t("props.reverse")}
         </button>
       </div>
+      {entity.closed && (
+        <div className="propspanel-row propspanel-actions" title={t("props.reliefTitle")}>
+          <span>{t("props.cutter")}</span>
+          <input type="text" value={cutter} data-testid="prop-relief-cutter" style={{ width: 56 }} onChange={(e) => setCutter(e.target.value)} />
+          <button className="btn ghost sm" data-testid="prop-dogbone" onClick={() => relieve("dogbone")}>
+            {t("props.dogbone")}
+          </button>
+          <button className="btn ghost sm" data-testid="prop-tbone" onClick={() => relieve("t-bone")}>
+            {t("props.tbone")}
+          </button>
+        </div>
+      )}
+      {reliefNote && <ReadRow label={t("props.relief")} value={reliefNote} />}
       {showVertices &&
         entity.points.map((p, i) => (
           <div key={i} className="propspanel-vertex">
@@ -776,7 +897,7 @@ function PolylineGeometry({ entity, unit }: { entity: PolylineEntity; unit: Disp
             <div className="propspanel-vertex-actions">
               <button
                 className="btn ghost sm"
-                title="Insert a vertex after this one, at the middle of the next leg"
+                title={t("props.vertexAdd")}
                 data-testid={`prop-vertex-add-${i}`}
                 onClick={() => update(insertVertexAfter(entity, i))}
               >
@@ -784,7 +905,7 @@ function PolylineGeometry({ entity, unit }: { entity: PolylineEntity; unit: Disp
               </button>
               <button
                 className="btn ghost sm"
-                title={(entity.bulges?.[i] ?? 0) !== 0 ? "Make the next leg straight" : "Make the next leg an arc (a slight bulge you can then grip)"}
+                title={(entity.bulges?.[i] ?? 0) !== 0 ? t("props.legStraight") : t("props.legArc")}
                 data-testid={`prop-vertex-arc-${i}`}
                 disabled={!entity.closed && i === entity.points.length - 1}
                 onClick={() => update(toggleLegArc(entity, i))}
@@ -793,7 +914,7 @@ function PolylineGeometry({ entity, unit }: { entity: PolylineEntity; unit: Disp
               </button>
               <button
                 className="btn ghost sm"
-                title="Remove this vertex"
+                title={t("props.vertexRemove")}
                 data-testid={`prop-vertex-remove-${i}`}
                 disabled={entity.points.length <= 2}
                 onClick={() => update(removeVertex(entity, i))}
@@ -867,6 +988,119 @@ function toggleLegArc(pl: PolylineEntity, i: number): PolylineEntity {
   return withBulges(pl, bulges);
 }
 
+/**
+ * D-06: a feature control frame's content and lettering height. The symbol
+ * picker and modifier toggles edit the row being shown (composite frames have
+ * one per line); everything goes through one `update-entity`.
+ */
+function ToleranceFrame({ dim }: { dim: DimensionEntity }) {
+  const [row, setRow] = useState(0);
+  const content = dim.textOverride ?? "";
+  const rows = Math.max(1, content.split(/\r?\n/).length);
+  const r = Math.min(row, rows - 1);
+  const current = parseFcf(content)[r]?.symbol ?? "";
+  const update = (next: DimensionEntity) => bus.execute({ type: "update-entity", entity: next });
+  const styleHeight = dimStyleFor({ ...dim, overrides: undefined }, doc).textHeight;
+  return (
+    <Section title={t("props.fcf")}>
+      <Row label={t("props.content")}>
+        <TextField
+          value={content.replace(/\r?\n/g, " / ")}
+          testId="prop-fcf-content"
+          placeholder={FCF_EXAMPLE}
+          onCommit={(v) => update({ ...dim, textOverride: v.split(/\s+\/\s+/).join("\n") })}
+        />
+      </Row>
+      {rows > 1 && (
+        <Row label={t("props.row")}>
+          <select className="propspanel-input" data-testid="prop-fcf-row" value={r} onChange={(e) => setRow(Number(e.target.value))}>
+            {Array.from({ length: rows }, (_, i) => (
+              <option key={i} value={i}>
+                {i + 1}
+              </option>
+            ))}
+          </select>
+        </Row>
+      )}
+      <div className="propspanel-row fcf-picker" role="group" aria-label={t("props.fcfSymbol")}>
+        {GDT_SYMBOLS.map((s) => (
+          <button
+            key={s.key}
+            className={`btn ghost sm fcf-symbol${current === s.key ? " active" : ""}`}
+            title={coreText(s.label)}
+            aria-pressed={current === s.key}
+            data-testid={`prop-fcf-symbol-${s.key}`}
+            onClick={() => update({ ...dim, textOverride: fcfWithSymbol(content, s.key, r) })}
+          >
+            <svg viewBox="-1 -1 2 2" width="16" height="16" aria-hidden="true">
+              <path d={gdtSymbolSvgPath(s.key)} fill="none" stroke="currentColor" strokeWidth="0.14" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        ))}
+      </div>
+      <div className="propspanel-row fcf-picker" role="group" aria-label={t("props.fcfModifiers")}>
+        {["Ø", ...FCF_MODIFIERS].map((m) => (
+          <button
+            key={m}
+            className="btn ghost sm"
+            title={m === "Ø" ? t("props.fcfDiameter") : t("props.fcfModifier", { symbol: m })}
+            data-testid={`prop-fcf-mod-${m === "Ø" ? "dia" : m}`}
+            onClick={() => update({ ...dim, textOverride: fcfToggleTolerance(content, m, r) })}
+          >
+            {m === "Ø" ? "Ø" : `(${m})`}
+          </button>
+        ))}
+      </div>
+      <Row label={t("props.textHeight")}>
+        <TextField
+          value={dim.overrides?.textHeight !== undefined ? String(dim.overrides.textHeight) : ""}
+          placeholder={t("props.fromStyle", { value: styleHeight })}
+          testId="prop-fcf-height"
+          onCommit={(v) => {
+            if (!v.trim()) return update(toleranceWithTextHeight(dim, null));
+            return commitNumber(v, "number", (n) => update(toleranceWithTextHeight(dim, n > 0 ? n : null)));
+          }}
+        />
+      </Row>
+    </Section>
+  );
+}
+
+/**
+ * Z-04: "Load .lin..." - an AutoCAD linetype file's simple linetypes join the drawing's `linetypes` table (one undo
+ * step; existing names are kept). acad.lin is in inches: a file named acad*.lin without "iso" is scaled by 25.4.
+ */
+function LoadLinButton() {
+  const ref = useRef<HTMLInputElement>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const load = async (file: File) => {
+    const inch = /^acad(?!iso)/i.test(file.name);
+    const { linetypes, issues } = parseLin(await file.text(), inch ? 25.4 : 1);
+    const fresh = linetypes.filter((l) => !doc.hasRecord("linetypes", l.name) && !(l.name.toUpperCase() in BUILTIN_LINETYPES));
+    if (fresh.length > 0) bus.execute({ type: "batch", commands: fresh.map((record) => ({ type: "put-table-record" as const, table: "linetypes", record })) });
+    setNote(t("props.linLoaded", { count: fresh.length, notes: issues.length ? t("props.linNotes", { count: issues.length, first: coreText(issues[0]) }) : "" }));
+  };
+  return (
+    <>
+      <button className="btn ghost sm" title={t("props.loadLinTitle")} data-testid="prop-linetype-load" onClick={() => ref.current?.click()}>
+        {t("props.loadLin")}
+      </button>
+      <input
+        ref={ref}
+        type="file"
+        accept=".lin,text/plain"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void load(f);
+          e.target.value = "";
+        }}
+      />
+      {note && <span className="straighten-hint">{note}</span>}
+    </>
+  );
+}
+
 /* --------------------------------- fields -------------------------------- */
 
 /**
@@ -876,7 +1110,7 @@ function toggleLegArc(pl: PolylineEntity, i: number): PolylineEntity {
  */
 function DimensionDriving({ dim, unit }: { dim: DimensionEntity; unit: DisplayUnit }) {
   const [over, setOver] = useState<string | null>(null);
-  if (["leader", "tolerance", "centermark", "centerline"].includes(dim.kind)) return null;
+  if (["leader", "tolerance", "weld", "centermark", "centerline"].includes(dim.kind)) return null;
   const lookup = (id: string) => doc.get(id);
   const why = cannotDrive(dim, lookup);
   const v = dimEditValue(dim, lookup);
@@ -892,36 +1126,36 @@ function DimensionDriving({ dim, unit }: { dim: DimensionEntity; unit: DisplayUn
     bus.execute({ type: "update-entity", entity: next });
   };
   return (
-    <Section title="Dimension">
-      <Row label="Driving">
+    <Section title={t("props.dimension")}>
+      <Row label={t("props.driving")}>
         <input
           type="checkbox"
           data-testid="prop-driving"
           checked={dim.driving}
           disabled={!!why && !dim.driving}
-          title={why ?? (dim.driving ? "Uncheck to make it a reference dimension (it stops moving the geometry)" : "Check to make the geometry follow this value")}
+          title={why ? coreText(why) : dim.driving ? t("props.drivingOff") : t("props.drivingOn")}
           onChange={(e) => apply(e.target.checked)}
         />
-        <span className="propspanel-note">{dim.driving ? "drives the geometry" : why ? "reference only" : "reference"}</span>
+        <span className="propspanel-note">{dim.driving ? t("props.drives") : why ? t("props.referenceOnly") : t("props.reference")}</span>
       </Row>
-      <ReadRow label={dim.driving ? "Value" : "Measures"} value={dim.expression ? `${shown} = ${dim.expression}` : shown} />
+      <ReadRow label={dim.driving ? t("props.value") : t("props.measures")} value={dim.expression ? `${shown} = ${dim.expression}` : shown} />
       {over && (
         <div className="propspanel-warning" data-testid="prop-driving-over">
-          <div>{over}</div>
+          <div>{coreText(over)}</div>
           <button className="btn ghost sm" data-testid="prop-driving-force" onClick={() => apply(true, true)}>
-            Drive anyway
+            {t("props.driveAnyway")}
           </button>
           <button className="btn ghost sm" onClick={() => setOver(null)}>
-            Keep as reference
+            {t("props.keepReference")}
           </button>
         </div>
       )}
-      {why && <div className="propspanel-note">{why}</div>}
+      {why && <div className="propspanel-note">{coreText(why)}</div>}
     </Section>
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+export function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="propspanel-section">
       <div className="propspanel-section-title">{title}</div>
@@ -933,7 +1167,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label className="propspanel-row">
-      <span className="propspanel-label">{label}</span>
+      <span className="propspanel-label" title={label}>{label}</span>
       <span className="propspanel-field">{children}</span>
     </label>
   );
@@ -942,29 +1176,43 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 function ReadRow({ label, value }: { label: string; value: string }) {
   return (
     <div className="propspanel-row">
-      <span className="propspanel-label">{label}</span>
+      <span className="propspanel-label" title={label}>{label}</span>
       <span className="propspanel-read">{value}</span>
     </div>
   );
 }
 
-/** A text field that commits on Enter/blur and reverts on Escape, re-syncing when the value changes underneath it. */
-function TextField({ value, onCommit, testId, placeholder }: { value: string; onCommit: (v: string) => void; testId?: string; placeholder?: string }) {
+/** What a numeric field does with typed text: `apply` gets the number an expression comes to, or the reason it is none comes back. */
+function commitNumber(text: string, kind: TypedNumberKind, apply: (n: number) => void, unit: DisplayUnit = "mm"): string | void {
+  // Feet and inches (2'6") are a way of writing a length, not an expression.
+  const written = kind === "length" ? parseLength(text, unit) : null;
+  const r = written !== null ? { ok: true as const, value: written } : typedNumber(text, kind, paramEnv(doc.records(PARAMS_TABLE)), 1 / factorFromMm(unit));
+  if (!r.ok) return coreText(r.error);
+  apply(r.value);
+}
+
+/** A text field that commits on Enter/blur and reverts on Escape, re-syncing when the value changes underneath it. A text returned by `onCommit` is the reason it was refused: the field keeps the draft, marked. */
+export function TextField({ value, onCommit, testId, placeholder }: { value: string; onCommit: (v: string) => string | void; testId?: string; placeholder?: string }) {
   const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    setDraft(value);
+    setError("");
+  }, [value]);
   return (
     <input
       className="propspanel-input"
       value={draft}
+      title={error || undefined}
+      aria-invalid={error ? true : undefined}
       placeholder={placeholder}
       data-testid={testId}
       spellCheck={false}
       onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => draft !== value && onCommit(draft)}
+      onBlur={() => setError(draft === value ? "" : onCommit(draft) || "")}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
-          if (draft !== value) onCommit(draft);
-          (e.target as HTMLInputElement).blur();
+          (e.target as HTMLInputElement).blur(); // commits
         } else if (e.key === "Escape") {
           setDraft(value);
           (e.target as HTMLInputElement).blur();
@@ -988,10 +1236,7 @@ function LengthRow({ label, value, unit, onCommit, testId }: { label: string; va
       <TextField
         value={shown}
         testId={testId}
-        onCommit={(v) => {
-          const w = parseLength(v, unit);
-          if (w !== null) onCommit(w);
-        }}
+        onCommit={(v) => commitNumber(v, "length", onCommit, unit)}
       />
     </Row>
   );
@@ -1003,10 +1248,7 @@ function NumberRow({ label, value, suffix, onCommit, testId }: { label: string; 
       <TextField
         value={String(round(value))}
         testId={testId}
-        onCommit={(v) => {
-          const n = Number(v.trim());
-          if (Number.isFinite(n)) onCommit(n);
-        }}
+        onCommit={(v) => commitNumber(v, suffix === "°" ? "degrees" : "number", onCommit)}
       />
     </Row>
   );
@@ -1019,18 +1261,12 @@ function PointRow({ label, p, unit, onCommit, testId }: { label: string; p: { x:
       <TextField
         value={String(round(p.x * f))}
         testId={testId ? `${testId}-x` : undefined}
-        onCommit={(v) => {
-          const w = parseLength(v, unit);
-          if (w !== null) onCommit({ x: w, y: p.y });
-        }}
+        onCommit={(v) => commitNumber(v, "length", (x) => onCommit({ x, y: p.y }), unit)}
       />
       <TextField
         value={String(round(p.y * f))}
         testId={testId ? `${testId}-y` : undefined}
-        onCommit={(v) => {
-          const w = parseLength(v, unit);
-          if (w !== null) onCommit({ x: p.x, y: w });
-        }}
+        onCommit={(v) => commitNumber(v, "length", (y) => onCommit({ x: p.x, y }), unit)}
       />
     </Row>
   );
@@ -1038,12 +1274,6 @@ function PointRow({ label, p, unit, onCommit, testId }: { label: string; p: { x:
 
 function fmtPoint(p: { x: number; y: number }, unit: DisplayUnit): string {
   return `${formatLength(p.x, unit)}, ${formatLength(p.y, unit)}`;
-}
-
-function withTransparency(h: HatchEntity, t: number): HatchEntity {
-  const { transparency: _t, ...rest } = h;
-  void _t;
-  return t > 0 ? { ...rest, transparency: t } : rest;
 }
 
 function withBackground(h: HatchEntity, color: string): HatchEntity {
@@ -1057,14 +1287,14 @@ function HatchActions({ entity }: { entity: HatchEntity }) {
   return (
     <>
       <div className="propspanel-row propspanel-actions">
-        <button className="btn ghost sm" data-testid="prop-hatch-edit" title="Open this hatch in the Hatch panel" onClick={() => { const app = useApp.getState(); app.setHatchSettings(settingsFromHatch(entity)); app.setTool("fill"); app.setHatchEdit({ id: entity.id, pickOrigin: false }); }}>
-          Edit…
+        <button className="btn ghost sm" data-testid="prop-hatch-edit" title={t("props.editHatchTitle")} onClick={() => { const app = useApp.getState(); app.setHatchSettings(settingsFromHatch(entity)); app.setTool("fill"); app.setHatchEdit({ id: entity.id, pickOrigin: false }); }}>
+          {t("props.editHatch")}
         </button>
-        <button className="btn ghost sm" data-testid="prop-hatch-boundary" title="Add the boundary as real entities" onClick={() => { const r = recreateBoundaryCommands(entity); bus.execute({ type: "batch", commands: r.commands }); useApp.getState().setSelection(r.ids); }}>
-          Recreate boundary
+        <button className="btn ghost sm" data-testid="prop-hatch-boundary" title={t("props.recreateBoundaryTitle")} onClick={() => { const r = recreateBoundaryCommands(entity); bus.execute({ type: "batch", commands: r.commands }); useApp.getState().setSelection(r.ids); }}>
+          {t("props.recreateBoundary")}
         </button>
-        <button className="btn ghost sm" data-testid="prop-hatch-explode" title="Replace the hatch by its lines (grouped)" onClick={() => { const c = explodeHatchCommands(entity); if (!c) setMsg("Too dense to explode"); else { bus.execute({ type: "batch", commands: c }); setMsg(""); } }}>
-          Explode
+        <button className="btn ghost sm" data-testid="prop-hatch-explode" title={t("props.explodeHatchTitle")} onClick={() => { const c = explodeHatchCommands(entity); if (!c) setMsg(t("props.tooDense")); else { bus.execute({ type: "batch", commands: c }); setMsg(""); } }}>
+          {t("common.explode")}
         </button>
       </div>
       {msg && <div className="propspanel-row">{msg}</div>}

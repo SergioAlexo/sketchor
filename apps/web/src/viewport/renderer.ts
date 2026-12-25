@@ -1,5 +1,5 @@
-import { drawEntity as drawEntityCore, drawFillHatch, type DrawEnv, type TableRecord } from "@sketchor/core";
-import type { Bounds, BoxSelectMode, CanvasTokens, ClosedRegion, Entity, EntityId, Point, SketchDocument } from "@sketchor/core";
+import { type ProfileEnd, drawEntity as drawEntityCore, drawFillHatch, type DrawEnv, type TableRecord } from "@sketchor/core";
+import type { AnnotationView, Bounds, BoxSelectMode, CanvasTokens, ClosedRegion, Entity, EntityId, Point, Proposal, SketchDocument } from "@sketchor/core";
 import {
   arcPointAt,
   arcSweep,
@@ -7,16 +7,27 @@ import {
   dist,
   gripsOf,
   layerOf,
+  ownColor,
+  resolveColor,
   resolveLinetype,
+  displayListOf,
+  type DisplayList,
+  effectiveLtscale,
+  isPlainStroke,
+  plainStrokeBounds,
+  SPECK_PX,
+  StrokeBatcher,
   transformed,
   translated,
   inDrawOrder,
+  virtualSharpExtensions,
   spaceOf,
   kindBounds,
   type HighlightMark,
   type LayoutRecord,
   type ViewportEntity,
   viewportOutline,
+  viewportModelWindow,
   viewportShowsLayer,
   annotatedFor,
   annotationViewOf,
@@ -25,11 +36,16 @@ import {
 } from "@sketchor/core";
 import { drawSheet, viewportScreenView } from "./sheetRender";
 import type { MeasureResult } from "../state/store";
-import { gridStep, worldToScreen, type View } from "./view";
+import { gridStep, turnCanvas, worldToScreen, type View } from "./view";
 import { classifyForView, regionWorthDrawing, viewWorldRect, type WorldRect } from "./cull";
 import type { Snap } from "./snapping";
+import { useGpuDrawing } from "./gpu/gpuDrawing";
+import { canvasStages, strokeColors, tintedOnGpu } from "./gpu/strokeColors";
 import { getCachedImage } from "./imageCache";
-import { beginHatchFrame } from "./hatchRender";
+import { beginHatchFrame, noteHatchTinted } from "./hatchRender";
+import { span, withActiveDocument } from "@sketchor/core";
+import { PROPOSAL_STYLE } from "../assistant/assistantUi";
+import { t } from "../i18n";
 
 /** A pending rigid transform (rotate about a pivot) previewed dashed over the real geometry. */
 export interface TransformPreview {
@@ -93,11 +109,12 @@ export interface RenderUiState {
   /** Dragged-grip preview: the entity under the cursor, plus anything the solver moved with it. */
   gripPreview: readonly Entity[];
   /**
-   * R2's interim connectivity hint (opt-in, off by default): entities with a
-   * free endpoint render blue. NOT real constraint/DOF status — see
-   * connectivity.ts. Null when the hint is turned off.
+   * SK-03 profile health (opt-in, off by default): the ends of open curves that are not held by a constraint -
+   * a red dot where nothing touches, an amber ring where it touches by position only. Null when turned off.
    */
-  freeEndpointIds: ReadonlySet<EntityId> | null;
+  profileEnds: readonly ProfileEnd[] | null;
+  /** What the assistant suggests, drawn dashed over the drawing until it is accepted or rejected. */
+  proposal?: Proposal;
   /** Live window/crossing drag-select rectangle, while dragging. */
   boxSelect: { start: Point; end: Point; mode: BoxSelectMode } | null;
   /** Live lasso (closed) or fence (open) path, while dragging one. */
@@ -147,6 +164,17 @@ export function render(
   doc: SketchDocument,
   ui: RenderUiState,
 ): void {
+  span("render", () => renderTimed(ctx, width, height, view, doc, ui));
+}
+
+function renderTimed(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  view: View,
+  doc: SketchDocument,
+  ui: RenderUiState,
+): void {
   ctx.fillStyle = COLORS.bg;
   ctx.fillRect(0, 0, width, height);
 
@@ -162,7 +190,7 @@ export function render(
     ctx.globalAlpha = 0.25;
     for (const e of ui.backdrop) {
       if (ui.hiddenLayers.has(layerOf(e))) continue;
-      drawEntity(ctx, view, e, e.color ?? COLORS.entity, 1);
+      drawEntity(ctx, view, e, ownColor(e) ?? COLORS.entity, 1);
     }
     ctx.globalAlpha = 1;
   }
@@ -182,51 +210,90 @@ export function render(
     }
   }
   // L-01/L-02: each space draws only its own entities (paper entities never show in model space and vice versa).
-  const everything = doc.all().filter((e) => (spaceOf(e) ?? null) === layoutName);
+  // H-08: lower drawOrder first (stable), so a hatch can sit behind its boundary.
+  // D-08: model space draws annotative objects at the current annotation scale (unsupported ones too unless ANNOALLVISIBLE is off).
+  const list = displayListOf(doc, layoutName, layoutName === null ? modelView : null);
   // Entities wholly off-screen are skipped; the margin covers arrowheads, text and line widths that bounds don't.
   const onScreen = viewWorldRect(paperV, width, height, 40);
   /** Sub-pixel entities, one batch per colour/alpha, drawn as single pixels after the loop. */
   const specks = new Map<string, Point[]>();
-  // H-08: lower drawOrder first (stable), so a hatch can sit behind its boundary.
-  const drawList = inDrawOrder(everything);
-  for (const entity of drawList) {
-    if (ui.hiddenLayers.has(layerOf(entity))) continue;
-    const locked = ui.lockedLayers.has(layerOf(entity));
+  const speck = (alpha: number, color: string, x: number, y: number): void => {
+    const key = `${alpha}|${color}`;
+    const points = specks.get(key);
+    if (points) points.push({ x, y });
+    else specks.set(key, [{ x, y }]);
+  };
+  let batch = new StrokeBatcher(ctx, paperV, width, height);
+  const { source, shown: drawn, layer, bounds: box } = list;
+  const noDof = !ui.dofStates || ui.dofStates.size === 0;
+  const drawOne = (i: number): void => {
+    const entity = source[i];
     const selected = ui.selection.has(entity.id);
     const isReference = entity.id === ui.referenceEdgeId;
-    const isFreeEndpoint = !!ui.freeEndpointIds?.has(entity.id);
     const isHovered = !selected && !isReference && entity.id === ui.hoverId;
-    // D-08: model space draws annotative objects at the current annotation scale (unsupported ones too unless ANNOALLVISIBLE is off).
-    const scaledEntity = layoutName === null ? shownIn(entity, modelView) : entity;
-    if (!scaledEntity) continue;
-    const shown =
-      selected && ui.moveOffset
-        ? translated(scaledEntity, ui.moveOffset.dx, ui.moveOffset.dy)
-        : scaledEntity;
-    const vis = classifyForView(shown, onScreen, paperV.scale);
-    if (vis.vis === "offscreen") continue;
+    const special = selected || isReference || isHovered;
+    const minX = box[i * 4], minY = box[i * 4 + 1], maxX = box[i * 4 + 2], maxY = box[i * 4 + 3];
+    const known = minX === minX && !special; // not NaN
+    if (known && (maxX < onScreen.minX || minX > onScreen.maxX || maxY < onScreen.minY || minY > onScreen.maxY)) return;
+    if (ui.hiddenLayers.has(layer[i])) return;
+    // A locked layer is background, not geometry you are working on.
+    const alpha = ui.lockedLayers.has(layer[i]) ? 0.45 : 1;
     const color = isReference
       ? COLORS.reference
       : selected
         ? COLORS.selected
         : isHovered
           ? COLORS.hover
-          : isFreeEndpoint
-            ? COLORS.connectivityHint
-            : dofColour(ui, entity.id) ?? (shown.color ?? COLORS.entity);
-    if (vis.vis === "speck" && !selected && !isReference && !isHovered) {
-      const key = `${locked ? 0.45 : 1}|${color}`;
-      const list = specks.get(key);
-      if (list) list.push(vis.at);
-      else specks.set(key, [vis.at]);
-      continue;
+          : ((noDof ? null : dofColour(ui, entity.id)) ?? list.color[i] ?? COLORS.entity);
+    const linetype = list.linetype[i];
+    const shown = selected && ui.moveOffset ? translated(drawn[i], ui.moveOffset.dx, ui.moveOffset.dy) : drawn[i];
+    if (known) {
+      if (Math.max(maxX - minX, maxY - minY) * paperV.scale < SPECK_PX) {
+        speck(alpha, color, (minX + maxX) / 2, (minY + maxY) / 2);
+        return;
+      }
+      const parts = list.strokes[i];
+      if (parts) {
+        if (parts.length === 1 && parts[0] === shown) {
+          batch.stroke(shown, minX, minY, maxX, maxY, { color, lineWidth: 1.5, linetype, ltscale: list.ltscale[i], alpha });
+          return;
+        }
+        // A block instance: its parts keep their own colour, as in drawEntity, unless the instance is tinted.
+        const own = color === (ownColor(shown) ?? COLORS.entity);
+        for (const part of parts) {
+          const b = plainStrokeBounds(part);
+          if (b) batch.stroke(part, b.minX, b.minY, b.maxX, b.maxY, { color: own ? (part.color ?? color) : color, lineWidth: 1.5, linetype: part.linetype ?? linetype, ltscale: effectiveLtscale(ltscale, part), alpha });
+        }
+        return;
+      }
+    } else {
+      const vis = classifyForView(shown, onScreen, paperV.scale);
+      if (vis.vis === "offscreen") return;
+      if (vis.vis === "speck" && !special) {
+        speck(alpha, color, vis.at.x, vis.at.y);
+        return;
+      }
     }
-    // A locked layer is background, not geometry you are working on.
-    if (locked) ctx.globalAlpha = 0.45;
-    if (shown.fill) drawHatch(ctx, paperV, shown, shown.fill);
-    drawEntity(ctx, paperV, shown, color, selected || isReference || isHovered ? 2 : 1.5, resolveLinetype(doc, entity), ltscale);
-    if (selected) drawHandles(ctx, paperV, shown);
-    ctx.globalAlpha = 1;
+    batch.other(shown.type === "line" && shown.infinite ? null : kindBounds(shown), () => {
+      ctx.globalAlpha = alpha;
+      if (shown.fill) drawHatch(ctx, paperV, shown, shown.fill);
+      drawEntity(ctx, paperV, shown, color, special ? 2 : 1.5, linetype, ltscale);
+      if (selected) drawHandles(ctx, paperV, shown);
+    });
+  };
+  // The experimental GPU layer takes the bulk of the strokes, stage by stage, and leaves the canvas the rest.
+  const gpu = beginGpuStrokes(ctx, paperV, width, height, list, ui);
+  if (gpu) {
+    gpu.left.forEach((indices, stage) => {
+      gpu.paint(stage);
+      if (indices.length === 0) return;
+      batch = new StrokeBatcher(ctx, paperV, width, height);
+      for (const i of indices) drawOne(i);
+      batch.flush();
+    });
+  } else {
+    for (let i = 0; i < source.length; i++) drawOne(i);
+    batch.flush();
   }
 
   for (const [key, points] of specks) {
@@ -271,6 +338,26 @@ export function render(
     ctx.setLineDash([]);
   }
 
+  if (ui.proposal) drawProposal(ctx, view, ui.proposal, ui.mspaceViewport ? null : layoutName, annoView);
+
+  // SK-07: faint dashes from the cut legs to the virtual sharp.
+  for (const ext of virtualSharpExtensions(doc)) {
+    const ends = [doc.get(ext.pointId), doc.get(ext.hostId)];
+    if (ends.some((e) => !e || ui.hiddenLayers.has(layerOf(e)) || (spaceOf(e) ?? null) !== layoutName)) continue;
+    const a = worldToScreen(paperV, ext.a);
+    const b = worldToScreen(paperV, ext.b);
+    ctx.save();
+    ctx.globalAlpha = 0.45;
+    ctx.strokeStyle = COLORS.entity;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   if (ui.trackingRay) drawTrackingRay(ctx, width, height, view, ui.trackingRay);
   for (const g of ui.constraintGlyphs) drawConstraintGlyph(ctx, view, g);
   if (ui.relativeZero) drawRelativeZero(ctx, view, ui.relativeZero);
@@ -295,6 +382,20 @@ export function render(
     drawMeasurement(ctx, view, doc, ui.measurement, ui.fmtLength, ui.fmtArea, referenceAngleDeg);
   }
 
+  for (const end of ui.profileEnds ?? []) {
+    const s = worldToScreen(view, end.point);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    if (end.status === "open") {
+      ctx.fillStyle = PLUGIN_TONE.error;
+      ctx.arc(s.x, s.y, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = PLUGIN_TONE.warn;
+      ctx.arc(s.x, s.y, 6, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
   for (const p of ui.healMarkers) drawHealMarker(ctx, view, p);
   for (const p of ui.duplicateMarkers) drawHealMarker(ctx, view, p, COLORS.duplicateMarker);
   for (const p of ui.crossingMarkers) drawHealMarker(ctx, view, p, COLORS.crossingMarker);
@@ -307,12 +408,61 @@ export function render(
 }
 
 /**
+ * The assistant's proposal: new geometry, geometry as it would become, and geometry that would go, each with its own
+ * colour and dash. Drawn against the proposal's own document, because its blocks and styles may exist only there.
+ */
+function drawProposal(ctx: CanvasRenderingContext2D, view: View, { diff, result }: Proposal, space: string | null, annoView: AnnotationView | null): void {
+  const draw = (entities: readonly Entity[], style: { color: string; dash: readonly number[] }) => {
+    for (const stored of entities) {
+      const e = (spaceOf(stored) ?? null) === space ? shownIn(stored, annoView) : null;
+      if (!e) continue;
+      // What would go is still drawn underneath; painted out first, or its own colour fills the gaps between the dots.
+      if (style === PROPOSAL_STYLE.removed) drawEntityCore(ctx, view, e, COLORS.bg, 3, { ...ENV, dash: [] });
+      drawEntityCore(ctx, view, e, style.color, 2, { ...ENV, dash: style.dash });
+    }
+  };
+  ctx.save();
+  draw(diff.removed, PROPOSAL_STYLE.removed);
+  withActiveDocument(result, () => {
+    draw(diff.changed.map((c) => c.after), PROPOSAL_STYLE.changed);
+    draw(diff.added, PROPOSAL_STYLE.added);
+  });
+  ctx.restore();
+}
+
+/**
+ * Sets up the experimental GPU layer for this frame, or returns null when it is off, not ready or not suited to this
+ * drawing. `paint(s)` copies the strokes of stage `s` onto the canvas; `left[s]` are the entities the canvas then
+ * draws over them (selected and hovered ones always among them).
+ */
+function beginGpuStrokes(ctx: CanvasRenderingContext2D, view: View, width: number, height: number, list: DisplayList, ui: RenderUiState): { left: (readonly number[])[]; paint: (stage: number) => void } | null {
+  const layer = useGpuDrawing.getState().layer;
+  const buffers = layer?.buffersFor(list, view, ui.lockedLayers);
+  if (!layer || !buffers) return null;
+  const special = [...ui.selection, ui.referenceEdgeId, ui.hoverId];
+  const colors = strokeColors(ctx, list, { ink: COLORS.entity, hidden: ui.hiddenLayers, locked: ui.lockedLayers, special, tint: (id) => dofColour(ui, id), tinted: ui.dofStates });
+  if (!layer.begin(buffers, colors, view, width, height, ctx.getTransform().a, 1.5)) return null;
+  const rect = viewWorldRect(view, width, height, 4);
+  if (tintedOnGpu(list, buffers, view.scale, ui.hiddenLayers, rect)) noteHatchTinted();
+  return {
+    left: canvasStages(list, buffers, special),
+    paint: (stage) => {
+      const image = layer.stage(buffers, stage, rect, view.scale);
+      if (!image) return;
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(image, 0, 0);
+      ctx.restore();
+    },
+  };
+}
+
+/**
  * L-03: the model as seen through one viewport: clipped to its window, laid
  * out by `viewportScreenView`, frozen layers skipped, per-layer colour /
  * linetype overrides applied. `active` (MSPACE) also shows selection and handles.
  */
 function drawViewportContents(ctx: CanvasRenderingContext2D, paper: View, doc: SketchDocument, vp: ViewportEntity, ui: RenderUiState, active: boolean): void {
-  const mv = viewportScreenView(paper, vp);
   const outline = viewportOutline(vp).map((p) => worldToScreen(paper, p));
   ctx.save();
   ctx.beginPath();
@@ -320,31 +470,39 @@ function drawViewportContents(ctx: CanvasRenderingContext2D, paper: View, doc: S
   ctx.closePath();
   ctx.clip();
   const ltscale = doc.settings.ltscale ?? 1;
-  const a = worldToScreen(paper, { x: vp.center.x - vp.width / 2, y: vp.center.y + vp.height / 2 });
-  // Culling: the window's model rectangle, via the same screen mapping.
-  const minX = (a.x - mv.ox) / mv.scale;
-  const maxX = (a.x + vp.width * paper.scale - mv.ox) / mv.scale;
-  const maxY = (mv.oy - a.y) / mv.scale;
-  const minY = (mv.oy - (a.y + vp.height * paper.scale)) / mv.scale;
+  // L-07: a twisted window turns the canvas, so everything below draws in a plain view.
+  const { view: mv, width, height } = turnCanvas(ctx, viewportScreenView(paper, vp), ctx.canvas.width, ctx.canvas.height);
+  // Culling: the window's model rectangle.
+  const { minX, minY, maxX, maxY } = viewportModelWindow(vp);
   // L-05: annotative objects take the window's own annotation scale; unsupported ones are hidden (unless ANNOALLVISIBLE is on).
   const annoScale = viewportAnnotationScale(vp);
+  const batch = new StrokeBatcher(ctx, mv, width, height);
   for (const raw of inDrawOrder(doc.all())) {
     if (spaceOf(raw)) continue;
     const layer = layerOf(raw);
     if (ui.hiddenLayers.has(layer) || !viewportShowsLayer(vp, layer)) continue;
     const e = annotatedFor(raw, annoScale, { allVisible: doc.settings.annoAllVisible === true });
     if (!e) continue;
-    const bb = kindBounds(e);
+    const plain = isPlainStroke(e);
+    const bb = plain ? plainStrokeBounds(e) : kindBounds(e);
     if (bb && (bb.maxX < minX || bb.minX > maxX || bb.maxY < minY || bb.minY > maxY)) continue;
     const over = vp.layerOverrides?.[layer];
     const selected = active && ui.selection.has(raw.id);
-    const color = selected ? COLORS.selected : (over?.color ?? e.color ?? COLORS.entity);
-    if (ui.lockedLayers.has(layer)) ctx.globalAlpha = 0.45;
-    if (e.fill) drawHatch(ctx, mv, e, e.fill);
-    drawEntity(ctx, mv, e, color, selected ? 2 : 1.25, over?.linetype ?? resolveLinetype(doc, e), ltscale);
-    if (selected) drawHandles(ctx, mv, e);
-    ctx.globalAlpha = 1;
+    const color = selected ? COLORS.selected : (over?.color ?? resolveColor(doc, e) ?? COLORS.entity);
+    const alpha = ui.lockedLayers.has(layer) ? 0.45 : 1;
+    const linetype = over?.linetype ?? resolveLinetype(doc, e);
+    if (plain && bb && !e.fill && !selected) {
+      batch.stroke(e, bb.minX, bb.minY, bb.maxX, bb.maxY, { color, lineWidth: 1.25, linetype, ltscale: effectiveLtscale(ltscale, e), alpha });
+      continue;
+    }
+    batch.other(e.type === "line" && e.infinite ? null : bb, () => {
+      ctx.globalAlpha = alpha;
+      if (e.fill) drawHatch(ctx, mv, e, e.fill);
+      drawEntity(ctx, mv, e, color, selected ? 2 : 1.25, linetype, ltscale);
+      if (selected) drawHandles(ctx, mv, e);
+    });
   }
+  batch.flush();
   ctx.restore();
   if (active) {
     // The entered window gets a heavy border; the rest of the sheet is dimmed by the caller's frame drawing.
@@ -441,13 +599,15 @@ function drawGroupHandle(
   gh: { bounds: Bounds; pivot: Point },
 ): void {
   const bb = gh.bounds;
-  const topLeft = worldToScreen(view, { x: bb.minX, y: bb.maxY });
-  const bottomRight = worldToScreen(view, { x: bb.maxX, y: bb.minY });
+  const corners = [{ x: bb.minX, y: bb.maxY }, { x: bb.maxX, y: bb.maxY }, { x: bb.maxX, y: bb.minY }, { x: bb.minX, y: bb.minY }].map((p) => worldToScreen(view, p));
 
   ctx.strokeStyle = COLORS.selected;
   ctx.lineWidth = 1;
   ctx.setLineDash([5, 4]);
-  ctx.strokeRect(topLeft.x, topLeft.y, bottomRight.x - topLeft.x, bottomRight.y - topLeft.y);
+  ctx.beginPath();
+  corners.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+  ctx.closePath();
+  ctx.stroke();
   ctx.setLineDash([]);
 
   const topCenter = worldToScreen(view, { x: (bb.minX + bb.maxX) / 2, y: bb.maxY });
@@ -481,7 +641,7 @@ function drawHealMarker(ctx: CanvasRenderingContext2D, view: View, p: Point, col
 }
 
 /** A plugin's `ui.highlight` marker: the crossings detector's violet ring, plus its label beside it. */
-const PLUGIN_TONE = { error: "#f0616d", warn: "#e0912f" } as const;
+const PLUGIN_TONE = { error: "#f0616d", warn: "#e0912f", info: "#35a36b" } as const;
 
 function drawPluginMarker(ctx: CanvasRenderingContext2D, view: View, m: HighlightMark): void {
   const color = m.tone ? PLUGIN_TONE[m.tone] : m.outline ? PLUGIN_TONE.error : COLORS.crossingMarker;
@@ -495,11 +655,12 @@ function drawPluginMarker(ctx: CanvasRenderingContext2D, view: View, m: Highligh
       else ctx.lineTo(s.x, s.y);
     });
     ctx.closePath();
-    ctx.globalAlpha = 0.22;
+    const calm = m.tone === "info";
+    ctx.globalAlpha = calm ? 0.12 : 0.22;
     ctx.fillStyle = color;
     ctx.fill();
     ctx.globalAlpha = 1;
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = calm ? 1.5 : 2.5;
     ctx.strokeStyle = color;
     ctx.stroke();
     ctx.restore();
@@ -611,7 +772,7 @@ function drawDistanceMeasurement(
   const angleLine =
     referenceAngleDeg === null
       ? `${fmtLength(d)}  ${fmtNum(angle)}°`
-      : `${fmtLength(d)}  ${fmtNum(angle)}°  (∠ edge ${fmtNum(wrapDeg(angle - referenceAngleDeg))}°)`;
+      : `${fmtLength(d)}  ${fmtNum(angle)}°  (${t("measure.edgeAngle", { angle: fmtNum(wrapDeg(angle - referenceAngleDeg)) })})`;
   drawLabel(ctx, cx, cy, [angleLine, `Δx ${fmtLength(dx)}  Δy ${fmtLength(dy)}`]);
 }
 
@@ -640,7 +801,7 @@ function drawLengthMeasurement(
   }
   if (!lastMid) return;
   const label =
-    m.ids.length > 1 ? `Total ${fmtLength(m.total)}  (${m.ids.length} entities)` : `Length ${fmtLength(m.total)}`;
+    m.ids.length > 1 ? t("canvas.total", { length: fmtLength(m.total), count: m.ids.length }) : t("canvas.length", { length: fmtLength(m.total) });
   drawLabel(ctx, lastMid.x, lastMid.y - 14, [label]);
 }
 
@@ -668,7 +829,7 @@ function drawRadiusMeasurement(
   ctx.fill();
 
   const lines = [`R ${fmtLength(m.radius)}   Ø ${fmtLength(m.radius * 2)}`];
-  if (m.arcLength !== undefined) lines.push(`Arc length ${fmtLength(m.arcLength)}`);
+  if (m.arcLength !== undefined) lines.push(t("canvas.arcLength", { length: fmtLength(m.arcLength) }));
   drawLabel(ctx, (c.x + edge.x) / 2, (c.y + edge.y) / 2 - 14, lines);
 }
 
@@ -706,7 +867,7 @@ function drawAreaMeasurement(
   ctx.globalAlpha = 1;
   cx /= region.points.length;
   cy /= region.points.length;
-  drawLabel(ctx, cx, cy, [`Area ${fmtArea(region.area)}`, `Perimeter ${fmtLength(perimeterOf(region.points))}`]);
+  drawLabel(ctx, cx, cy, [t("canvas.area", { area: fmtArea(region.area) }), t("canvas.perimeter", { perimeter: fmtLength(perimeterOf(region.points)) })]);
 }
 
 function roundRect(

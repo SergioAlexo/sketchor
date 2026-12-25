@@ -1,7 +1,8 @@
 import { kindBounds } from "../kinds/registry";
 import type { Entity } from "../entities";
 import type { Point } from "../geometry";
-import type { View } from "./view";
+import { isPlainStroke, plainStrokeBounds } from "./strokeBatch";
+import { screenToWorld, type View } from "./view";
 
 /** The world rectangle a `width` x `height` canvas shows, grown by `padPx` screen pixels on every side. */
 export interface WorldRect {
@@ -12,6 +13,12 @@ export interface WorldRect {
 }
 
 export function viewWorldRect(view: View, width: number, height: number, padPx: number): WorldRect {
+  if (view.rot) {
+    const at = [[-padPx, -padPx], [width + padPx, -padPx], [width + padPx, height + padPx], [-padPx, height + padPx]].map(([x, y]) => screenToWorld(view, { x, y }));
+    const xs = at.map((p) => p.x);
+    const ys = at.map((p) => p.y);
+    return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
+  }
   return {
     minX: (-padPx - view.ox) / view.scale,
     maxX: (width + padPx - view.ox) / view.scale,
@@ -40,7 +47,7 @@ export type ViewClass = { vis: "offscreen" } | { vis: "speck"; at: Point } | { v
  */
 export function classifyForView(e: Entity, rect: WorldRect, scale: number): ViewClass {
   if (e.type === "line" && e.infinite) return { vis: "visible" };
-  const bb = kindBounds(e);
+  const bb = isPlainStroke(e) ? plainStrokeBounds(e) : kindBounds(e);
   if (!bb) return { vis: "visible" };
   if (bb.maxX < rect.minX || bb.minX > rect.maxX || bb.maxY < rect.minY || bb.minY > rect.maxY) return { vis: "offscreen" };
   if (Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY) * scale < SPECK_PX) return { vis: "speck", at: { x: (bb.minX + bb.maxX) / 2, y: (bb.minY + bb.maxY) / 2 } };

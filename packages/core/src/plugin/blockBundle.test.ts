@@ -27,6 +27,12 @@ const sketchorText = (): string => {
 };
 
 describe("blocks-only plugin bundles", () => {
+  it("refuses a pack whose block holds an object without coordinates: listing it would crash the panel on every start", () => {
+    const text = JSON.stringify({ entities: [], tables: { blocks: [{ name: "BAD", basePoint: { x: 0, y: 0 }, attributeDefs: [], entities: [{ id: "a", type: "line", start: { x: 0, y: 0 } }] }] } });
+    const r = loadBlockBundle({ manifest: manifest({}, [{ file: "w.sketchor", category: "x" }]), blocks: { "w.sketchor": text } });
+    expect(r.ok ? [] : r.errors).toEqual(["w.sketchor: BAD holds objects that cannot be drawn"]);
+  });
+
   it("lists every block of a DXF with its category and keeps the dynamic spec", () => {
     const r = loadBlockBundle({ manifest: manifest(), blocks: { "blocks/doors.dxf": dxf } });
     expect(r.ok).toBe(true);
@@ -71,6 +77,6 @@ describe("blocks-only plugin bundles", () => {
     expect(v.ok && isBlocksOnly(v.manifest)).toBe(true);
     expect(isBlockBundle({ manifest: "{}", blocks: {} })).toBe(true);
     expect(isBlockBundle({ manifest: "{}", blocks: {}, code: "x" })).toBe(false);
-    expect(HOST_API_VERSION).toBe("0.13.1");
+    expect(HOST_API_VERSION).toBe("0.13.3");
   });
 });

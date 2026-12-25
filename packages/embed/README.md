@@ -24,8 +24,8 @@ downloads ~95 kB in all, never three.js).
 - 2D: DXF (ASCII and binary, with blocks, hatches, dimensions, text and
   linetypes), SVG, EPS, Illustrator (`.ai`, PostScript or PDF-based) and PDF
   (first page). Lines take the theme's ink — white on dark, black on light —
-  unless the file gives them a colour. Paper-space layouts aren't shown yet
-  (model space only).
+  unless the file gives them a colour. A DXF's paper-space sheets are shown
+  with `layout`; model space is the default.
 - STEP/IGES, BREP, 3DM and DWG show a card that opens the file in Sketchor.
 
 ## Auto-upgrade (no new markup)
@@ -59,6 +59,8 @@ Query parameters are the attributes below. Pasting a model URL (or an
 `https://sketchor.sergioalexo.com/oembed?url=…`. The file must be served with
 CORS, since the frame fetches it from the Sketchor site's origin.
 
+WordPress: [`wordpress/`](wordpress/README.md) has a one-file plugin with a `[sketchor src="…"]` shortcode.
+
 ## Attributes
 
 | Attribute | Values | Default |
@@ -66,7 +68,7 @@ CORS, since the frame fetches it from the Sketchor site's origin.
 | `src` | URL of the file (cross-origin hosts must send CORS headers) | — |
 | `format` | force a format (`glb`, `stl`, …) instead of sniffing | sniffed |
 | `autoplay` | start moving when loaded (ignored under reduced motion) | off |
-| `motion` | 3D: `turntable`, `none`. 2D: `float` (slow drift + lean toward the pointer), `draw` (draws itself in, then floats), `none`; `turntable` floats | `turntable` / `float` |
+| `motion` | 3D: `turntable`, `none`. 2D: `float` (slow drift + lean toward the pointer; the drawing's layers sit at slightly different depths, except with reduced motion), `draw` (every line runs along its length, then the drawing floats), `none`; `turntable` floats | `turntable` / `float` |
 | `background` | any CSS colour, or `transparent` | Sketchor stage grey |
 | `controls` | `minimal` (play + full view), `none` | `minimal` |
 | `full-url` | `auto` (Sketchor web app `?open=`), `none`, or a URL | `auto` |
@@ -79,6 +81,7 @@ CORS, since the frame fetches it from the Sketchor site's origin.
 | `cache` | `on` (parsed models kept in IndexedDB, keyed by file content), `off` | `on` |
 | `fit-padding` | margin around the fitted drawing or model: `0.15` or `15%` (0–0.4) | `0.08` |
 | `layers` | drawings: `Outline,Holes` shows only those layers, `-Notes,-Dims` hides those (names ignore case); full view can still switch them | all |
+| `layout` | drawings: a DXF's paper-space sheet, by name (ignoring case) or number (`1` = the first), drawn on its paper with its viewports; `model` for model space. A drawing with an empty model space shows its first used sheet. A name the file doesn't have shows model space and warns in the console | `model` |
 
 CSS custom properties on the element: `--sketchor-accent`, `--sketchor-bg`,
 `--sketchor-radius` — they always win over `theme`. A theme file is validated
@@ -93,6 +96,7 @@ const el = document.querySelector("sketchor-view");
 el.play(); el.pause(); el.reset(); el.fit();
 await el.load(fileOrBlobOrUrl, "name.stl");
 el.addEventListener("load", (e) => console.log(e.detail.parts));
+// Drawings: e.detail.layouts names the sheets, e.detail.layout is the one shown (null = model space).
 el.addEventListener("error", (e) => console.warn(e.detail.message));
 ```
 
@@ -100,12 +104,14 @@ Keyboard (element focused): Space/Enter play/pause, `F` full view, Esc closes it
 Drag orbits; in full view the wheel zooms, right-drag pans, and a click measures:
 a face gives its area, an edge its length or diameter, a vertex its position;
 Shift-click a second for the distance and angle between them (mm). Esc clears
-the measurement, then closes full view.
+the measurement, then closes full view. A model with more than one part gets a
+**Parts** list to hide and show them; leaving full view shows them all again.
 
 A drawing's full view pans (drag), zooms (wheel, at the cursor) and fits
 (double-click). Click two points to measure between them — the pointer snaps to
 ends, midpoints, centres and quadrants — for the distance, ΔX, ΔY and angle
-(mm). A drawing with more than one layer gets a **Layers** list to switch them
+(mm). On a sheet, two points in the same viewport measure the model at its real
+size; anything else measures the paper. A drawing with more than one layer gets a **Layers** list to switch them
 off; leaving full view shows them all again.
 
 ## Versions and hosting

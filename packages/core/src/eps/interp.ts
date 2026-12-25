@@ -7,15 +7,29 @@
  * those procsets only define the shorthands (and a lot of device plumbing)
  * this file provides directly. Anything unknown is counted and ignored; the
  * run is bounded by an operation budget, so hostile input always terminates.
+ *
+ * Fonts embedded in the file (Type 1 behind `eexec`, Type 42, CFF through
+ * `StartData`) are read, not executed, and their text becomes the letters'
+ * outlines; text in a font the file only names stays a TEXT entity. Pictures
+ * (`image`, `colorimage`, `imagemask`, Illustrator's `img`) go through
+ * `image/place.ts`, a JPEG as it is.
  */
-import type { Entity, ImageEntity, TextEntity } from "../entities";
+import { parseCff, standardEncodingName, type CffFont } from "../cff";
+import type { Entity, HatchEntity, HatchLoop, TextEntity } from "../entities";
 import { newEntityId } from "../entities";
 import type { Point } from "../geometry";
+import { isoLatin1Name } from "../glyphNames";
+import { MAX_IMAGE_PIXELS } from "../image/codec";
+import { decodeFilter, ascii85, type FilterParams } from "../image/filters";
+import { jpegRaster, placeRaster, samplesToImage, unitBox, type Raster } from "../image/place";
 import { nearestLinetype } from "../svgStyle";
+import { parseTtf, type TtfContour } from "../ttf";
+import { decryptEexec, parsePrivate, type1Font } from "../type1";
 import { cmykToRgb, hsbToRgb, isBlackRgb, rgbToCss, type Rgb } from "./color";
-import { pathSignature, pureKind, subpathToEntities, subpathsToHatch, type PSeg, type SubPath } from "./paint";
-import { downscale, type RgbaImage } from "./tiff";
-import { rgbaToPngDataUrl } from "./png";
+import { Clipper, rectSubPath, type Clip } from "./clip";
+import { loopsToFill, loopsToHatch, pathSignature, pureKind, subpathToEntities, subpathsToHatch, type PSeg, type SubPath } from "./paint";
+import { averageColor, makeShading, shadingLimits, shadingPaint, type DictView, type Shading } from "./shading";
+import { GlyphRun, glyphPaths, type GlyphSource } from "./glyphs";
 
 /* --------------------------------- values --------------------------------- */
 
@@ -35,14 +49,40 @@ export class PsOp {
   constructor(public name: string, public fn: () => void) {}
 }
 export class PsFile {
-  constructor(public filters: string[] = []) {}
+  /** `text` = the string the data comes from; the file itself without one. */
+  constructor(public filters: { name: string; params: FilterParams }[] = [], public text: PsStr | null = null) {}
 }
+/** An embedded font's glyphs, carried in its font dictionary under {@link GLYPHS}. */
+class PsGlyphs {
+  constructor(public font: FontProgram) {}
+}
+interface FontProgram {
+  /** Outline and advance by glyph name, in glyph units; a CID font is asked for "#" + the CID. */
+  outline(name: string): { contours: TtfContour[]; advance: number } | null;
+  /** The font's own encoding, when the dictionary has none. */
+  nameOf?(code: number): string;
+  /** Glyph units -> the space `FontMatrix` starts from. */
+  unit: number;
+  /** Used without a `FontMatrix`. */
+  scale: number;
+  /** Two-byte codes that are CIDs. */
+  cid?: boolean;
+}
+const GLYPHS = "__glyphs";
 class PsMark {}
 const MARK = new PsMark();
 class PsSave {
-  constructor(public gs: Gs, public depth: number) {}
+  constructor(public gs: Gs, public depth: number, public path: PathMark) {}
 }
-export type V = number | boolean | null | PsName | PsStr | PsArr | PsDict | PsOp | PsFile | PsMark | PsSave;
+/** The current path at a gsave. Paths only grow or are replaced, so lengths are enough to get it back. */
+interface PathMark {
+  path: SubPath[];
+  subs: number;
+  segs: number;
+  closed: boolean;
+  pt: { x: number; y: number } | null;
+}
+export type V = number | boolean | null | PsName | PsStr | PsArr | PsDict | PsOp | PsFile | PsGlyphs | PsMark | PsSave;
 
 class PsError extends Error {}
 class ExitSignal {}
@@ -86,12 +126,18 @@ interface Gs {
   layer: string | undefined;
   lw: number;
   dash: number[];
-  fontName: string;
   fontMatrix: Mat;
-  clip: [number, number, number, number] | null;
+  /** The current font, when the file carries it. */
+  font: (GlyphSource & { cid: boolean }) | null;
+  /** The operand of `setcolorspace`; null after `setgray` and friends. */
+  space: V;
+  /** The visible area; null = everything. */
+  clip: Clip | null;
+  /** A shading pattern as the colour; `color` is then its average. */
+  shade: Shading | null;
 }
-const newGs = (): Gs => ({ ctm: [...IDENT] as Mat, color: [0, 0, 0], cs: "gray", spot: null, layer: undefined, lw: 1, dash: [], fontName: "", fontMatrix: [10, 0, 0, 10, 0, 0], clip: null });
-const cloneGs = (g: Gs): Gs => ({ ...g, ctm: [...g.ctm] as Mat, color: [...g.color] as Rgb, dash: g.dash.slice(), fontMatrix: [...g.fontMatrix] as Mat, clip: g.clip ? ([...g.clip] as Gs["clip"]) : null });
+const newGs = (): Gs => ({ ctm: [...IDENT] as Mat, color: [0, 0, 0], cs: "gray", spot: null, layer: undefined, lw: 1, dash: [], fontMatrix: [10, 0, 0, 10, 0, 0], font: null, space: null, clip: null, shade: null });
+const cloneGs = (g: Gs): Gs => ({ ...g, ctm: [...g.ctm] as Mat, color: [...g.color] as Rgb, dash: g.dash.slice(), fontMatrix: [...g.fontMatrix] as Mat });
 
 /* -------------------------------- scanner --------------------------------- */
 
@@ -118,7 +164,7 @@ const startsAt = (b: Uint8Array, p: number, s: string): boolean => {
 
 class Scanner {
   p: number;
-  constructor(public b: Uint8Array, start: number, public end: number, private resolveImm: (n: string) => V) {
+  constructor(public b: Uint8Array, start: number, public end: number, private resolveImm: (n: string) => V, private onFont?: (start: number, end: number) => void) {
     this.p = start;
   }
 
@@ -128,6 +174,7 @@ class Scanner {
     if (b[s + 1] === 0x41 && startsAt(b, s, "%ADOBeginSubsetFont")) {
       const e = indexOfStr(b, "%ADOEndSubsetFont", s, this.end);
       this.p = e < 0 ? this.end : e + 17;
+      this.onFont?.(s + 20, e < 0 ? this.end : e);
       return;
     }
     if (b[s + 1] === 0x25 && (startsAt(b, s, "%%PageTrailer") || startsAt(b, s, "%%Trailer"))) {
@@ -204,7 +251,7 @@ class Scanner {
     const start = this.p + 2;
     const e = indexOfStr(this.b, "~>", start, this.end);
     const stop = e < 0 ? this.end : e;
-    const bytes = ascii85(this.b, start, stop);
+    const bytes = ascii85(this.b.subarray(start, stop));
     this.p = e < 0 ? this.end : e + 2;
     let out = "";
     for (let i = 0; i < bytes.length; i += 8192) out += String.fromCharCode(...bytes.subarray(i, i + 8192));
@@ -311,49 +358,36 @@ function latin(b: Uint8Array, s: number, e: number): string {
   return String.fromCharCode(...b.subarray(s, e));
 }
 
-/** ASCII85 → bytes (whitespace skipped, `z` = four zeros, partial last group handled). */
-export function ascii85(b: Uint8Array, start: number, end: number): Uint8Array {
-  const out: number[] = [];
-  const g = [0, 0, 0, 0, 0];
-  let n = 0;
-  for (let i = start; i < end; i++) {
-    const c = b[i];
-    if (WS[c]) continue;
-    if (c === 0x7a && n === 0) {
-      out.push(0, 0, 0, 0);
-      continue;
-    }
-    if (c < 0x21 || c > 0x75) continue;
-    g[n++] = c - 33;
-    if (n === 5) {
-      const v = (((g[0] * 85 + g[1]) * 85 + g[2]) * 85 + g[3]) * 85 + g[4];
-      out.push((v / 16777216) & 255, (v / 65536) & 255, (v / 256) & 255, v & 255);
-      n = 0;
-    }
-  }
-  if (n > 1) {
-    for (let k = n; k < 5; k++) g[k] = 84;
-    const v = (((g[0] * 85 + g[1]) * 85 + g[2]) * 85 + g[3]) * 85 + g[4];
-    const bytes = [(v / 16777216) & 255, (v / 65536) & 255, (v / 256) & 255, v & 255];
-    for (let k = 0; k < n - 1; k++) out.push(bytes[k]);
-  }
-  return Uint8Array.from(out);
+const hexValue = (c: number | undefined): number => (c === undefined ? -1 : c >= 0x30 && c <= 0x39 ? c - 0x30 : c >= 0x41 && c <= 0x46 ? c - 0x37 : c >= 0x61 && c <= 0x66 ? c - 0x57 : -1);
+
+/** Where binary data starts after an operator: past one line end or space. */
+const afterBreak = (b: Uint8Array, p: number): number => (b[p] === 13 && b[p + 1] === 10 ? p + 2 : WS[b[p] ?? 65] ? p + 1 : p);
+
+/** Just past a JPEG's end marker. */
+function jpegEnd(b: Uint8Array, start: number, end: number): number {
+  let p = start + 2;
+  while (p + 4 <= end && b[p] === 0xff && b[p + 1] !== 0xda) p += 2 + ((b[p + 2]! << 8) | b[p + 3]!);
+  for (let i = b.indexOf(0xff, p); i >= 0 && i + 1 < end; i = b.indexOf(0xff, i + 1)) if (b[i + 1] === 0xd9) return i + 2;
+  return end;
 }
 
-function runLengthDecode(src: Uint8Array): Uint8Array {
-  const out: number[] = [];
-  let i = 0;
-  while (i < src.length) {
-    const n = src[i++];
-    if (n === 128) break;
-    if (n < 128) for (let k = 0; k <= n && i < src.length; k++) out.push(src[i++]);
-    else {
-      const v = src[i++];
-      for (let k = 0; k < 257 - n; k++) out.push(v);
-    }
-  }
-  return Uint8Array.from(out);
-}
+const matOf = (a: PsArr): Mat => {
+  const n = a.a.map((v) => (typeof v === "number" ? v : 0));
+  return [n[0] ?? 1, n[1] ?? 0, n[2] ?? 0, n[3] ?? 1, n[4] ?? 0, n[5] ?? 0];
+};
+
+const type1Program = (f: ReturnType<typeof type1Font>): FontProgram => ({ unit: 1, scale: 0.001, outline: (n) => (f.has(n) ? { contours: f.contours(n), advance: f.advance(n) } : null) });
+const cffProgram = (f: CffFont): FontProgram => ({
+  // `parseCff` already applied the font's own matrix: its units are 1/1000 em whatever a dictionary says.
+  unit: 1,
+  scale: 0.001,
+  cid: f.cidKeyed,
+  nameOf: (code) => f.nameOf(f.glyphOfCode(code)),
+  outline: (n) => {
+    const g = f.cidKeyed ? f.glyphOfCid(Number(n.slice(1))) : f.glyphOfName(n);
+    return g ? { contours: f.contours(g), advance: f.advance(g) } : null;
+  },
+});
 
 /* -------------------------------- interpreter ----------------------------- */
 
@@ -370,12 +404,17 @@ export interface InterpOptions {
 export interface InterpResult {
   entities: Entity[];
   unsupported: Map<string, number>;
-  /** Clip regions that don't cover the page (their cropping is not applied). */
-  croppingClips: number;
+  /** Shapes a clip cuts that were kept whole (too complex to crop). */
+  uncropped: number;
+  /** Shadings that became a simpler gradient / their average colour. */
+  gradientsSimplified: number;
+  gradientsAveraged: number;
   errors: number;
   truncated: boolean;
   budgetHit: boolean;
   images: number;
+  /** Pictures shown whole although a clip cuts them. */
+  imagesUncropped: number;
   texts: number;
 }
 
@@ -388,7 +427,7 @@ export class Interp {
   private systemdict = new PsDict();
   private userdict = new PsDict();
   private gs: Gs = newGs();
-  private gstack: Gs[] = [];
+  private gstack: { gs: Gs; path: PathMark }[] = [];
   private path: SubPath[] = [];
   private cur: SubPath | null = null;
   private pt: { x: number; y: number } | null = null;
@@ -397,15 +436,21 @@ export class Interp {
   private ops = 0;
   private errors = 0;
   private truncated = false;
-  private clips: [number, number, number, number][] = [];
+  private clipper = new Clipper();
+  private simplified = 0;
+  private averaged = 0;
+  private pageSaves: PsSave[] = [];
   private lastFill: { sig: string; ents: Entity[] } | null = null;
   private resources = new Map<string, V>();
   private hiddenFilters = new Map<string, PsFile>();
+  private fonts = new Map<string, PsDict>();
   private scanner: Scanner;
   private images = 0;
+  private imagesUncropped = 0;
+  /** Samples decoded so far: a picture costs far more than its one operator. */
+  private pixels = 0;
   private texts = 0;
   private depth = 0;
-  private halted = false;
   private readonly pageW: number;
   private readonly pageH: number;
 
@@ -413,7 +458,7 @@ export class Interp {
     this.pageW = page.w;
     this.pageH = page.h;
     this.dstack = [this.systemdict, this.userdict];
-    this.scanner = new Scanner(bytes, o.startAt ?? 0, bytes.length, (n) => this.lookup(n) ?? new PsName(n, false));
+    this.scanner = new Scanner(bytes, o.startAt ?? 0, bytes.length, (n) => this.lookup(n) ?? new PsName(n, false), (a, b) => this.subsetFont(a, b));
     this.defineOps();
   }
 
@@ -526,8 +571,7 @@ export class Interp {
       if (!(e instanceof BudgetExceeded) && !(e instanceof Halt)) throw e;
     }
     const budgetHit = this.ops > this.o.maxOps;
-    const cropping = this.clips.filter((c) => c[0] > 1 || c[1] > 1 || c[2] < this.pageW - 1 || c[3] < this.pageH - 1).length;
-    return { entities: this.out, unsupported: this.unsupported, croppingClips: cropping, errors: this.errors, truncated: this.truncated, budgetHit, images: this.images, texts: this.texts };
+    return { entities: this.out, unsupported: this.unsupported, uncropped: this.clipper.uncropped, gradientsSimplified: this.simplified, gradientsAveraged: this.averaged, errors: this.errors, truncated: this.truncated, budgetHit, images: this.images, imagesUncropped: this.imagesUncropped, texts: this.texts };
   }
 
   /* ------------------------------- geometry ------------------------------ */
@@ -564,6 +608,20 @@ export class Interp {
     const next: SubPath = { x0: this.cur.x0, y0: this.cur.y0, segs: [], closed: false };
     this.cur = next;
     this.path.push(next);
+  }
+  private markPath(): PathMark {
+    return { path: this.path, subs: this.path.length, segs: this.cur?.segs.length ?? 0, closed: this.cur?.closed ?? false, pt: this.pt };
+  }
+  /** grestore brings the current path back too: `gsave fill grestore stroke` strokes what was filled. */
+  private restorePath(m: PathMark): void {
+    this.path = m.path;
+    this.path.length = Math.min(this.path.length, m.subs);
+    this.cur = this.path[this.path.length - 1] ?? null;
+    if (this.cur) {
+      this.cur.segs.length = Math.min(this.cur.segs.length, m.segs);
+      this.cur.closed = m.closed;
+    }
+    this.pt = m.pt;
   }
   private newPath(): void {
     this.path = [];
@@ -619,6 +677,19 @@ export class Interp {
     if (!subs.length) return;
     const { css, plain } = this.paintStyle();
     const st = { layer: this.gs.layer, ...(plain ? {} : { color: css }) };
+    const shade = this.gs.shade;
+    const left = this.clipper.fill(subs, shade ? this.limited(this.gs.clip, shade) : this.gs.clip, this.tf);
+    this.lastFill = null;
+    if (left === "none") return;
+    if (shade) {
+      const loops = Array.isArray(left) ? left : subpathsToHatch(subs, this.tf, css)?.loops;
+      if (loops) this.addShaded(shade, loops);
+      return;
+    }
+    if (Array.isArray(left)) {
+      this.add([loopsToFill(left, css, st)]);
+      return;
+    }
     const made: Entity[] = [];
     const pure = subs.length === 1 && this.singlePureClosed(subs[0]);
     if (pure) made.push(...subpathToEntities(subs[0], this.tf, st, true, css));
@@ -629,6 +700,105 @@ export class Interp {
     }
     this.add(made);
     this.lastFill = { sig: pathSignature(subs), ents: made.filter((e) => e.type !== "hatch") };
+  }
+
+  private limited(clip: Clip | null, shade: Shading): Clip | null {
+    return shadingLimits(shade).reduce((c, sp) => this.clipper.add(c, [sp], false), clip);
+  }
+
+  /** A hatch painted with the closest gradient Sketchor has. */
+  private addShaded(shade: Shading, loops: HatchLoop[]): void {
+    this.ops += 5000; // sampling and fitting are far dearer than one operator
+    const p = shadingPaint(shade, loops, (q) => ({ x: q.x / K + this.o.originX, y: q.y / K + this.o.originY }));
+    if (!p) return;
+    if (p.match === "simplified") this.simplified++;
+    else if (p.match === "average") this.averaged++;
+    const h: HatchEntity = { id: newEntityId(), type: "hatch", loops, paint: p.paint, style: "normal" };
+    if (this.gs.layer) h.layer = this.gs.layer;
+    this.add([h]);
+  }
+
+  /** `shfill`: paints the whole visible area with a shading. */
+  private shadingFill(d: V): void {
+    this.lastFill = null;
+    const shade = d instanceof PsDict ? this.shading(d, this.gs.ctm) : null;
+    if (!shade) return this.unknown("shfill (only linear and radial gradients are imported)");
+    shade.background = undefined; // only patterns paint it
+    let clip = this.gs.clip;
+    if (!clip) {
+      if (!(this.pageW > 0 && this.pageH > 0)) return this.unknown("shfill (no area to fill)");
+      const { originX: x, originY: y } = this.o;
+      clip = this.clipper.add(null, [rectSubPath({ x0: x, y0: y, x1: x + this.pageW, y1: y + this.pageH })], false)!;
+    }
+    clip = this.limited(clip, shade)!;
+    const area = clip.paths[0]?.subs ?? [rectSubPath(clip.rect ?? clip.box)];
+    const left = this.clipper.fill(area, clip, this.tf);
+    if (left === "none") return;
+    const loops = Array.isArray(left) ? left : subpathsToHatch(area, this.tf, "#000000")?.loops;
+    if (loops) this.addShaded(shade, loops);
+  }
+
+  private shading(d: PsDict, toPage: Mat): Shading | null {
+    this.ops += 20_000; // 256 evaluations of its function
+    const toRgb = this.shadingColors(d.m.get("ColorSpace") ?? null);
+    return makeShading(this.view(d), toPage, toRgb);
+  }
+
+  /** Components -> RGB for a shading's colour space; an unrecognised one goes by the number of components. */
+  private shadingColors(cs: V): (c: number[]) => Rgb {
+    const plain = (c: number[]): Rgb => {
+      const v = (i: number) => c[i] ?? 0;
+      return c.length >= 4 ? cmykToRgb(v(0), v(1), v(2), v(3)) : c.length === 3 ? [v(0), v(1), v(2)] : [v(0), v(0), v(0)];
+    };
+    const kind = cs instanceof PsArr ? cs.a[0] : cs;
+    const name = kind instanceof PsName ? kind.s : "";
+    if (!(cs instanceof PsArr) || (name !== "Separation" && name !== "DeviceN")) return plain;
+    const tint = cs.a[3];
+    const alt = this.componentCount(cs.a[2] ?? null);
+    return (c) => {
+      // The tint transform is a procedure: components in, alternative-space components out.
+      const base = this.ostack.length;
+      try {
+        if (!(tint instanceof PsArr)) throw new PsError("typecheck");
+        for (const v of c) this.push(v);
+        this.runProc(tint);
+        const out = this.ostack.slice(base).map((v) => num(v) ?? 0);
+        if (out.length) return plain(alt ? out.slice(-alt) : out);
+      } catch (e) {
+        if (e instanceof BudgetExceeded || e instanceof Halt) throw e;
+      } finally {
+        this.ostack.length = Math.min(this.ostack.length, base);
+      }
+      const t = 1 - Math.max(0, Math.min(1, Math.max(...c)));
+      return [t, t, t];
+    };
+  }
+
+  /** Number of components of a device space, 0 when unknown. */
+  private componentCount(cs: V): number {
+    const kind = cs instanceof PsArr ? cs.a[0] : cs;
+    const name = kind instanceof PsName ? kind.s : "";
+    return /CMYK|DEFG/.test(name) ? 4 : /RGB|ABC|Lab/.test(name) ? 3 : /Gray|BasedA$/.test(name) ? 1 : 0;
+  }
+
+  private view(d: PsDict): DictView {
+    const arr = (k: string): V[] | null => {
+      const v = d.m.get(k);
+      return v instanceof PsArr ? v.a.slice(0, 4096) : null;
+    };
+    return {
+      num: (k) => num(d.m.get(k) ?? null),
+      nums: (k) => arr(k)?.map((v) => num(v) ?? 0) ?? null,
+      bools: (k) => arr(k)?.map((v) => v === true || (v instanceof PsName && v.s === "true")) ?? null,
+      dicts: (k) => {
+        const v = d.m.get(k);
+        return (v instanceof PsArr ? v.a.slice(0, 1024) : [v]).filter((x): x is PsDict => x instanceof PsDict).map((x) => this.view(x));
+      },
+      bytes: () => {
+        const v = d.m.get("DataSource");
+        return v instanceof PsStr ? Uint8Array.from(v.s, (c) => c.charCodeAt(0) & 255) : null;
+      },
+    };
   }
 
   private singlePureClosed(sp: SubPath): boolean {
@@ -642,7 +812,7 @@ export class Interp {
   }
 
   private doStroke(): void {
-    const subs = this.nonEmptySubs();
+    let subs = this.nonEmptySubs();
     this.newPath();
     if (!subs.length) return;
     const { css, plain } = this.paintStyle();
@@ -654,8 +824,15 @@ export class Interp {
       if (d.some((v) => v > 0)) linetype = nearestLinetype(d.length % 2 ? [...d, ...d] : d);
     }
     const st = { layer: this.gs.layer, ...(plain ? {} : { color: css }), ...(lineweight !== undefined ? { lineweight } : {}), ...(linetype ? { linetype } : {}) };
-    const sig = pathSignature(subs);
-    if (this.lastFill && this.lastFill.sig === sig) {
+    const all = subs;
+    const sig = pathSignature(all);
+    subs = this.clipper.strokes(all, this.gs.clip);
+    if (!subs.length) {
+      this.lastFill = null;
+      return;
+    }
+    const cut = subs.length !== all.length || subs.some((s, i) => s !== all[i]);
+    if (!cut && this.lastFill && this.lastFill.sig === sig) {
       // the stroke half of "fill then stroke the same path": restyle, don't duplicate
       for (const e of this.lastFill.ents) {
         const r = e as Entity & { color?: string; lineweight?: number; linetype?: string };
@@ -673,33 +850,30 @@ export class Interp {
     this.add(made);
   }
 
-  private recordClip(): void {
+  private recordClip(evenOdd = false): void {
     const subs = this.nonEmptySubs();
-    if (!subs.length) return;
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    const grow = (x: number, y: number) => {
-      if (x < x0) x0 = x;
-      if (y < y0) y0 = y;
-      if (x > x1) x1 = x;
-      if (y > y1) y1 = y;
-    };
-    for (const sp of subs) {
-      grow(sp.x0, sp.y0);
-      for (const s of sp.segs) s.k === "L" ? grow(s.x, s.y) : (grow(s.x1, s.y1), grow(s.x2, s.y2), grow(s.x3, s.y3));
-    }
-    const b: [number, number, number, number] = [x0 - this.o.originX, y0 - this.o.originY, x1 - this.o.originX, y1 - this.o.originY];
-    this.clips.push(b);
-    if (this.clips.length > 10_000) this.clips.shift();
+    // `clip` keeps the path, so a loop can clip with the same huge path again and again: charge for its size.
+    for (const sp of subs) this.ops += sp.segs.length >> 2;
+    // A copy, because the path may still grow after `clip`.
+    this.gs.clip = this.clipper.add(this.gs.clip, subs.map((sp) => ({ ...sp, segs: sp.segs.slice() })), evenOdd);
   }
 
-  private showText(s: string): void {
+  /**
+   * `dx` / `dy` (user space) are added after each character, `at` only after the character `code`; `xs` / `ys` are
+   * advances that replace the font's.
+   */
+  private showText(s: string, space: { dx?: number; dy?: number; code?: number; cx?: number; cy?: number; xs?: number[]; ys?: number[] } = {}): void {
+    if (this.pt && this.gs.font && this.showGlyphs(s, space)) return;
     const t = s.replace(/[\x00-\x08\x0b-\x1f]/g, "");
     if (!this.pt) return;
     const m = mmul(this.gs.fontMatrix, this.gs.ctm);
     const size = Math.hypot(m[0], m[1]);
     const adv = t.length * size * 0.5;
     const rot = Math.atan2(m[1], m[0]);
-    const trimmed = t.trim();
+    const ex = this.pt.x + Math.cos(rot) * adv;
+    const ey = this.pt.y + Math.sin(rot) * adv;
+    const hidden = this.clipper.hides(this.gs.clip, { x0: Math.min(this.pt.x, ex) - size, y0: Math.min(this.pt.y, ey) - size, x1: Math.max(this.pt.x, ex) + size, y1: Math.max(this.pt.y, ey) + size });
+    const trimmed = hidden ? "" : t.trim();
     if (trimmed && size > 1e-6 && this.out.length < this.o.maxEntities) {
       const lead = t.length - t.trimStart().length;
       const at = this.tf(this.pt.x + Math.cos(rot) * lead * size * 0.5, this.pt.y + Math.sin(rot) * lead * size * 0.5);
@@ -713,112 +887,352 @@ export class Interp {
     this.pt = { x: this.pt.x + Math.cos(rot) * adv, y: this.pt.y + Math.sin(rot) * adv };
   }
 
+  /** Draws the letters of an embedded font. False when it has none of them (the string is kept as text then). */
+  private showGlyphs(s: string, space: Parameters<Interp["showText"]>[1] = {}, onPath?: (subs: SubPath[]) => void): boolean {
+    const font = this.gs.font!;
+    const codes = font.cid ? Array.from({ length: s.length >> 1 }, (_, i) => (s.charCodeAt(2 * i) << 8) | s.charCodeAt(2 * i + 1)) : Array.from(s, (c) => c.charCodeAt(0));
+    const glyphs = codes.map((c) => font.glyph(c));
+    if (codes.length && glyphs.every((g) => !g)) return false;
+    const { ctm, fontMatrix: fm } = this.gs;
+    const m = mmul(mmul(font.matrix as Mat, fm), ctm);
+    let drew = false;
+    const run = new GlyphRun((subs) => {
+      drew = true;
+      if (onPath) onPath(subs);
+      else this.paintGlyphs(subs);
+    });
+    let { x, y } = this.pt!;
+    glyphs.forEach((g, i) => {
+      if (g) {
+        this.ops += 20 + g.contours.reduce((n, c) => n + c.length, 0);
+        run.add(glyphPaths(g.contours, [m[0], m[1], m[2], m[3], x + m[4] - ctm[4], y + m[5] - ctm[5]]));
+      }
+      this.tick();
+      const w = (g?.advance ?? 0) * font.matrix[0];
+      let ux = space.xs ? (space.xs[i] ?? 0) : space.ys ? 0 : w * fm[0];
+      let uy = space.ys ? (space.ys[i] ?? 0) : space.xs ? 0 : w * fm[1];
+      ux += space.dx ?? 0;
+      uy += space.dy ?? 0;
+      if (codes[i] === space.code) {
+        ux += space.cx ?? 0;
+        uy += space.cy ?? 0;
+      }
+      x += ctm[0] * ux + ctm[2] * uy;
+      y += ctm[1] * ux + ctm[3] * uy;
+    });
+    run.flush();
+    if (drew) this.texts++;
+    if (Number.isFinite(x) && Number.isFinite(y)) this.pt = { x, y };
+    return true;
+  }
+
+  /** Letters as one solid hatch (or gradient) under the clip. */
+  private paintGlyphs(subs: SubPath[]): void {
+    const { css } = this.paintStyle();
+    const shade = this.gs.shade;
+    const left = this.clipper.fill(subs, shade ? this.limited(this.gs.clip, shade) : this.gs.clip, this.tf);
+    this.lastFill = null;
+    if (left === "none") return;
+    const h = Array.isArray(left) ? loopsToHatch(left, css, this.gs.layer) : subpathsToHatch(subs, this.tf, css, this.gs.layer);
+    if (!h) return;
+    if (shade) this.addShaded(shade, h.loops);
+    else this.add([h]);
+  }
+
+  /* ----------------------------------- fonts ----------------------------- */
+
+  /** A subset font inside an Illustrator file: run on its own, so that whatever it leaves behind does not reach the page. */
+  private subsetFont(start: number, end: number): void {
+    const { scanner, gs, path, cur, pt, errors } = this;
+    const stack = this.ostack;
+    const dicts = this.dstack;
+    const unsupported = this.unsupported;
+    this.scanner = new Scanner(this.bytes, start, end, (n) => this.lookup(n) ?? new PsName(n, false));
+    this.gs = cloneGs(gs);
+    this.ostack = [];
+    this.dstack = [...dicts];
+    this.unsupported = new Map();
+    try {
+      this.run();
+    } finally {
+      Object.assign(this, { scanner, gs, path, cur, pt, errors, unsupported });
+      this.ostack = stack;
+      this.dstack = dicts;
+    }
+  }
+
+  private findFont(k: V): PsDict {
+    const name = k instanceof PsName || k instanceof PsStr ? k.s : "Font";
+    const d = new PsDict();
+    const known = this.fonts.get(name);
+    if (known) d.m = new Map(known.m);
+    else d.m.set("FontName", new PsName(name, true));
+    return d;
+  }
+
+  private defineFont(name: string, d: PsDict): void {
+    if (!d.m.has(GLYPHS)) {
+      const p = this.programOf(d);
+      if (p) d.m.set(GLYPHS, new PsGlyphs(p));
+    }
+    if (this.fonts.size < 10_000) this.fonts.set(name, d);
+  }
+
+  /** The glyphs of a font dictionary that holds them in the open: Type 42, or Type 1 with its charstrings as plain strings. */
+  private programOf(d: PsDict): FontProgram | null {
+    const chars = d.m.get("CharStrings");
+    if (!(chars instanceof PsDict)) return null;
+    const sfnts = d.m.get("sfnts");
+    if (d.m.get("FontType") === 42 && sfnts instanceof PsArr) {
+      // A string of odd length has one byte of padding.
+      const parts = sfnts.a.filter((v): v is PsStr => v instanceof PsStr).map((v) => (v.s.length % 2 ? v.s.slice(0, -1) : v.s));
+      const bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+      let o = 0;
+      for (const p of parts) for (let i = 0; i < p.length; i++) bytes[o++] = p.charCodeAt(i);
+      this.ops += bytes.length >> 4;
+      const ttf = parseTtf(bytes, { embedded: true }).font;
+      if (!ttf) return null;
+      return {
+        unit: 1 / ttf.unitsPerEm,
+        scale: 1,
+        outline: (n) => {
+          const g = chars.m.get(n);
+          return typeof g === "number" ? { contours: ttf.contours(g), advance: ttf.advance(g) } : null;
+        },
+      };
+    }
+    const latin1 = (v: V | undefined) => (v instanceof PsStr ? Uint8Array.from(v.s, (c) => c.charCodeAt(0)) : undefined);
+    const glyphs = new Map<string, Uint8Array>();
+    for (const [k, v] of chars.m) if (v instanceof PsStr) glyphs.set(k, latin1(v)!);
+    if (!glyphs.size) return null;
+    const priv = d.m.get("Private");
+    const subrs = priv instanceof PsDict ? priv.m.get("Subrs") : undefined;
+    const iv = priv instanceof PsDict ? priv.m.get("lenIV") : undefined;
+    return type1Program(type1Font({ chars: glyphs, subrs: subrs instanceof PsArr ? subrs.a.map(latin1) : [], lenIV: typeof iv === "number" ? iv : 4 }));
+  }
+
+  /** What `show` draws with a font dictionary, or null when the file does not carry the font. */
+  private glyphSource(d: PsDict | undefined): Gs["font"] {
+    const g = d?.m.get(GLYPHS);
+    if (!d || !(g instanceof PsGlyphs)) return null;
+    const p = g.font;
+    const fm = d.m.get("FontMatrix");
+    const own = fm instanceof PsArr && fm.a.length === 6 && fm.a.every((v) => typeof v === "number") ? (fm.a as Mat) : null;
+    const base: Mat = own && Math.abs(own[0] * own[3] - own[1] * own[2]) > 1e-14 ? own : [p.scale, 0, 0, p.scale, 0, 0];
+    const enc = d.m.get("Encoding");
+    const nameOf = (code: number): string => {
+      if (p.cid) return "#" + code;
+      if (enc instanceof PsArr) {
+        const n = enc.a[code];
+        return n instanceof PsName ? n.s : "";
+      }
+      return p.nameOf ? p.nameOf(code) : standardEncodingName(code);
+    };
+    return {
+      cid: p.cid === true,
+      matrix: mmul([p.unit, 0, 0, p.unit, 0, 0], base),
+      glyph: (code) => {
+        const n = nameOf(code);
+        return n && n !== ".notdef" ? p.outline(n) : null;
+      },
+    };
+  }
+
   /* ---------------------------------- images ----------------------------- */
 
+  /** The bytes a data source stands for, `size` of them when nothing else says where they end. Null = unsupported (reported). */
+  private readSource(src: V, size: number): { data: Uint8Array; jpeg: boolean } | null {
+    const fail = (what: string) => {
+      this.unknown(`image (${what})`);
+      return null;
+    };
+    const sc = this.scanner;
+    const b = this.bytes;
+    if (src instanceof PsStr) src = new PsFile([], src);
+    if (src instanceof PsArr && src.exec) {
+      const words = this.wordsOf(src);
+      if (words.has("readhexstring") || words.has("readstring")) {
+        const hex = words.has("readhexstring");
+        let p = sc.p;
+        if (!hex) {
+          const from = afterBreak(b, p);
+          sc.p = Math.min(sc.end, from + size);
+          return { data: b.subarray(from, sc.p), jpeg: false };
+        }
+        const out = new Uint8Array(size);
+        let n = 0;
+        for (let hi = -1; p < sc.end && n < size; p++) {
+          const v = hexValue(b[p]);
+          if (v < 0) continue;
+          if (hi < 0) hi = v;
+          else {
+            out[n++] = hi * 16 + v;
+            hi = -1;
+          }
+        }
+        sc.p = p;
+        return { data: out, jpeg: false };
+      }
+      // A procedure that makes its own strings.
+      const out = new Uint8Array(size);
+      for (let n = 0; n < size; ) {
+        this.tick();
+        this.runProc(src);
+        const v = this.pop();
+        if (!(v instanceof PsStr) || !v.s.length) break;
+        for (let i = 0; i < v.s.length && n < size; i++) out[n++] = v.s.charCodeAt(i);
+      }
+      return { data: out, jpeg: false };
+    }
+    if (!(src instanceof PsFile)) return fail("data source");
+    let data: Uint8Array;
+    let left = src.filters;
+    if (src.text) data = Uint8Array.from(src.text.s, (c) => c.charCodeAt(0));
+    else {
+      const first = left[0]?.name;
+      if (first === "ASCII85Decode" || first === "ASCIIHexDecode") {
+        const e = first === "ASCII85Decode" ? indexOfStr(b, "~>", sc.p, sc.end) : b.indexOf(0x3e, sc.p);
+        const stop = e < 0 ? sc.end : e;
+        data = b.subarray(sc.p, stop);
+        sc.p = e < 0 ? sc.end : Math.min(sc.end, e + (first === "ASCII85Decode" ? 2 : 1));
+      } else {
+        const p = afterBreak(b, sc.p);
+        let e = p;
+        if (!first) e = p + size;
+        else if (first === "DCTDecode") e = jpegEnd(b, p, sc.end);
+        else if (first === "RunLengthDecode") {
+          while (e < sc.end && b[e] !== 128) e += b[e]! < 128 ? b[e]! + 2 : 2;
+          e++;
+        } else return fail(`binary ${first}`);
+        data = b.subarray(p, Math.min(e, sc.end));
+        sc.p = Math.min(e, sc.end);
+      }
+    }
+    this.ops += data.length >> 6;
+    for (; left.length; left = left.slice(1)) {
+      const { name, params } = left[0]!;
+      if (name === "DCTDecode") return left.length === 1 ? { data, jpeg: true } : fail("filter after DCTDecode");
+      const next = decodeFilter(name, data, params);
+      if (!next) return fail(name);
+      data = next;
+    }
+    return { data, jpeg: false };
+  }
+
+  /** The executable names in a procedure and the procedures it calls. */
+  private wordsOf(p: PsArr, into = new Set<string>(), depth = 0): Set<string> {
+    for (const v of p.a.slice(0, 200)) {
+      if (v instanceof PsArr) this.wordsOf(v, depth < 4 ? into : new Set(), depth < 4 ? depth + 1 : 99);
+      else if (v instanceof PsName && !v.lit && !into.has(v.s)) {
+        into.add(v.s);
+        const w = this.lookup(v.s);
+        if (w instanceof PsArr && w.exec && depth < 4) this.wordsOf(w, into, depth + 1);
+      }
+      if (depth > 50) break;
+    }
+    return into;
+  }
+
+  private addRaster(r: Raster, m: Mat): void {
+    if (this.clipper.hides(this.gs.clip, unitBox(m))) return;
+    const placed = placeRaster(r, m, this.gs.clip, this.tf, this.gs.layer);
+    if (!placed) return;
+    if (placed.uncropped) this.imagesUncropped++;
+    this.lastFill = null;
+    this.add([placed.entity]);
+    this.images++;
+  }
+
+  /** `image` and `imagemask` with their operands gathered: samples in the current colour space unless `space` says otherwise. */
+  private paintImage(o: { w: number; h: number; bits: number; matrix: PsArr; source: V; planes?: number; decode?: number[] | null; stencil?: boolean; space?: { n: number; toRgb: (c: number[]) => Rgb; indexed?: boolean }; colorKey?: number[] | null }): void {
+    const { w, h } = o;
+    const space = o.stencil ? { n: 1, toRgb: () => this.gs.color } : (o.space ?? this.sampleSpace());
+    if (!(w > 0 && h > 0 && Number.isInteger(w) && Number.isInteger(h)) || w * h > MAX_IMAGE_PIXELS || ![1, 2, 4, 8, 12, 16].includes(o.bits)) return this.unknown("image (unsupported depth/size)");
+    const planar = (o.planes ?? 1) > 1;
+    const row = planar ? Math.ceil((w * o.bits) / 8) * space.n : Math.ceil((w * space.n * o.bits) / 8);
+    const src = this.readSource(o.source, row * h);
+    if (!src) return;
+    const im = minv(matOf(o.matrix));
+    if (!im) return this.unknown("image (matrix)");
+    const m = mmul(mmul([w, 0, 0, h, 0, 0], im), this.gs.ctm);
+    if (src.jpeg) {
+      const r = jpegRaster(src.data);
+      return r ? this.addRaster(r, m) : this.unknown("image (damaged JPEG)");
+    }
+    if (!this.spendPixels(w * h)) return;
+    const image = samplesToImage({ width: w, height: h, bits: o.bits, components: space.n, data: src.data, decode: o.decode, indexed: space.indexed, planar, toRgb: space.toRgb, stencil: o.stencil, colorKey: o.colorKey });
+    if (image) this.addRaster({ kind: "pixels", image }, m);
+    else this.unknown("image (unsupported depth/size)");
+  }
+
+  private spendPixels(n: number): boolean {
+    this.pixels += n;
+    this.ops += n >> 4;
+    if (this.pixels <= 1.5 * MAX_IMAGE_PIXELS) return true;
+    this.unknown("image (too many pixels in one file)");
+    return false;
+  }
+
+  /** The current colour space for image samples. */
+  private sampleSpace(): { n: number; toRgb: (c: number[]) => Rgb; indexed?: boolean } {
+    const cs = this.gs.space;
+    if (cs instanceof PsArr && cs.a[0] instanceof PsName && cs.a[0].s === "Indexed") {
+      const base = cs.a[1] ?? null;
+      const n = this.componentCount(base) || 3;
+      const toRgb = this.shadingColors(base);
+      const table = cs.a[3];
+      const at = (i: number) => (table instanceof PsStr ? (table.s.charCodeAt(i) || 0) / 255 : 0);
+      const top = Math.max(0, num(cs.a[2] ?? null) ?? 255);
+      return { n: 1, indexed: true, toRgb: (c) => toRgb(Array.from({ length: n }, (_, k) => at(Math.min(top, Math.max(0, Math.round(c[0]!))) * n + k))) };
+    }
+    if (cs) {
+      const kind = cs instanceof PsArr && cs.a[0] instanceof PsName ? cs.a[0].s : "";
+      const names = cs instanceof PsArr ? cs.a[1] : null;
+      return { n: kind === "Separation" ? 1 : kind === "DeviceN" && names instanceof PsArr ? Math.max(1, names.a.length) : this.componentCount(cs) || 1, toRgb: this.shadingColors(cs) };
+    }
+    const n = this.gs.cs === "cmyk" ? 4 : this.gs.cs === "rgb" ? 3 : 1;
+    return { n, toRgb: this.shadingColors(null) };
+  }
+
+  /** The dictionary form of `image` / `imagemask`. */
+  private imageDict(d: PsDict, stencil: boolean): void {
+    const g = (k: string): V => d.m.get(k) ?? null;
+    if (g("ImageType") === 3) return this.unknown("image (masked, ImageType 3)");
+    const nums = (k: string): number[] | null => {
+      const v = g(k);
+      return v instanceof PsArr ? v.a.map((x) => num(x) ?? 0) : null;
+    };
+    const matrix = g("ImageMatrix");
+    let source = g("DataSource");
+    let planes = 1;
+    if (source instanceof PsArr && !source.exec) {
+      planes = g("MultipleDataSources") === true ? source.a.length : 1;
+      if (planes > 1 && !source.a.every((v) => v instanceof PsArr && v.exec)) return this.unknown("image (several data sources)");
+      source = source.a[0] ?? null;
+    }
+    const key = nums("MaskColor");
+    this.paintImage({
+      w: num(g("Width")) ?? 0, h: num(g("Height")) ?? 0, bits: stencil ? 1 : (num(g("BitsPerComponent")) ?? 8), matrix: matrix instanceof PsArr ? matrix : new PsArr([1, 0, 0, 1, 0, 0]),
+      source, planes, decode: nums("Decode"), stencil, colorKey: g("ImageType") === 4 && key ? (key.length === this.sampleSpace().n ? key.flatMap((v) => [v, v]) : key) : null,
+    });
+  }
+
+  /** Illustrator's `img`. */
   private doImage(d: PsDict): void {
     const g = (k: string) => d.m.get(k);
     const W = num(g("W") ?? null) ?? 0;
     const H = num(g("H") ?? null) ?? 0;
-    const bc = num(g("BC") ?? null) ?? 8;
+    const bits = num(g("BC") ?? null) ?? 8;
     const dec = g("D");
     const comps = dec instanceof PsArr ? Math.max(1, dec.a.length >> 1) : 1;
     const ds = g("DS");
-    const sources = ds instanceof PsArr ? Math.max(1, ds.a.length) : 1;
+    const planes = ds instanceof PsArr && comps > 1 ? Math.max(1, ds.a.length) : 1;
     const mAttr = g("M");
-    const mDet = mAttr instanceof PsArr && mAttr.a.length >= 4 ? (num(mAttr.a[3]) ?? -1) : -1;
-    const sc = this.scanner;
-    const filt = this.hiddenFilters.get("AGMIMG_fl")?.filters ?? ["ASCII85Decode", "RunLengthDecode"];
-    if (W <= 0 || H <= 0 || bc !== 8 || W * H > 80_000_000) {
-      this.unknown("img(unsupported depth/size)");
-      return;
-    }
-    // Encoded bytes follow the operator.
-    let data: Uint8Array;
-    const b = this.bytes;
-    if (filt[0] === "ASCII85Decode") {
-      let q = sc.p;
-      while (q < sc.end && WS[b[q]]) q++;
-      const e = indexOfStr(b, "~>", q, sc.end);
-      data = ascii85(b, q, e < 0 ? sc.end : e);
-      sc.p = e < 0 ? sc.end : e + 2;
-    } else if (filt[0] === "ASCIIHexDecode") {
-      let q = sc.p;
-      const e = b.indexOf(0x3e, q);
-      const stop = e < 0 ? sc.end : e;
-      const out: number[] = [];
-      let hi = -1;
-      for (; q < stop; q++) {
-        const c = b[q];
-        const v = c >= 0x30 && c <= 0x39 ? c - 0x30 : c >= 0x41 && c <= 0x46 ? c - 0x37 : c >= 0x61 && c <= 0x66 ? c - 0x57 : -1;
-        if (v < 0) continue;
-        if (hi < 0) hi = v;
-        else {
-          out.push(hi * 16 + v);
-          hi = -1;
-        }
-      }
-      data = Uint8Array.from(out);
-      sc.p = e < 0 ? sc.end : e + 1;
-    } else {
-      this.unknown(`img(${filt[0]})`);
-      return;
-    }
-    for (const f of filt.slice(1)) {
-      if (f === "RunLengthDecode") data = runLengthDecode(data);
-      else {
-        this.unknown(`img(${f})`);
-        return;
-      }
-    }
-    const need = W * H * comps;
-    if (data.length < need) {
-      const grown = new Uint8Array(need);
-      grown.set(data);
-      data = grown;
-    }
-    const rgba = new Uint8Array(W * H * 4);
-    const planar = sources > 1 && comps > 1;
-    for (let y = 0; y < H; y++) {
-      for (let x = 0; x < W; x++) {
-        const at = (c: number): number => (planar ? data[y * W * comps + c * W + x] : data[(y * W + x) * comps + c]) / 255;
-        let rgb: Rgb;
-        if (comps === 4) rgb = cmykToRgb(at(0), at(1), at(2), at(3));
-        else if (comps === 3) rgb = [at(0), at(1), at(2)];
-        else {
-          const v = at(0);
-          rgb = [v, v, v];
-        }
-        const o = (y * W + x) * 4;
-        rgba[o] = rgb[0] * 255;
-        rgba[o + 1] = rgb[1] * 255;
-        rgba[o + 2] = rgb[2] * 255;
-        rgba[o + 3] = 255;
-      }
-    }
-    const ctm = this.gs.ctm;
-    const det = ctm[0] * ctm[3] - ctm[1] * ctm[2];
-    const rowZeroTop = mDet < 0;
-    const flipRows = det > 0 !== rowZeroTop;
-    let img: RgbaImage = { width: W, height: H, rgba };
-    if (flipRows) {
-      const f = new Uint8Array(rgba.length);
-      for (let y = 0; y < H; y++) f.set(rgba.subarray(y * W * 4, (y + 1) * W * 4), (H - 1 - y) * W * 4);
-      img = { width: W, height: H, rgba: f };
-    }
-    img = downscale(img, 1024);
-    const [ix, iy] = det > 0 ? mapPt(ctm, 0, 0) : mapPt(ctm, 0, 1);
-    const e: ImageEntity = {
-      id: newEntityId(),
-      type: "image",
-      insert: this.tf(ix, iy),
-      width: Math.hypot(ctm[0], ctm[1]) * K,
-      height: Math.hypot(ctm[2], ctm[3]) * K,
-      rotation: Math.atan2(ctm[1], ctm[0]),
-      dataUrl: rgbaToPngDataUrl(img.width, img.height, img.rgba),
-    };
-    if (this.gs.layer) e.layer = this.gs.layer;
-    this.add([e]);
-    this.images++;
+    const topFirst = mAttr instanceof PsArr && mAttr.a.length >= 4 ? (num(mAttr.a[3]!) ?? -1) < 0 : true;
+    // Here the CTM already maps the unit square; only the row order is the dictionary's.
+    const matrix = new PsArr(topFirst ? [W, 0, 0, -H, 0, H] : [W, 0, 0, H, 0, 0]);
+    const source = this.hiddenFilters.get("AGMIMG_fl") ?? new PsFile([{ name: "ASCII85Decode", params: {} }, { name: "RunLengthDecode", params: {} }]);
+    this.paintImage({ w: W, h: H, bits, matrix, source, planes, space: { n: comps, toRgb: this.shadingColors(null) } });
   }
 
   /* ---------------------------------- colour ----------------------------- */
@@ -826,6 +1240,8 @@ export class Interp {
   private setColor(rgb: Rgb, cs: Gs["cs"]): void {
     this.gs.color = rgb;
     this.gs.cs = cs;
+    this.gs.shade = null;
+    this.gs.space = null;
     this.gs.spot = null;
     this.gs.layer = undefined;
   }
@@ -1248,11 +1664,12 @@ export class Interp {
     });
 
     // --- misc no-ops / environment
-    this.op("save", () => this.push(new PsSave(cloneGs(this.gs), this.gstack.length)));
+    this.op("save", () => this.push(new PsSave(cloneGs(this.gs), this.gstack.length, this.markPath())));
     this.op("restore", () => {
       const s = this.pop();
       if (s instanceof PsSave) {
         this.gs = cloneGs(s.gs);
+        this.restorePath(s.path);
         this.gstack.length = Math.min(this.gstack.length, s.depth);
       }
     });
@@ -1272,7 +1689,9 @@ export class Interp {
     });
     this.op("copypage", () => {});
     this.op("erasepage", () => {});
-    this.op("initclip", () => {});
+    this.op("initclip", () => {
+      this.gs.clip = null;
+    });
     this.op("flattenpath", () => {});
     this.op("readline", () => {
       const buf = this.pop();
@@ -1301,10 +1720,20 @@ export class Interp {
     });
     this.op("eexec", () => {
       this.pop();
-      this.unknown("eexec (embedded font data skipped)");
       const sc = this.scanner;
       const e = indexOfStr(this.bytes, "cleartomark", sc.p, sc.end);
+      const body = this.bytes.subarray(sc.p, e < 0 ? sc.end : e);
       sc.p = e < 0 ? sc.end : e + 11;
+      this.ops += body.length >> 3;
+      // The clear part left the font dictionary on the stack (or still open); the encrypted part would define it.
+      const top = this.ostack[this.ostack.length - 1];
+      const open = this.dstack[this.dstack.length - 1]!;
+      const d = top instanceof PsDict ? (this.ostack.pop() as PsDict) : open;
+      const name = d.m.get("FontName");
+      const parts = parsePrivate(decryptEexec(body));
+      if (!parts.chars.size || !(name instanceof PsName)) return this.unknown("eexec (embedded font data skipped)");
+      d.m.set(GLYPHS, new PsGlyphs(type1Program(type1Font(parts))));
+      this.defineFont(name.s, d);
     });
     for (const [n, c] of Object.entries({
       setlinecap: 1, setlinejoin: 1, setmiterlimit: 1, setflat: 1, setstrokeadjust: 1, setoverprint: 1, setsmoothness: 1, setscreen: 3,
@@ -1322,10 +1751,7 @@ export class Interp {
     this.alias("sop", "setoverprint");
 
     // --- matrices / CTM
-    const getM = (a: PsArr): Mat => {
-      const n = a.a.map((v) => (typeof v === "number" ? v : 0));
-      return [n[0] ?? 1, n[1] ?? 0, n[2] ?? 0, n[3] ?? 1, n[4] ?? 0, n[5] ?? 0];
-    };
+    const getM = matOf;
     const setM = (a: PsArr, m: Mat): void => void (a.a = [...m]);
     this.op("matrix", () => this.push(new PsArr([1, 0, 0, 1, 0, 0])));
     this.op("identmatrix", () => {
@@ -1431,14 +1857,20 @@ export class Interp {
 
     // --- graphics state
     this.op("gsave", () => {
-      if (this.gstack.length < 1000) this.gstack.push(cloneGs(this.gs));
+      if (this.gstack.length < 1000) this.gstack.push({ gs: cloneGs(this.gs), path: this.markPath() });
     });
     this.op("grestore", () => {
       const g = this.gstack.pop();
-      if (g) this.gs = g;
+      if (!g) return;
+      this.gs = g.gs;
+      this.restorePath(g.path);
     });
     this.op("grestoreall", () => {
-      if (this.gstack.length) this.gs = this.gstack[0];
+      const g = this.gstack[0];
+      if (g) {
+        this.gs = g.gs;
+        this.restorePath(g.path);
+      }
       this.gstack.length = 0;
     });
     this.op("initgraphics", () => {
@@ -1478,11 +1910,20 @@ export class Interp {
     this.op("setcolorspace", () => {
       const cs = this.pop();
       const n = cs instanceof PsName ? cs.s : cs instanceof PsArr && cs.a[0] instanceof PsName ? cs.a[0].s : "";
+      this.gs.shade = null;
       this.gs.cs = /CMYK/.test(n) ? "cmyk" : /RGB/.test(n) ? "rgb" : /Gray/.test(n) ? "gray" : "other";
-      if (this.gs.cs === "cmyk") this.gs.color = [0, 0, 0];
+      this.gs.space = cs;
+      this.gs.color = [0, 0, 0];
     });
     this.op("setcolor", () => {
       const c = this.gs.cs;
+      if (c === "other" && this.gs.space instanceof PsArr) {
+        const space = this.gs.space;
+        const s = this.sampleSpace();
+        this.setColor(s.toRgb(this.popNums(s.n)), "other");
+        this.gs.space = space;
+        return;
+      }
       if (c === "cmyk") {
         const [a, b, d, e] = this.popNums(4);
         this.setColor(cmykToRgb(a, b, d, e), "cmyk");
@@ -1530,6 +1971,7 @@ export class Interp {
       const sp = this.gs.spot;
       if (!sp) return;
       const c = sp.comps.map((v) => v * tint);
+      this.gs.shade = null;
       this.gs.color = c.length >= 4 ? cmykToRgb(c[0], c[1], c[2], c[3]) : [1 - tint, 1 - tint, 1 - tint];
       this.gs.cs = "cmyk";
       const nm = sp.name.trim();
@@ -1562,8 +2004,17 @@ export class Interp {
         this.pop();
         this.pop();
       }
-      const src = this.pop();
-      this.push(new PsFile([...(src instanceof PsFile ? src.filters : []), nm.s]));
+      let src = this.pop();
+      const params: FilterParams = {};
+      if (src instanceof PsDict && nm.s !== "SubFileDecode") {
+        for (const k of ["Predictor", "Colors", "BitsPerComponent", "Columns", "EarlyChange"] as const) {
+          const v = src.m.get(k);
+          if (typeof v === "number") params[k] = v;
+        }
+        src = this.pop();
+      }
+      const from = src instanceof PsFile ? src : new PsFile([], src instanceof PsStr ? src : null);
+      this.push(nm.s === "SubFileDecode" || from.filters.length > 16 ? from : new PsFile([...from.filters, { name: nm.s, params }], from.text));
     });
     this.alias("fl", "filter");
     this.alias("cf", "currentfile");
@@ -1571,7 +2022,18 @@ export class Interp {
       const d = this.pop();
       if (d instanceof PsDict) this.doImage(d);
     });
-    for (const n of ["snap_to_device", "pgsv", "pgrs", "gx", "nf_dummy"]) this.op(n, () => {});
+    for (const n of ["snap_to_device", "gx", "nf_dummy"]) this.op(n, () => {});
+    // The page's save / restore: a clip set between them must not outlive it.
+    this.op("pgsv", () => {
+      if (this.pageSaves.length < 100) this.pageSaves.push(new PsSave(cloneGs(this.gs), this.gstack.length, this.markPath()));
+    });
+    this.op("pgrs", () => {
+      const s = this.pageSaves.pop();
+      if (!s) return;
+      this.gs = s.gs;
+      this.restorePath(s.path);
+      this.gstack.length = Math.min(this.gstack.length, s.depth);
+    });
     this.op("gx", () => {
       this.pop();
       this.pop();
@@ -1669,106 +2131,209 @@ export class Interp {
     this.op("stroke", () => this.doStroke());
     this.alias("@", "stroke");
     this.op("clip", () => this.recordClip());
-    this.op("eoclip", () => this.recordClip());
+    this.op("eoclip", () => this.recordClip(true));
     this.op("clp", () => {
       this.recordClip();
       this.newPath();
     });
-    this.alias("eclp", "clp");
+    this.op("eclp", () => {
+      this.recordClip(true);
+      this.newPath();
+    });
     this.op("nclp", () => {
       this.recordClip();
       this.newPath();
     });
-    for (const n of ["shfill", "colorimage", "image", "imagemask", "sh_unused"]) this.op(n, () => this.unknown(n));
-    this.op("shfill", () => {
-      this.pop();
-      this.unknown("shfill (gradients are not imported)");
+    this.op("shfill", () => this.shadingFill(this.pop()));
+    this.op("makepattern", () => {
+      const m = getM(this.popArr());
+      const d = this.pop();
+      if (!(d instanceof PsDict)) throw new PsError("typecheck");
+      const made = new PsDict();
+      made.m = new Map(d.m);
+      made.m.set("__toPage", new PsArr([...mmul(m, this.gs.ctm)]));
+      this.push(made);
     });
-    this.op("image", () => {
-      this.unknown("image");
-      this.ostack.length = Math.max(0, this.ostack.length - 5);
+    this.op("setpattern", () => {
+      const d = this.pop();
+      if (!(d instanceof PsDict)) throw new PsError("typecheck");
+      const sh = d.m.get("Shading");
+      const at = d.m.get("__toPage");
+      const shade = sh instanceof PsDict && at instanceof PsArr ? this.shading(sh, getM(at)) : null;
+      if (!shade) return this.unknown("setpattern (only gradient patterns are imported)");
+      this.setColor(averageColor(shade), "other");
+      this.gs.shade = shade;
+    });
+    const sampled = (stencil: boolean) => () => {
+      if (this.ostack[this.ostack.length - 1] instanceof PsDict) return this.imageDict(this.pop() as PsDict, stencil);
+      const source = this.pop();
+      const matrix = this.popArr();
+      const depth = this.pop();
+      const [w, h] = this.popNums(2);
+      if (stencil) this.paintImage({ w, h, bits: 1, matrix, source, stencil, decode: depth === true ? [1, 0] : [0, 1] });
+      else this.paintImage({ w, h, bits: num(depth) ?? 8, matrix, source, space: { n: 1, toRgb: this.shadingColors(null) } });
+    };
+    this.op("image", sampled(false));
+    this.op("imagemask", sampled(true));
+    this.op("colorimage", () => {
+      const n = this.popNum();
+      const several = this.pop() === true;
+      if (![1, 3, 4].includes(n)) throw new PsError("rangecheck");
+      const sources = Array.from({ length: several ? n : 1 }, () => this.pop());
+      const matrix = this.popArr();
+      const [w, h, bits] = this.popNums(3);
+      if (several && !sources.every((v) => v instanceof PsArr && v.exec)) return this.unknown("image (several data sources)");
+      this.paintImage({ w, h, bits, matrix, source: sources[sources.length - 1]!, planes: sources.length, space: { n, toRgb: this.shadingColors(null) } });
     });
 
     // --- text
-    this.op("findfont", () => {
+    S.set("StandardEncoding", new PsArr(Array.from({ length: 256 }, (_, c) => new PsName(standardEncodingName(c) || ".notdef", true))));
+    S.set("ISOLatin1Encoding", new PsArr(Array.from({ length: 256 }, (_, c) => new PsName(isoLatin1Name(c) || ".notdef", true))));
+    this.op("findfont", () => this.push(this.findFont(this.pop())));
+    this.op("findresource", () => {
+      const category = this.pop();
       const k = this.pop();
-      const d = new PsDict();
-      d.m.set("FontName", k instanceof PsName ? k : new PsName("Font", true));
-      this.push(d);
+      this.push(category instanceof PsName && /^(CID)?Font$/.test(category.s) ? this.findFont(k) : new PsDict());
     });
+    const placed = (f: V, m: Mat): V => {
+      if (!(f instanceof PsDict)) return f;
+      const was = f.m.get("__matrix");
+      const d = new PsDict();
+      d.m = new Map(f.m);
+      d.m.set("__matrix", new PsArr([...mmul(was instanceof PsArr ? getM(was) : IDENT, m)]));
+      return d;
+    };
     this.op("scalefont", () => {
       const s = this.popNum();
-      const f = this.pop();
-      if (f instanceof PsDict) f.m.set("__size", s);
-      this.push(f);
+      this.push(placed(this.pop(), [s, 0, 0, s, 0, 0]));
     });
     this.op("makefont", () => {
       const m = getM(this.popArr());
-      const f = this.pop();
-      if (f instanceof PsDict) f.m.set("__matrix", new PsArr([...m]));
-      this.push(f);
+      this.push(placed(this.pop(), m));
     });
     this.op("setfont", () => {
       const f = this.pop();
-      if (f instanceof PsDict) {
-        const mm = f.m.get("__matrix");
-        const sz = f.m.get("__size");
-        this.gs.fontMatrix = mm instanceof PsArr ? getM(mm) : typeof sz === "number" ? [sz, 0, 0, sz, 0, 0] : [10, 0, 0, 10, 0, 0];
-      }
+      if (!(f instanceof PsDict)) return;
+      const m = f.m.get("__matrix");
+      this.gs.fontMatrix = m instanceof PsArr ? getM(m) : [10, 0, 0, 10, 0, 0];
+      this.gs.font = this.glyphSource(f);
     });
     this.op("selectfont", () => {
       const sz = this.pop();
-      this.pop();
+      this.gs.font = this.glyphSource(this.findFont(this.pop()));
       if (typeof sz === "number") this.gs.fontMatrix = [sz, 0, 0, sz, 0, 0];
       else if (sz instanceof PsArr) this.gs.fontMatrix = getM(sz);
     });
     this.op("definefont", () => {
       const f = this.pop();
-      this.pop();
+      const k = this.pop();
+      if (f instanceof PsDict && (k instanceof PsName || k instanceof PsStr)) this.defineFont(k.s, f);
       this.push(f);
+    });
+    // A CID font with a CMap: every CMap is taken for Identity, which is what programs embed.
+    this.op("composefont", () => {
+      const parts = this.popArr();
+      this.pop();
+      const k = this.pop();
+      const base = parts.a[0] ?? null;
+      const d = base instanceof PsDict ? base : this.findFont(base);
+      if (k instanceof PsName) this.defineFont(k.s, d);
+      this.push(d);
+    });
+    // A CFF font set: "/Name length StartData" and that many bytes.
+    this.op("StartData", () => {
+      const n = this.popNum();
+      const k = this.pop();
+      const sc = this.scanner;
+      const from = Math.min(sc.end, sc.p + 1);
+      const to = Math.min(sc.end, from + Math.max(0, n));
+      sc.p = to;
+      this.ops += (to - from) >> 4;
+      const cff = parseCff(this.bytes.subarray(from, to), 1000);
+      if (!cff) return this.unknown("StartData (damaged font)");
+      for (const name of [cff.name, k instanceof PsName ? k.s : ""]) {
+        if (!name) continue;
+        const d = new PsDict();
+        d.m.set("FontName", new PsName(name, true));
+        d.m.set(GLYPHS, new PsGlyphs(cffProgram(cff)));
+        this.defineFont(name, d);
+      }
     });
     this.op("msf", () => {
       const m = this.pop();
-      this.pop();
+      const k = this.pop();
+      this.gs.font = this.glyphSource(k instanceof PsDict ? k : k instanceof PsName ? this.fonts.get(k.s) : undefined);
       if (m instanceof PsArr) this.gs.fontMatrix = getM(m);
     });
+    // Illustrator: "/New [encoding] /Font nf" is the font under a new name with its own encoding.
     this.op("nf", () => {
       const top = this.pop();
-      if (!(top instanceof PsArr)) this.pop();
-      this.pop();
+      const second = top instanceof PsArr ? top : this.pop();
+      const third = this.pop();
+      const [enc, base, made] = top instanceof PsArr ? [top, third, this.ostack[this.ostack.length - 1]] : [second, top, third];
+      if (!(enc instanceof PsArr) || !(base instanceof PsName) || !(made instanceof PsName) || !this.fonts.has(base.s)) return;
+      const d = this.findFont(base);
+      d.m.set("Encoding", enc);
+      this.defineFont(made.s, d);
     });
-    const show = (...extra: number[]) =>
-      () => {
-        const s = this.pop();
-        for (const n of extra) for (let i = 0; i < n; i++) this.pop();
-        if (s instanceof PsStr) this.showText(s.s);
-      };
-    this.op("show", show());
-    this.op("ashow", show(2));
-    this.op("widthshow", show(3));
-    this.op("awidthshow", show(5));
+    const text = (v: V, space?: Parameters<Interp["showText"]>[1]) => {
+      if (v instanceof PsStr) this.showText(v.s, space);
+    };
+    this.op("show", () => text(this.pop()));
+    this.op("ashow", () => {
+      const s = this.pop();
+      const [dx, dy] = this.popNums(2);
+      text(s, { dx, dy });
+    });
+    this.op("widthshow", () => {
+      const s = this.pop();
+      const [cx, cy, code] = this.popNums(3);
+      text(s, { cx, cy, code });
+    });
+    this.op("awidthshow", () => {
+      const s = this.pop();
+      const [cx, cy, code, dx, dy] = this.popNums(5);
+      text(s, { cx, cy, code, dx, dy });
+    });
     for (const n of ["xshow", "yshow", "xyshow", "kshow"]) {
       this.op(n, () => {
-        this.pop();
+        const by = this.pop();
         const s = this.pop();
-        if (s instanceof PsStr) this.showText(s.s);
+        const w = by instanceof PsArr && !by.exec ? by.a.map((v) => num(v) ?? 0) : null;
+        text(s, !w ? {} : n === "xshow" ? { xs: w } : n === "yshow" ? { ys: w } : { xs: w.filter((_, i) => i % 2 === 0), ys: w.filter((_, i) => i % 2 === 1) });
       });
     }
-    this.alias("sh", "show");
+    this.op("sh", () => {
+      // The AGM shorthand for `show`; a dictionary can only be a shading.
+      if (this.ostack[this.ostack.length - 1] instanceof PsDict) this.shadingFill(this.pop());
+      else text(this.pop());
+    });
     this.alias("xsh", "xshow");
     this.alias("ysh", "yshow");
     this.alias("xysh", "xyshow");
     this.op("stringwidth", () => {
       const s = this.pop();
-      const m = mmul(this.gs.fontMatrix, [1, 0, 0, 1, 0, 0]);
+      const m = this.gs.fontMatrix;
+      const font = this.gs.font;
+      if (font && !font.cid && s instanceof PsStr) {
+        this.ops += s.s.length;
+        const w = Array.from(s.s).reduce((n, c) => n + (font.glyph(c.charCodeAt(0))?.advance ?? 0), 0) * font.matrix[0];
+        this.push(w * m[0]);
+        this.push(w * m[1]);
+        return;
+      }
       const w = (s instanceof PsStr ? s.s.length : 0) * Math.hypot(m[0], m[1]) * 0.5;
       this.push(w);
       this.push(0);
     });
     this.op("charpath", () => {
       this.pop();
-      this.pop();
-      this.unknown("charpath (glyph outlines)");
+      const s = this.pop();
+      const drawn = s instanceof PsStr && this.pt && this.gs.font && this.showGlyphs(s.s, {}, (subs) => {
+        this.path.push(...subs);
+        this.cur = null;
+      });
+      if (!drawn) this.unknown("charpath (glyph outlines)");
     });
   }
 }

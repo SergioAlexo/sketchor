@@ -36,7 +36,11 @@ import {
   parseTubeInput,
   FALLBACK_RAPID_MM_PER_MIN,
   type PartPiece,
+  DEFAULT_JOIN_TOLERANCE,
+  MAX_JOIN_TOLERANCE,
+  narrowestGap,
   openChainMarks,
+  untiedJoints,
   type OpenChainInfo,
   fmtDuration,
   fmtMm,
@@ -112,17 +116,18 @@ import {
   type StockRow,
   type TrueNestSheet,
 } from "@sketchor/plugin-nest";
-import { BUILTIN_POSTS, DEFAULT_POST_ID, buildCutPlan, builtinPost, isCustomPostId, parseCustomPosts, postProfileFromSpec, removeCustomPost, resolvePost, cutTimeSec, machineTimeSec, toolpathPreview, toolpathPreviewScale, upsertCustomPost, writeGcode, type GcodePlacement, type PostProfileSpec } from "@sketchor/plugin-gcode";
+import { BUILTIN_POSTS, DEFAULT_POST_ID, buildCutPlan, builtinPost, isCustomPostId, parseCustomPosts, postProfileFromSpec, removeCustomPost, resolvePost, machineTimeSec, toolpathPlayback, type MachineMotion, toolpathPreview, toolpathPreviewScale, upsertCustomPost, writeGcode, type GcodePlacement, type PostProfileSpec } from "@sketchor/plugin-gcode";
 
 /** N-53: tab width used when a job asks for tabs but never set one. */
 const DEFAULT_TAB_WIDTH_MM = 3;
-import { entitiesToDxf, entityPoints, MM_PER_INSUNIT, parseDxf, scaleEntityKeepingInserts, textWidth, type Entity } from "@sketchor/core";
-import { add, type DisplayUnitInfo, type PickedFolder, type PluginModule } from "@sketchor/plugin-sdk";
+import { entitiesToDxf, entityPoints, MM_PER_INSUNIT, parseDxf, scaleEntityKeepingInserts, textWidth, type Entity, type HighlightMark } from "@sketchor/core";
+import { add, type Command, type DisplayUnitInfo, type PickedFolder, type PluginModule } from "@sketchor/plugin-sdk";
 import { displayUnitToDxfCode, factorFromMm } from "../../units";
 import { buildNestReportHtml, buildNestReportPdf, reportFileName, reportWithJob, type LastNest, type LastNestPlacement } from "./nestReport";
 import { SHEET_NESTING_PANEL_HTML } from "./sheetNestingPanel";
+import { parseNestLanguage } from "./nestI18n";
 import { barLayoutCommands, buildBarReportHtml, buildBarReportPdf } from "./barReport";
-import { issueMarks, readManualNest, trayPositions, type ManualInstance, type ManualReadResult, type ManualSheet } from "./nestManual";
+import { issueMarks, readManualNest, simplifyOutline, trayPositions, type MeasuredPart, type ManualInstance, type ManualReadResult, type ManualSheet } from "./nestManual";
 
 /**
  * "Sheet Nesting" (RN-30/31/32): the raster-first nesting panel, a separate
@@ -147,6 +152,7 @@ const KEY_PROFILES = "machineProfiles";
 const KEY_BARCALC = "barCalc";
 const KEY_TUBECALC = "tubeCalc";
 const KEY_REMNANTS = "remnantLibrary";
+const KEY_LANGUAGE = "language";
 const MAX_PROFILES = 50;
 /** Groups mode looks up DXF drawings only (DWG needs a conversion step; add the file in Manual mode). */
 const DRAWING_EXTS = /\.dxf$/i;
@@ -264,6 +270,17 @@ export function recFromExtracted(
   };
 }
 
+/** SK-03: what is open in a file and where, in the file's own coordinates (`per` = mm in one of its units), so it can be found there. */
+function openChainsText(chains: OpenChainInfo[], per: number, nothingClosed: boolean): string {
+  const n = chains.length;
+  const at = narrowestGap(chains)!;
+  const v = (mm: number) => String(Math.round((mm / per) * 1000) / 1000);
+  const x = v(at.at.x), y = v(at.at.y);
+  const len = `${v(at.gap ?? 0)}${{ 1: " mm", 10: " cm", 1000: " m", 25.4: " in", 304.8: " ft" }[per] ?? ""}`;
+  if (nothingClosed) return at.gap === null ? `${n} open shape(s), no closed outline: a piece at (${x}, ${y}) meets nothing` : `${n} open shape(s), no closed outline: gap of ${len} at (${x}, ${y})`;
+  return at.gap === null ? `${n} open shape(s) ignored: a piece at (${x}, ${y}) meets nothing` : `${n} open shape(s) ignored: gap of ${len} at (${x}, ${y})`;
+}
+
 /** Parses one drawing file's text into parts. Never throws. `unit` forces the file's units ($INSUNITS code). */
 export function loadDxfFile(key: string, name: string, text: string, unit: number | null, joinTolerance?: number): FileRec {
   const base: FileRec = { key, name, text, unit, usedUnit: 0, unitGuessed: false, parts: [], warnings: [] };
@@ -279,14 +296,14 @@ export function loadDxfFile(key: string, name: string, text: string, unit: numbe
     const lookup = new Map(entities.map((e) => [e.id, e]));
     const { parts, openChains, notes } = extractPartsWithDiagnostics(entities, new Set(entities.map((e) => e.id)), { joinTolerance, singlePart: true });
     if (parts.length === 0) {
-      base.error = openChains.length > 0 ? `${openChains.length} open shape(s) - no closed outline found` : "no closed shape found";
+      base.error = openChains.length > 0 ? openChainsText(openChains, forced, true) : "no closed shape found";
       return base;
     }
     // NT-01: one file is one part - separate outlines stay together, positioned as drawn.
     const merged = mergeIntoOnePart(parts, name)!;
     base.parts = [recFromExtracted(merged, `${key}#0`, lookup, notes.filter((n) => n.kind !== "multi-outer"), key)];
     if (parts.length > 1) base.warnings.push(`${parts.length} separate pieces - nested together as one part`);
-    if (openChains.length > 0) base.warnings.push(`${openChains.length} open shape(s) ignored`);
+    if (openChains.length > 0) base.warnings.push(openChainsText(openChains, forced, false));
     return base;
   } catch (err) {
     base.error = err instanceof Error ? err.message : String(err);
@@ -364,6 +381,26 @@ export function trayItem(rec: PartRec, id: string, number: number, at: Pt, order
   return { id, placement, outer, holes: rec.holes.map((h) => xformPts(h, t0)), drawnAt: { x: 0, y: 0 }, home: -1 };
 }
 
+/** The ids of the entities a layout adds. */
+const addedIds = (commands: readonly Command[]): Set<string> => new Set(commands.flatMap((c) => (c.type === "add-entity" ? [c.entity.id] : [])));
+
+/**
+ * NF-06: the job's parts that are on the drawing now, outlined with name and quantity, so the user sees what is already
+ * in the list and what is not. A part whose shapes were deleted, or no longer close, has no mark.
+ */
+export function jobPartMarks(parts: readonly { sourceIds: string[]; name: string; qty: number }[], entities: readonly Entity[], joinTolerance?: number): HighlightMark[] {
+  const present = new Set(entities.map((e) => e.id));
+  const owner = new Map<string, (typeof parts)[number]>();
+  for (const p of parts) if (p.sourceIds.every((id) => present.has(id))) for (const id of p.sourceIds) owner.set(id, p);
+  if (owner.size === 0) return [];
+  return extractPartsWithDiagnostics([...entities], new Set(owner.keys()), { joinTolerance }).parts.flatMap((x) => {
+    const p = owner.get(x.outerSourceIds[0] ?? "");
+    if (!p) return [];
+    const b = bounds(x.outer);
+    return [{ at: { x: b.minX, y: b.maxY }, label: `${p.name} \u00d7${p.qty}`, outline: simplifyOutline(x.outer), tone: "info" as const }];
+  });
+}
+
 const plugin: PluginModule = {
   async activate(sketchor) {
     let unit: DisplayUnitInfo = { unit: "mm", perMm: 1, label: "mm" };
@@ -427,6 +464,9 @@ const plugin: PluginModule = {
       for (let i = profiles.length + 1; ; i++) if (!profiles.some((x) => x.id === `m${i}`)) return `m${i}`;
     };
 
+    /** RN-52: the panel language the user picked; "" follows the system. The panel translates - everything here stays English. */
+    let language = parseNestLanguage(await sketchor.storage.get(KEY_LANGUAGE).catch(() => undefined));
+
     let lastNest: LastNest | null = null;
     /**
      * Manual nesting: every part drawn on the layout tab (sheets and the "To
@@ -443,6 +483,8 @@ const plugin: PluginModule = {
       trayTop: number;
       trayWidth: number;
       trayTitled: boolean;
+      /** Every entity this nest drew on the layout tab. */
+      drawn: Set<string>;
       labelHeight: number;
     } | null = null;
     let lastManual: ManualReadResult | null = null;
@@ -653,7 +695,13 @@ const plugin: PluginModule = {
         };
       });
 
-    const persistJob = () => void sketchor.storage.set(KEY_JOB, job).catch(() => undefined);
+    let markedParts: readonly JobPart[] = job.parts;
+    const persistJob = () => {
+      void sketchor.storage.set(KEY_JOB, job).catch(() => undefined);
+      if (markedParts === job.parts) return;
+      markedParts = job.parts;
+      void checkManual();
+    };
     const persistCustom = () => void sketchor.storage.set(KEY_CUSTOM, custom).catch(() => undefined);
     const persistFiles = () =>
       void sketchor.storage
@@ -718,6 +766,14 @@ const plugin: PluginModule = {
       if (prof && m) return { feedRateMmPerMin: m.feedMmPerMin, pierceTimeSec: m.pierceSec, rapidMmPerMin: profileMotionMm(prof).rapidMmPerMin || FALLBACK_RAPID_MM_PER_MIN, source: "profile" };
       return resolveCutSpeeds(job.machine, job.params, cutTableRowFor(row, CUT_TABLE));
     };
+    /** How the machine moves at these speeds: the machine file's own values, or plain length / feed when there is none. */
+    const motionOf = (speeds: CutSpeeds): { motion: MachineMotion; loadSec: number } => {
+      const base = { feedMmPerMin: speeds.feedRateMmPerMin, rapidMmPerMin: speeds.rapidMmPerMin, pierceSec: speeds.pierceTimeSec };
+      const prof = speeds.source === "profile" ? activeProfile() : null;
+      if (!prof) return { motion: { ...base, cutAccel: 0, rapidAccel: 0, headLiftSec: 0 }, loadSec: 0 };
+      const mo = profileMotionMm(prof);
+      return { motion: { ...base, cutAccel: mo.cutAccel, rapidAccel: mo.rapidAccel, headLiftSec: mo.headLiftSec, cornerAngleDeg: mo.cornerAngleDeg, smallHoleMm: mo.smallHoleMm, smallHoleFeedPct: mo.smallHoleFeedPct }, loadSec: mo.sheetLoadSec };
+    };
     /**
      * One sheet's machine time. With a machine file: acceleration, corner
      * stops, small-hole feed, head lift and the sheet load/unload time
@@ -726,11 +782,8 @@ const plugin: PluginModule = {
     const sheetTimeSec = (placements: LastNestPlacement[], i: number, row: StockRow | undefined): number | null => {
       const speeds = speedsForStock(row);
       if (!speeds) return null;
-      const features = sheetCutPlan(placements, i).features;
-      const prof = speeds.source === "profile" ? activeProfile() : null;
-      if (!prof) return cutTimeSec(toolpathPreview(features).stats, speeds);
-      const mo = profileMotionMm(prof);
-      return machineTimeSec(features, { feedMmPerMin: speeds.feedRateMmPerMin, rapidMmPerMin: speeds.rapidMmPerMin, pierceSec: speeds.pierceTimeSec, cutAccel: mo.cutAccel, rapidAccel: mo.rapidAccel, headLiftSec: mo.headLiftSec, cornerAngleDeg: mo.cornerAngleDeg, smallHoleMm: mo.smallHoleMm, smallHoleFeedPct: mo.smallHoleFeedPct }).totalSec + mo.sheetLoadSec;
+      const { motion, loadSec } = motionOf(speeds);
+      return machineTimeSec(sheetCutPlan(placements, i).features, motion).totalSec + loadSec;
     };
 
     /** The built-in estimate for the job as set up now, shown greyed in the blank speed fields so the user sees what "blank" means. */
@@ -797,6 +850,7 @@ const plugin: PluginModule = {
         };
       });
       return {
+        language,
         job,
         status: ready.fields,
         canCalculate: ready.canCalculate && !running,
@@ -887,6 +941,7 @@ const plugin: PluginModule = {
       else if (patch.commonLine === false) delete next.commonLine;
       if (patch.leadIn === "arc") next.leadIn = "arc";
       else if (patch.leadIn === "line") delete next.leadIn;
+      if (patch.joinTolerance !== undefined) { const t = Math.max(0, Math.min(MAX_JOIN_TOLERANCE, num(patch.joinTolerance))); if (t > 0) next.joinTolerance = t; else delete next.joinTolerance; }
       if (typeof patch.postId === "string" && (builtinPost(patch.postId) || custom.posts.some((p) => p.id === patch.postId))) {
         if (patch.postId === DEFAULT_POST_ID) delete next.postId;
         else next.postId = patch.postId;
@@ -897,7 +952,10 @@ const plugin: PluginModule = {
       }
       // NT-02: a machine file fills the machine, bed and kerf (for the material and thickness) so the nest spaces parts the way that machine cuts.
       if (next.profileId && (patch.profileId !== undefined || patch.material !== undefined || patch.thickness !== undefined)) applyProfile(next);
+      const reread = next.joinTolerance !== job.joinTolerance;
       job = next;
+      // The tolerance decides which outlines close, so every drawing is read again with it.
+      if (reread) for (const set of [files, groupFiles]) for (const [k, f] of set) if (f.text) set.set(k, loadDxfFile(f.key, f.name, f.text, f.unit, job.joinTolerance));
       persistJob();
     };
 
@@ -940,9 +998,8 @@ const plugin: PluginModule = {
     });
     // NF-03b: mark where a selected outline fails to close (the host only shows them while this panel is open).
     const markOpenEnds = (openChains: OpenChainInfo[]) => {
-      // The host keeps one set of marks per plugin: on the nest layout tab those are the manual-nesting flags.
-      if (openChains.length === 0 && manualShown) return;
-      void sketchor.ui.highlight(openChainMarks(openChains, (mm) => fmtMm(mm, job.outputUnit))).catch(() => undefined);
+      openMarks = openChainMarks(openChains, (mm) => fmtMm(mm, job.outputUnit));
+      showMarks();
     };
     void sketchor.selection.onChange(async () => {
       const selection = await sketchor.selection.read();
@@ -1163,6 +1220,7 @@ const plugin: PluginModule = {
         trayTop: trayPlan.bottom - TRAY_GAP,
         trayWidth,
         trayTitled: tray.length > 0,
+        drawn: addedIds(layout),
         labelHeight: titleH,
       };
       lastManual = null;
@@ -1229,11 +1287,12 @@ const plugin: PluginModule = {
           ? runs.map((run, ri) => ({
               title: `${run.label} - sheet ${fmt(run.job.sheet.w * MM_PER_IN)} × ${fmt(run.job.sheet.h * MM_PER_IN)} - kerf ${fmtFine(jobParamsMm(run.job).kerf)}`,
               sheets: sheetLabels.filter((_, i) => (sheetRun[i] ?? 0) === ri),
+              sheetIndices: sheetLabels.flatMap((_, i) => ((sheetRun[i] ?? 0) === ri ? [i] : [])),
               parts: run.job.parts
                 .filter((jp) => jp.qty > 0 && run.recs.has(jp.key))
                 .map((jp) => {
                   const placedN = result.placed.filter((pl) => pl.partId === jp.key && (sheetRun[pl.sheet] ?? 0) === ri).length;
-                  return { name: run.recs.get(jp.key)!.name, ordered: jp.qty, placed: placedN, unplaced: Math.max(0, jp.qty - placedN) };
+                  return { key: jp.key, name: run.recs.get(jp.key)!.name, ordered: jp.qty, placed: placedN, unplaced: Math.max(0, jp.qty - placedN) };
                 }),
             }))
           : undefined,
@@ -1313,24 +1372,28 @@ const plugin: PluginModule = {
      * NF-08: the last nest with every part where it now is on the layout tab,
      * so the report, DXF, G-code and toolpath show and cut what the user sees
      * after dragging or rotating parts. Cutting times are worked out again for
-     * the moved parts. The active tab must be the nest layout; otherwise (or
-     * with nothing moved) this is the nest as calculated.
+     * the moved parts. From another tab the layout is taken as it was when
+     * last seen (every edit there is read as it happens).
      */
     const currentNest = async (): Promise<LastNest | null> => {
       const ln = lastNest;
       if (!ln || !manual) return ln;
       const model = await sketchor.document.read();
-      const r = readNow(model.entities);
-      if (!r.found) {
+      let r = readNow(model.entities);
+      if (!r.found && lastManual) {
+        r = lastManual;
+        if (r.changed) notify("The nest layout tab isn't the active tab - using the layout as it was last seen there.");
+      } else if (!r.found) {
         notify("The nest layout tab isn't the active tab - using the nest as calculated. Switch to it to include parts you moved there.");
         return ln;
       }
       const red = r.issues.filter((i) => i.tone === "error").length;
       if (red > 0) notify(`${red} part${red === 1 ? " is" : "s are"} flagged red on the layout (overlapping or off the sheet) - fix ${red === 1 ? "it" : "them"} before cutting.`, true);
+      if (r.extra > 0) notify(`${r.extra} shape${r.extra === 1 ? "" : "s"} added by hand on the sheets ${r.extra === 1 ? "is" : "are"} not in the nest - the report and the cutting files leave ${r.extra === 1 ? "it" : "them"} out. Add the part to the job and nest again, or use the tray.`, true);
       if (!r.changed) return ln;
-      notify(`Using the layout as edited on the canvas (${r.moved} moved${r.deleted ? `, ${r.deleted} removed` : ""}).`);
+      notify(`Using the layout as edited on the canvas (${r.moved} moved${r.deleted ? `, ${r.deleted} removed` : ""}${r.reshaped ? `, ${r.reshaped} reshaped` : ""}).`);
       const placements = r.placements;
-      const cutOf = (p: LastNestPlacement) => manual?.recs.get(p.partId);
+      const cutOf = (p: LastNestPlacement) => p.cut ?? manual?.recs.get(p.partId);
       const sheets = ln.metrics.sheets.map((m, i) => {
         const on = placements.filter((p) => p.sheet === i);
         const net = on.reduce((n, p) => n + p.area, 0);
@@ -1352,6 +1415,17 @@ const plugin: PluginModule = {
         ...ln,
         placements,
         countFromPlacements: true,
+        ...(ln.groupSections
+          ? {
+              groupSections: ln.groupSections.map((g) => ({
+                ...g,
+                parts: g.parts.map((part) => {
+                  const placedNow = placements.filter((p) => p.partId === part.key && g.sheetIndices?.includes(p.sheet)).length;
+                  return { ...part, placed: placedNow, unplaced: Math.max(0, part.ordered - placedNow) };
+                }),
+              })),
+            }
+          : {}),
         metrics: { ...ln.metrics, sheets, totalUtilisation: util, totalCuttingTimeSec: total },
         summary: ln.summary
           ? {
@@ -1374,7 +1448,15 @@ const plugin: PluginModule = {
     const readNow = (entities: readonly Entity[]): ManualReadResult => {
       const m = manual!;
       const doc = new Map(entities.map((e) => [e.id, e] as const));
-      return readManualNest(m.instances, m.sheets, doc, { gap: lastGap ?? jobParamsMm(job).spacing, ordered: m.ordered });
+      return readManualNest(m.instances, m.sheets, doc, { gap: lastGap ?? jobParamsMm(job).spacing, ordered: m.ordered, drawn: m.drawn, measure });
+    };
+
+    /** A part that was reshaped on the layout: its outline, area and cut length from the entities as they are. */
+    const measure = (entities: Entity[]): MeasuredPart | null => {
+      const { parts, openChains } = extractPartsWithDiagnostics(entities, new Set(entities.map((e) => e.id)), { joinTolerance: job.joinTolerance, singlePart: true });
+      const p = openChains.length === 0 ? mergeIntoOnePart(parts, "part") : null;
+      if (!p) return null;
+      return { outer: p.outer, holes: p.holes, area: p.netArea ?? Math.max(0, polygonArea(p.outer) - p.holes.reduce((s, h) => s + polygonArea(h), 0)), cutLength: p.cutLength, pierceCount: p.pierceCount };
     };
 
     /**
@@ -1384,16 +1466,31 @@ const plugin: PluginModule = {
      * is still to nest. The flags are host highlights - never undo steps.
      */
     let manualTimer: ReturnType<typeof setTimeout> | null = null;
-    let manualShown = false;
+    /**
+     * The host keeps one set of marks per plugin, on the tab that was active
+     * when they were set: on the nest layout tab these are the manual-nesting
+     * flags; on a drawing, the parts already in the job (NF-06) with the open
+     * ends of the selection on top.
+     */
+    let manualMarks: HighlightMark[] | null = null;
+    let openMarks: HighlightMark[] = [];
+    let jobMarks: HighlightMark[] = [];
+    const showMarks = () => void sketchor.ui.highlight(openMarks.length === 0 && manualMarks ? manualMarks : [...openMarks, ...jobMarks]).catch(() => undefined);
+    const markJobParts = async (entities?: readonly Entity[]) => {
+      const linked = job.mode === "groups" ? [] : job.parts.filter((p) => p.sourceIds.length > 0);
+      jobMarks = linked.length > 0 ? jobPartMarks(linked.map((p) => ({ sourceIds: p.sourceIds, qty: p.qty, name: p.name ?? fileRecFor(p.key)?.rec.name ?? "" })), entities ?? (await sketchor.document.read()).entities, job.joinTolerance) : [];
+      showMarks();
+    };
     const checkManual = async (entities?: readonly Entity[]) => {
-      if (!manual) return;
       const ents = entities ?? (await sketchor.document.read()).entities;
-      if (!manual) return;
-      const r = readNow(ents);
-      if (!r.found) return; // another tab: leave the marks with the layout tab
+      const r = manual && readNow(ents);
+      if (!r?.found) {
+        manualMarks = null;
+        return markJobParts(ents);
+      }
       lastManual = r;
-      manualShown = r.issues.length > 0;
-      void sketchor.ui.highlight(issueMarks(r.issues)).catch(() => undefined);
+      manualMarks = issueMarks(r.issues);
+      showMarks();
       post({ type: "manual", ...manualView(r) });
     };
     const manualView = (r: ManualReadResult) => ({
@@ -1410,11 +1507,19 @@ const plugin: PluginModule = {
       extra: r.counts.filter((c) => c.placed > c.ordered).map((c) => ({ name: c.name, n: c.placed - c.ordered })),
       sheets: r.perSheet.map((p) => ({ sheet: p.sheet + 1, parts: p.parts, qty: manual?.sheets.find((x) => x.sheet === p.sheet)?.indices.length ?? 1 })),
     });
+    let pending: readonly Entity[] | null = null;
+    const onLayout = (entities: readonly Entity[]) => !!manual && entities.some((e) => manual!.drawn.has(e.id));
     void sketchor.document.onChange((model) => {
-      if (!manual) return;
       if (manualTimer) clearTimeout(manualTimer);
+      // An edit made just before switching tabs is still waiting for its turn: read it now, or the report would miss it.
+      if (pending && onLayout(pending) && !onLayout(model.entities)) {
+        const r = readNow(pending);
+        if (r.found) lastManual = r;
+      }
+      pending = model.entities;
       manualTimer = setTimeout(() => {
         manualTimer = null;
+        pending = null;
         void checkManual(model.entities);
       }, 120);
     });
@@ -1457,6 +1562,7 @@ const plugin: PluginModule = {
       m.trayTitled = true;
       m.trayTop = plan.bottom - TRAY_GAP;
       m.instances.push(...items);
+      for (const id of addedIds(commands)) m.drawn.add(id);
       await sketchor.document.apply(commands);
       notify(`${n} × ${rec.name} added to the tray below the sheets - drag ${n === 1 ? "it" : "them"} onto a sheet.`);
     };
@@ -1505,7 +1611,7 @@ const plugin: PluginModule = {
             return out;
           });
         });
-      return buildCutPlan(gp, { kerf: lastSheetKerf[sheetIndex] ?? jobParamsMm(job).kerf, tabs: job.tabCount ? { count: job.tabCount, width: job.tabWidth ?? DEFAULT_TAB_WIDTH_MM } : undefined, leadIn: job.leadIn ?? "line", ...(job.commonLine ? { commonLine: true } : {}) });
+      return buildCutPlan(gp, { kerf: lastSheetKerf[sheetIndex] ?? jobParamsMm(job).kerf, tabs: job.tabCount ? { count: job.tabCount, width: job.tabWidth ?? DEFAULT_TAB_WIDTH_MM } : undefined, leadIn: job.leadIn ?? "line", ...(job.commonLine ? { commonLine: true } : {}), joinTolerance: job.joinTolerance ?? DEFAULT_JOIN_TOLERANCE });
     };
 
     /** N-43: one sheet's cut order, pierces and dashed rapids, in a tab of its own so the result drawing is never touched. */
@@ -1523,6 +1629,31 @@ const plugin: PluginModule = {
       await sketchor.app.openDocumentTab(`Toolpath – ${label}`, [outline, title, ...entities].map((e) => add(e)));
       const fmt = (mm: number) => fmtMm(mm, job.outputUnit);
       notify(`${label}: ${stats.contours} cut${stats.contours === 1 ? "" : "s"}, ${stats.pierces} pierce${stats.pierces === 1 ? "" : "s"} - ${fmt(stats.cutLength)} cut, ${fmt(stats.rapidLength)} of rapids.`);
+    };
+
+    /** N-43: the same cut plan and the same clock as the sheet's cutting time, for the panel to play back. */
+    const playToolpath = async (msg: Record<string, unknown>) => {
+      const ln = await currentNest();
+      if (!ln) return fail("Nothing to preview - nest some parts first.");
+      const sheetIndex = typeof msg.sheetIndex === "number" ? msg.sheetIndex : 0;
+      const sheet = ln.sheets[sheetIndex];
+      if (!sheet) return fail("That sheet no longer exists - nest again.");
+      const speeds = speedsForStock(lastStock[sheet.stockIndex] as StockRow | undefined);
+      if (!speeds) return fail("No feed rate - pick a machine file or enter the feed to get a cutting time.");
+      const plan = sheetCutPlan(ln.placements, sheetIndex);
+      const { motion, loadSec } = motionOf(speeds);
+      const p = toolpathPlayback(plan.features, motion, { loadSec, tolerance: Math.max(sheet.width, sheet.height) / 20000 });
+      const r2 = (v: number) => Math.round(v * 100) / 100;
+      await sketchor.ui.postMessage({
+        type: "toolpath-play",
+        label: ln.sheetLabels[sheetIndex],
+        w: sheet.width,
+        h: sheet.height,
+        contours: p.contours,
+        total: p.totalSec,
+        start: loadSec,
+        steps: p.steps.map((s) => [s.kind, s.feature, s.sec, s.points.flatMap((q) => [r2(q.x), r2(q.y)])]),
+      });
     };
 
     const exportGcode = async (msg: Record<string, unknown>) => {
@@ -1558,9 +1689,15 @@ const plugin: PluginModule = {
 
       if (type === "ready") {
         await pushInit();
+        void checkManual();
         // NF-08: the autosave folder the Load Planner also uses.
         void sketchor.ui.printFolder().then((folder) => sketchor.ui.postMessage({ type: "print-folder", folder })).catch(() => undefined);
         return;
+      }
+      if (type === "set-language") {
+        language = parseNestLanguage(msg.language);
+        void sketchor.storage.set(KEY_LANGUAGE, language).catch(() => undefined);
+        return void (await pushView());
       }
       if (type === "pick-print-folder") {
         // Runs inside the panel's click, which is what lets the host open the OS folder picker.
@@ -1602,7 +1739,8 @@ const plugin: PluginModule = {
         persistJob();
         persistFiles();
         await pushView();
-        notify(`${added} added, ${parts.length - added} already in the list - ${job.parts.length} part(s) in the job.${openChains.length > 0 ? ` ${openChains.length} open shape(s) skipped.` : ""}`);
+        const loose = untiedJoints(entities, model.constraints, new Set(parts.flatMap((p) => p.sourceIds)), job.joinTolerance);
+        notify(`${added} added, ${parts.length - added} already in the list - ${job.parts.length} part(s) in the job.${openChains.length > 0 ? ` ${openChains.length} open shape(s) skipped.` : ""}${loose > 0 ? ` ${loose} corner(s) only touch: with no constraint holding them, changing a size can open the outline.` : ""}`);
         return;
       }
 
@@ -1933,6 +2071,7 @@ const plugin: PluginModule = {
 
       if (type === "export-dxf") return void (await exportDxf(msg));
       if (type === "export-gcode") return void (await exportGcode(msg));
+      if (type === "play-toolpath") return void (await playToolpath(msg));
       if (type === "preview-toolpath") return void (await previewToolpath(msg));
       if (type === "post-save") {
         // N-42: the panel's profile editor. A built-in is saved as a custom copy; the user's own is replaced.

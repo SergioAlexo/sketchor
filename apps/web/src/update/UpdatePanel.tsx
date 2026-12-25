@@ -8,6 +8,9 @@ import {
   setAutoUpdate,
   useUpdate,
 } from "./updateService";
+import { isAndroidApp } from "../android/androidBridge";
+import { t } from "../i18n";
+import { useGpuDrawing } from "../viewport/gpu/gpuDrawing";
 import { isMetricsConfigured, setMetricsEnabled, useMetrics } from "../metrics/metrics";
 
 /**
@@ -29,18 +32,19 @@ import { isMetricsConfigured, setMetricsEnabled, useMetrics } from "../metrics/m
  */
 
 function formatMb(bytes: number): string {
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return t("update.mb", { size: (bytes / 1024 / 1024).toFixed(1) });
 }
 
 /** "12.4 MB of 31.0 MB (40%)" — degrades gracefully when there's no total. */
 function progressText(received: number, total: number | null): string {
   if (!total) return formatMb(received);
-  return `${formatMb(received)} of ${formatMb(total)} (${Math.round((received / total) * 100)}%)`;
+  return t("update.progress", { received: formatMb(received), total: formatMb(total), percent: Math.round((received / total) * 100) });
 }
 
 export function UpdateButton({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   const { phase, version, notes, channel, received, total, message, autoUpdate } = useUpdate();
   const metricsEnabled = useMetrics((s) => s.enabled);
+  const { enabled: gpuOn, failed: gpuFailed, setEnabled: setGpuOn } = useGpuDrawing();
   const busy = phase === "checking" || phase === "downloading" || phase === "installing";
   const downloaded = phase === "downloaded";
 
@@ -50,10 +54,10 @@ export function UpdateButton({ open, onToggle }: { open: boolean; onToggle: () =
         className={`action action-labeled ${phase === "available" || downloaded ? "update-ready" : ""}`}
         title={
           downloaded
-            ? `Sketchor ${version} is downloaded — click to restart into it`
+            ? t("update.downloaded", { version: version ?? "" })
             : phase === "available"
-              ? `Sketchor ${version} is available — click to update`
-              : `Check for updates (you have ${currentVersion()})`
+              ? t("update.available", { version: version ?? "" })
+              : t("update.check", { version: currentVersion() })
         }
         data-testid="check-updates"
         onClick={() => {
@@ -77,13 +81,13 @@ export function UpdateButton({ open, onToggle }: { open: boolean; onToggle: () =
         <span className="action-label">
           {busy
             ? phase === "checking"
-              ? "Checking..."
-              : "Updating..."
+              ? t("update.checking")
+              : t("update.updating")
             : downloaded
-              ? `Restart for ${version}`
+              ? t("update.restart", { version: version ?? "" })
               : phase === "available"
-                ? `Update to ${version}`
-                : "Check for updates"}
+                ? t("update.updateTo", { version: version ?? "" })
+                : t("update.checkLabel")}
         </span>
         {(phase === "available" || downloaded) && <span className="update-dot" />}
       </button>
@@ -94,22 +98,22 @@ export function UpdateButton({ open, onToggle }: { open: boolean; onToggle: () =
 
           {phase === "available" ? (
             <>
-              <div className="update-headline">Version {version} is available</div>
+              <div className="update-headline">{t("update.versionAvailable", { version: version ?? "" })}</div>
               {notes && <div className="update-notes">{notes}</div>}
               <button
                 className="update-primary"
                 data-testid="update-now"
                 onClick={() => void applyUpdate()}
               >
-                {channel === "install" ? "Update now" : "Open download page"}
+                {channel === "install" ? t("update.now") : t("update.openPage")}
               </button>
               {channel === "install" && (
-                <div className="update-sub">Downloads, installs and restarts Sketchor.</div>
+                <div className="update-sub">{t("update.nowNote")}</div>
               )}
             </>
           ) : phase === "downloading" ? (
             <>
-              <div className="update-headline">Downloading {version}...</div>
+              <div className="update-headline">{t("update.downloading", { version: version ?? "" })}</div>
               <div className="update-progress">
                 <div
                   className="update-progress-fill"
@@ -120,33 +124,33 @@ export function UpdateButton({ open, onToggle }: { open: boolean; onToggle: () =
             </>
           ) : downloaded ? (
             <>
-              <div className="update-headline">Version {version} is ready to install</div>
+              <div className="update-headline">{t("update.versionReady", { version: version ?? "" })}</div>
               <button className="update-primary" data-testid="update-restart" onClick={() => void applyUpdate()}>
-                Restart now
+                {t("update.restartNow")}
               </button>
               {/* It got this far unattended and then stopped, which only happens
                   when a tab is unsaved — say why rather than looking stalled. */}
               <div className="update-sub">
-                Waiting because you have unsaved work. Save your tabs, then restart to finish.
+                {t("update.waiting")}
               </div>
             </>
           ) : phase === "installing" || phase === "ready" ? (
             <>
-              <div className="update-headline">Installing {version}...</div>
-              <div className="update-sub">Sketchor will restart when it's done.</div>
+              <div className="update-headline">{t("update.installing", { version: version ?? "" })}</div>
+              <div className="update-sub">{t("update.willRestart")}</div>
             </>
           ) : phase === "checking" ? (
-            <div className="update-headline">Checking for updates...</div>
+            <div className="update-headline">{t("update.checkingUpdates")}</div>
           ) : phase === "up-to-date" ? (
             <div className="update-headline" data-testid="update-uptodate">
-              You're up to date.
+              {t("update.upToDate")}
             </div>
           ) : phase === "error" ? (
             <>
-              <div className="update-headline">Couldn't check for updates</div>
+              <div className="update-headline">{t("update.checkFailed")}</div>
               <div className="update-sub">{message}</div>
               <button className="update-primary" onClick={() => void checkForUpdates()}>
-                Try again
+                {t("update.tryAgain")}
               </button>
             </>
           ) : (
@@ -156,29 +160,39 @@ export function UpdateButton({ open, onToggle }: { open: boolean; onToggle: () =
               onClick={() => void checkForUpdates()}
               disabled={busy}
             >
-              Check for updates
+              {t("update.checkLabel")}
             </button>
           )}
 
           {/* Only the desktop build can install anything by itself. */}
-          {isTauri() && (
-            <label className="update-auto" title="Download and install new versions on start-up">
+          {isTauri() && !isAndroidApp() && (
+            <label className="update-auto" title={t("update.autoTitle")}>
               <input
                 type="checkbox"
                 data-testid="update-auto"
                 checked={autoUpdate}
                 onChange={(e) => setAutoUpdate(e.target.checked)}
               />
-              Update automatically
+              {t("update.auto")}
             </label>
           )}
+
+          <label className="update-auto" title={gpuFailed ? t("gpu.failed", { reason: gpuFailed }) : t("gpu.title")}>
+            <input
+              type="checkbox"
+              data-testid="gpu-drawing"
+              checked={gpuOn}
+              onChange={(e) => setGpuOn(e.target.checked)}
+            />
+            {gpuFailed ? t("gpu.unavailable") : t("gpu.label")}
+          </label>
 
           {/* The usage-statistics switch lives here because this popover is
               the closest thing to a settings panel; see metrics/metrics.ts. */}
           {isMetricsConfigured() && (
             <label
               className="update-auto"
-              title="Send anonymous usage statistics (which features get used, app version, OS). Never drawings or file names."
+              title={t("metrics.title")}
             >
               <input
                 type="checkbox"
@@ -186,7 +200,7 @@ export function UpdateButton({ open, onToggle }: { open: boolean; onToggle: () =
                 checked={metricsEnabled}
                 onChange={(e) => setMetricsEnabled(e.target.checked)}
               />
-              Send anonymous usage statistics
+              {t("metrics.send")}
             </label>
           )}
         </div>
@@ -207,13 +221,13 @@ export function UpdateBanner() {
     return (
       <div className="update-banner" data-testid="update-banner">
         <span className="update-banner-text">
-          Sketchor {version} is downloaded — restart to finish. Save your tabs first.
+          {t("update.bannerDownloaded", { version: version ?? "" })}
         </span>
         <button className="update-primary" data-testid="banner-restart" onClick={() => void applyUpdate()}>
-          Restart now
+          {t("update.restartNow")}
         </button>
         <button className="update-later" onClick={dismissUpdate}>
-          Later
+          {t("update.later")}
         </button>
       </div>
     );
@@ -224,19 +238,19 @@ export function UpdateBanner() {
       {busy ? (
         <span className="update-banner-text">
           {phase === "downloading"
-            ? `Downloading Sketchor ${version} — ${progressText(received, total)}`
-            : `Installing Sketchor ${version} — the app will restart.`}
+            ? t("update.bannerDownloading", { version: version ?? "", progress: progressText(received, total) })
+            : t("update.bannerInstalling", { version: version ?? "" })}
         </span>
       ) : (
         <>
           <span className="update-banner-text">
-            Sketchor {version} is available (you have {currentVersion()}).
+            {t("update.bannerAvailable", { version: version ?? "", current: currentVersion() })}
           </span>
           <button className="update-primary" data-testid="banner-update-now" onClick={() => void applyUpdate()}>
-            {channel === "install" ? "Update now" : "Download"}
+            {channel === "install" ? t("update.now") : t("update.download")}
           </button>
           <button className="update-later" onClick={dismissUpdate}>
-            Later
+            {t("update.later")}
           </button>
         </>
       )}

@@ -1,3 +1,4 @@
+import { printPage } from "../android/androidBridge";
 import {
   autosaveEnabled,
   autosaveFolderLabel,
@@ -8,6 +9,7 @@ import {
   standalonePrintDocument,
   supportsAutosave,
 } from "../io/autosaveFolder";
+import { t } from "../i18n";
 
 const PRINT_ROOT_ID = "sketchor-print-root";
 
@@ -67,22 +69,22 @@ export function printHtml(bodyHtml: string, options: PrintOptions = {}): void {
   const title = options.fileName?.trim() || `Sketchor print ${new Date().toISOString().slice(0, 10)}`;
   const canSave = supportsAutosave();
   const folder = autosaveFolderLabel();
-  const kind = options.pdf ? "PDF" : "standalone HTML file";
+
   const autosave = `
-    <label class="print-autosave" title="Also write the sheet into a folder, as a ${kind}">
+    <label class="print-autosave" title="${t(options.pdf ? "print.autosavePdfTitle" : "print.autosaveHtmlTitle")}">
       <input type="checkbox" id="sketchor-print-autosave"${autosaveEnabled() && folder ? " checked" : ""}>
-      <span>Save a ${options.pdf ? "PDF" : "copy"}</span>
+      <span>${t(options.pdf ? "print.savePdf" : "print.saveCopy")}</span>
     </label>
-    <button type="button" class="btn ghost sm" id="sketchor-print-folder">${folder ? escapeHtml(folder) : "Choose folder…"}</button>
+    <button type="button" class="btn ghost sm" id="sketchor-print-folder">${folder ? escapeHtml(folder) : t("print.chooseFolder")}</button>
     <span class="print-save-note" id="sketchor-print-note"></span>`;
 
   root.innerHTML = `
     <div class="print-preview-bar">
-      <span>Print preview</span>
+      <span>${t("print.preview")}</span>
       <div class="print-preview-actions">
         ${canSave ? autosave : ""}
-        <button type="button" class="btn ghost" id="sketchor-print-close">Close</button>
-        <button type="button" class="btn primary" id="sketchor-print-go">Print…</button>
+        <button type="button" class="btn ghost" id="sketchor-print-close">${t("common.close")}</button>
+        <button type="button" class="btn primary" id="sketchor-print-go">${t("print.go")}</button>
       </div>
     </div>
     <div class="print-preview-page"><div class="print-preview-sheet">${bodyHtml}</div></div>
@@ -116,7 +118,7 @@ export function printHtml(bodyHtml: string, options: PrintOptions = {}): void {
     const picked = await pickAutosaveFolder();
     if (!picked) return;
     folderBtn.textContent = picked;
-    say(`Copies go to “${picked}”`);
+    say(t("print.copiesGoTo", { folder: picked }));
   });
 
   const cleanup = () => closePreview(root);
@@ -129,11 +131,11 @@ export function printHtml(bodyHtml: string, options: PrintOptions = {}): void {
       const outcome = options.pdf
         ? await saveToAutosaveFolder(safeFileName(title, "pdf"), options.pdf)
         : await saveToAutosaveFolder(safeFileName(title), standalonePrintDocument(bodyHtml, title));
-      if (outcome.ok) say(`Saved ${outcome.file} to “${outcome.folder}”`);
+      if (outcome.ok) say(t("print.saved", { file: outcome.file, folder: outcome.folder }));
       else say(outcome.message, true);
       if (!outcome.ok && outcome.reason !== "no-folder") return; // let them see why before printing
     }
-    window.print();
+    if (!printPdfFrame(root)) printPage(title);
   });
 
   escHandler = (e: KeyboardEvent) => {
@@ -146,6 +148,24 @@ export function printHtml(bodyHtml: string, options: PrintOptions = {}): void {
     cleanup();
   };
   window.addEventListener("afterprint", afterprint);
+}
+
+/**
+ * A body that shows its PDF in a frame of this id is printed from the PDF: every sheet at its own paper size. Printing
+ * the page around it would give the viewer as it looks on screen - its first sheet, cut off, with the toolbar.
+ */
+export const PDF_FRAME_ID = "sketchor-print-pdf";
+
+function printPdfFrame(root: HTMLElement): boolean {
+  const frame = root.querySelector<HTMLIFrameElement>(`#${PDF_FRAME_ID}`);
+  if (!frame?.contentWindow || !navigator.pdfViewerEnabled) return false;
+  try {
+    frame.contentWindow.focus();
+    frame.contentWindow.print();
+    return true;
+  } catch {
+    return false; // a viewer that keeps its window to itself: the page, as before
+  }
 }
 
 export function escapeHtml(s: string): string {

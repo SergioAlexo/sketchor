@@ -1,6 +1,8 @@
-import type { Entity, PolylineEntity } from "./entities";
+import type { Entity, HatchEntity, HatchLoop, PolylineEntity } from "./entities";
+import { edgeEntity, loopPolygon } from "./hatch/loops";
+import { pointInPolygon } from "./regions";
 import { arcSweep, dist, type Point } from "./geometry";
-import { exactPathOf, curveLength, type XCurve, type XPath } from "./intersect";
+import { exactPathOf, curveEnd, curveLength, curveStart, type XCurve, type XPath } from "./intersect";
 import { ellipseSweep, minorAxisOf, tessellateEllipse } from "./ellipse";
 import { nurbsDomain, nurbsEval, tessellateNurbs } from "./nurbs";
 import { simplifyPolylineEntity } from "./simplify";
@@ -91,8 +93,50 @@ export function entityLength(entity: Entity): number | null {
   return sum;
 }
 
+/** Signed area of a boundary loop from its exact edges, each taken in whichever direction continues the chain. */
+function loopArea(loop: HatchLoop): number {
+  const edges = loop.edges.map((e) => exactPathOf(edgeEntity(e))?.curves ?? []).filter((c) => c.length > 0);
+  if (edges.length === 0) return 0;
+  const ends = (c: XCurve[]): [Point, Point] => [curveStart(c[0]), curveEnd(c[c.length - 1])];
+  let sum = 0;
+  let first: Point | null = null;
+  let last: Point | null = null;
+  edges.forEach((curves, i) => {
+    let [a, b] = ends(curves);
+    let flip: boolean;
+    if (last) flip = dist(last, b) < dist(last, a);
+    else if (edges.length > 1) {
+      // The first edge should END where the next one starts.
+      const next = ends(edges[i + 1]);
+      const near = (p: Point) => Math.min(dist(p, next[0]), dist(p, next[1]));
+      flip = near(a) < near(b);
+    } else flip = false;
+    if (flip) [a, b] = [b, a];
+    if (last) sum += cross(last, a) / 2; // bridges a gap between edges (nothing when they meet)
+    for (const c of curves) sum += (flip ? -1 : 1) * greenTerm(c);
+    first ??= a;
+    last = b;
+  });
+  return sum + cross(last!, first!) / 2;
+}
+
+/** The painted area of a hatch: its boundary loops with islands taken out as its island style says. */
+export function hatchArea(h: HatchEntity): number | null {
+  const loops = h.loops.map((loop) => ({ loop, poly: loopPolygon(loop, 0.05) })).filter((l) => l.poly.length >= 3);
+  if (loops.length === 0) return null;
+  let total = 0;
+  for (const { loop, poly } of loops) {
+    const samples = [poly[0], poly[Math.floor(poly.length / 3)], poly[Math.floor((2 * poly.length) / 3)]];
+    const depth = samples.map((s) => loops.reduce((n, o) => (o.poly !== poly && pointInPolygon(s, o.poly) ? n + 1 : n), 0)).sort((a, b) => a - b)[1];
+    const sign = h.style === "normal" ? (depth % 2 ? -1 : 1) : depth === 0 ? 1 : depth === 1 && h.style === "outer" ? -1 : 0;
+    total += sign * Math.abs(loopArea(loop));
+  }
+  return total;
+}
+
 /** Area enclosed by a single closed entity (circle, closed polyline/ellipse/spline), or null if it isn't one. */
 export function entityArea(entity: Entity): number | null {
+  if (entity.type === "hatch") return hatchArea(entity);
   if (entity.type !== "circle" && entity.type !== "polyline" && entity.type !== "ellipse" && entity.type !== "spline") return null;
   const path = exactPathOf(entity);
   if (!path || !path.closed) return null;

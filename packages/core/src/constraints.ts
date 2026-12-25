@@ -23,7 +23,17 @@ export interface PointRef {
   index?: number;
 }
 
-export type Constraint =
+/** SK-05: flags any constraint may carry. */
+export interface ConstraintFlags {
+  /** `false` = kept in the drawing but left out of solving ("what if I drop this one?"). Absent = active. */
+  active?: false;
+  /** `true` = no glyph on the canvas. Absent = shown. */
+  hidden?: true;
+}
+
+export type Constraint = ConstraintKind & ConstraintFlags;
+
+type ConstraintKind =
   | { id: ConstraintId; type: "coincident"; a: PointRef; b: PointRef }
   | { id: ConstraintId; type: "horizontal"; entityId: EntityId }
   | { id: ConstraintId; type: "vertical"; entityId: EntityId }
@@ -33,8 +43,13 @@ export type Constraint =
   | { id: ConstraintId; type: "equal"; a: EntityId; b: EntityId }
   /** `axis` set = only the x (or y) component of b − a is held, by magnitude (a horizontal / vertical dimension). */
   | { id: ConstraintId; type: "distance"; a: PointRef; b: PointRef; value: number; axis?: "x" | "y"; expression?: string }
+  /** Of a circle or arc; on a polyline, of all its arc legs, which also stay tangent to the legs beside them (SK-15). */
   | { id: ConstraintId; type: "radius"; entityId: EntityId; value: number; expression?: string }
   | { id: ConstraintId; type: "angle"; a: EntityId; b: EntityId; value: number; expression?: string }
+  /** D-02b: the signed angle at `vertex` from `a` to `b` (a three-point angular dimension). */
+  | { id: ConstraintId; type: "anglePoints"; vertex: PointRef; a: PointRef; b: PointRef; value: number }
+  /** D-02b: the length along an arc. */
+  | { id: ConstraintId; type: "arclength"; entityId: EntityId; value: number }
   | { id: ConstraintId; type: "fix"; entityId: EntityId }
   /** Two circles/arcs share a centre. */
   | { id: ConstraintId; type: "concentric"; a: EntityId; b: EntityId }
@@ -45,9 +60,13 @@ export type Constraint =
   /** Two lines lie on the same infinite line. */
   | { id: ConstraintId; type: "collinear"; a: EntityId; b: EntityId }
   /** `point` lies somewhere on `entityId` (a line, circle or arc). */
-  | { id: ConstraintId; type: "point-on-curve"; point: PointRef; entityId: EntityId }
+  | { id: ConstraintId; type: "point-on-curve"; point: PointRef; entityId: EntityId; segment?: number /* a polyline's leg: vertex `segment` to the next, extended */ }
   /** K-01: a text or block insert is turned to `value` radians (CCW) — placement of a block as an angle. */
-  | { id: ConstraintId; type: "rotation"; entityId: EntityId; value: number };
+  | { id: ConstraintId; type: "rotation"; entityId: EntityId; value: number; expression?: string }
+  /** SK-08: the members keep their shape and their places relative to each other; together they only move and turn. */
+  | { id: ConstraintId; type: "rigid"; entityIds: EntityId[] };
+
+export const isActive = (c: Constraint): boolean => c.active !== false;
 
 let counter = 0;
 export function newConstraintId(): ConstraintId {
@@ -61,6 +80,9 @@ export function constraintEntityIds(c: Constraint): EntityId[] {
     case "coincident":
     case "distance":
       return [c.a.entityId, c.b.entityId];
+    case "anglePoints":
+      return [c.vertex.entityId, c.a.entityId, c.b.entityId];
+    case "arclength":
     case "horizontal":
     case "vertical":
     case "radius":
@@ -80,6 +102,8 @@ export function constraintEntityIds(c: Constraint): EntityId[] {
       return [c.point.entityId, c.entityId];
     case "symmetric":
       return [c.a.entityId, c.b.entityId, c.axis];
+    case "rigid":
+      return c.entityIds;
   }
 }
 
@@ -95,6 +119,8 @@ export const CONSTRAINT_LABELS: Record<Constraint["type"], string> = {
   distance: "Distance",
   radius: "Radius",
   angle: "Angle",
+  anglePoints: "Angle",
+  arclength: "Arc length",
   fix: "Fix",
   concentric: "Concentric",
   midpoint: "Midpoint",
@@ -102,4 +128,5 @@ export const CONSTRAINT_LABELS: Record<Constraint["type"], string> = {
   collinear: "Collinear",
   "point-on-curve": "Point on curve",
   rotation: "Rotation",
+  rigid: "Rigid group",
 };

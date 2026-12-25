@@ -3,8 +3,9 @@
 Status: **Phases 1-5 shipped** (raster engine, part intake, job model, panel
 rewrite, output — every RN-xx item below through RN-43 has a row in the
 progress log). Phase 6 partial: **RN-50** (CNC router checks) shipped,
-**RN-51** (screenshot OCR) and **RN-52** (panel i18n) not started (open
-questions 3/4). **RN-90** (tidy/cleanup pass) not done. Item IDs `RN-xx` are
+**RN-52** (panel in English, Ukrainian and Spanish) and **RN-90** (tidy) shipped
+2026-12-24, **RN-51** (screenshot OCR) not started (open question 3: a ~10 MB
+dependency). Item IDs `RN-xx` are
 stable — reference them in commits.
 
 Supersedes the panel part of `docs/sheet-metal-nesting-plan.md` (N-20) and
@@ -168,7 +169,7 @@ is listed under Later. The sheet calculator has four pieces:
   existing `toolpath.ts` / `computeJobMetrics`; cut length + pierces now
   match the panel KPIs. **S**
 
-### Phase 6 — Extras — 🟡 partial: RN-50 done, RN-51/52 not started
+### Phase 6 — Extras — 🟡 partial: RN-50 and RN-52 done, RN-51 not started
 
 - **RN-50 CNC router checks:** inscribed-circle Ø of every hole vs bit Ø,
   count of unreachable inside corners (> 40° turn), shown per part. **S**
@@ -177,7 +178,7 @@ is listed under Later. The sheet calculator has four pieces:
 - **RN-52 Panel i18n** — string table keyed like the reference
   (en, uk, pl, es, fr, ru). See Q4. **M**
 
-### Phase 9 — Cleanup — ❌ not started
+### Phase 9 — Cleanup — ✅ 2026-12-24
 
 - **RN-90 Tidy, don't delete:** remove only what neither engine uses any more
   (the old bbox `nest.ts`/`layout.ts` path if the panel no longer reaches it,

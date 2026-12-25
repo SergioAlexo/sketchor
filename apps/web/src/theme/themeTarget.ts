@@ -27,7 +27,12 @@ export function themeTarget(search: string, origin: string): ThemeTarget | null 
     return null;
   }
   if (u.protocol !== "https:" && u.protocol !== "http:") return null;
-  const file = decodeURIComponent(u.pathname.split("/").pop() ?? "");
+  let file = u.pathname.split("/").pop() ?? "";
+  try {
+    file = decodeURIComponent(file);
+  } catch {
+    // "%E0" on its own is a legal path but not legal UTF-8; the encoded name will do
+  }
   if (!/\.json$/i.test(file)) return null;
   return { kind: "url", url: u.href, name: file };
 }

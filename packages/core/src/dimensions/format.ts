@@ -122,7 +122,7 @@ export function measuredText(e: Pick<DimensionEntity, "kind">, st: DimStyle, mea
       } else out = toleranceText(st, st.prefix + lead + body + st.suffix);
       if (st.alt) {
         const alt = roundToStep(measure * st.altFactor, st.altRound);
-        out += ` [${st.altPrefix}${formatNumber(alt, st.altDecimals, st.zeroSuppress, st.decimalSep)}${st.altSuffix}]`;
+        out += `${st.altPlacement === "below" ? "\\X" : " "}[${st.altPrefix}${formatNumber(alt, st.altDecimals, st.zeroSuppress, st.decimalSep)}${st.altSuffix}]`;
       }
       return out;
     }
@@ -134,5 +134,8 @@ export function formatDimText(e: DimensionEntity, st: DimStyle, measure: number)
   const auto = measuredText(e, st, measure);
   let out = auto;
   if (e.textOverride !== undefined && e.textOverride !== "") out = e.textOverride.includes("<>") ? e.textOverride.split("<>").join(auto) : e.textOverride;
-  return e.driving === false && st.referenceParens ? `(${out})` : out;
+  if (e.driving !== false || !st.referenceParens) return out;
+  // The brackets go round the value, not across the dimension line.
+  const [first, ...below] = out.split("\\X");
+  return [`(${first})`, ...below].join("\\X");
 }

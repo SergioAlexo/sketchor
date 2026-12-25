@@ -4,6 +4,7 @@ import { AlignTool, ChamferTool, DivideTool, FilletTool, LengthenTool, MatchTool
 import { BlockTool } from "./blockTool";
 import { BlockBaseTool } from "./blockBaseTool";
 import { InsertTool } from "./insertTool";
+import { TableTool } from "./tableTool";
 import { AttdefTool } from "./attdefTool";
 import { HatchTool } from "./hatchTool";
 import { SplineEditTool } from "./splineEditTool";
@@ -11,7 +12,10 @@ import { CopyTool, MirrorTool, MoveTool, RotateTool, ScaleTool } from "./modifyT
 import { DimTool } from "./dimTools";
 import { LeaderAddTool, LeaderTool } from "./leaderTool";
 import { ArrayPathTool } from "./arrayPathTool";
+import { DatumTool } from "./datumTool";
 import { ToleranceTool } from "./toleranceTool";
+import { WeldTool } from "./weldTool";
+import { CurveTool } from "./curveTool";
 import { ViewportTool } from "./viewportTool";
 import { PanTool } from "./panTool";
 import { StraightenTool } from "./straightenTool";
@@ -59,6 +63,7 @@ const TOOLS: Partial<Record<ToolId, Tool>> = {
   blockbase: new BlockBaseTool(),
   insert: new InsertTool(),
   attdef: new AttdefTool(),
+  table: new TableTool(),
   dim: new DimTool("dim", "smart"),
   dimlinear: new DimTool("dimlinear", "linear"),
   dimaligned: new DimTool("dimaligned", "aligned"),
@@ -77,6 +82,9 @@ const TOOLS: Partial<Record<ToolId, Tool>> = {
   balloon: new LeaderTool("balloon"),
   leaderadd: new LeaderAddTool(),
   tolerance: new ToleranceTool(),
+  datum: new DatumTool(),
+  weld: new WeldTool(),
+  eqcurve: new CurveTool(),
   viewport: new ViewportTool(),
   pan: new PanTool(),
   select: new SelectTool(),

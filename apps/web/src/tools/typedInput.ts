@@ -54,6 +54,28 @@ export function parseLength(text: string, unit: DisplayUnit): number | null {
   return value * toMm;
 }
 
+/** Parses a new length: `40` total, `+5` / `-5` a change, `150%` of the present one. Null if it isn't one. */
+export function parseLengthChange(text: string, unit: DisplayUnit): { kind: "delta" | "total" | "percent"; value: number } | null {
+  const s = text.trim();
+  if (s.endsWith("%")) {
+    const value = Number(s.slice(0, -1));
+    return Number.isFinite(value) && value > 0 ? { kind: "percent", value } : null;
+  }
+  const signed = s.startsWith("+") || s.startsWith("-");
+  const value = parseLength(signed ? s.slice(1) : s, unit);
+  if (value === null || value <= 0) return null;
+  return signed ? { kind: "delta", value: s.startsWith("-") ? -value : value } : { kind: "total", value };
+}
+
+/** Parses a rectangle size: `80x40`, `80;40`, a lone width `80`, or a lone height `x40`. Null if a side is not a length. */
+export function parseSize(text: string, unit: DisplayUnit): { width?: number; height?: number } | null {
+  const sides = text.split(/[x\u00d7;*]/i);
+  if (sides.length > 2) return null;
+  const [w, h] = sides.map((s) => (s.trim() === "" ? undefined : parseLength(s, unit)));
+  if (w === null || h === null || (w === undefined && h === undefined)) return null;
+  return { ...(w !== undefined ? { width: w } : {}), ...(h !== undefined ? { height: h } : {}) };
+}
+
 /** Parses the whole input. Null when it isn't valid (yet) — the box just stays open. */
 export function parseTypedInput(text: string, unit: DisplayUnit): TypedInput | null {
   let s = text.trim();

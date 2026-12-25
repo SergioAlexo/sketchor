@@ -1,7 +1,7 @@
 name: release
 
-# Push a version tag (e.g. v0.7.0) to build the Windows installer and publish
-# a GitHub Release. The build is signed with the updater keypair, and
+# Push a version tag (e.g. v0.7.0) to run the tests and, if they pass, build the
+# Windows installer and publish a GitHub Release. The build is signed with the updater keypair, and
 # tauri-action attaches `latest.json` alongside the installer — that file is
 # the endpoint the in-app updater polls, so an already-installed Sketchor can
 # download, verify and install the new version by itself.
@@ -19,7 +19,14 @@ on:
       - "v*"
 
 jobs:
+  # Nothing is built or published unless the tests pass on the tagged commit.
+  tests:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/test.yml
+
   release:
+    needs: tests
     permissions:
       contents: write
     runs-on: windows-latest
@@ -53,7 +60,7 @@ jobs:
             Installed already? Sketchor updates itself — **Check for updates**
             in the toolbar, or accept the prompt on start-up.
 
-            First install: download the `.exe` below.
+            First install: download the `.exe` below (Windows) or the `.apk` (Android 7+).
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true

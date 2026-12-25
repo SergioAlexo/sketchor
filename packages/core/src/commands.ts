@@ -7,13 +7,19 @@ import { solveSketch, type SolveOptions, type SolveResult } from "./solver/solve
 import type { Point } from "./geometry";
 import type { SketchDocument } from "./document";
 import { setActiveBlocks } from "./blocks/context";
+import "./dimensions/arrowBlock";
 import { setActiveDimHost } from "./dimensions/context";
+import { setActiveLinetypes } from "./linetypes";
 import { planDefineBlock, planDeleteBlock, planExplode, planRenameBlock, planUpdateBlock } from "./blocks/ops";
 import type { AttributeDef, BlockDefinition } from "./blocks/types";
 import { planAddLayout, planDeleteLayout, planMoveToSpace, planRenameLayout, planReorderLayouts } from "./layouts/ops";
 import { withSpace, type LayoutRecord } from "./layouts/types";
-import { PARAMS_TABLE, refreshExpressions, validateParam } from "./expr";
-import { entityRefRewritersFor, recordRefRewritersFor, type DocSettings, type TableRecord } from "./tables";
+import { followPatternParams, followPatternSources, patternsWithExpressions, patternSnapshot } from "./patternRecord";
+import { carryRigid, rigidSnapshot } from "./rigidCarry";
+import { followEquation } from "./equationCurve";
+import { PARAMS_TABLE, paramEnv, refreshExpressions, validateParam, type ParamEnv } from "./expr";
+import { renameParamError } from "./paramRename";
+import { constraintRefRewritersFor, entityRefRewritersFor, recordRefRewritersFor, type DocSettings, type TableRecord } from "./tables";
 
 /**
  * Every mutation of the document is a plain-data command.
@@ -40,6 +46,8 @@ export type Command =
   | { type: "ungroup"; groupId: GroupId }
   | { type: "add-constraint"; constraint: Constraint }
   | { type: "remove-constraint"; id: ConstraintId }
+  /** Replaces the constraint with that id (value, flags). A no-op when there is none. */
+  | { type: "update-constraint"; constraint: Constraint }
   /** Inserts or replaces the record of that name. `index` places a new record (used to undo a delete in its old position). */
   | { type: "put-table-record"; table: string; record: TableRecord; index?: number }
   | { type: "delete-table-record"; table: string; name: string }
@@ -136,6 +144,7 @@ export class CommandBus {
   constructor(readonly doc: SketchDocument) {
     setActiveBlocks(doc);
     setActiveDimHost(doc);
+    setActiveLinetypes(doc);
   }
 
   onChange(fn: () => void): () => void {
@@ -147,6 +156,7 @@ export class CommandBus {
   notify(): void {
     setActiveBlocks(this.doc);
     setActiveDimHost(this.doc);
+    setActiveLinetypes(this.doc);
     this.emit();
   }
 
@@ -159,20 +169,29 @@ export class CommandBus {
     if (this.activeSpace) command = stampSpace(command, this.activeSpace);
     setActiveBlocks(this.doc);
     setActiveDimHost(this.doc);
+    setActiveLinetypes(this.doc);
     const assoc = associationState(this.doc);
+    const rigid = rigidSnapshot(this.doc);
+    const patterns = patternSnapshot(this.doc);
     const inverse = this.apply(command);
     // The solver runs as a middleware here (roadmap T-40): whatever the
     // command did, the constraints then have their say, and the moves
     // they cause join the *same* undo entry. Anything else would make
     // Ctrl+Z leave a sketch that satisfies nothing.
-    this.undoStack.push({ command, inverse: [...this.afterApply(assoc), ...inverse] });
+    this.undoStack.push({ command, inverse: [...this.afterApply(assoc, rigid, patterns), ...inverse] });
     this.redoStack = [];
     this.emit();
   }
 
   /** T-45: after a parameter changed, pushes the new values into every dimension / constraint that has an expression. */
-  private refreshParams(inverse: Command[]): Command[] {
+  private refreshParams(before: ParamEnv, inverse: Command[]): Command[] {
     const doc = this.doc;
+    // SK-14: curves drawn from formulas follow the variables they use.
+    const after = paramEnv(doc.records(PARAMS_TABLE));
+    for (const e of [...doc.all()]) {
+      const entity = e.type === "spline" ? followEquation(e, before, after) : null;
+      if (entity) inverse.unshift(...this.apply({ type: "update-entity", entity }));
+    }
     const changed = refreshExpressions(doc.all(), doc.constraints(), doc.records(PARAMS_TABLE));
     for (const entity of changed.entities) inverse.unshift(...this.apply({ type: "update-entity", entity }));
     for (const constraint of changed.constraints) {
@@ -180,15 +199,24 @@ export class CommandBus {
       doc._putConstraint(constraint);
       if (previous) inverse.unshift({ type: "add-constraint", constraint: previous });
     }
+    // T-46: arrays whose count or spacing is an expression. One at a time: an array may repeat another's copies.
+    for (const name of patternsWithExpressions(doc)) for (const c of followPatternParams(doc, name)) inverse.unshift(...this.apply(c));
     return inverse;
   }
 
   /** Middleware after a command: the solver, then H-05 associative hatches following their boundary. Returns the inverse commands. */
-  private afterApply(assoc: ReturnType<typeof associationState>): Command[] {
+  private afterApply(assoc: ReturnType<typeof associationState>, rigid: ReadonlyMap<EntityId, Entity>, patterns: ReadonlyMap<EntityId, Entity>): Command[] {
+    // SK-08: members a command left behind follow their rigid group before anything is solved.
+    const carried: Command[] = [];
+    for (const entity of carryRigid(this.doc, rigid)) carried.unshift(...this.apply({ type: "update-entity", entity }));
+    // SK-09: pattern copies follow an edited original before the solve, so their ties have nothing to pull back.
+    for (const entity of followPatternSources(this.doc, patterns)) carried.unshift(...this.apply({ type: "update-entity", entity }));
     const solved = this.solveAfterCommand();
     const followed: Command[] = [];
+    // ...and again for originals the solver moved.
+    for (const entity of followPatternSources(this.doc, patterns)) followed.unshift(...this.apply({ type: "update-entity", entity }));
     for (const entity of reassociate(this.doc, assoc)) followed.unshift(...this.apply({ type: "update-entity", entity }));
-    return [...followed, ...solved];
+    return [...followed, ...solved, ...carried];
   }
 
   /**
@@ -238,6 +266,7 @@ export class CommandBus {
     if (this.locked) return this.onBlocked?.();
     setActiveBlocks(this.doc);
     setActiveDimHost(this.doc);
+    setActiveLinetypes(this.doc);
     const entry = this.undoStack.pop();
     if (!entry) return;
     for (const inv of entry.inverse) this.apply(inv);
@@ -259,13 +288,16 @@ export class CommandBus {
     if (this.locked) return this.onBlocked?.();
     setActiveBlocks(this.doc);
     setActiveDimHost(this.doc);
+    setActiveLinetypes(this.doc);
     const entry = this.redoStack.pop();
     if (!entry) return;
     // Redo re-solves for the same reason execute does: the command alone
     // doesn't describe where the constraints then put the geometry.
     const assoc = associationState(this.doc);
+    const rigid = rigidSnapshot(this.doc);
+    const patterns = patternSnapshot(this.doc);
     const inverse = this.apply(entry.command);
-    entry.inverse = [...this.afterApply(assoc), ...inverse];
+    entry.inverse = [...this.afterApply(assoc, rigid, patterns), ...inverse];
     this.undoStack.push(entry);
     this.emit();
   }
@@ -362,6 +394,12 @@ export class CommandBus {
         doc._removeConstraint(command.id);
         return [{ type: "add-constraint", constraint: existing }];
       }
+      case "update-constraint": {
+        const existing = doc.getConstraint(command.constraint.id);
+        if (!existing) return [];
+        doc._putConstraint(command.constraint);
+        return [{ type: "update-constraint", constraint: existing }];
+      }
       case "put-table-record": {
         const previous = doc.getRecord(command.table, command.record.name);
         doc._putRecord(command.table, command.record, command.index);
@@ -382,19 +420,24 @@ export class CommandBus {
         if (validateParam(doc.records(PARAMS_TABLE), command.name, command.expression) !== null) return [];
         const record: TableRecord = { name: command.name, expression: command.expression };
         if (command.comment) record.comment = command.comment;
-        return this.refreshParams(this.apply({ type: "put-table-record", table: PARAMS_TABLE, record }));
+        const before = paramEnv(doc.records(PARAMS_TABLE));
+        return this.refreshParams(before, this.apply({ type: "put-table-record", table: PARAMS_TABLE, record }));
       }
-      case "delete-param":
-        return this.refreshParams(this.apply({ type: "delete-table-record", table: PARAMS_TABLE, name: command.name }));
+      case "delete-param": {
+        const before = paramEnv(doc.records(PARAMS_TABLE));
+        return this.refreshParams(before, this.apply({ type: "delete-table-record", table: PARAMS_TABLE, name: command.name }));
+      }
       case "rename-table-record": {
         const { table, from, to } = command;
         if (from === to || to === "" || !doc.hasRecord(table, from) || doc.hasRecord(table, to)) return [];
+        const rewrites = command.rewrite !== false;
+        if (table === PARAMS_TABLE && rewrites && renameParamError(doc, from, to)) return [];
         doc._renameRecord(table, from, to);
         // Undo renames back *without* rewriting (rewriting again could catch
         // entities that already used the old name for another reason), then
         // puts every rewritten entity and record back exactly as it was.
         const inverse: Command[] = [{ type: "rename-table-record", table, from: to, to: from, rewrite: false }];
-        if (command.rewrite !== false) {
+        if (rewrites) {
           for (const rewrite of entityRefRewritersFor(table)) {
             for (const entity of doc.all()) {
               const next = rewrite(entity, from, to);
@@ -409,6 +452,14 @@ export class CommandBus {
               if (!next) continue;
               inverse.push({ type: "put-table-record", table: owner, record });
               doc._putRecord(owner, next);
+            }
+          }
+          for (const rewrite of constraintRefRewritersFor(table)) {
+            for (const constraint of doc.constraints()) {
+              const next = rewrite(constraint, from, to);
+              if (!next) continue;
+              inverse.push({ type: "update-constraint", constraint });
+              doc._putConstraint(next);
             }
           }
         }

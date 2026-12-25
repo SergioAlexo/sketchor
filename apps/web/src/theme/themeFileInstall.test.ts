@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_DARK, themeBundleFor, themeFromTokens } from "@sketchor/core";
-import { isThemeFileName, parseThemeFileText } from "./themeFileInstall";
+import { isThemeFileName, parseThemeFile, parseThemeFileText } from "./themeFileInstall";
 
 const file = themeFromTokens({ ...DEFAULT_DARK, ui: { ...DEFAULT_DARK.ui, accent: "#ff8800" } }, "dark", { name: "Orange" });
 
@@ -24,5 +24,20 @@ describe("theme file install", () => {
   it("recognises theme file names", () => {
     expect(isThemeFileName("nord.sketchor-theme.json")).toBe(true);
     expect(isThemeFileName("drawing.dxf")).toBe(false);
+  });
+});
+
+// TH-04: the editor's zip package installs by drop like the JSON forms do; other zips are not taken for themes.
+describe("theme zip files", () => {
+  it("recognises the package name and parses a dropped package", async () => {
+    expect(isThemeFileName("ocean.sketchor-theme.zip")).toBe(true);
+    expect(isThemeFileName("parts.zip")).toBe(false);
+    const { themeBundleFor, themeBundleToZip } = await import("@sketchor/core");
+    const bytes = await themeBundleToZip(themeBundleFor({ id: "ocean", name: "Ocean", base: "dark", tokens: {} } as never));
+    const file = { name: "ocean.sketchor-theme.zip", arrayBuffer: async () => bytes.slice().buffer, text: async () => "" } as unknown as File;
+    const r = await parseThemeFile(file);
+    expect(r.ok && r.titles).toEqual(["Ocean"]);
+    const bad = await parseThemeFile({ name: "x.sketchor-theme.zip", arrayBuffer: async () => new Uint8Array([1, 2]).buffer } as unknown as File);
+    expect(bad.ok).toBe(false);
   });
 });

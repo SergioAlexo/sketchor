@@ -1,7 +1,7 @@
 import type { SplineEntity } from "./entities";
 import type { Grip } from "./grips";
-import type { Point } from "./geometry";
-import { interpolateNurbs, nurbsDomain, nurbsEval, nurbsPointAt } from "./nurbs";
+import { dist, type Point } from "./geometry";
+import { distToNurbs, interpolateNurbs, nurbsDomain, nurbsEval, nurbsPointAt, type NurbsData } from "./nurbs";
 import type { Affine, KindSnap } from "./kinds/registry";
 
 /**
@@ -100,4 +100,57 @@ export function applySplineGrip(e: SplineEntity, grip: Grip, to: Point): SplineE
     return refitSpline(e, fit) ?? e;
   }
   return { ...e, controlPoints: e.controlPoints.map((p, i) => (i === grip.index ? to : p)) };
+}
+
+export interface SplineFitOptions {
+  /** How far the curve may pass from a point other than its ends (0 = through every point). */
+  tolerance?: number;
+  /** Directions the curve leaves its first point and leaves its last point in; only the direction counts. */
+  start?: Point | null;
+  end?: Point | null;
+}
+
+/**
+ * C-06: a fit spline through `points`, or - with a tolerance - through only as many of them as it takes for the curve
+ * to pass within the tolerance of the rest. The points it keeps are ordinary fit points, so the result is edited,
+ * saved and exported like any other fit spline. A first point repeated at the end makes a closed run. Null when
+ * there are fewer than two distinct points.
+ */
+export function fitSpline(points: readonly Point[], options: SplineFitOptions = {}): (NurbsData & { fitPoints: Point[]; startTangent?: Point; endTangent?: Point }) | null {
+  const pts = points.filter((p, i) => i === 0 || dist(p, points[i - 1]) > 1e-9);
+  const n = pts.length;
+  if (n < 2) return null;
+  let length = 0;
+  for (let i = 1; i < n; i++) length += dist(pts[i - 1], pts[i]);
+  // The handle that lets the curve run at its natural speed: the end derivative (three times it) is the whole length.
+  const handle = (d?: Point | null): Point | undefined => {
+    const l = d ? Math.hypot(d.x, d.y) : 0;
+    return d && l > 1e-12 ? { x: (d.x / l) * (length / 3), y: (d.y / l) * (length / 3) } : undefined;
+  };
+  const startTangent = handle(options.start);
+  const endTangent = handle(options.end);
+  const through = (keep: ReadonlySet<number>) => {
+    const fitPoints = pts.filter((_, i) => keep.has(i));
+    const curve = interpolateNurbs(fitPoints, 3, { start: startTangent, end: endTangent });
+    return curve && { ...curve, fitPoints, ...(startTangent ? { startTangent } : {}), ...(endTangent ? { endTangent } : {}) };
+  };
+  const all = new Set(pts.keys());
+  const tolerance = options.tolerance ?? 0;
+  if (!(tolerance > 0)) return through(all);
+
+  const keep = new Set([0, n - 1]);
+  // Grow from the ends, each time through the point the curve misses by most, until it misses none by too much.
+  while (keep.size < n) {
+    const curve = through(keep);
+    let worst = -1;
+    let miss = curve ? tolerance : -1;
+    for (let i = 1; i < n - 1; i++) {
+      if (keep.has(i)) continue;
+      const d = curve ? distToNurbs(curve, pts[i]) : dist(pts[0], pts[i]);
+      if (d > miss) [worst, miss] = [i, d];
+    }
+    if (worst < 0) return curve;
+    keep.add(worst);
+  }
+  return through(all);
 }

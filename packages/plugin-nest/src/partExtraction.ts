@@ -1,4 +1,5 @@
-import { curveEnd, curveLength, curveStart, curvesToPolylines, dist, insertContents, joinEntities, pathOf, type Entity, type HighlightMark } from "@sketchor/core";
+import { mergeIntoOnePart } from "./compoundPart";
+import { curveEnd, curveLength, curveStart, curvesToPolylines, dist, endGaps, insertContents, joinEntities, pathOf, profileEnds, type Constraint, type Entity, type HighlightMark } from "@sketchor/core";
 import { area as polygonArea, polygonContainsPolygon } from "./geometry";
 import { DEFAULT_CHORD_TOLERANCE, flattenCircle, flattenClosedPolyline } from "./flatten";
 import type { Point } from "./types";
@@ -133,15 +134,41 @@ export interface OpenChainInfo {
 
 /**
  * NF-03b: canvas markers for open chains (`ui.highlight`). Both free ends are
- * marked; the first carries the label — "gap 0.21 mm" for a chain that almost
- * closed, "not connected" for a lone piece that never met anything — so the
- * user can see where to fix the drawing instead of hunting for it.
+ * marked and labelled with what is wrong there: "gap 0.21 mm" to the end it
+ * nearly meets (once per gap), "not connected" for a lone piece that is near
+ * nothing - so the user can see where to fix the drawing instead of hunting for it.
  */
 export function openChainMarks(chains: OpenChainInfo[], fmt: (mm: number) => string): HighlightMark[] {
-  return chains.flatMap((c) => {
-    const label = c.entityIds.length > 1 ? `gap ${fmt(c.gap)}` : "not connected";
-    return dist(c.start, c.end) < 1e-9 ? [{ at: c.start, label }] : [{ at: c.start, label }, { at: c.end }];
+  const gaps = chainGaps(chains);
+  const labelled = new Set<string>();
+  const key = (p: Point) => `${p.x},${p.y}`;
+  return chains.flatMap((c, i) => {
+    const two = dist(c.start, c.end) < 1e-9 ? [gaps[2 * i]] : [gaps[2 * i], gaps[2 * i + 1]];
+    if (two.every((g) => !g.to)) return two.map((g, k): HighlightMark => (k === 0 ? { at: g.at, label: "not connected" } : { at: g.at }));
+    return two.map((g): HighlightMark => {
+      if (!g.to || labelled.has(`${key(g.to)}|${key(g.at)}`)) return { at: g.at };
+      labelled.add(`${key(g.at)}|${key(g.to)}`);
+      return { at: g.at, label: `gap ${fmt(g.gap)}` };
+    });
   });
+}
+
+const chainGaps = (chains: readonly OpenChainInfo[]) => endGaps(chains.map((c) => ({ start: c.start, end: c.end, pieces: c.entityIds.length })));
+
+/** The one place to look first: the narrowest gap, else a piece that meets nothing. Null when nothing is open. */
+export function narrowestGap(chains: readonly OpenChainInfo[]): { at: Point; gap: number | null } | null {
+  const gaps = chainGaps(chains);
+  const best = gaps.filter((g) => g.to).sort((a, b) => a.gap - b.gap)[0];
+  if (best) return { at: best.at, gap: best.gap };
+  return gaps.length > 0 ? { at: gaps[0].at, gap: null } : null;
+}
+
+/** SK-03: how many of `ids`' joints touch by position only - closed now, but a changed size can pull them apart. */
+export function untiedJoints(entities: readonly Entity[], constraints: readonly Constraint[], ids: ReadonlySet<string>, tolerance = DEFAULT_JOIN_TOLERANCE): number {
+  // Without a constraint nothing in the drawing can move by itself, which is every imported file.
+  if (constraints.length === 0) return 0;
+  const ends = profileEnds(entities.filter((e) => ids.has(e.id)), constraints, tolerance).filter((e) => e.status === "untied");
+  return Math.ceil(ends.length / 2);
 }
 
 export interface ExtractResult {
@@ -193,7 +220,7 @@ export function extractPartsWithDiagnostics(
       });
     });
   const notes: ExtractNote[] = [];
-  const joinTol = opts.joinTolerance ?? DEFAULT_JOIN_TOLERANCE;
+  const joinTol = opts.joinTolerance || DEFAULT_JOIN_TOLERANCE; // 0 would join nothing at all
   const closeTol = Math.max(opts.closeTolerance ?? joinTol, joinTol);
 
   // RN-10: helper lines (bends, centre lines, construction) are never cut outlines.
@@ -288,8 +315,44 @@ export function extractPartsWithDiagnostics(
       part.sourceIds = back(part.sourceIds);
     }
     for (const c of openChains) c.entityIds = [...new Set(c.entityIds.map((id) => owner.get(id) ?? id))];
+    return { parts: mergeInsertPieces(parts, new Set(owner.values())), openChains, notes };
   }
   return { parts, openChains, notes };
+}
+
+/**
+ * B-10: a block whose body is several separate outlines is still one instance, so its pieces become one rigid
+ * compound part (NT-01's convex-hull envelope, holes kept) instead of one part per outline - otherwise the nester
+ * would place, and materialise, the insert once per outline. No `pieces` list: every piece maps back to the same
+ * insert, which the cut plan already treats as a whole.
+ */
+function mergeInsertPieces(parts: ExtractedPart[], inserts: ReadonlySet<string>): ExtractedPart[] {
+  const groups = new Map<string, ExtractedPart[]>();
+  for (const p of parts) {
+    const id = p.outerSourceIds.length === 1 ? p.outerSourceIds[0]! : undefined;
+    if (id === undefined || !inserts.has(id)) continue;
+    const g = groups.get(id);
+    if (g) g.push(p);
+    else groups.set(id, [p]);
+  }
+  if (![...groups.values()].some((g) => g.length > 1)) return parts;
+  const out: ExtractedPart[] = [];
+  const done = new Set<string>();
+  for (const p of parts) {
+    const id = p.outerSourceIds.length === 1 ? p.outerSourceIds[0]! : undefined;
+    const g = id !== undefined ? groups.get(id) : undefined;
+    if (!g || g.length < 2) {
+      out.push(p);
+      continue;
+    }
+    if (done.has(id!)) continue;
+    done.add(id!);
+    const merged = mergeIntoOnePart(g, g[0]!.name)!;
+    delete merged.pieces;
+    const uniq = (ids: string[]) => [...new Set(ids)];
+    out.push({ ...merged, sourceIds: uniq(merged.sourceIds), outerSourceIds: uniq(merged.outerSourceIds) });
+  }
+  return out;
 }
 
 /** Every closed loop in the selection (already-closed circles/polylines, plus open chains that close via `joinEntities`), plus every candidate boundary that stayed open (NF-03). */

@@ -1,6 +1,7 @@
 import { type AttributeDef } from "@sketchor/core";
 import { activeBlockEdit, setBlockEditAttributes, useApp } from "../state/store";
 import type { Pick, Tool, ToolContext } from "./tool";
+import { t } from "../i18n";
 
 /**
  * The Attribute-definition tool (B-05): inside the block editor, click where
@@ -13,8 +14,8 @@ export class AttdefTool implements Tool {
 
   prompt(): string {
     if (this.error) return this.error;
-    if (!activeBlockEdit()) return "Attribute: open a block for editing first (double-click an insert, or bedit NAME)";
-    return "Attribute definition: set the tag in the panel, then click its text position";
+    if (!activeBlockEdit()) return t("attdef.openBlock");
+    return t("attdef.click");
   }
 
   busy(): boolean {
@@ -32,19 +33,19 @@ export class AttdefTool implements Tool {
   pick(ctx: ToolContext, pick: Pick): void {
     const edit = activeBlockEdit();
     if (!edit) {
-      this.error = "Attribute: open a block for editing first";
+      this.error = t("attdef.openBlockShort");
       ctx.redraw();
       return;
     }
     const s = useApp.getState().attdefSettings;
     const tag = s.tag.trim().replace(/\s+/g, "_").toUpperCase();
     if (tag === "") {
-      this.error = "Attribute: enter a tag in the panel";
+      this.error = t("attdef.needTag");
       ctx.redraw();
       return;
     }
     if (edit.attributeDefs.some((a) => a.tag === tag)) {
-      this.error = `Attribute: the tag ${tag} already exists in this block`;
+      this.error = t("attdef.duplicateTag", { tag });
       ctx.redraw();
       return;
     }

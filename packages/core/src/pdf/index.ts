@@ -1,6 +1,6 @@
 /**
  * PDF vector import entry point (F-08). `importPdf(bytes, {page})` reads one
- * page's vector content — paths, Form XObjects, optional-content layers and
+ * page's content — paths, Form XObjects, optional-content layers, pictures and
  * text — into Sketchor entities in millimetres, page lower-left at the origin.
  * Never throws on bad input: failures come back as `error` (with the same text
  * in `warnings`) so callers can show one message.
@@ -84,10 +84,18 @@ export function importPdf(bytes: Uint8Array, opts: PdfImportOptions = {}): PdfIm
     const r = interp.runPage(page);
     const s = r.stats;
     const plural = (n: number, w1: string) => `${n} ${w1}${n === 1 ? "" : "s"}`;
-    if (s.images) warnings.push(`${plural(s.images, "raster image")} skipped (only vector content is imported)`);
-    if (s.shadings) warnings.push(`${plural(s.shadings, "gradient/shading")} skipped`);
+    const codecs = Object.entries(s).filter(([k]) => k.startsWith("image:"));
+    if (codecs.length) warnings.push(`${plural(codecs.reduce((n, [, c]) => n + c, 0), "picture")} skipped - the format is not supported (${codecs.map(([k]) => k.slice(6).replace("Decode", "")).join(", ")})`);
+    if (s.imagesSkipped) warnings.push(`${plural(s.imagesSkipped, "picture")} skipped (too large or damaged)`);
+    if (s.imagesUncropped) warnings.push(`${plural(s.imagesUncropped, "picture")} shown whole although a clipping path cuts ${s.imagesUncropped === 1 ? "it" : "them"}`);
+    if (s.imagesUnmasked) warnings.push(`${plural(s.imagesUnmasked, "picture")} shown without transparency`);
+    if (s.shadings) warnings.push(`${plural(s.shadings, "gradient/shading")} skipped (only linear and radial gradients are imported)`);
+    if (s.gradientsSimplified) warnings.push(`${plural(s.gradientsSimplified, "gradient")} simplified to two colours`);
+    if (s.gradientsAveraged) warnings.push(`${plural(s.gradientsAveraged, "gradient")} drawn in the average colour (too complex)`);
     if (s.patterns) warnings.push(`${plural(s.patterns, "pattern fill")} drawn in the previous colour`);
-    if (s.croppingClips) warnings.push(`${plural(s.croppingClips, "clipping path")} ignored (shapes are not cropped)`);
+    if (s.patternsAveraged) warnings.push(`${plural(s.patternsAveraged, "pattern")} drawn in the average colour (not made of plain lines)`);
+    if (s.textOutlined) warnings.push(`${plural(s.textOutlined, "text run")} drawn as outlines - the font has no Unicode mapping`);
+    if (s.uncropped) warnings.push(`${plural(s.uncropped, "shape")} kept whole - the clipping path is too complex to crop with`);
     if (s.textNoUnicode) warnings.push(`${plural(s.textNoUnicode, "text run")} skipped — the font has no Unicode mapping`);
     if (s.hiddenLayerShapes) warnings.push(`${plural(s.hiddenLayerShapes, "shape")} on hidden layers skipped`);
     if (s.formDepth) warnings.push("nested form XObjects were too deep (or recursive) — some content skipped");
@@ -97,7 +105,7 @@ export function importPdf(bytes: Uint8Array, opts: PdfImportOptions = {}): PdfIm
     if (r.budgetHit) warnings.push("the page content was too complex to finish — import stopped early");
     if (pageCount > 1 && pageNo === 1) warnings.unshift(`this PDF has ${pageCount} pages — only page 1 was imported`);
     else if (pageCount > 1) warnings.unshift(`imported page ${pageNo} of ${pageCount}`);
-    if (!r.entities.length) warnings.push("no vector geometry found on this page (it may be a scanned image)");
+    if (!r.entities.length) warnings.push("nothing to import was found on this page");
     return { entities: r.entities, warnings, pageCount, page: pageNo, pageSize: { width: pw * K, height: ph * K } };
   } catch (e) {
     if (e instanceof PdfError) return fail(e.message, pageNo);

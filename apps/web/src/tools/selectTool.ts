@@ -7,8 +7,16 @@ import {
   entitiesInBox,
   entitiesInPolygon,
   entityPoints,
+  endGripActions,
+  endGripTo,
+  endGripValue,
+  endGripWithValue,
+  type EndGripAction,
   gripMenuActions,
   gripsOf,
+  gripPointRef,
+  dragConstraints,
+  type Command,
   resolveSelection,
   simplifyPath,
   wholeGroupSelected,
@@ -18,9 +26,10 @@ import { isPalletProduct, palletProductGap, palletSupportAt, snapPalletGap } fro
 import { runCommand as runPluginCommand } from "../plugins/host/registries";
 import { selectableEntities, selectableShapes, shownEntity, useApp } from "../state/store";
 import { findSnap, snapMovingSelection, snapRotation, SNAP_PX } from "../viewport/snapping";
-import { worldToScreen, type View } from "../viewport/view";
+import { screenToWorld, worldToScreen, type View } from "../viewport/view";
 import { useSnapSettings } from "./snapSettings";
-import type { Pick, PointerGesture, Tool, ToolContext, ToolOverlay } from "./tool";
+import type { GripMenuTarget, Pick, PointerGesture, Tool, ToolContext, ToolOverlay } from "./tool";
+import { parseLengthChange, parseTypedInput, resolveTypedInput } from "./typedInput";
 
 /**
  * The select tool (roadmap T-00: the last legacy tool, moved out of
@@ -112,25 +121,101 @@ type Gesture =
   | { kind: "rotate-group"; ids: EntityId[]; pivot: Point; startAngle: number; rotation: number }
   /** `preview` is what the drag would commit: the dragged entity, or every entity the solver moved on a constrained sketch (T-40). */
   | { kind: "grip"; entityId: EntityId; grip: Grip; startScreen: Point; preview: Entity[] }
-  | { kind: "box-select"; startScreen: Point; startWorld: Point; currentWorld: Point; additive: boolean }
+  | { kind: "box-select"; startScreen: Point; startWorld: Point; currentWorld: Point; mode: BoxSelectMode; additive: boolean }
   | { kind: "free-select"; startScreen: Point; points: Point[]; additive: boolean; fence: boolean };
+
+/** The model-space corners of the rectangle dragged between two screen points. */
+const screenBox = (view: View, a: Point, b: Point): Point[] => [a, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }].map((p) => screenToWorld(view, p));
 
 export class SelectTool implements Tool {
   id = "select" as const;
   plain = true;
   private g: Gesture = { kind: "idle" };
+  /** T-27: an action picked from an end grip's menu, waiting for a point or a typed value. */
+  private edit: (GripMenuTarget & { action: EndGripAction; preview: Entity[] }) | null = null;
 
   prompt() {
     return "";
   }
   busy() {
-    return false;
+    return this.edit !== null;
   }
   anchor() {
     return null;
   }
-  cancel() {
+  cancel(ctx: ToolContext) {
     this.g = { kind: "idle" };
+    this.endGripEdit(ctx);
+  }
+
+  /** Starts an end grip's menu action: the end (or the radius) follows the pointer until a click or a typed value. */
+  startGripEdit(ctx: ToolContext, target: GripMenuTarget, action: EndGripAction) {
+    this.g = { kind: "idle" };
+    this.edit = { ...target, action, preview: [] };
+    ctx.select.setGripEdit({ ...target, action });
+  }
+  /** The value the action would give right now (length or radius, mm); null for a stretch. */
+  gripEditValue(ctx: ToolContext): number | null {
+    const edit = this.edit;
+    const entity = edit && (edit.preview.find((p) => p.id === edit.entityId) ?? ctx.doc.get(edit.entityId));
+    return entity && edit.action !== "stretch" ? endGripValue(entity, edit.action) : null;
+  }
+  private endGripEdit(ctx: ToolContext) {
+    if (!this.edit) return;
+    this.edit = null;
+    ctx.select.setGripEdit(null);
+  }
+  /** What taking the edited grip to `to` would commit; [] when it can't go there. */
+  private gripEditPreview(ctx: ToolContext, to: Point): Entity[] {
+    const edit = this.edit;
+    const entity = edit && ctx.doc.get(edit.entityId);
+    if (!entity) return [];
+    // A line's stretch is the plain grip drag, so on a constrained sketch the solver takes it.
+    if (edit.action === "stretch" && entity.type === "line") return ctx.select.gripPreview(entity, { point: edit.point, kind: "end", index: edit.index }, to);
+    const next = endGripTo(entity, edit.index, edit.action, to);
+    return next ? [next] : [];
+  }
+  private gripEditTarget(ctx: ToolContext, world: Point, free: boolean): Point {
+    return free ? world : findSnap(ctx.doc, ctx.select.view(), world, { exclude: [this.edit!.entityId], settings: useSnapSettings.getState().settings, shapeOf: shownEntity }).point;
+  }
+  private commitGripEdit(ctx: ToolContext, previews: Entity[], free: boolean): boolean {
+    const edit = this.edit;
+    if (!edit || previews.length === 0) return false;
+    const { entityId, point, index } = edit;
+    this.endGripEdit(ctx);
+    this.commitGrip(ctx, previews, entityId, edit.action === "stretch" ? { point, kind: "end", index } : null, free);
+    return true;
+  }
+  /** Runs a grip edit as one undo step; `grip` names the point to tie to what it was dropped on, null for none. */
+  private commitGrip(ctx: ToolContext, previews: Entity[], entityId: EntityId, grip: Grip | null, free: boolean) {
+    const app = useApp.getState();
+    // A drag-solve may move several entities: one batch, one undo step.
+    const commands: Command[] = previews.map((entity) => ({ type: "update-entity" as const, entity }));
+    // SK-06: a point dropped onto something in a sketch is tied to it (Ctrl drops it free).
+    const edited = previews.find((p) => p.id === entityId);
+    const ref = edited && grip && gripPointRef(edited, grip);
+    if (edited && ref && app.autoConstrain && app.drawingMode === "sketch" && !free) {
+      const moving = new Map(previews.map((p) => [p.id, p]));
+      const others = ctx.doc.all().map((o) => moving.get(o.id) ?? o);
+      for (const constraint of dragConstraints(edited, ref, others, ctx.doc.constraints())) commands.push({ type: "add-constraint", constraint });
+    }
+    ctx.select.executeRaw(commands.length === 1 ? commands[0] : { type: "batch", commands });
+  }
+  /** A typed value for the end grip action: a length (`40`, `+5`, `150%`), a radius, or a point for a stretch. */
+  typed(ctx: ToolContext, text: string): boolean {
+    const edit = this.edit;
+    const entity = edit && ctx.doc.get(edit.entityId);
+    if (!entity) return false;
+    if (edit.action === "stretch") {
+      const input = parseTypedInput(text, ctx.displayUnit());
+      const now = edit.preview.find((p) => p.id === edit.entityId);
+      const cursor = now ? gripsOf(now).find((g) => g.kind === "end" && g.index === edit.index)?.point : undefined;
+      const to = input && resolveTypedInput(input, edit.point, cursor ?? null);
+      return !!to && this.commitGripEdit(ctx, this.gripEditPreview(ctx, to), true);
+    }
+    const change = parseLengthChange(text, ctx.displayUnit());
+    const next = change && endGripWithValue(entity, edit.index, edit.action, change);
+    return !!next && this.commitGripEdit(ctx, [next], true);
   }
   pick() {}
   preview() {
@@ -138,20 +223,30 @@ export class SelectTool implements Tool {
   }
 
   /**
-   * T-27: hovering a polyline vertex grip of the selection opens its
-   * multifunction menu (add / remove vertex, convert segment to arc/line);
-   * dragging the grip still stretches the vertex.
+   * T-27: hovering a polyline vertex grip, or a line / arc end grip, of the
+   * selection opens its multifunction menu; dragging the grip still works.
    */
   hover(ctx: ToolContext, pick: Pick) {
     const host = ctx.select;
+    if (this.edit) {
+      if (!ctx.doc.get(this.edit.entityId)) return this.endGripEdit(ctx);
+      const free = matchesModifier({ ...pick, metaKey: false }, "mouse.freeMove");
+      this.edit = { ...this.edit, preview: this.gripEditPreview(ctx, this.gripEditTarget(ctx, pick.world, free)) };
+      return;
+    }
     if (this.g.kind !== "idle") {
       host.setGripMenu(null);
       return;
     }
     const view = host.view();
-    const hit = findGrip(ctx, useApp.getState().selection, worldToScreen(view, pick.world), view, false);
+    const hit = findGrip(ctx, useApp.getState().selection, worldToScreen(view, pick.world), view, !!pick.touch);
     const entity = hit ? ctx.doc.get(hit.entityId) : undefined;
-    if (hit && (hit.grip.kind === "choice" || (entity?.type === "polyline" && hit.grip.kind === "vertex" && gripMenuActions(entity, hit.grip.index).length > 0))) {
+    const offers =
+      !!entity &&
+      (hit!.grip.kind === "choice" ||
+        (entity.type === "polyline" && hit!.grip.kind === "vertex" && gripMenuActions(entity, hit!.grip.index).length > 0) ||
+        (hit!.grip.kind === "end" && endGripActions(entity).length > 0));
+    if (hit && offers) {
       host.setGripMenu({ entityId: hit.entityId, index: hit.grip.index, point: hit.grip.point });
     } else {
       host.setGripMenu(null);
@@ -171,11 +266,11 @@ export class SelectTool implements Tool {
       moveOffset: g.kind === "move" ? { dx: g.dx, dy: g.dy } : null,
       palletSupportId: g.kind === "move" ? g.palletSupport : undefined,
       rotating: g.kind === "rotate-group" ? { ids: g.ids, pivot: g.pivot, rotation: g.rotation } : null,
-      gripPreview: g.kind === "grip" ? g.preview : [],
+      gripPreview: g.kind === "grip" ? g.preview : (this.edit?.preview ?? []),
       freeSelect: g.kind === "free-select" ? { points: g.points, kind: g.fence ? "fence" : "lasso", mode: freeSelectMode(g.points) } : null,
       boxSelect:
         g.kind === "box-select"
-          ? { start: g.startWorld, end: g.currentWorld, mode: g.currentWorld.x >= g.startWorld.x ? "window" : "crossing" }
+          ? { start: g.startWorld, end: g.currentWorld, mode: g.mode }
           : null,
     };
   }
@@ -187,6 +282,13 @@ export class SelectTool implements Tool {
     const { screen, world } = e;
     const doc = ctx.doc;
     const touch = e.pointerType === "touch";
+
+    if (this.edit) {
+      const free = noSnap(e);
+      const previews = this.gripEditPreview(ctx, this.gripEditTarget(ctx, world, free));
+      if (!this.commitGripEdit(ctx, previews, free) && !doc.get(this.edit.entityId)) this.endGripEdit(ctx);
+      return;
+    }
 
     // A constraint mark is on top of everything: it is small, and the
     // geometry under it is reachable a pixel away.
@@ -283,6 +385,7 @@ export class SelectTool implements Tool {
         startScreen: screen,
         startWorld: world,
         currentWorld: world,
+        mode: "window",
         additive: matchesModifier(e, "mouse.addToSelection"),
       };
     }
@@ -330,7 +433,7 @@ export class SelectTool implements Tool {
       if (dist(last, world) > 2 / view.scale) g.points.push(world);
       this.g = { ...g };
     } else if (g.kind === "box-select") {
-      this.g = { ...g, currentWorld: world };
+      this.g = { ...g, currentWorld: world, mode: e.screen.x >= g.startScreen.x ? "window" : "crossing" };
     }
   }
 
@@ -351,8 +454,10 @@ export class SelectTool implements Tool {
       } else {
         const { startWorld: s, currentWorld: c } = g;
         const box = { minX: Math.min(s.x, c.x), maxX: Math.max(s.x, c.x), minY: Math.min(s.y, c.y), maxY: Math.max(s.y, c.y) };
-        const mode: BoxSelectMode = c.x >= s.x ? "window" : "crossing";
-        const picked = entitiesInBox(selectableShapes(), box, mode);
+        const mode: BoxSelectMode = e.screen.x >= g.startScreen.x ? "window" : "crossing";
+        const view = ctx.select.view();
+        // In a twisted window (L-07) the rectangle on screen is a turned one in the model.
+        const picked = view.rot ? entitiesInPolygon(selectableShapes(), screenBox(view, g.startScreen, e.screen), mode) : entitiesInBox(selectableShapes(), box, mode);
         app.setSelection(g.additive ? [...new Set([...app.selection, ...picked])] : picked);
       }
     } else if (g.kind === "move") {
@@ -373,10 +478,8 @@ export class SelectTool implements Tool {
     } else if (g.kind === "grip") {
       const moved = dist(e.screen, g.startScreen) >= (touch ? 10 : 3);
       const previews = g.preview;
-      if (moved && previews.length === 1) ctx.select.executeRaw({ type: "update-entity", entity: previews[0] });
-      else if (moved && previews.length > 1) {
-        // A drag-solve moved several entities: one batch, one undo step.
-        ctx.select.executeRaw({ type: "batch", commands: previews.map((entity) => ({ type: "update-entity" as const, entity })) });
+      if (moved && previews.length) {
+        this.commitGrip(ctx, previews, g.entityId, g.grip, noSnap(e));
       }
     }
   }

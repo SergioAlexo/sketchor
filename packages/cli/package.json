@@ -1,0 +1,23 @@
+{
+  "name": "@sketchor/cli",
+  "version": "0.1.0",
+  "license": "AGPL-3.0-or-later",
+  "description": "Headless Sketchor: run scripts and sketch code, convert and inspect drawings.",
+  "type": "module",
+  "bin": {
+    "sketchor": "dist/sketchor.mjs"
+  },
+  "scripts": {
+    "build": "tsc --noEmit && esbuild src/main.ts --bundle --platform=node --format=esm --target=node20 --external:jsdom --banner:js=\"#!/usr/bin/env node\" --outfile=dist/sketchor.mjs"
+  },
+  "dependencies": {
+    "@sketchor/core": "*"
+  },
+  "optionalDependencies": {
+    "jsdom": "^30.0.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.21.5",
+    "typescript": "^5.6.0"
+  }
+}

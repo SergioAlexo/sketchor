@@ -33,6 +33,12 @@ export interface SketchorViewDrawingLoadDetail {
   entities: number;
   /** What the importer could not read exactly, if anything. */
   warnings: string[];
+  /** The paper-space sheet shown, or null for model space. */
+  layout: string | null;
+  /** Names of the drawing's sheets, in tab order: what the `layout` attribute accepts. */
+  layouts: string[];
+  /** True when the parsed drawing came from the IndexedDB cache (files under 64 kB are always parsed). */
+  cached: boolean;
 }
 
 export type SketchorViewLoadDetail = SketchorViewModelLoadDetail | SketchorViewDrawingLoadDetail;
@@ -54,7 +60,7 @@ export type SketchorViewEventMap = Omit<HTMLElementEventMap, "load" | "error"> &
  * `turntable` | `none` (3D), `float` | `draw` | `none` (2D). Attributes:
  * `src`, `format`, `autoplay`, `motion`, `theme`,
  * `background`, `controls`, `full-url`, `logo`, `up`, `max-size`, `loading`,
- * `label`, `cache`.
+ * `label`, `cache`, `fit-padding`, `layers`, `layout`.
  */
 export declare class SketchorView extends HTMLElement {
   play(): void;

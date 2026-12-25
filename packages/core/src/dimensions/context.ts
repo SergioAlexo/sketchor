@@ -21,6 +21,30 @@ export function styleOnlyHost(host: DimHost | null): DimHost | null {
 
 let active: DimHost | null = null;
 
+let textResolver: (text: string) => string = (text) => text;
+
+/** DR-02: registered by `objectFields.ts`; kept here so low-level text code needs no import of it. */
+export function setTextResolver(fn: (text: string) => string): void {
+  textResolver = fn;
+}
+
+/** A TEXT / MTEXT string as it is shown: object fields filled in from the active document. */
+export function shownText(text: string): string {
+  return textResolver(text);
+}
+
+let itemNumberSource: (host: DimHost, id: EntityId) => string | null = () => null;
+
+/** D-05: registered by `blocks/itemNumber.ts`, which needs block code this module must not import. */
+export function setItemNumberSource(fn: (host: DimHost, id: EntityId) => string | null): void {
+  itemNumberSource = fn;
+}
+
+/** A block instance's number on the parts list, or null. */
+export function itemNumberIn(host: DimHost | null, id: EntityId): string | null {
+  return host ? itemNumberSource(host, id) : null;
+}
+
 export function setActiveDimHost(host: DimHost | null): void {
   active = host;
 }

@@ -1,6 +1,7 @@
 import type { Group } from "./groups";
 import type { Constraint } from "./constraints";
 import type { TableRecord } from "./tables";
+import type { ImageRefs } from "./dxfImages";
 
 /**
  * X-08: the Sketchor-only data a DXF carries so Sketchor -> DXF -> Sketchor
@@ -23,6 +24,8 @@ export interface EntityXdata {
   block?: string;
   /** …and that instance's parameter values. */
   params?: Record<string, number | string>;
+  /** DR-02: the text with its object fields, when the record itself holds the evaluated text. */
+  field?: string;
 }
 
 export interface BlockExtras {
@@ -32,6 +35,13 @@ export interface BlockExtras {
   units?: number;
   dynamic?: unknown;
   constraints?: Constraint[];
+  /** D-12: a table block's cell data. */
+  table?: unknown;
+  /** Which of the document's `pictures` each image of the definition shows. */
+  images?: ImageRefs;
+  /** D-08: annotative flag + scales (and per-scale offsets) of the definition's own objects, by entity id. */
+  annotative?: Record<string, string[]>;
+  annoOffsets?: Record<string, Record<string, { x: number; y: number }>>;
 }
 
 export interface SketchorDocData {
@@ -39,9 +49,15 @@ export interface SketchorDocData {
   groups?: Group[];
   constraints?: Constraint[];
   params?: TableRecord[];
+  /** SK-12: the named rows of parameter values. */
+  configurations?: TableRecord[];
+  /** SK-09: editable array records (they name entities by id). */
+  patterns?: TableRecord[];
   blocks?: Record<string, BlockExtras>;
   /** D-10: dimension fields DXF has no group for (associations, driving value, per-dimension overrides…), by entity id. */
   dims?: Record<string, Record<string, unknown>>;
+  /** D-05: the inserts written as the block content of a MULTILEADER, by the leader's id (mm). The record itself says where they sit now. */
+  callouts?: Record<string, Record<string, unknown>>;
   /** D-10: full `dimStyles` records (child styles, arrow kinds, colours…). */
   dimStyles?: TableRecord[];
   /** L-07: the exact `layouts` records (plot style, attributes, margins in paper units). */
@@ -52,23 +68,30 @@ export interface SketchorDocData {
   viewports?: Record<string, Record<string, unknown>>;
   /** D-08: annotative flag + supported scales by entity id (`[]` = every scale), and the drawing's annotation scale settings. */
   annotative?: Record<string, string[]>;
+  /** D-08: per-scale position overrides by entity id (scale name -> offset, mm). */
+  annoOffsets?: Record<string, Record<string, { x: number; y: number }>>;
   annotation?: { scale?: string; scales?: string[]; allVisible?: boolean };
   /** L-04: the sheet set's shared title-block attributes. */
   sheetSet?: Record<string, string>;
-  /** X-08: the boundary entities an associative hatch follows, by hatch id (the writer emits HATCH as non-associative). */
+  /** X-08: the boundary entities an associative hatch follows, by hatch id (only those whose HATCH record could not name them). */
   hatches?: Record<string, string[]>;
+  /** The pictures (data URIs, each once) and which one every image shows, by entity id (`dxfImages.ts`). */
+  pictures?: string[];
+  images?: ImageRefs;
+  /** SK-14: the formulas of a curve-from-formulas spline, by entity id. */
+  equations?: Record<string, { x: string; y: string; from: string; to: string; samples: number }>;
 }
 
 export const SKETCHOR_DICT_KEY = "SKETCHOR_DATA";
 const CHUNK = 1000;
-const TAG = /^(id|fill|construction|draworder|name|block|params\+?)=([\s\S]*)$/;
+const TAG = /^(id|fill|construction|draworder|name|block|params\+?|field\+?)=([\s\S]*)$/;
 const PARAM_CHUNK = 200;
 
 /**
  * `1001 SKETCHOR` block for one entity, or "" when it has nothing Sketchor-specific.
  * `dynamic` (B-25): the dynamic block an anonymous `*U` INSERT stands for and its values (JSON, split over `params=` / `params+=` lines because one XDATA string holds 250 characters).
  */
-export function entityXdataText(e: { id?: string; name?: string; fill?: string; construction?: boolean; drawOrder?: number }, dynamic?: { block: string; params: Record<string, number | string> }): string {
+export function entityXdataText(e: { id?: string; name?: string; fill?: string; construction?: boolean; drawOrder?: number; type?: string; text?: string }, dynamic?: { block: string; params: Record<string, number | string> }): string {
   const lines: string[] = [];
   if (e.name) lines.push(e.name);
   if (e.id) lines.push(`id=${e.id}`);
@@ -80,6 +103,10 @@ export function entityXdataText(e: { id?: string; name?: string; fill?: string; 
     const json = JSON.stringify(dynamic.params).replace(/[^\x21-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
     for (let i = 0; i < json.length; i += PARAM_CHUNK) lines.push(`${i === 0 ? "params=" : "params+="}${json.slice(i, i + PARAM_CHUNK)}`);
   }
+  if ((e.type === "text" || e.type === "mtext") && e.text?.includes("{{obj:")) {
+    const template = JSON.stringify(e.text).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+    for (let i = 0; i < template.length; i += PARAM_CHUNK) lines.push(`${i === 0 ? "field=" : "field+="}${template.slice(i, i + PARAM_CHUNK)}`);
+  }
   if (lines.length === 0) return "";
   return `1001\nSKETCHOR\n` + lines.map((l) => `1000\n${l.replace(/[\r\n]+/g, " ").slice(0, 250)}\n`).join("");
 }
@@ -90,6 +117,7 @@ export function parseEntityXdata(pairs: readonly { code: number; value: string }
   const i = pairs.findIndex((p) => p.code === 1001 && p.value.trim() === "SKETCHOR");
   if (i === -1) return out;
   let paramsJson = "";
+  let fieldJson = "";
   for (let j = i + 1; j < pairs.length && pairs[j].code !== 1001; j++) {
     if (pairs[j].code !== 1000) continue;
     const v = pairs[j].value;
@@ -109,6 +137,16 @@ export function parseEntityXdata(pairs: readonly { code: number; value: string }
     else if (m[1] === "block") out.block = m[2];
     else if (m[1] === "params") paramsJson = m[2];
     else if (m[1] === "params+") paramsJson += m[2];
+    else if (m[1] === "field") fieldJson = m[2];
+    else if (m[1] === "field+") fieldJson += m[2];
+  }
+  if (fieldJson) {
+    try {
+      const t = JSON.parse(fieldJson) as unknown;
+      if (typeof t === "string") out.field = t;
+    } catch {
+      /* a damaged record: the evaluated text stays */
+    }
   }
   if (paramsJson) {
     try {

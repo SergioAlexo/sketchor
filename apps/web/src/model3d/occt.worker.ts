@@ -5,6 +5,7 @@ import { buildModel } from "./buildModel";
 import { describeImportError } from "./importError";
 import { getCachedModel, putCachedModel } from "./modelCache";
 import { rhinoToOcct } from "./rhino3dm";
+import { solidworksToOcct } from "./swModel";
 import { tessellationFor } from "./tessellation";
 import { detectUpAxisFromBytes } from "./upAxis";
 import { modelArrays } from "./types";
@@ -85,6 +86,7 @@ async function handle(req: ParseRequest): Promise<void> {
   post({ id: req.id, phase: "reading" });
   if (req.format !== "step" && req.format !== "iges" && req.format !== "brep") {
     if (req.format === "3dm") await handle3dm(req, t0);
+    else if (req.format === "sldprt" || req.format === "sldasm") await handleSolidworks(req, t0);
     else await handleMesh(req, t0);
     return;
   }
@@ -141,7 +143,7 @@ async function handleMesh(req: ParseRequest, t0: number): Promise<void> {
     const bytes = new Uint8Array(req.buffer);
     // Draco-compressed glTF: the decoder (three's bundled Draco wasm) loads only for files that use it.
     const draco = (req.format === "glb" || req.format === "gltf") && gltfUsesDraco(bytes) ? await (await import("@sketchor/embed/three/draco")).loadDracoDecoder() : undefined;
-    parsed = await parseAnyMesh(req.format as Exclude<ModelFormat, "step" | "iges" | "brep" | "3dm">, bytes, req.name.replace(/\.[^.]*$/, "") || "Part", { draco });
+    parsed = await parseAnyMesh(req.format as Exclude<ModelFormat, "step" | "iges" | "brep" | "3dm" | "sldprt" | "sldasm">, bytes, req.name.replace(/\.[^.]*$/, "") || "Part", { draco });
   } catch (err) {
     post({ id: req.id, ok: false, error: describeImportError((err as Error)?.message ?? String(err), req.name, byteLength) });
     return;
@@ -161,6 +163,26 @@ async function handleMesh(req: ParseRequest, t0: number): Promise<void> {
   }
   model.detectedUp = req.format === "gltf" || req.format === "glb" ? "y" : "z"; // glTF is Y-up by spec
   if (parsed.warnings.length) model.importNotes = parsed.warnings.slice(0, 20);
+  try {
+    await putCachedModel(model);
+  } catch (err) {
+    console.warn("model cache write failed; showing the model uncached", err);
+  }
+  post({ id: req.id, ok: true, model, fromCache: false, ms: performance.now() - t0 }, transferables(model));
+}
+
+/** SolidWorks parts and assemblies: the tessellation SolidWorks cached in the file (core/mcad). */
+async function handleSolidworks(req: ParseRequest, t0: number): Promise<void> {
+  const result = solidworksToOcct(new Uint8Array(req.buffer), req.name);
+  req.buffer = EMPTY_BUFFER;
+  if (!result) {
+    post({ id: req.id, ok: false, error: "this SolidWorks file stores no display geometry Sketchor can read; export it as STEP from SolidWorks" });
+    return;
+  }
+  const model = buildModel(result, req.name, req.hash, req.format);
+  model.detectedUp = "y"; // SolidWorks' default front view stands on Y
+  model.importNotes = ["Showing SolidWorks' saved display mesh, not exact geometry: measurements on curved faces are approximate."];
+  if (req.format === "sldasm" && !result.root?.children?.length) model.importNotes.push("This assembly has no component tree Sketchor can read, so parts may be missing or out of place.");
   try {
     await putCachedModel(model);
   } catch (err) {
@@ -198,9 +220,9 @@ async function handle3dm(req: ParseRequest, t0: number): Promise<void> {
     req.buffer = EMPTY_BUFFER;
   }
   const model = buildModel(imported.result, req.name, req.hash, req.format);
-  if (model.parts.length === 0 && !model.wires) {
-    const why = imported.warnings.length ? ` (${imported.warnings.join("; ")})` : "";
-    post({ id: req.id, ok: false, error: `the file contains no meshes, Breps with render meshes, curves or points to show${why}` });
+  if (model.parts.length === 0 && !model.free) {
+    const nothing = "the file contains no meshes, Breps with render meshes, curves or points to show";
+    post({ id: req.id, ok: false, error: imported.warnings.length ? `the file contains no meshes, Breps with render meshes, curves or points to show (${imported.warnings.join("; ")})` : nothing });
     return;
   }
   model.detectedUp = "z"; // Rhino is Z-up

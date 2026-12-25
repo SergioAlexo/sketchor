@@ -201,6 +201,21 @@ export function subpathsToHatch(sps: SubPath[], tf: ToWorld, color: string, laye
   return h;
 }
 
+/** What clipping left of a filled shape: a polyline with a fill when that says it all, else a solid hatch. */
+export function loopsToFill(loops: HatchLoop[], fill: string, st: EntityStyle): Entity {
+  const lines = loops.length === 1 ? loops[0].edges.filter((e): e is Extract<HatchEdge, { type: "line" }> => e.type === "line") : [];
+  if (lines.length >= 3 && lines.length === loops[0].edges.length) {
+    return styled({ id: newEntityId(), type: "polyline", points: lines.map((e) => ({ ...e.a })), closed: true, fill } as PolylineEntity, st);
+  }
+  return loopsToHatch(loops, fill, st.layer);
+}
+
+export function loopsToHatch(loops: HatchLoop[], color: string, layer?: string): HatchEntity {
+  const h: HatchEntity = { id: newEntityId(), type: "hatch", loops, paint: { kind: "solid", color }, style: "normal" };
+  if (layer) h.layer = layer;
+  return h;
+}
+
 /** A cheap geometry signature, to recognise "fill this path, then stroke the same path". */
 export function pathSignature(sps: SubPath[]): string {
   const f = (v: number) => Math.round(v * 100);

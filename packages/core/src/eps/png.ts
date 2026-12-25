@@ -1,9 +1,9 @@
 /**
- * Minimal PNG writer (RGBA, 8 bit) with *stored* deflate blocks — no
- * dependency and no browser API, so EPS preview images can be turned into a
- * `data:image/png` URI in core and in Node tests alike. Larger than a
- * compressed PNG; callers downscale first (previews are small anyway).
+ * Minimal PNG writer (8 bit) - no dependency and no browser API, so pictures found in EPS and PDF files can be turned
+ * into a `data:image/png` URI in core and in Node tests alike.
  */
+import { paeth } from "../image/codec";
+import { deflate } from "../image/deflate";
 
 const CRC_TABLE = (() => {
   const t = new Uint32Array(256);
@@ -21,46 +21,58 @@ function crc32(bytes: Uint8Array, start: number, end: number): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function adler32(bytes: Uint8Array): number {
-  let a = 1;
-  let b = 0;
-  for (let i = 0; i < bytes.length; i++) {
-    a = (a + bytes[i]) % 65521;
-    b = (b + a) % 65521;
+/** The fewest channels that say it all: 1 gray, 3 colour, 4 with transparency. */
+export function channelsOf(rgba: Uint8Array | Uint8ClampedArray): 1 | 3 | 4 {
+  let gray = true;
+  for (let o = 0; o + 3 < rgba.length; o += 4) {
+    if (rgba[o + 3] !== 255) return 4;
+    if (rgba[o] !== rgba[o + 1] || rgba[o] !== rgba[o + 2]) gray = false;
   }
-  return ((b << 16) | a) >>> 0;
+  return gray ? 1 : 3;
 }
 
-/** Encodes `rgba` (width*height*4 bytes) as a PNG file. */
-export function encodePng(width: number, height: number, rgba: Uint8Array | Uint8ClampedArray): Uint8Array {
-  const stride = width * 4;
+/**
+ * The first `bpp` channels of `rgba` as PNG scanlines, a filter byte before each: what goes into `IDAT`, and into a
+ * PDF or PostScript `FlateDecode` stream with `/Predictor 15`.
+ */
+export function filteredRows(width: number, height: number, bpp: number, rgba: Uint8Array | Uint8ClampedArray): Uint8Array {
+  const stride = width * bpp;
   const raw = new Uint8Array((stride + 1) * height);
+  let above = new Uint8Array(stride);
+  let row = new Uint8Array(stride);
+  const tried = [0, 1, 2, 4].map((f) => ({ f, line: new Uint8Array(stride) }));
   for (let y = 0; y < height; y++) {
-    raw[y * (stride + 1)] = 0;
-    raw.set(rgba.subarray(y * stride, (y + 1) * stride), y * (stride + 1) + 1);
+    for (let x = 0; x < width; x++) for (let c = 0; c < bpp; c++) row[x * bpp + c] = rgba[(y * width + x) * 4 + c];
+    // The filter whose output is smallest as signed bytes: PNG's own rule of thumb.
+    let best = tried[0];
+    let least = Infinity;
+    for (const t of tried) {
+      let sum = 0;
+      for (let i = 0; i < stride; i++) {
+        const left = i >= bpp ? row[i - bpp] : 0;
+        const v = (t.f === 0 ? row[i] : t.f === 1 ? row[i] - left : t.f === 2 ? row[i] - above[i] : row[i] - paeth(left, above[i], i >= bpp ? above[i - bpp] : 0)) & 255;
+        t.line[i] = v;
+        sum += v < 128 ? v : 256 - v;
+      }
+      if (sum < least) {
+        least = sum;
+        best = t;
+      }
+    }
+    raw[y * (stride + 1)] = best.f;
+    raw.set(best.line, y * (stride + 1) + 1);
+    [above, row] = [row, above];
   }
-  // zlib wrapper around stored blocks (max 65535 bytes each).
-  const blocks = Math.max(1, Math.ceil(raw.length / 65535));
-  const z = new Uint8Array(2 + raw.length + blocks * 5 + 4);
-  let o = 0;
-  z[o++] = 0x78;
-  z[o++] = 0x01;
-  for (let i = 0; i < blocks; i++) {
-    const start = i * 65535;
-    const len = Math.min(65535, raw.length - start);
-    z[o++] = i === blocks - 1 ? 1 : 0;
-    z[o++] = len & 0xff;
-    z[o++] = len >>> 8;
-    z[o++] = ~len & 0xff;
-    z[o++] = (~len >>> 8) & 0xff;
-    z.set(raw.subarray(start, start + len), o);
-    o += len;
-  }
-  const ad = adler32(raw);
-  z[o++] = ad >>> 24;
-  z[o++] = (ad >>> 16) & 0xff;
-  z[o++] = (ad >>> 8) & 0xff;
-  z[o++] = ad & 0xff;
+  return raw;
+}
+
+/**
+ * Encodes `rgba` (width*height*4 bytes) as a PNG file, DEFLATE-compressed and in the smallest colour type: a picture
+ * stays in the drawing file and in every undo step, so its size matters.
+ */
+export function encodePng(width: number, height: number, rgba: Uint8Array | Uint8ClampedArray): Uint8Array {
+  const bpp = channelsOf(rgba.subarray(0, width * height * 4));
+  const z = deflate(filteredRows(width, height, bpp, rgba));
 
   const out = new Uint8Array(8 + 25 + (12 + z.length) + 12);
   out.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
@@ -78,7 +90,7 @@ export function encodePng(width: number, height: number, rgba: Uint8Array | Uint
   hv.setUint32(0, width);
   hv.setUint32(4, height);
   ihdr[8] = 8; // bit depth
-  ihdr[9] = 6; // RGBA
+  ihdr[9] = bpp === 1 ? 0 : bpp === 3 ? 2 : 6; // gray, RGB, RGBA
   chunk("IHDR", ihdr);
   chunk("IDAT", z);
   chunk("IEND", new Uint8Array(0));

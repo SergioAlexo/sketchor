@@ -59,6 +59,7 @@ export const TRACKED_BUTTONS: Record<string, string> = {
   "toggle-constraints": "app.toggleConstraints",
   "toggle-blocks": "app.toggleBlocks",
   "toggle-code": "app.toggleCode",
+  "toggle-assistant": "app.toggleAssistant",
   "toggle-diagnostics": "app.toggleDiagnostics",
   "toggle-duplicates": "app.toggleDuplicates",
   "toggle-pattern": "app.togglePattern",
@@ -97,8 +98,14 @@ export const TRACKED_BUTTONS: Record<string, string> = {
   "dup-fix-all": "duplicates.fixAll",
   "pattern-kind-rect": "pattern.kindRect",
   "pattern-kind-circular": "pattern.kindCircular",
+  "pattern-kind-path": "pattern.kindPath",
+  "pattern-pick-path": "pattern.pickPath",
   "pattern-rotate": "pattern.rotate",
   "pattern-apply": "pattern.apply",
+  "pattern-extent": "pattern.extent",
+  "pattern-centred": "pattern.centred",
+  "pattern-update": "pattern.update",
+  "pattern-explode": "pattern.explode",
   "straighten-apply": "straighten.apply",
   "hatch-convert": "hatch.convertFills",
   "code-apply": "code.apply",
@@ -107,6 +114,7 @@ export const TRACKED_BUTTONS: Record<string, string> = {
   "prop-dashed": "properties.construction",
   "prop-linetype": "properties.linetype",
   "prop-lineweight": "properties.lineweight",
+  "prop-transparency": "properties.transparency",
   "prop-linetype-scale": "properties.linetypeScale",
   "prop-reverse": "properties.reverse",
   "prop-vertices-toggle": "properties.vertices",
@@ -131,10 +139,7 @@ export const TRACKED_BUTTONS: Record<string, string> = {
   "plugins-tab-installed": "plugins.tabInstalled",
   "plugins-tab-browse": "plugins.tabBrowse",
   // The 3D viewer: toolbar, and the structure panel's context menu
-  "model-view-iso": "model.viewIso",
-  "model-view-top": "model.viewTop",
-  "model-view-front": "model.viewFront",
-  "model-view-right": "model.viewRight",
+  "view-cube-fit": "model.fit",
   "model-fit": "model.fit",
   "model-edges": "model.edges",
   "model-isolate": "model.isolate",
@@ -153,6 +158,10 @@ const TOOL_IDS = new Set<string>(ACTIONS.filter((a) => a.id.startsWith("tool."))
 
 /** "point-on-curve" -> "pointOnCurve", so a kind can be an id segment. */
 const camel = (s: string): string => s.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+
+/** The view cube's faces and named views; the same ids the old toolbar buttons reported. */
+const VIEWS = new Set(["iso", "top", "front", "right", "back", "left", "bottom"]);
+const view = (s: string): string | null => (VIEWS.has(s) ? `model.view${s[0].toUpperCase()}${s.slice(1)}` : null);
 
 /** Only counts a plugin's row button, not one of the app's own `install-*`/`update-*` ids. */
 const byPluginId =
@@ -196,6 +205,8 @@ export const TRACKED_PREFIXES: [prefix: string, action: (suffix: string) => stri
   ["hatch-swatch-", () => "hatch.swatch"],
   ["file-explorer-col-", () => "files.sortColumn"],
   // Plugin rows in the manage/browse lists.
+  ["view-cube-face-", view],
+  ["view-cube-named-", view],
   ["uninstall-", byPluginId("plugins.uninstall")],
   ["install-", byPluginId("plugins.installRegistry")],
   ["update-", byPluginId("plugins.updateRegistry")],
@@ -254,6 +265,8 @@ export const COMMAND_LINE_ACTIONS: Record<AppCommandId, string> = {
   join: "edit.join",
   explode: "edit.explode",
   simplify: "edit.simplify",
+  dogbone: "edit.cornerRelief",
+  tbone: "edit.cornerRelief",
   group: "edit.group",
   ungroup: "edit.ungroup",
   fit: "view.fit",
@@ -269,7 +282,11 @@ export const COMMAND_LINE_ACTIONS: Record<AppCommandId, string> = {
   attEdit: "block.attedit",
   attExport: "block.attout",
   dimStyles: "dim.styles",
+  assistant: "app.toggleAssistant",
   textStyles: "text.styles",
+  autoscale: "sketch.autoscale",
+  autoConstrain: "sketch.autoconstrain",
+  areaLabel: "dim.areaLabel",
   dimTextReset: "dim.textReset",
   dimTextLeader: "dim.textLeader",
   dimFlip: "dim.flipArrows",
@@ -280,9 +297,14 @@ export const COMMAND_LINE_ACTIONS: Record<AppCommandId, string> = {
   leaderRemove: "dim.leaderRemove",
   leaderAlign: "dim.leaderAlign",
   leaderCollect: "dim.leaderCollect",
+  leaderWrap: "dim.leaderWrap",
+  balloonLink: "dim.balloonLink",
+  dimConvert: "dim.convert",
   drawOrder: "edit.drawOrder",
   textToFront: "edit.textToFront",
   hatchToBack: "edit.hatchToBack",
+  textExplode: "edit.textExplode",
+  partsTable: "insert.partsTable",
 };
 
 /** "palette"/"command-line" are sent by their own components; the listeners here only see the other two. */

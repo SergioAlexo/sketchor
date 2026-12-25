@@ -98,6 +98,18 @@ describe("layout template bundles", () => {
     expect(named.layoutNames).toEqual(["Mine"]);
   });
 
+  it("refuses a template holding an object without coordinates, on the sheet or in a block", () => {
+    const bad = { id: "bad", type: "line", space: "Company A3" };
+    const onSheet = JSON.parse(sketchorText());
+    onSheet.entities.push(bad);
+    const inBlock = JSON.parse(sketchorText());
+    inBlock.tables.blocks = [...(inBlock.tables.blocks ?? []), { name: "BAD", basePoint: { x: 0, y: 0 }, attributeDefs: [], entities: [bad] }];
+    for (const file of [onSheet, inBlock]) {
+      const r = loadLayoutTemplateBundle({ manifest: manifest(), templates: { "sheets/a3.sketchor": JSON.stringify(file) } });
+      expect(r.ok ? [] : r.errors).toEqual(["sheets/a3.sketchor: holds objects that cannot be drawn"]);
+    }
+  });
+
   it("keeps the drawing's own block when the name is taken", () => {
     const t = load({ "sheets/a3.sketchor": sketchorText() }).templates[0];
     const doc = new SketchDocument();
@@ -146,6 +158,6 @@ describe("it is data only, and hostile input does not throw", () => {
     expect(isLayoutTemplateBundle({ manifest: "{}", templates: {} })).toBe(true);
     expect(isLayoutTemplateBundle({ manifest: "{}", templates: {}, code: "x" })).toBe(false);
     expect(isLayoutTemplateBundle(null)).toBe(false);
-    expect(HOST_API_VERSION).toBe("0.13.1");
+    expect(HOST_API_VERSION).toBe("0.13.3");
   });
 });

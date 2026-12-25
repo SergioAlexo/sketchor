@@ -199,6 +199,92 @@ export function curveLength(c: XCurve): number {
   return c.kind === "segment" ? dist(c.a, c.b) : c.radius * Math.abs(sweepOf(c));
 }
 
+// 5-point Gauss-Legendre on [-1, 1].
+const GL5: readonly (readonly [number, number])[] = [
+  [0, 0.5688888888888889],
+  [0.5384693101056831, 0.47862867049936647],
+  [-0.5384693101056831, 0.47862867049936647],
+  [0.906179845938664, 0.23692688505618908],
+  [-0.906179845938664, 0.23692688505618908],
+];
+
+/** Length of `c` between parameters `a` and `b`, by quadrature of its speed, halving until two estimates agree to `tol`. */
+function speedIntegral(c: XCurve, a: number, b: number, tol: number, depth = 0): number {
+  const gl = (lo: number, hi: number): number => {
+    const h = (hi - lo) / 2;
+    const m = (hi + lo) / 2;
+    let sum = 0;
+    for (const [x, w] of GL5) {
+      const d = derivAt(c, m + h * x);
+      sum += w * Math.hypot(d.x, d.y);
+    }
+    return sum * h;
+  };
+  const m = (a + b) / 2;
+  const halves = gl(a, m) + gl(m, b);
+  if (depth >= 16 || Math.abs(halves - gl(a, b)) <= tol) return halves;
+  return speedIntegral(c, a, m, tol / 2, depth + 1) + speedIntegral(c, m, b, tol / 2, depth + 1);
+}
+
+/**
+ * The parameter reached by travelling `distance` along the curve from `t0`,
+ * backwards when `dir` is -1 — the exact inverse of arc length for an
+ * ellipse or spline, whose parameter does not run at constant speed. A
+ * `closed` curve carries on past its seam. Null when the curve ends first.
+ */
+export function paramAtDistance(c: XCurve, t0: number, distance: number, dir: 1 | -1, closed = false): number | null {
+  if (!(distance >= 0) || !Number.isFinite(distance)) return null;
+  const total = curveLength(c);
+  if (!(total > 1e-12)) return null;
+  if (c.kind === "segment" || c.kind === "arc") {
+    const t = t0 + (dir * distance) / total;
+    if (closed) return ((t % 1) + 1) % 1;
+    return t < -1e-9 || t > 1 + 1e-9 ? null : t;
+  }
+  // Pieces no wider than a knot span, so the quadrature never straddles a kink.
+  const stops = new Set<number>([0, 1]);
+  for (let i = 1; i < 16; i++) stops.add(i / 16);
+  if (c.kind === "nurbs") {
+    const [lo, hi] = nurbsDomain(c.s);
+    for (const k of c.s.knots) if (k > lo && k < hi) stops.add((k - lo) / (hi - lo));
+  }
+  const grid = [...stops].sort((p, q) => p - q);
+  const tol = Math.max(total * 1e-12, 1e-12);
+  let left = distance;
+  let t = Math.min(1, Math.max(0, t0));
+  // At most the rest of this lap, any whole laps, and one more partial one.
+  const laps = closed ? Math.ceil(distance / total) + 1 : 0;
+  for (let lap = 0; lap <= laps; lap++) {
+    const ahead = dir > 0 ? grid.filter((g) => g > t) : grid.filter((g) => g < t).reverse();
+    for (const next of ahead) {
+      const piece = speedIntegral(c, Math.min(t, next), Math.max(t, next), tol);
+      if (piece < left) {
+        left -= piece;
+        t = next;
+        continue;
+      }
+      // Inside this piece: Newton on the travelled length, bisecting when a step leaves the bracket.
+      let near = t;
+      let far = next;
+      let u = piece > 0 ? t + (next - t) * (left / piece) : t;
+      for (let i = 0; i < 60; i++) {
+        const err = speedIntegral(c, Math.min(t, u), Math.max(t, u), tol) - left;
+        if (Math.abs(err) <= tol * 10) break;
+        if (err > 0) far = u;
+        else near = u;
+        const d = derivAt(c, u);
+        const speed = Math.hypot(d.x, d.y);
+        const step = speed > 0 ? u - (dir * err) / speed : NaN;
+        u = step > Math.min(near, far) && step < Math.max(near, far) ? step : (near + far) / 2;
+      }
+      return u;
+    }
+    if (!closed) return left <= 1e-9 ? t : null;
+    t = dir > 0 ? 0 : 1;
+  }
+  return null;
+}
+
 export function curveStart(c: XCurve): Point {
   return pointAt(c, 0);
 }
@@ -678,13 +764,14 @@ export function joinContiguous(curves: XCurve[], closed = false): XCurve[] {
 /* --------------------------- entities ↔ paths ---------------------------- */
 
 /** Properties a piece inherits from the entity it was cut from. */
-function inherit(e: Entity): { layer?: string; color?: string; linetype?: string; lineweight?: number; linetypeScale?: number; construction?: boolean } {
-  const out: { layer?: string; color?: string; linetype?: string; lineweight?: number; linetypeScale?: number; construction?: boolean } = {};
+function inherit(e: Entity): { layer?: string; color?: string; linetype?: string; lineweight?: number; linetypeScale?: number; transparency?: number; construction?: boolean } {
+  const out: { layer?: string; color?: string; linetype?: string; lineweight?: number; linetypeScale?: number; transparency?: number; construction?: boolean } = {};
   if (e.layer !== undefined) out.layer = e.layer;
   if (e.color !== undefined) out.color = e.color;
   if (e.linetype !== undefined) out.linetype = e.linetype;
   if (e.lineweight !== undefined) out.lineweight = e.lineweight;
   if (e.linetypeScale !== undefined) out.linetypeScale = e.linetypeScale;
+  if (e.transparency !== undefined) out.transparency = e.transparency;
   if (e.construction !== undefined) out.construction = e.construction;
   return out;
 }

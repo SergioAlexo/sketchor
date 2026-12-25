@@ -227,3 +227,17 @@ export function inferConstraints(added: readonly Entity[], existing: readonly En
   }
   return out;
 }
+
+/**
+ * SK-06: the constraints a dragged point has just earned - what `edited` now
+ * touches at `ref` (coincident, midpoint, on a curve), minus what is already
+ * constrained that way.
+ */
+export function dragConstraints(edited: Entity, ref: PointRef, others: readonly Entity[], existing: readonly Constraint[]): Constraint[] {
+  const same = (a: PointRef, b: PointRef) => a.entityId === b.entityId && a.point === b.point && a.index === b.index;
+  const atRef = (c: Constraint) =>
+    (c.type === "coincident" && (same(c.a, ref) || same(c.b, ref))) || ((c.type === "midpoint" || c.type === "point-on-curve") && same(c.point, ref));
+  const held = existing.filter(atRef);
+  if (held.length) return [];
+  return inferConstraints([edited], others.filter((e) => e.id !== edited.id)).filter(atRef);
+}

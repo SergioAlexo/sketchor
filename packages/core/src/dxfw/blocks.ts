@@ -1,6 +1,7 @@
 import { attributeToDxf } from "../blocks/evaluate";
 import { insertAttribRecords, attribFlags } from "../blocks/attributes";
 import type { BlockDefinition } from "../blocks/types";
+import { inDrawOrder } from "../drawOrder";
 import type { Entity, InsertEntity } from "../entities";
 import { layerOf } from "../entities";
 import { entityHead } from "./entities";
@@ -68,6 +69,7 @@ function attdef2018(a: BlockDefinition["attributeDefs"][number], handle: string,
     pair(10, a.at.x) + pair(20, a.at.y) + pair(30, 0) +
     pair(40, a.height) +
     `1\n${attributeToDxf(a.default ?? "")}\n` +
+    (a.textStyle ? `7\n${a.textStyle}\n` : "") +
     pair(50, a.rotation * RAD_TO_DEG) +
     `100\nAcDbAttributeDefinition\n` +
     `3\n${a.prompt ?? a.tag}\n2\n${a.tag}\n70\n${attribFlags(a)}\n`
@@ -80,12 +82,22 @@ export function blockDefinitions2018(
   handles: Map<string, BlockHandles>,
   alloc: () => string,
   write: (e: Entity, owner: string) => string,
+  foreignOf: (d: BlockDefinition, owner: string) => string = () => "",
+  /** Told the handle of every ATTDEF written (a MULTILEADER names them). */
+  onAttdef: (block: string, tag: string, handle: string) => void = () => {},
 ): string {
   return defs
     .map((d) => {
       const h = handles.get(d.name)!;
-      const body = d.entities.map((e) => write(e, h.record)).join("");
-      const attdefs = d.attributeDefs.map((a) => attdef2018(a, alloc(), h.record)).join("");
+      // H-08: file order is paint order.
+      const body = inDrawOrder(d.entities).map((e) => write(e, h.record)).join("") + foreignOf(d, h.record);
+      const attdefs = d.attributeDefs
+        .map((a) => {
+          const handle = alloc();
+          onAttdef(d.name, a.tag, handle);
+          return attdef2018(a, handle, h.record);
+        })
+        .join("");
       return (
         `0\nBLOCK\n5\n${h.begin}\n330\n${h.record}\n100\nAcDbEntity\n8\n0\n100\nAcDbBlockBegin\n` +
         `2\n${d.name}\n70\n${(d.name.startsWith("*") ? 1 : 0) | (d.attributeDefs.length > 0 ? 2 : 0)}\n` +

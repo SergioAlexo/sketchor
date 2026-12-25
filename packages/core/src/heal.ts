@@ -1,5 +1,6 @@
 import type { Entity, EntityId, LineEntity } from "./entities";
 import { newEntityId } from "./entities";
+import { spaceOf } from "./layouts/types";
 import { layerOf } from "./entities";
 import type { Point } from "./geometry";
 import { closestPointOnSegment, dist, distToSegment, reduceToHalfTurn } from "./geometry";
@@ -76,14 +77,19 @@ interface EndpointRef {
   which: Which;
   point: Point;
   layer: string;
+  /** Sheet the line is on (undefined = model space); lines on different sheets never meet. */
+  space: string | undefined;
 }
+
+/** A construction line without ends (xline/ray) has no endpoints to heal. */
+const isSegment = (e: Entity): e is LineEntity => e.type === "line" && !e.infinite;
 
 function lineEndpoints(doc: SketchDocument): EndpointRef[] {
   const out: EndpointRef[] = [];
   for (const e of doc.all()) {
-    if (e.type !== "line") continue;
-    out.push({ entityId: e.id, which: "a", point: e.a, layer: layerOf(e) });
-    out.push({ entityId: e.id, which: "b", point: e.b, layer: layerOf(e) });
+    if (!isSegment(e)) continue;
+    out.push({ entityId: e.id, which: "a", point: e.a, layer: layerOf(e), space: spaceOf(e) });
+    out.push({ entityId: e.id, which: "b", point: e.b, layer: layerOf(e), space: spaceOf(e) });
   }
   return out;
 }
@@ -180,10 +186,28 @@ export function scanForIssues(doc: SketchDocument, opts: HealOptions): HealIssue
   const hash = buildHash(endpoints, eps);
   const uf = new UnionFind();
 
+  // Endpoints exactly shared with another line's endpoint are already joined — not issues.
+  const exactGroups = new Map<string, EndpointRef[]>();
   for (const p of endpoints) {
+    const k = `${p.point.x.toFixed(6)},${p.point.y.toFixed(6)}`;
+    const bucket = exactGroups.get(k);
+    if (bucket) bucket.push(p);
+    else exactGroups.set(k, [p]);
+  }
+  const hasExactPartner = (p: EndpointRef): boolean => {
+    const k = `${p.point.x.toFixed(6)},${p.point.y.toFixed(6)}`;
+    return exactGroups.get(k)!.some((q) => q.entityId !== p.entityId && q.space === p.space);
+  };
+
+  for (const p of endpoints) {
+    const joined = hasExactPartner(p);
     for (const q of neighborCandidates(hash, p.point, eps)) {
       if (q.entityId === p.entityId) continue; // a line's own two ends aren't a "joint"
+      if (q.space !== p.space) continue;
       if (!opts.crossLayer && q.layer !== p.layer) continue;
+      // Two corners that are each already joined are detail smaller than the tolerance (a finely
+      // stepped curve), not a gap: merging them would crumple it.
+      if (joined && hasExactPartner(q)) continue;
       const d = dist(p.point, q.point);
       if (d <= 1e-9 || d > eps) continue; // exactly coincident (fine) or too far
       uf.union(p, q);
@@ -221,19 +245,6 @@ export function scanForIssues(doc: SketchDocument, opts: HealOptions): HealIssue
     });
   }
 
-  // Endpoints exactly shared with another line's endpoint are already joined — not issues.
-  const exactGroups = new Map<string, EndpointRef[]>();
-  for (const p of endpoints) {
-    const k = `${p.point.x.toFixed(6)},${p.point.y.toFixed(6)}`;
-    const bucket = exactGroups.get(k);
-    if (bucket) bucket.push(p);
-    else exactGroups.set(k, [p]);
-  }
-  const hasExactPartner = (p: EndpointRef): boolean => {
-    const k = `${p.point.x.toFixed(6)},${p.point.y.toFixed(6)}`;
-    return exactGroups.get(k)!.some((q) => q.entityId !== p.entityId);
-  };
-
   for (const p of endpoints) {
     const key = uf.key(p);
     if (clustered.has(key)) continue;
@@ -241,7 +252,7 @@ export function scanForIssues(doc: SketchDocument, opts: HealOptions): HealIssue
 
     let junction: { target: Entity; projected: Point } | null = null;
     for (const other of doc.all()) {
-      if (other.type !== "line" || other.id === p.entityId) continue;
+      if (!isSegment(other) || other.id === p.entityId || spaceOf(other) !== p.space) continue;
       if (!opts.crossLayer && layerOf(other) !== p.layer) continue;
       const cp = closestPointOnSegment(p.point, other.a, other.b);
       // Close to one of the segment's own ends -> that's an endpoint case, not an interior T-junction.
@@ -272,79 +283,125 @@ export function scanForIssues(doc: SketchDocument, opts: HealOptions): HealIssue
 
 /* ------------------------------- fixing -------------------------------- */
 
-function fixMerge(doc: SketchDocument, issue: Extract<HealIssue, { kind: "near-coincident" }>): Command[] {
+/** What the fixes read: the document, or the document as the fixes before this one leave it. */
+type LineSource = { get(id: EntityId): Entity | undefined };
+type EndRef = { entityId: EntityId; which: Which };
+
+function fixMerge(src: LineSource, endpoints: EndRef[], at: Point): Command[] {
   const commands: Command[] = [];
-  const seen = new Set<EntityId>();
-  for (const ep of issue.endpoints) {
-    if (seen.has(ep.entityId)) continue; // guards a degenerate cluster touching both ends of one line
-    seen.add(ep.entityId);
-    const entity = doc.get(ep.entityId);
+  for (const id of new Set(endpoints.map((e) => e.entityId))) {
+    const entity = src.get(id);
     if (!entity || entity.type !== "line") continue;
-    const updated: LineEntity = ep.which === "a" ? { ...entity, a: issue.location } : { ...entity, b: issue.location };
-    if (dist(updated.a, updated.b) < 1e-9) {
-      commands.push({ type: "delete-entities", ids: [entity.id] });
-    } else {
-      commands.push({ type: "update-entity", entity: updated });
-    }
+    const updated: LineEntity = { ...entity };
+    for (const ep of endpoints) if (ep.entityId === id) updated[ep.which] = at;
+    // Also a sliver with both ends in the cluster: it has nowhere left to go.
+    if (dist(updated.a, updated.b) < 1e-9) commands.push({ type: "delete-entities", ids: [id] });
+    else commands.push({ type: "update-entity", entity: updated });
   }
   return commands;
 }
 
-/** Replaces two collinear, near-touching lines with a single line spanning their far ends. */
-function fixJoin(doc: SketchDocument, issue: Extract<HealIssue, { kind: "near-coincident" }>): Command[] {
-  const ids = [...new Set(issue.endpoints.map((e) => e.entityId))];
-  if (ids.length !== 2) return fixMerge(doc, issue);
-  const [id1, id2] = ids;
-  const e1 = doc.get(id1);
-  const e2 = doc.get(id2);
-  if (!e1 || !e2 || e1.type !== "line" || e2.type !== "line") return [];
-  const which1 = issue.endpoints.find((e) => e.entityId === id1)!.which;
-  const which2 = issue.endpoints.find((e) => e.entityId === id2)!.which;
-  const far1 = which1 === "a" ? e1.b : e1.a;
-  const far2 = which2 === "a" ? e2.b : e2.a;
-  return [
-    { type: "delete-entities", ids: [id1, id2] },
-    {
-      type: "add-entity",
-      entity: { id: newEntityId(), type: "line", name: e1.name, ...(e1.layer ? { layer: e1.layer } : {}), a: far1, b: far2 },
-    },
-  ];
-}
+const farEnd = (which: Which): Which => (which === "a" ? "b" : "a");
 
-function fixTJunction(doc: SketchDocument, issue: Extract<HealIssue, { kind: "t-junction" }>): Command[] {
-  const dangling = doc.get(issue.danglingEntityId);
-  const target = doc.get(issue.targetEntityId);
-  if (!dangling || dangling.type !== "line" || !target || target.type !== "line") return [];
-
-  const updatedDangling: LineEntity =
-    issue.danglingWhich === "a" ? { ...dangling, a: issue.projected } : { ...dangling, b: issue.projected };
-  const layerProp = target.layer ? { layer: target.layer } : {};
-  return [
-    { type: "update-entity", entity: updatedDangling },
-    { type: "delete-entities", ids: [target.id] },
-    {
-      type: "add-entity",
-      entity: { id: newEntityId(), type: "line", name: target.name, ...layerProp, a: target.a, b: issue.projected },
-    },
-    { type: "add-entity", entity: { id: newEntityId(), type: "line", ...layerProp, a: issue.projected, b: target.b } },
-  ];
+/** Two collinear, near-touching lines as a single line spanning their far ends; null when they don't continue each other. */
+function joinedLine(src: LineSource, endpoints: EndRef[]): { line: LineEntity; from: [EndRef, EndRef] } | null {
+  if (endpoints.length !== 2 || endpoints[0].entityId === endpoints[1].entityId) return null;
+  const [p, q] = endpoints;
+  const e1 = src.get(p.entityId);
+  const e2 = src.get(q.entityId);
+  if (e1?.type !== "line" || e2?.type !== "line") return null;
+  const far1 = e1[farEnd(p.which)];
+  const far2 = e2[farEnd(q.which)];
+  // Lines lying on top of each other leave the joint the same way: joining their far ends would erase both.
+  const near1 = e1[p.which];
+  const near2 = e2[q.which];
+  if ((far1.x - near1.x) * (far2.x - near2.x) + (far1.y - near1.y) * (far2.y - near2.y) >= 0) return null;
+  return {
+    line: { ...e1, id: newEntityId(), a: far1, b: far2 },
+    from: [
+      { entityId: p.entityId, which: farEnd(p.which) },
+      { entityId: q.entityId, which: farEnd(q.which) },
+    ],
+  };
 }
 
 /** Commands to fix one issue. Dangling ends with nothing nearby have no automatic fix (empty array). */
 export function fixIssue(doc: SketchDocument, issue: HealIssue, joinCollinear: boolean): Command[] {
-  switch (issue.kind) {
-    case "dangling":
-      return [];
-    case "t-junction":
-      return fixTJunction(doc, issue);
-    case "near-coincident":
-      return issue.collinear && joinCollinear ? fixJoin(doc, issue) : fixMerge(doc, issue);
-  }
+  return fixAllIssues(doc, [issue], joinCollinear);
 }
 
-/** Commands to fix every issue, meant to be wrapped in one `batch` command for a single-step undo. */
+/**
+ * Commands to fix every issue, meant to be wrapped in one `batch` command for a single-step undo.
+ * One line can be in several issues (both its ends, or two ends landing on it), so each fix works
+ * on what the earlier ones left, and follows a line that was joined or split to its replacement.
+ */
 export function fixAllIssues(doc: SketchDocument, issues: HealIssue[], joinCollinear: boolean): Command[] {
   const commands: Command[] = [];
-  for (const issue of issues) commands.push(...fixIssue(doc, issue, joinCollinear));
+  const changed = new Map<EntityId, Entity | undefined>();
+  const src: LineSource = { get: (id) => (changed.has(id) ? changed.get(id) : doc.get(id)) };
+  /** `id.which` of a replaced line -> the same end on its replacement. */
+  const movedEnds = new Map<string, EndRef>();
+  const pieces = new Map<EntityId, EntityId[]>();
+
+  const emit = (list: Command[]) => {
+    for (const c of list) {
+      commands.push(c);
+      if (c.type === "delete-entities") for (const id of c.ids) changed.set(id, undefined);
+      else if (c.type === "update-entity" || c.type === "add-entity") changed.set(c.entity.id, c.entity);
+    }
+  };
+  const key = (e: EndRef) => `${e.entityId}.${e.which}`;
+  const currentEnd = (e: EndRef): EndRef => {
+    let cur = e;
+    for (let next = movedEnds.get(key(cur)); next; next = movedEnds.get(key(cur))) cur = next;
+    return cur;
+  };
+  const currentLines = (id: EntityId): LineEntity[] => {
+    const parts = pieces.get(id);
+    if (parts) return parts.flatMap(currentLines);
+    const e = src.get(id);
+    return e?.type === "line" ? [e] : [];
+  };
+
+  for (const issue of issues) {
+    if (issue.kind === "near-coincident") {
+      const endpoints = issue.endpoints.map(currentEnd);
+      const joined = issue.collinear && joinCollinear ? joinedLine(src, endpoints) : null;
+      if (!joined) {
+        emit(fixMerge(src, endpoints, issue.location));
+        continue;
+      }
+      const ids = joined.from.map((e) => e.entityId);
+      emit([
+        { type: "delete-entities", ids },
+        { type: "add-entity", entity: joined.line },
+      ]);
+      movedEnds.set(key(joined.from[0]), { entityId: joined.line.id, which: "a" });
+      movedEnds.set(key(joined.from[1]), { entityId: joined.line.id, which: "b" });
+      for (const id of ids) pieces.set(id, [joined.line.id]);
+    } else if (issue.kind === "t-junction") {
+      const end = currentEnd({ entityId: issue.danglingEntityId, which: issue.danglingWhich });
+      const dangling = src.get(end.entityId);
+      const at = issue.projected;
+      const target = currentLines(issue.targetEntityId)
+        .filter((l) => l.id !== end.entityId)
+        .sort((l, m) => distToSegment(at, l.a, l.b) - distToSegment(at, m.a, m.b))[0];
+      if (dangling?.type !== "line" || !target) continue;
+      emit(fixMerge(src, [end], at));
+      // Another end already split the line right here: meeting it is enough.
+      if (dist(at, target.a) < 1e-9 || dist(at, target.b) < 1e-9) continue;
+      const { name, ...style } = target;
+      const first: LineEntity = { ...style, ...(name === undefined ? {} : { name }), id: newEntityId(), b: at };
+      const second: LineEntity = { ...style, id: newEntityId(), a: at };
+      emit([
+        { type: "delete-entities", ids: [target.id] },
+        { type: "add-entity", entity: first },
+        { type: "add-entity", entity: second },
+      ]);
+      movedEnds.set(`${target.id}.a`, { entityId: first.id, which: "a" });
+      movedEnds.set(`${target.id}.b`, { entityId: second.id, which: "b" });
+      pieces.set(target.id, [first.id, second.id]);
+    }
+  }
   return commands;
 }

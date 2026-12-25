@@ -1,3 +1,4 @@
+import { shownText } from "./dimensions/context";
 import type { Point } from "./geometry";
 import type { PointRef } from "./constraints";
 import { arcPointAt, arcSweep, bulgeToArc, dist, rotatePoint } from "./geometry";
@@ -8,6 +9,8 @@ export type EntityId = string;
 /** H-08: paint order, lower first; absent = 0. A negative number sends an entity behind ordinary geometry (see drawOrder.ts). */
 export interface DrawOrdered {
   drawOrder?: number;
+  /** SV-03: 0 = opaque (absent) … 1 = invisible; -1 = BYBLOCK inside a block definition (see transparency.ts). */
+  transparency?: number;
 }
 
 export interface LineEntity extends DrawOrdered {
@@ -254,6 +257,12 @@ export interface SplineEntity extends DrawOrdered {
    * editing a control point drops them, as AutoCAD does.
    */
   fitPoints?: Point[];
+  /**
+   * SK-14: the formulas a fit spline was sampled from. It is redrawn when a
+   * variable changes, as long as the fit points are still the formula's (moved,
+   * turned, scaled or mirrored); a hand-edited curve is left alone.
+   */
+  equation?: { x: string; y: string; from: string; to: string; samples: number };
   /** The ends meet (or the data is periodic): the curve closes on itself. */
   closed: boolean;
 }
@@ -316,6 +325,12 @@ export interface PolylineEntity extends DrawOrdered {
 export interface AnnotativeFields {
   annotative?: boolean;
   annoScales?: string[];
+  /**
+   * D-08: per-scale position overrides - by scale name, how far (model units) the object sits from its stored
+   * place when drawn at that scale: a text / mtext / insert anchor, a dimension's line location and text.
+   * Absent = the same place at every scale.
+   */
+  annoOffsets?: Record<string, { x: number; y: number }>;
 }
 
 export interface TextEntity extends AnnotativeFields, DrawOrdered {
@@ -409,6 +424,17 @@ export function layerOf(entity: Entity): string {
 }
 
 export const DEFAULT_LAYER = "0";
+
+/** The `color` / `linetype` of a block definition's entity that takes its insert's (DXF colour 0). Only inside a definition; an evaluated insert has none left. */
+export const BYBLOCK = "BYBLOCK";
+
+/** An entity's own colour as something to draw with: BYBLOCK outside an insert is no colour of its own. */
+export function ownColor(e: { color?: string }): string | undefined {
+  return e.color === BYBLOCK ? undefined : e.color;
+}
+
+/** X-04: the fill of an imported solid hatch that names no colour and whose layer has none; written back as "by layer". */
+export const UNSET_HATCH_COLOR = "#9aa4b2";
 
 /** One boundary edge of a hatch loop — the geometry fields of the matching entity, without id/layer/style. */
 export type HatchEdge =
@@ -513,9 +539,16 @@ export interface InsertEntity extends AnnotativeFields, DrawOrdered {
   rotation: number;
   /** Attribute values by tag (B-05). */
   attributes: Record<string, string>;
+  /** B-10: attribute texts dragged away from their definition, per tag, in the block's own coordinates (absent = the ATTDEF position). */
+  attributePositions?: Record<string, Point>;
   array?: InsertArray;
   /** Parameter values of a dynamic block (Phase 6). */
   params?: Record<string, number | string>;
+  /**
+   * D-08, never stored: set by `annotatedFor` on the copy it draws, so annotative objects *inside* the
+   * definition are evaluated at that view's scale. `fromAnnotated` drops it again.
+   */
+  annoView?: { scale: string; allVisible?: boolean };
 }
 
 /**
@@ -549,6 +582,8 @@ export interface ViewportEntity extends DrawOrdered {
   viewCenter: Point;
   /** Paper units per model unit (0.02 = 1:50). */
   scale: number;
+  /** L-07: view twist: how far the model is turned in this window (radians, counterclockwise). */
+  twist?: number;
   /** Pan/zoom inside the window is refused when set. */
   locked?: boolean;
   /** Layers hidden in this window. */
@@ -561,7 +596,7 @@ export interface ViewportEntity extends DrawOrdered {
 }
 
 /** The dimension forms (D-02). */
-export type DimKind = "linear" | "aligned" | "angular2l" | "angular3p" | "radial" | "diametric" | "arclength" | "ordinate" | "jogged" | "centermark" | "centerline" | "leader" | "tolerance";
+export type DimKind = "linear" | "aligned" | "angular2l" | "angular3p" | "radial" | "diametric" | "arclength" | "ordinate" | "jogged" | "centermark" | "centerline" | "leader" | "tolerance" | "weld";
 
 /**
  * A dimension (D-02a): measured value, extension lines, dimension line,
@@ -640,6 +675,39 @@ export interface DimensionEntity extends AnnotativeFields, DrawOrdered {
   balloon?: "circle" | "hexagon" | "triangle" | "square";
   /** D-05: horizontal landing length (mm); absent = twice the arrow size, 0 = none. */
   landing?: number;
+  /**
+   * D-05: leader text wraps to this width (mm); absent = one line per typed line. A size like the text
+   * height: `scale` (and so annotative scaling) multiplies it, the style's own scale does not.
+   */
+  textWidth?: number;
+  /** D-05: the insert that is this leader's content (a MULTILEADER with block content): an ordinary entity of its own, written back into the one record. */
+  contentInsert?: EntityId;
+}
+
+/**
+ * D-04: MTEXT columns. Static: `count` columns `height` tall, the last takes the overflow. Dynamic: as many as the text
+ * needs, either all `height` tall (`autoHeight`) or `heights[i]` each (the last one, written as 0, takes the rest).
+ * Lengths are world units. `\N` in the text starts a new column.
+ */
+export interface MTextColumns {
+  type: "static" | "dynamic";
+  count: number;
+  gutter: number;
+  height?: number;
+  autoHeight?: boolean;
+  heights?: number[];
+  /** Columns run right to left. */
+  reversed?: boolean;
+}
+
+/** `c` with every length multiplied by `k`. */
+export function scaledColumns(c: MTextColumns, k: number): MTextColumns {
+  return {
+    ...c,
+    gutter: c.gutter * k,
+    ...(c.height !== undefined ? { height: c.height * k } : {}),
+    ...(c.heights ? { heights: c.heights.map((h) => h * k) } : {}),
+  };
 }
 
 /**
@@ -670,6 +738,8 @@ export interface MTextEntity extends AnnotativeFields, DrawOrdered {
   style?: string;
   /** Line spacing factor (1 = single, DXF group 44). */
   lineSpacing?: number;
+  /** Newspaper columns; `width` is then the width of one column. */
+  columns?: MTextColumns;
   /** Background mask: fill colour (absent = the canvas background) and border offset factor (DXF 45, default 1.5). */
   background?: { color?: string; scale?: number };
 }
@@ -697,7 +767,7 @@ export function textWidth(text: string, height: number): number {
 
 /** The four corners of a text entity's bounding box, in world space (rotated about `at`). */
 export function textCorners(entity: TextEntity): Point[] {
-  const w = textWidth(entity.text, entity.height) * (entity.widthFactor && entity.widthFactor > 0 ? entity.widthFactor : 1);
+  const w = textWidth(shownText(entity.text), entity.height) * (entity.widthFactor && entity.widthFactor > 0 ? entity.widthFactor : 1);
   const h = entity.height;
   const ox = entity.at.x + (entity.halign === "center" ? -w / 2 : entity.halign === "right" ? -w : 0);
   const oy = entity.at.y + (entity.valign === "middle" ? -h / 2 : entity.valign === "top" ? -h : 0);

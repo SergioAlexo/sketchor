@@ -13,8 +13,10 @@ import { resolveGeometry } from "./resolve";
  * What can drive: a linear dimension between two anchored points, horizontal
  * or vertical (`distance` with an axis); an aligned dimension (`distance`);
  * radial / jogged / diametric on a circle or arc (`radius`); angular between
- * two lines (`angle`). Everything else (3-point angles, arc length, ordinate)
- * stays a reference — `canDrive` says why.
+ * two lines (`angle`); three attached points (`anglePoints`); an arc's length
+ * (`arclength`); an ordinate whose origin and feature are both attached
+ * (`distance` along its axis, on the side it is on now). Everything else stays
+ * a reference — `cannotDrive` says why.
  */
 
 type Lookup = (id: EntityId) => Entity | undefined;
@@ -48,6 +50,12 @@ export function cannotDrive(e: DimensionEntity, lookup: Lookup): string | null {
       const b = e.targets ? lookup(e.targets[1]) : undefined;
       return a?.type === "line" && b?.type === "line" ? null : "Dimension two lines to make the angle drive";
     }
+    case "angular3p":
+      return e.refs?.[0] && e.refs[1] && e.refs[2] ? null : "Attach the vertex and both ends to geometry to make the angle drive";
+    case "arclength":
+      return e.target && lookup(e.target)?.type === "arc" ? null : "Dimension an arc to make its length drive";
+    case "ordinate":
+      return e.refs?.[0] && e.refs[1] ? null : "Attach the origin and the feature to geometry to make the ordinate drive";
     default:
       return "This kind of dimension is reference only";
   }
@@ -61,6 +69,8 @@ export function dimensionConstraint(e: DimensionEntity, lookup: Lookup): Constra
   switch (e.kind) {
     case "linear":
       return { id, type: "distance", a: e.refs![0]!, b: e.refs![1]!, value: e.value, axis: isAxis(e.angle ?? 0)! };
+    case "ordinate":
+      return { id, type: "distance", a: e.refs![0]!, b: e.refs![1]!, value: e.value, axis: e.axis ?? "x" };
     case "aligned":
       return { id, type: "distance", a: e.refs![0]!, b: e.refs![1]!, value: e.value };
     case "radial":
@@ -68,6 +78,18 @@ export function dimensionConstraint(e: DimensionEntity, lookup: Lookup): Constra
       return { id, type: "radius", entityId: e.target!, value: e.value };
     case "diametric":
       return { id, type: "radius", entityId: e.target!, value: e.value / 2 };
+    case "arclength":
+      return { id, type: "arclength", entityId: e.target!, value: e.value };
+    case "angular3p": {
+      const { pts } = resolveGeometry(e, lookup);
+      const [v, a, b, at] = pts;
+      if (!v || !a || !b || !at) return null;
+      // Which way round the measured sector runs: ccw from the first ray when the dimension arc's point lies in it.
+      const turn = (p: Point) => Math.atan2(p.y - v.y, p.x - v.x);
+      const norm = (r: number) => ((r % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+      const way = norm(turn(at) - turn(a)) <= norm(turn(b) - turn(a)) ? 1 : -1;
+      return { id, type: "anglePoints", vertex: e.refs![0]!, a: e.refs![1]!, b: e.refs![2]!, value: way * e.value };
+    }
     case "angular2l": {
       const geo = resolveGeometry(e, lookup);
       const rays = angular2Rays(geo.pts);

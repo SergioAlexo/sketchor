@@ -9,6 +9,9 @@ import { initFirstOpenDemo } from "./demo/firstOpen";
 import { initOpenFromUrl } from "./io/openFromUrl";
 import { initThemeFromUrl } from "./theme/themeFromUrl";
 import { installPluginDevHandle, loadFirstPartyPlugins, loadInstalledPlugins } from "./plugins";
+import { whileStarting } from "./plugins/host/registries";
+import { loadStoredFonts } from "./textstyles/fontStore";
+import { initAndroid } from "./android/androidBridge";
 import "./styles.css";
 
 createRoot(document.getElementById("root")!).render(
@@ -19,6 +22,8 @@ createRoot(document.getElementById("root")!).render(
 
 // Wire up "open .dxf / .svg / .dwg from Explorer" when running as the desktop app.
 initDesktopFileOpen();
+// Android: files from "Open with" / "Share", and saving.
+initAndroid();
 
 // Look for a newer release shortly after launch. On the desktop this uses the
 // signed Tauri updater (install in place); on the web it falls back to the
@@ -39,8 +44,7 @@ initMetrics();
 // the command palette and the export menu), and keep the console dev handle
 // (window.sketchorPlugins) for the sandbox/pattern acceptance checks.
 installPluginDevHandle();
-void loadFirstPartyPlugins();
-void loadInstalledPlugins();
+whileStarting(Promise.all([loadFirstPartyPlugins(), loadInstalledPlugins()]));
 
 // Web build, first open: show the built-in showcase drawing (?demo forces, ?blank skips).
 initFirstOpenDemo();
@@ -48,3 +52,5 @@ initFirstOpenDemo();
 void initOpenFromUrl();
 // TH-07: /app?theme=<id | theme file URL> (the theme gallery's "Open in Sketchor" link).
 void initThemeFromUrl();
+// D-01: TrueType fonts the user loaded for text styles.
+void loadStoredFonts();

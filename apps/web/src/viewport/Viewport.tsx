@@ -1,6 +1,10 @@
 import { getSimplifyTolerance, parseSimplifyTolerance, setSimplifyTolerance } from "../simplifySettings";
 import { settingsFromHatch } from "../tools/hatchTool";
 import { runDimEdit } from "../tools/dimEditCommands";
+import { relieveSelection } from "../tools/CornerRelief";
+import { t, useLocale } from "../i18n";
+import { coreText } from "../i18n/coreText";
+import { setPendingTable } from "../tools/tableTool";
 import { dropBlockCommand, endBlockDrag, isBlockDrag } from "../blocks/blockDrag";
 import { layerProp } from "../tools/tool";
 import { useTextStyleUi } from "../textstyles/textStyleUi";
@@ -10,7 +14,8 @@ import { useEffect, useRef, useState } from "react";
 import { runCommand as runPluginCommand } from "../plugins/host/registries";
 import { isPalletDeck, isPalletProduct } from "../plugins/builtins/palletSceneInteraction";
 import { autoConstrainSuppressed, withAutoConstraints } from "../tools/autoConstrain";
-import type { BoxSelectMode, ClosedRegion, Command, Entity, EntityId, LayoutRecord, Point, TextEntity, ViewportEntity } from "@sketchor/core";
+import type { BoxSelectMode, ClosedRegion, Command, Entity, EntityId, InsertEntity, LayoutRecord, Point, TextEntity, ViewportEntity } from "@sketchor/core";
+import { applyFindings, scanSketch } from "../constraints/validate";
 import {
   applyGrip,
   gripPointRef,
@@ -20,12 +25,18 @@ import {
   gripMenuActions,
   gripMenuLabel,
   quickEditCommands,
+  convertHandMadeDimensions,
+  quickEditPoint,
   quickEditTarget,
   cannotDrive,
   dimEditValue,
   dimValueKind,
   drivingCheck,
+  dimTextAt,
   layoutOf,
+  onHatchFillReady,
+  explodeTextCommands,
+  partsListSpec,
   paramEnv,
   parseDimValue,
   withDimValue,
@@ -33,6 +44,8 @@ import {
   type DimensionEntity,
   drawOrderOf,
   currentTextStyleFields,
+  autoscaleCommands,
+  autoscaleFactor,
   fromAnnotated,
   getBlock,
   paramChoices,
@@ -41,6 +54,9 @@ import {
   type Grip,
   explodeCommands,
   joinCommands,
+  measureLabels,
+  fieldUnitFor,
+  withRepointedDimensions,
   simplifyPolylineCommands,
   bulgeToArc,
   dist,
@@ -61,7 +77,7 @@ import {
   selectSimilar,
   entityPoints,
   findClosedRegions,
-  freeEndpointEntityIds,
+  profileEnds,
   imageCorners,
   regionContainingPoint,
   resolveSelection,
@@ -111,26 +127,33 @@ import { factorFromMm, formatArea, formatLength } from "../units";
 import { CONSTRAINT_GLYPH_OFFSET, CONSTRAINT_GLYPH_SIZE, render } from "./renderer";
 import { CONSTRAINT_GLYPHS } from "../constraints/ConstraintPanel";
 import { setImageDecodeCallback } from "./imageCache";
+import { startGpuDrawing, useGpuDrawing } from "./gpu/gpuDrawing";
+import { installHatchOffload } from "./hatchOffload";
 import { findSnap, snapMovingSelection, snapRotation, SNAP_PX, type Snap } from "./snapping";
 import { acquireLine, acquirePoint, parallelTrack, trackAlignment, trackingAngles, type TrackLine } from "./objectTracking";
-import { fitToBounds, gridStep, screenToWorld, wheelZoomFactor, worldToScreen, zoomAt, type View } from "./view";
+import { fitToBounds, gridStep, screenToWorld, viewTurnedTo, wheelZoomFactor, worldToScreen, zoomAt, type View } from "./view";
 import { getTool, type Pick, type PointerGesture, type ToolContext } from "../tools";
 import { copySelectionToClipboard, pasteFromClipboard } from "../io/clipboard";
+import { dragHeldBack, DragSolver } from "../tools/dragSolve";
 import { applyTracking, trackingIncrement, useTracking } from "../tools/tracking";
 import { useSnapSettings } from "../tools/snapSettings";
 import { parseTypedInput, resolveTypedInput, startsTypedInput } from "../tools/typedInput";
+import { useAssistantUi } from "../assistant/assistantUi";
 import { parseCommand, type AppCommandId } from "../tools/commandLine";
 import { COMMAND_LINE_ACTIONS } from "../metrics/actions";
 import { track } from "../metrics/metrics";
 import { CommandBar, type CommandEcho } from "../tools/CommandBar";
 import { QuickEditBox } from "../tools/QuickEditBox";
 import { DimValueBox } from "../tools/DimValueBox";
-import type { GripMenuTarget } from "../tools";
-import { parseLength } from "../tools/typedInput";
+import type { GripEditTarget, GripMenuTarget } from "../tools";
+import { EndGripMenu, GripEditBox } from "../tools/EndGripMenu";
+import { parseLength, parseSize } from "../tools/typedInput";
 import { useTheme } from "../theme/themeStore";
 import { useMTextUi } from "../mtext/mtextUi";
 import { getActiveLayoutRecord, getSpaceState, inActiveSpace, saveLayoutView, savedLayoutView, setMspace, useSpaceState } from "../layouts/layoutState";
 import { sheetRect, viewportFromModelView, viewportScreenView } from "./sheetRender";
+
+const LONG_PRESS_MS = 500;
 
 type Interaction =
   | { kind: "idle" }
@@ -346,6 +369,7 @@ export function Viewport() {
     gripMenuRef.current = m;
     setGripMenuState(m);
   };
+  const [gripEdit, setGripEdit] = useState<GripEditTarget | null>(null);
   // T-08: the box that retypes the length/radius of what a draw tool just committed.
   const [quickEdit, setQuickEditState] = useState<{ id: EntityId; screen: Point } | null>(null);
   const quickEditRef = useRef<{ id: EntityId; screen: Point } | null>(null);
@@ -398,14 +422,21 @@ export function Viewport() {
    * so zooming/panning means changing the viewport's own scale and view centre. Called at the top of every redraw
    * (every view change ends in one); the change is committed to the document, debounced, as one undoable update.
    */
+  const viewCentre = (): Point => ({ x: (canvasRef.current?.clientWidth ?? 0) / 2, y: (canvasRef.current?.clientHeight ?? 0) / 2 });
   const syncMspace = () => {
     const vp = mspaceVpRef.current;
     const paper = paperViewRef.current;
-    if (!vp || !paper) return;
+    if (!vp || !paper) {
+      // A view remembered inside a twisted window (zoom previous) must not turn the sheet.
+      if (viewRef.current.rot) viewRef.current = viewTurnedTo(viewRef.current, 0, viewCentre());
+      return;
+    }
     if (vp.locked) {
       viewRef.current = viewportScreenView(paper, vp);
       return;
     }
+    // Zoom extents and the like frame the model straight; the window's own turn goes back on about the middle (L-07).
+    if ((viewRef.current.rot ?? 0) !== (vp.twist ?? 0)) viewRef.current = viewTurnedTo(viewRef.current, vp.twist ?? 0, viewCentre());
     const next = viewportFromModelView(paper, viewRef.current, vp);
     if (Math.abs(next.scale - vp.scale) < 1e-12 * vp.scale && Math.abs(next.viewCenter.x - vp.viewCenter.x) < 1e-9 && Math.abs(next.viewCenter.y - vp.viewCenter.y) < 1e-9) return;
     mspaceVpRef.current = next;
@@ -520,7 +551,8 @@ export function Viewport() {
         .flatMap((h) => h.marks),
       groupHandle: groupBounds && groupPivot ? { bounds: groupBounds, pivot: groupPivot } : null,
       gripPreview: overlay?.gripPreview ?? [],
-      freeEndpointIds: state.showConnectivityHint ? freeEndpointEntityIds(doc) : null,
+      proposal: useAssistantUi.getState().proposals[state.activeSessionId],
+      profileEnds: state.showConnectivityHint ? profileEnds(doc.all().filter(inActiveSpace), doc.constraints()).filter((end) => end.status !== "tied") : null,
       closedRegions: state.showClosedRegions ? closedRegionsRef.current.map((r) => r.points) : [],
       fmtLength: (n: number) => formatLength(n, state.displayUnit),
       fmtArea: (n: number) => formatArea(n, state.displayUnit),
@@ -547,14 +579,14 @@ export function Viewport() {
     useApp.getState().setHatchTinted(hatchesTinted());
   };
 
-  /** T-08: a line, circle or arc just committed by its own draw tool gets the quick-edit box beside it. */
+  /** T-08: a line, circle, arc, rectangle or polyline just committed by its own draw tool gets the quick-edit box beside it. */
   const offerQuickEdit = (commands: Command[]) => {
     const tool = useApp.getState().tool;
-    if (tool !== "line" && tool !== "circle" && tool !== "arc") return;
+    if (tool !== "line" && tool !== "circle" && tool !== "arc" && tool !== "rectangle" && tool !== "polyline") return;
     if (commands.length !== 1 || commands[0].type !== "add-entity") return;
     const entity = doc.get(commands[0].entity.id);
     if (!entity || !quickEditTarget(entity)) return;
-    const at = entity.type === "line" ? { x: (entity.a.x + entity.b.x) / 2, y: (entity.a.y + entity.b.y) / 2 } : entity.type === "circle" || entity.type === "arc" ? { x: entity.center.x + entity.radius, y: entity.center.y } : null;
+    const at = quickEditPoint(entity);
     if (at) setQuickEdit({ id: entity.id, screen: worldToScreen(viewRef.current, at) });
   };
 
@@ -563,9 +595,11 @@ export function Viewport() {
     const q = quickEditRef.current;
     const entity = q ? doc.get(q.id) : undefined;
     const app = useApp.getState();
-    const mm = parseLength(text, app.displayUnit);
-    if (!q || !entity || mm === null) return false;
-    const commands = quickEditCommands(entity, mm, { driving: app.drawingMode === "sketch", layer: app.activeLayer });
+    if (!q || !entity) return false;
+    const value = quickEditTarget(entity)?.kind === "size" ? parseSize(text, app.displayUnit) : parseLength(text, app.displayUnit);
+    if (value === null) return false;
+    const keep = app.tool === "rectangle" ? getTool("rectangle")?.quickEditKeep?.() : null;
+    const commands = quickEditCommands(entity, value, { driving: app.drawingMode === "sketch", layer: app.activeLayer, ...(keep ? { keep } : {}) });
     if (commands.length === 0) return false;
     bus.execute(commands.length === 1 ? commands[0] : { type: "batch", commands });
     // The line tool chains from its last end, which just moved: end the chain rather than continue from a stale point.
@@ -578,7 +612,7 @@ export function Viewport() {
 
   /** D-02b: opens the value editor on a dimension, beside its text. */
   const openDimEdit = (dim: DimensionEntity) => {
-    const at = layoutOf(dim).text?.at ?? dim.defPoints[dim.defPoints.length - 1];
+    const at = dimTextAt(layoutOf(dim)) ?? dim.defPoints[dim.defPoints.length - 1];
     if (at) setDimEdit({ id: dim.id, screen: worldToScreen(viewRef.current, at) });
   };
 
@@ -586,16 +620,16 @@ export function Viewport() {
   const applyDimEditText = (text: string): string | null => {
     const d = dimEditRef.current;
     const dim = d ? doc.get(d.id) : undefined;
-    if (!d || !dim || dim.type !== "dimension") return "The dimension is gone";
+    if (!d || !dim || dim.type !== "dimension") return t("dimvalue.gone");
     const lookup = (id: EntityId) => doc.get(id);
     const why = cannotDrive(dim, lookup);
-    if (why) return why;
+    if (why) return coreText(why);
     const unit = useApp.getState().displayUnit;
     const parsed = parseDimValue(text, dimValueKind(dim), paramEnv(doc.records(PARAMS_TABLE)), 1 / factorFromMm(unit));
-    if (!parsed.ok) return parsed.error;
+    if (!parsed.ok) return coreText(parsed.error);
     const check = drivingCheck(dim, parsed.value, doc.all(), doc.solverConstraints());
     if (!check.ok) {
-      if (check.reason === "cannot") return check.message;
+      if (check.reason === "cannot") return coreText(check.message);
       setDimEdit({ ...d, over: { message: check.message, value: parsed.value, expression: parsed.expression } });
       return null;
     }
@@ -603,8 +637,13 @@ export function Viewport() {
     return null;
   };
 
+  /** SK-01: whether the first size typed into this drawing scales all of it. */
+  const scalesWholeSketch = (): boolean => useApp.getState().drawingMode === "sketch" && doc.settings.autoscale !== false;
+
   const finishDimEdit = (dim: DimensionEntity, value: number, expression: string | undefined, driving: boolean) => {
-    bus.execute({ type: "update-entity", entity: withDimValue(dim, value, expression, (id) => doc.get(id), driving) });
+    // SK-01: in Sketch mode the first real size scales the whole sketch in proportion (`autoscale off` turns it off).
+    const scaled = driving && scalesWholeSketch() ? autoscaleCommands(doc, dim.id, value, expression) : null;
+    bus.execute(scaled ?? { type: "update-entity", entity: withDimValue(dim, value, expression, (id) => doc.get(id), driving) });
     setDimEdit(null);
     redraw();
   };
@@ -637,6 +676,7 @@ export function Viewport() {
       select: {
         view: () => viewRef.current,
         setGripMenu: (m) => setGripMenu(m),
+        setGripEdit: (edit) => setGripEdit(edit),
         glyphAt: (screen) => glyphAt(screen),
         cyclingHit: (world, screen) => cyclingHit(viewRef.current, world, screen),
         gripPreview: (entity, grip, target) => gripPreviewFor(entity, grip, target),
@@ -730,6 +770,7 @@ export function Viewport() {
     const lookup = (id: EntityId) => doc.get(id);
     const out: { id: string; at: Point; glyph: string; state: "normal" | "conflict" | "highlight" }[] = [];
     for (const c of doc.constraints()) {
+      if (c.hidden) continue;
       const state = conflicts.has(c.id) ? "conflict" : app.highlightedConstraint === c.id ? "highlight" : "normal";
       for (const at of constraintAnchors(lookup, c)) out.push({ id: c.id, at, glyph: CONSTRAINT_GLYPHS[c.type], state });
     }
@@ -757,6 +798,7 @@ export function Viewport() {
    * that point comes along — the drag-solve that makes a constrained
    * sketch feel alive rather than stuck (roadmap T-40).
    */
+  const dragSolverRef = useRef(new DragSolver());
   const gripPreviewFor = (entity: Entity, grip: Grip, target: Point): Entity[] => {
     // D-08: the grip was grabbed on the entity as drawn; the edit goes back to its stored paper size.
     const shown = shownEntity(entity) ?? entity;
@@ -764,7 +806,8 @@ export function Viewport() {
     if (doc.constraints().length === 0) return plain;
     const ref = gripPointRef(entity, grip);
     if (!ref) return plain;
-    const solved = bus.solveSilently({ drag: { ref, to: target } });
+    const solved = dragSolverRef.current.solve(grip, { ref, to: target }, (options) => bus.solveSilently(options));
+    if (dragSolverRef.current.isHeldBack(grip)) useApp.getState().setPrompt(dragHeldBack());
     return solved && solved.updates.length > 0 ? solved.updates : plain;
   };
 
@@ -806,6 +849,14 @@ export function Viewport() {
     };
   };
 
+  // UX-01: the prompt is pushed text, so a language switch pushes it again.
+  const locale = useLocale((s) => s.locale);
+  useEffect(() => {
+    syncPrompt();
+    redraw(); // measurement labels are painted on the canvas
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locale]);
+
   // Switching tools drops the previous tool's half-finished sequence and
   // shows the new one's prompt.
   const prevToolRef = useRef(tool);
@@ -842,7 +893,19 @@ export function Viewport() {
   // once a decode finishes so the placeholder box is replaced by the picture.
   useEffect(() => {
     setImageDecodeCallback(redraw);
-    return () => setImageDecodeCallback(null);
+    // H-02: a hatch fill generated in the worker repaints when it lands.
+    installHatchOffload();
+    const offHatch = onHatchFillReady(requestRedraw);
+    // The experimental GPU layer: repaint when it is ready, and again on the canvas if it is lost.
+    startGpuDrawing();
+    const offGpu = useGpuDrawing.subscribe((now, before) => {
+      if (now.layer !== before.layer) requestRedraw();
+    });
+    return () => {
+      offGpu();
+      setImageDecodeCallback(null);
+      offHatch();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -919,7 +982,7 @@ export function Viewport() {
     if (!live || !paper || mspaceTimerRef.current) return;
     const stored = doc.get(live.id);
     if (!stored || stored.type !== "viewport") return;
-    if (stored.scale !== live.scale || stored.viewCenter.x !== live.viewCenter.x || stored.viewCenter.y !== live.viewCenter.y || stored.locked !== live.locked) {
+    if (stored.scale !== live.scale || stored.viewCenter.x !== live.viewCenter.x || stored.viewCenter.y !== live.viewCenter.y || stored.twist !== live.twist || stored.locked !== live.locked) {
       mspaceVpRef.current = stored;
       activeMspaceVp = stored;
       viewRef.current = viewportScreenView(paper, stored);
@@ -962,6 +1025,7 @@ export function Viewport() {
   const showClosedRegions = useApp((s) => s.showClosedRegions);
   const showSplineCvs = useApp((s) => s.showSplineCvs);
   const spaceState = useSpaceState();
+  const proposals = useAssistantUi((s) => s.proposals);
 
   // Closed-loop detection only needs to rerun when the document changes, not
   // on every redraw (pan/zoom/selection) — cached here. Computed regardless
@@ -992,6 +1056,7 @@ export function Viewport() {
     showSplineCvs,
     themeResolved,
     spaceState,
+    proposals,
   ]);
 
   // Diagnostics panel row click: frame that finding.
@@ -1057,7 +1122,8 @@ export function Viewport() {
   /** Zoom-extents: frames `ids` if given and non-empty, else every visible entity. */
   const fitView = (ids?: EntityId[]) => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    // A canvas with no size would "fit" at the smallest zoom and lose the drawing.
+    if (!canvas || canvas.clientWidth < 1 || canvas.clientHeight < 1) return;
     const hidden = hiddenLayerSet();
     const visible = doc.all().filter((e) => !hidden.has(layerOf(e)) && inActiveSpace(e));
     const targets = ids && ids.length ? visible.filter((e) => ids.includes(e.id)) : visible;
@@ -1285,14 +1351,14 @@ export function Viewport() {
         e.preventDefault();
         const commands = joinCommands(app.selection.map((id) => doc.get(id)).filter((en): en is Entity => !!en));
         if (commands.length > 0) {
-          bus.execute({ type: "batch", commands });
+          bus.execute({ type: "batch", commands: withRepointedDimensions(doc, commands) });
           app.setSelection(commands.filter((c) => c.type === "add-entity").map((c) => (c as { entity: Entity }).entity.id));
         }
       } else if (matchesBinding(e, "edit.explode")) {
         e.preventDefault();
         const commands = explodeCommands(app.selection.map((id) => doc.get(id)).filter((en): en is Entity => !!en));
         if (commands.length > 0) {
-          bus.execute({ type: "batch", commands });
+          bus.execute({ type: "batch", commands: withRepointedDimensions(doc, commands) });
           app.setSelection(commands.filter((c) => c.type === "add-entity").map((c) => (c as { entity: Entity }).entity.id));
         }
       } else if (matchesBinding(e, "edit.simplify")) {
@@ -1392,6 +1458,7 @@ export function Viewport() {
       pendingTouchRef.current = null;
       if (interactionRef.current.kind !== "pinch") {
         getTool(useApp.getState().tool)?.abortGesture?.();
+        syncPrompt();
         interactionRef.current = { kind: "pinch" };
         redraw();
       }
@@ -1415,6 +1482,15 @@ export function Viewport() {
     }
     lastTapRef.current = { at: now, screen };
     pendingTouchRef.current = e;
+    // Long-press: a finger resting on a grip stands in for a mouse hovering over it.
+    window.setTimeout(() => {
+      if (pendingTouchRef.current !== e) return;
+      const world = screenToWorld(viewRef.current, screen);
+      getTool(useApp.getState().tool)?.hover?.(toolCtx, { ...pickFrom(e, world, resolvePick(world, false).snap), touch: true });
+      if (!gripMenuRef.current) return;
+      pendingTouchRef.current = null;
+      lastTapRef.current = null;
+    }, LONG_PRESS_MS);
   };
 
   /** Runs the held-back tool action of a single finger (see pendingTouchRef), if any. */
@@ -1440,6 +1516,7 @@ export function Viewport() {
     // The pan tool does the same with the primary button (one finger).
     if (e.button === 1 || e.button === 2 || (e.button === 0 && getTool(app.tool)?.panDrag)) {
       getTool(app.tool)?.abortGesture?.();
+      syncPrompt();
       interactionRef.current = {
         kind: "pan",
         lastX: screen.x,
@@ -1632,6 +1709,7 @@ export function Viewport() {
     if (upTool?.gestureActive?.()) {
       const upScreen = screenPos(e);
       upTool.release?.(toolCtx, gestureFrom(e, upScreen, screenToWorld(viewRef.current, upScreen)));
+      syncPrompt();
       redraw();
       try {
         canvasRef.current!.releasePointerCapture(e.pointerId);
@@ -1653,6 +1731,13 @@ export function Viewport() {
 
   /** Runs one command-line entry and returns what to echo back. */
   const runCommand = (line: string): void => {
+    const active = getTool(useApp.getState().tool);
+    if (active?.claims?.(toolCtx, line) && active.typed?.(toolCtx, line.trim())) {
+      setCommandEcho((prev) => [...prev, { text: line, kind: "in" as const }].slice(-8));
+      syncPrompt();
+      redraw();
+      return;
+    }
     const parsed = parseCommand(line);
     // Counted like a button or a shortcut would be: the action it resolved
     // to, never the line — that can hold coordinates the user typed.
@@ -1668,7 +1753,7 @@ export function Viewport() {
           // The rest of the line is the tool's first typed input: `o 5`,
           // `f 2.5`. The tool has just been activated, so this reaches it.
           const consumed = getTool(parsed.tool)?.typed?.(toolCtx, parsed.argument) ?? false;
-          say(consumed ? `${parsed.tool} ${parsed.argument}` : `${parsed.tool} (ignored "${parsed.argument}")`);
+          say(consumed ? `${parsed.tool} ${parsed.argument}` : t("cmd.ignoredArgument", { tool: parsed.tool, argument: parsed.argument }));
         } else {
           say(parsed.tool);
         }
@@ -1678,7 +1763,7 @@ export function Viewport() {
       }
       case "point": {
         if (commitTypedText(parsed.text)) say(parsed.text);
-        else say(`Can't place ${parsed.text} — no tool is waiting for a point`, "error");
+        else say(t("cmd.noToolWaiting", { point: parsed.text }), "error");
         return;
       }
       case "app": {
@@ -1687,7 +1772,7 @@ export function Viewport() {
         return;
       }
       case "unknown":
-        say(`Unknown command "${parsed.text}"`, "error");
+        say(t("cmd.unknown", { command: parsed.text }), "error");
         return;
       case "empty":
         return;
@@ -1706,91 +1791,104 @@ export function Viewport() {
         bus.redo();
         return "redo";
       case "delete": {
-        if (app.selection.length === 0) return "nothing selected";
+        if (app.selection.length === 0) return t("cmd.nothingSelected");
         const ids = app.selection;
         bus.execute({ type: "delete-entities", ids });
         app.setSelection([]);
-        return `deleted ${ids.length}`;
+        return t("cmd.deleted", { count: ids.length });
       }
       case "selectAll": {
         const ids = selectableEntities().map((en) => en.id);
         app.setSelection(ids);
-        return `${ids.length} selected`;
+        return t("cmd.selected", { count: ids.length });
       }
       case "invertSelection": {
         const cur = new Set(app.selection);
         const ids = selectableEntities().filter((en) => !cur.has(en.id)).map((en) => en.id);
         app.setSelection(ids);
-        return `${ids.length} selected`;
+        return t("cmd.selected", { count: ids.length });
       }
       case "selectSimilar": {
         const samples = entitiesOf(app.selection);
-        if (samples.length === 0) return "select one first";
+        if (samples.length === 0) return t("cmd.selectOneFirst");
         const ids = selectSimilar(selectableEntities(), samples);
         app.setSelection(ids);
-        return `${ids.length} selected`;
+        return t("cmd.selected", { count: ids.length });
+      }
+      case "autoConstrain": {
+        const added = applyFindings(scanSketch());
+        return added === 0 ? t("cmd.nothingMissing") : t("cmd.fixed", { count: added });
+      }
+      case "areaLabel": {
+        const labels = measureLabels(entitiesOf(app.selection), app.activeLayer, fieldUnitFor(doc.settings.insUnits));
+        if (labels.length === 0) return t("cmd.labelSelectFirst");
+        bus.execute({ type: "batch", commands: labels.map((entity) => ({ type: "add-entity" as const, entity })) });
+        return t("cmd.labelsAdded", { count: labels.length });
       }
       case "join": {
         const commands = joinCommands(entitiesOf(app.selection));
-        if (commands.length === 0) return "nothing to join";
-        bus.execute({ type: "batch", commands });
+        if (commands.length === 0) return t("cmd.nothingToJoin");
+        bus.execute({ type: "batch", commands: withRepointedDimensions(doc, commands) });
         app.setSelection(commands.filter((c) => c.type === "add-entity").map((c) => (c as { entity: Entity }).entity.id));
-        return "joined";
+        return t("cmd.joined");
       }
       case "explode": {
         const commands = explodeCommands(entitiesOf(app.selection));
-        if (commands.length === 0) return "nothing to explode";
-        bus.execute({ type: "batch", commands });
-        return "exploded";
+        if (commands.length === 0) return t("cmd.nothingToExplode");
+        bus.execute({ type: "batch", commands: withRepointedDimensions(doc, commands) });
+        return t("cmd.exploded");
       }
       case "simplify": {
         // P-03b: `simplify 0.5` sets the tolerance (mm, remembered) and runs.
         if (argument) {
           const tol = parseSimplifyTolerance(argument);
-          if (tol === null) return "tolerance must be a number in mm, e.g. simplify 0.2";
+          if (tol === null) return t("cmd.simplifyTolerance");
           setSimplifyTolerance(tol);
         }
         const tolerance = getSimplifyTolerance();
         const commands = simplifyPolylineCommands(entitiesOf(app.selection), tolerance);
-        if (commands.length === 0) return `nothing to simplify at ${tolerance} mm`;
+        if (commands.length === 0) return t("cmd.simplifyNothing", { tolerance });
         bus.execute({ type: "batch", commands });
         app.setSelection(commands.filter((c) => c.type === "add-entity").map((c) => (c as { entity: Entity }).entity.id));
-        return `simplified at ${tolerance} mm`;
+        return t("cmd.simplified", { tolerance });
       }
+      case "dogbone":
+      case "tbone":
+        return relieveSelection(id === "tbone" ? "t-bone" : "dogbone", argument);
       case "group":
         groupSelection();
-        return "grouped";
+        return t("cmd.grouped");
       case "ungroup":
         ungroupSelection();
-        return "ungrouped";
+        return t("cmd.ungrouped");
       case "fit":
         fitView(app.selection.length ? app.selection : undefined);
         return "fit";
       case "zoomPrevious":
         zoomPrevious();
-        return "zoom previous";
+        return t("cmd.zoomPrevious");
       case "zoomSelected":
-        if (app.selection.length === 0) return "zoom selected: nothing is selected";
+        if (app.selection.length === 0) return t("cmd.zoomSelectedNone");
         fitView(app.selection);
-        return "zoom selected";
+        return t("cmd.zoomSelected");
       case "relativeZero": {
         const cursor = lastScreenRef.current ? screenToWorld(viewRef.current, lastScreenRef.current) : null;
         relativeZeroRef.current = cursor ? findSnap(doc, viewRef.current, cursor, { settings: useSnapSettings.getState().settings, shapeOf: shownEntity }).point : null;
         redraw();
-        return relativeZeroRef.current ? "relative zero set" : "move the cursor onto the drawing first";
+        return relativeZeroRef.current ? t("cmd.relativeZeroSet") : t("cmd.relativeZeroMove");
       }
       case "blockEdit": {
         const sel = app.selection.map((i) => doc.get(i)).find((en) => en?.type === "insert");
         const name = argument ?? (sel && sel.type === "insert" ? sel.block : "");
-        if (!name) return "bedit: name a block or select an insert first";
+        if (!name) return t("cmd.beditName");
         const err = beginBlockEdit(name);
-        return err ?? `editing block ${name}`;
+        return err ?? t("cmd.beditEditing", { name });
       }
       case "attEdit": {
         const sel = app.selection.map((i) => doc.get(i)).find((en) => en?.type === "insert");
-        if (!sel) return "attedit: select an insert first";
+        if (!sel) return t("cmd.atteditSelect");
         app.setAttedit(sel.id);
-        return "editing attributes";
+        return t("cmd.atteditEditing");
       }
       case "dimTextReset":
       case "dimTextLeader":
@@ -1801,10 +1899,22 @@ export function Viewport() {
       case "leaderRemove":
       case "leaderAlign":
       case "leaderCollect":
+      case "leaderWrap":
+      case "balloonLink":
       case "dimReassoc": {
         const r = runDimEdit(doc, app.selection, id, argument);
         if (r.command) bus.execute(r.command);
         return r.message;
+      }
+      case "dimConvert": {
+        // D-02c: hand-made dimensions (line + text) in the selection become real ones.
+        if (app.selection.length === 0) return t("cmd.dimconvertSelect");
+        const r = convertHandMadeDimensions(doc, app.selection);
+        const left = r.skipped ? t("cmd.dimconvertLeft", { count: r.skipped }) : "";
+        if (!r.command) return t("cmd.dimconvertNone", { left });
+        bus.execute(r.command);
+        app.setSelection(r.created);
+        return t("cmd.dimconvertDone", { count: r.created.length, left });
       }
       case "drawOrder":
       case "textToFront":
@@ -1813,23 +1923,46 @@ export function Viewport() {
         if (r.command) bus.execute(r.command);
         return r.message;
       }
+      case "partsTable": {
+        // D-12: a parts list of the selected block instances (else all of them), placed where the user clicks.
+        const picked = app.selection.map((i) => doc.get(i)).filter((e): e is InsertEntity => e?.type === "insert");
+        const spec = partsListSpec(doc, picked.length ? { inserts: picked } : {});
+        if (!spec) return t("cmd.partsNone");
+        setPendingTable(spec);
+        app.setTool("table");
+        return t("cmd.partsPlace", { count: spec.rows.length });
+      }
+      case "textExplode": {
+        const r = explodeTextCommands(doc, app.selection);
+        if (r.command) bus.execute(r.command);
+        if (r.exploded === 0) return r.skipped ? t("cmd.textExplodeNoFont") : t("cmd.textExplodeSelect");
+        return t("cmd.textExploded", { count: r.exploded, left: r.skipped ? t("cmd.textExplodeLeft", { count: r.skipped }) : "" });
+      }
+      case "autoscale": {
+        const on = argument?.trim().toLowerCase() !== "off";
+        bus.execute({ type: "set-settings", patch: { autoscale: on } });
+        return on ? t("cmd.autoscaleOn") : t("cmd.autoscaleOff");
+      }
       case "textStyles":
         useTextStyleUi.getState().setOpen(true);
-        return "text styles";
+        return t("cmd.textStyles");
+      case "assistant":
+        useAssistantUi.getState().toggle();
+        return t("cmd.assistant");
       case "dimStyles":
         useDimStyleUi.getState().setOpen(true);
-        return "dimension styles";
+        return t("cmd.dimStyles");
       case "attExport": {
         const table = attributeTable(doc, argument ? { blocks: [argument] } : {});
-        if (table.rows.length === 0) return "no inserts to extract";
+        if (table.rows.length === 0) return t("cmd.attExportNone");
         downloadText("attributes.csv", attributeCsv(table), "text/csv");
-        return `extracted ${table.rows.length} insert(s)`;
+        return t("cmd.attExported", { count: table.rows.length });
       }
       case "blockSave":
-        return saveBlockEdit() ?? "block saved";
+        return saveBlockEdit() ?? t("cmd.blockSaved");
       case "blockClose":
         discardBlockEdit();
-        return "block edit closed";
+        return t("cmd.blockClosed");
       case "save":
         void saveCurrent();
         return "save";
@@ -1923,7 +2056,7 @@ export function Viewport() {
 
     // D-02b: double-click a dimension to edit its value (a reference one becomes driving).
     const dblDim = hit ? doc.get(hit) : null;
-    if (dblDim && dblDim.type === "dimension" && app.tool === "select" && !["leader", "tolerance", "centermark", "centerline"].includes(dblDim.kind)) {
+    if (dblDim && dblDim.type === "dimension" && app.tool === "select" && !["leader", "tolerance", "weld", "centermark", "centerline"].includes(dblDim.kind)) {
       openDimEdit(dblDim);
       return;
     }
@@ -2022,33 +2155,33 @@ export function Viewport() {
         }}
       />
       {selectedPalletProducts.length > 0 && !palletMenu && (
-        <div className="pallet-scene-tools" aria-label="Pallet selection tools" data-testid="pallet-scene-tools">
+        <div className="pallet-scene-tools" aria-label={t("pallet.selectionTools")} data-testid="pallet-scene-tools">
           <button className="btn" onClick={() => palletAction("pallet-planning.group-selection")}>
-            Form pallet
+            {t("pallet.form")}
           </button>
         </div>
       )}
       {palletMenu && (
-        <div className="select-cycle pallet-context-menu" role="group" aria-label="Pallet actions"
+        <div className="select-cycle pallet-context-menu" role="group" aria-label={t("pallet.actions")}
           style={{ left: palletMenu.x, top: palletMenu.y }} data-testid="pallet-context-menu">
           {selectedPalletProducts.length > 0 && (
             <button className="select-cycle-row" autoFocus onClick={() => palletAction("pallet-planning.group-selection")}>
-              Form pallet
+              {t("pallet.form")}
             </button>
           )}
           {selectedPalletProducts.length === 2 && (
             <button className="select-cycle-row" onClick={() => palletAction("pallet-planning.drop-product")}>
-              Stack selected products
+              {t("pallet.stack")}
             </button>
           )}
           {selectedPalletProducts.length === 1 && (
             <button className="select-cycle-row" onClick={() => palletAction("pallet-planning.layer-1")}>
-              Separate top unit
+              {t("pallet.separate")}
             </button>
           )}
           {selectedPalletDeck && (
             <button className="select-cycle-row" onClick={() => palletAction("pallet-planning.release")}>
-              Release pallet contents
+              {t("pallet.release")}
             </button>
           )}
         </div>
@@ -2063,7 +2196,7 @@ export function Viewport() {
       )}
       {cycle && (
         <div className="select-cycle" style={{ left: cycle.screen.x + 14, top: cycle.screen.y + 14 }} data-testid="select-cycle">
-          <div className="select-cycle-head">{cycle.ids.length} here</div>
+          <div className="select-cycle-head">{t("viewport.cycleHere", { count: cycle.ids.length })}</div>
           {cycle.ids.map((id, i) => {
             const entity = doc.get(id);
             if (!entity) return null;
@@ -2100,7 +2233,7 @@ export function Viewport() {
         // The handle is where the entity is drawn, which for an annotative insert is not where it is stored.
         const at = worldToScreen(viewRef.current, gripMenu.point);
         return (
-          <div className="grip-menu" style={{ left: at.x - 4, top: at.y - 4 }} data-testid="grip-choices" onPointerLeave={() => setGripMenu(null)} onPointerDown={(ev) => ev.stopPropagation()}>
+          <div className="grip-menu" style={{ left: at.x - 4, top: at.y - 4 }} data-testid="grip-choices" onPointerLeave={(ev) => ev.pointerType !== "touch" && setGripMenu(null)} onPointerDown={(ev) => ev.stopPropagation()}>
             <div className="grip-menu-head">{field.label}</div>
             {field.options!.map((option) => (
               <button
@@ -2128,10 +2261,10 @@ export function Viewport() {
             className="grip-menu"
             style={{ left: at.x + 6, top: at.y + 6 }}
             data-testid="grip-menu"
-            onPointerLeave={() => setGripMenu(null)}
+            onPointerLeave={(ev) => ev.pointerType !== "touch" && setGripMenu(null)}
             onPointerDown={(ev) => ev.stopPropagation()}
           >
-            <div className="grip-menu-head">Stretch: drag the grip</div>
+            <div className="grip-menu-head">{t("viewport.stretchGrip")}</div>
             {gripMenuActions(pl, gripMenu.index).map((action) => (
               <button
                 key={action}
@@ -2142,21 +2275,33 @@ export function Viewport() {
                   redraw();
                 }}
               >
-                {gripMenuLabel(action)}
+                {coreText(gripMenuLabel(action))}
               </button>
             ))}
           </div>
         );
       })()}
+      {gripMenu && (
+        <EndGripMenu
+          target={gripMenu}
+          at={worldToScreen(viewRef.current, gripMenu.point)}
+          ctx={toolCtx}
+          onClose={() => {
+            setGripMenu(null);
+            redraw();
+          }}
+        />
+      )}
+      {gripEdit && <GripEditBox key={`${gripEdit.entityId}:${gripEdit.index}:${gripEdit.action}`} edit={gripEdit} at={worldToScreen(viewRef.current, gripEdit.point)} ctx={toolCtx} />}
       {quickEdit && (() => {
         const ent = doc.get(quickEdit.id);
         const target = ent ? quickEditTarget(ent) : null;
         if (!target) return null;
         return (
           <QuickEditBox
-            key={`${quickEdit.id}:${target.value}`}
-            label={target.kind === "length" ? "Length" : "Radius"}
-            initial={formatLength(target.value, useApp.getState().displayUnit)}
+            key={`${quickEdit.id}:${target.value}:${target.height ?? ""}`}
+            label={target.kind === "length" ? t("quickedit.length") : target.kind === "size" ? t("quickedit.size") : t("quickedit.radius")}
+            initial={[target.value, ...(target.height !== undefined ? [target.height] : [])].map((v) => formatLength(v, useApp.getState().displayUnit)).join(" x ")}
             screen={quickEdit.screen}
             onCommit={applyQuickEditText}
             onCancel={() => setQuickEdit(null)}
@@ -2171,15 +2316,22 @@ export function Viewport() {
         const v = dimEditValue(dim, lookup);
         const initial = dim.expression ?? (angle ? String(Math.round(((v * 180) / Math.PI) * 1e6) / 1e6) : formatLength(v, useApp.getState().displayUnit));
         const why = cannotDrive(dim, lookup);
-        const hint = why ?? (dim.driving ? "Driving · Enter applies · Esc cancels" : "Reference · Enter makes it driving");
+        const unit = useApp.getState().displayUnit;
+        const hint = (text: string) => {
+          if (why) return coreText(why);
+          const typedValue = text !== initial && scalesWholeSketch() && parseDimValue(text, dimValueKind(dim), paramEnv(doc.records(PARAMS_TABLE)), 1 / factorFromMm(unit));
+          const factor = typedValue && typedValue.ok ? autoscaleFactor(doc, dim.id, typedValue.value) : null;
+          if (factor !== null) return t("dimvalue.scalesAll", { factor: Number(factor.toPrecision(4)) });
+          return dim.driving ? t("dimvalue.driving") : t("dimvalue.reference");
+        };
         return (
           <DimValueBox
             key={dimEdit.id}
-            label={angle ? "Angle" : "Dimension value"}
+            label={angle ? t("dimvalue.angle") : t("dimvalue.label")}
             hint={hint}
             initial={initial}
             screen={dimEdit.screen}
-            over={dimEdit.over?.message ?? null}
+            over={dimEdit.over ? coreText(dimEdit.over.message) : null}
             onCommit={applyDimEditText}
             onMakeReference={() => dimEdit.over && finishDimEdit(dim, dimEdit.over.value, dimEdit.over.expression, false)}
             onDriveAnyway={() => dimEdit.over && finishDimEdit(dim, dimEdit.over.value, dimEdit.over.expression, true)}
@@ -2277,7 +2429,7 @@ function TypedInputBox({
         }}
         onBlur={onCancel}
       />
-      <div className="typed-input-hint">length · len&lt;angle · x,y · @dx,dy</div>
+      <div className="typed-input-hint">{t("viewport.typedHint")}</div>
     </div>
   );
 }

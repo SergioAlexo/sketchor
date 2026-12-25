@@ -1,4 +1,4 @@
-import type { Entity, Point } from "@sketchor/core";
+import type { Entity, Point, SplineEntity } from "@sketchor/core";
 import {
   arcFrom3Points,
   arcFromCenterStartEnd,
@@ -12,12 +12,19 @@ import {
   dist,
   ellipseFromAxes,
   ellipseParamOfPoint,
+  isoCircle,
+  isoRadiusThrough,
+  type IsoPlane,
   clampedUniformKnots,
-  interpolateNurbs,
+  fitSpline,
+  type SplineFitOptions,
   newEntityId,
   nextEntityName,
   rectFrom3Points,
   rectFromCenter,
+  roundedRect,
+  roundedRectConstraints,
+  insetRect,
   regularPolygon,
   regularPolygonByEdge,
   straightSlot,
@@ -25,6 +32,7 @@ import {
 } from "@sketchor/core";
 import { parseLength } from "./typedInput";
 import { layerProp, type Pick, type Tool, type ToolContext } from "./tool";
+import { t } from "../i18n";
 
 /**
  * The drawing tools, one state machine each. Behaviour is unchanged from
@@ -48,8 +56,8 @@ export class LineTool implements Tool {
   private start: Point | null = null;
 
   prompt(): string {
-    if (this.infinite) return this.start ? "Construction line: specify a second point on it (Tab for normal lines)" : "Construction line: specify a point on it (Tab for normal lines)";
-    return this.start ? "Specify next point (Esc to finish)" : "Specify first point (Tab for an infinite construction line)";
+    if (this.infinite) return this.start ? t("line.xlineSecond") : t("line.xlineFirst");
+    return this.start ? t("line.next") : t("line.first");
   }
   key(ctx: ToolContext, e: KeyboardEvent): boolean {
     if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey) return false;
@@ -112,11 +120,11 @@ export class PolylineTool implements Tool {
   private via: Point | null = null;
 
   prompt(): string {
-    if (this.points.length === 0) return "Specify first vertex";
-    const finish = "Enter finishes, C closes, Backspace undoes a vertex";
-    if (this.mode === "arc") return this.via ? `Arc leg: specify the end point (${finish})` : `Arc leg: specify a point the arc passes through — L for straight legs (${finish})`;
-    if (this.mode === "tangent") return `Tangent arc leg: specify the end point — L for straight legs (${finish})`;
-    return `Specify next vertex — A for an arc leg, T for a tangent arc (${finish})`;
+    if (this.points.length === 0) return t("polyline.first");
+    const finish = t("polyline.finish");
+    if (this.mode === "arc") return this.via ? t("polyline.arcEnd", { finish }) : t("polyline.arcVia", { finish });
+    if (this.mode === "tangent") return t("polyline.tangentEnd", { finish });
+    return t("polyline.next", { finish });
   }
   busy(): boolean {
     return this.points.length > 0;
@@ -298,7 +306,8 @@ export function rectFromCorners(a: Point, b: Point): Point[] {
   ];
 }
 
-export type RectMode = "corners" | "center" | "3-point";
+export type RectMode = "corners" | "center" | "3-point" | "rounded" | "frame";
+const RECT_MODES: RectMode[] = ["corners", "center", "3-point", "rounded", "frame"];
 
 /**
  * Rectangle (T-05): two opposite corners (default), center + corner, or
@@ -309,15 +318,26 @@ export class RectangleTool implements Tool {
   readonly id = "rectangle" as const;
   mode: RectMode = "corners";
   private picks: Point[] = [];
+  /** Remembered corner radius (rounded) and wall thickness (frame), mm. */
+  radius = 5;
+  thickness = 5;
+  private kept: Point | null = null;
+
+  /** The first pick: the corner, the centre or the first edge's start. */
+  quickEditKeep(): Point | null {
+    return this.kept;
+  }
 
   prompt(): string {
-    const modes = "(Tab: corners / center / 3-point)";
+    const modes = t("rect.modes");
     const n = this.picks.length;
-    if (this.mode === "center") return n === 0 ? `Rectangle by center: specify the center ${modes}` : "Specify a corner";
+    if (this.mode === "rounded") return n === 0 ? t("rect.rounded", { radius: this.radius, modes }) : t("common.oppositeCorner");
+    if (this.mode === "frame") return n === 0 ? t("rect.frame", { thickness: this.thickness, modes }) : t("common.oppositeCorner");
+    if (this.mode === "center") return n === 0 ? t("rect.center", { modes }) : t("rect.centerCorner");
     if (this.mode === "3-point") {
-      return n === 0 ? `Rotated rectangle: specify the first corner ${modes}` : n === 1 ? "Specify the end of the first edge" : "Specify the width (a point on the far side)";
+      return n === 0 ? t("rect.rotated", { modes }) : n === 1 ? t("rect.rotatedEdge") : t("rect.rotatedWidth");
     }
-    return n === 0 ? `Rectangle: specify first corner ${modes}` : "Specify the opposite corner";
+    return n === 0 ? t("rect.first", { modes }) : t("common.oppositeCorner");
   }
   busy(): boolean {
     return this.picks.length > 0;
@@ -330,9 +350,17 @@ export class RectangleTool implements Tool {
   }
   key(ctx: ToolContext, e: KeyboardEvent): boolean {
     if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey) return false;
-    const order: RectMode[] = ["corners", "center", "3-point"];
-    this.mode = order[(order.indexOf(this.mode) + (e.shiftKey ? 2 : 1)) % 3];
+    this.mode = RECT_MODES[(RECT_MODES.indexOf(this.mode) + (e.shiftKey ? RECT_MODES.length - 1 : 1)) % RECT_MODES.length];
     this.cancel();
+    ctx.redraw();
+    return true;
+  }
+  typed(ctx: ToolContext, text: string): boolean {
+    if (this.picks.length > 0 || (this.mode !== "rounded" && this.mode !== "frame")) return false;
+    const v = parseLength(text, ctx.displayUnit());
+    if (v === null || v <= 0) return false;
+    if (this.mode === "rounded") this.radius = v;
+    else this.thickness = v;
     ctx.redraw();
     return true;
   }
@@ -342,30 +370,45 @@ export class RectangleTool implements Tool {
     this.picks.push(p.point);
     const needed = this.mode === "3-point" ? 3 : 2;
     if (this.picks.length < needed) return;
-    const points = this.resolve(this.picks);
-    if (points) {
-      ctx.execute({
-        type: "add-entity",
-        entity: {
-          id: newEntityId(),
-          type: "polyline",
-          name: nextEntityName(ctx.doc, "polyline"),
-          ...layerProp(ctx.activeLayer()),
-          points,
-          closed: true,
-        },
-      });
-      this.picks = [];
-    } else {
+    const shapes = this.outlines(this.picks);
+    if (shapes.length === 0) {
       this.picks.pop();
+      return;
     }
+    const name = nextEntityName(ctx.doc, "polyline");
+    // A frame's second outline takes the next number; neither is in the document yet.
+    const [, stem, n] = /^(.*?)(\d+)$/.exec(name) ?? [name, name, "0"];
+    const commands = shapes.map((shape, i) => ({
+      type: "add-entity" as const,
+      entity: { id: newEntityId(), type: "polyline" as const, name: i ? `${stem}${Number(n) + i}` : name, ...layerProp(ctx.activeLayer()), ...shape, closed: true },
+    }));
+    this.kept = this.picks[0];
+    // SK-15: in Sketch mode it stays a rounded rectangle when its sides are moved or sized.
+    const constraints = this.mode === "rounded" && ctx.drawingMode?.() === "sketch" ? commands.flatMap((c) => roundedRectConstraints(c.entity)) : [];
+    if (constraints.length) ctx.commit([...commands, ...constraints.map((constraint) => ({ type: "add-constraint" as const, constraint }))]);
+    else ctx.execute(commands.length === 1 ? commands[0] : { type: "batch", commands });
+    this.picks = [];
   }
   preview(_ctx: ToolContext, cursor: Point | null): Entity[] {
     if (this.picks.length === 0 || !cursor) return [];
-    const points = this.resolve([...this.picks, cursor]);
-    if (points) return [{ id: PREVIEW, type: "polyline", points, closed: true }];
+    const shapes = this.outlines([...this.picks, cursor]);
+    if (shapes.length) return shapes.map((shape, i) => ({ id: i ? `${PREVIEW}-${i}` : PREVIEW, type: "polyline", ...shape, closed: true }));
     if (this.mode === "3-point" && this.picks.length === 1) return [{ id: PREVIEW, type: "line", a: this.picks[0], b: cursor }];
     return [];
+  }
+  /** The closed outlines the picks make: one, or two for a frame. */
+  private outlines(picks: Point[]): { points: Point[]; bulges?: number[] }[] {
+    const corners = this.resolve(picks);
+    if (!corners) return [];
+    if (this.mode === "rounded") {
+      const rounded = roundedRect(corners, this.radius);
+      return rounded ? [rounded] : [];
+    }
+    if (this.mode === "frame") {
+      const inner = insetRect(corners, this.thickness);
+      return inner ? [{ points: corners }, { points: inner }] : [];
+    }
+    return [{ points: corners }];
   }
   private resolve(picks: Point[]): Point[] | null {
     if (this.mode === "center") return picks.length >= 2 ? rectFromCenter(picks[0], picks[1]) : null;
@@ -395,21 +438,21 @@ export class CircleTool implements Tool {
 
   prompt(ctx: ToolContext): string {
     if (this.message) return this.message;
-    const modes = "(Tab: center-radius / center-diameter / 2-point / 3-point / tangent-tangent-radius)";
+    const modes = t("circle.modes");
     const n = this.picks.length;
     switch (this.mode) {
       case "center-diameter":
-        return n === 0 ? `Circle by diameter: specify center ${modes}` : "Specify a point at the diameter's distance, or type the diameter";
+        return n === 0 ? t("circle.diameterCenter", { modes }) : t("circle.diameterValue");
       case "2-point":
-        return n === 0 ? `Circle by two points: specify one end of the diameter ${modes}` : "Specify the other end of the diameter";
+        return n === 0 ? t("circle.twoFirst", { modes }) : t("circle.twoSecond");
       case "3-point":
-        return n === 0 ? `Circle by three points: specify the first ${modes}` : n === 1 ? "Specify the second point" : "Specify the third point";
+        return n === 0 ? t("circle.threeFirst", { modes }) : n === 1 ? t("circle.threeSecond") : t("circle.threeThird");
       case "tan-tan-radius": {
-        const r = this.ttrRadius > 0 ? `radius ${this.ttrRadius}` : "type the radius first";
-        return this.tangents.length === 0 ? `Tangent circle (${r}): click the first line, arc or circle ${modes}` : "Click the second line, arc or circle";
+        const radius = this.ttrRadius > 0 ? t("common.radius", { value: this.ttrRadius }) : t("circle.typeRadius");
+        return this.tangents.length === 0 ? t("circle.tangentFirst", { radius, modes }) : t("circle.tangentSecond");
       }
       default:
-        return n === 0 ? `Circle: specify center ${modes}` : "Specify a point on the circle, or type the radius";
+        return n === 0 ? t("circle.center", { modes }) : t("circle.radius");
     }
   }
   busy(): boolean {
@@ -448,7 +491,7 @@ export class CircleTool implements Tool {
     this.message = null;
     if (this.mode === "tan-tan-radius") {
       if (this.ttrRadius <= 0) {
-        this.message = "Type the radius first, then click the two entities";
+        this.message = t("circle.radiusFirst");
         return;
       }
       const ids = ctx.hitTest(p.world);
@@ -459,7 +502,7 @@ export class CircleTool implements Tool {
       if (this.tangents.length < 2) return;
       const c = circleTangentToTwo(this.tangents[0], this.tangents[1], this.ttrRadius, this.picks[0], this.picks[1]);
       if (c) this.commit(ctx, c.center, c.radius);
-      else this.message = "No circle of that radius touches both — try a bigger radius or other sides";
+      else this.message = t("circle.noTangent");
       this.picks = [];
       this.tangents = [];
       return;
@@ -513,7 +556,7 @@ export class CircleTool implements Tool {
 export class PointTool implements Tool {
   readonly id = "point" as const;
   prompt(): string {
-    return "Specify a point";
+    return t("point.click");
   }
   busy(): boolean {
     return false;
@@ -543,7 +586,9 @@ export class PointTool implements Tool {
 
 /* --------------------------------- ellipse -------------------------------- */
 
-export type EllipseMode = "axis-end" | "center" | "arc";
+export type EllipseMode = "axis-end" | "center" | "arc" | "iso-top" | "iso-left" | "iso-right";
+
+const isoPlaneOf = (m: EllipseMode): IsoPlane | null => (m === "iso-top" ? "top" : m === "iso-left" ? "left" : m === "iso-right" ? "right" : null);
 
 /**
  * Ellipse (C-05), AutoCAD's ELLIPSE: axis-end — the two ends of one axis,
@@ -560,12 +605,14 @@ export class EllipseTool implements Tool {
   private picks: Point[] = [];
 
   prompt(): string {
-    const modes = "(Tab: axis end / center / elliptical arc)";
+    const modes = t("ellipse.modes");
     const n = this.picks.length;
-    if (n === 0) return this.mode === "axis-end" ? `Ellipse: specify one end of an axis ${modes}` : `${this.mode === "arc" ? "Elliptical arc" : "Ellipse"}: specify the center ${modes}`;
-    if (n === 1) return this.mode === "axis-end" ? "Specify the other end of the axis" : "Specify one end of an axis";
-    if (n === 2) return "Specify the distance to the other axis (or type it)";
-    return n === 3 ? "Specify the start of the arc" : "Specify the end of the arc (counterclockwise)";
+    const plane = isoPlaneOf(this.mode);
+    if (plane) return n === 0 ? t(plane === "top" ? "ellipse.isoTop" : plane === "left" ? "ellipse.isoLeft" : "ellipse.isoRight", { modes }) : t("ellipse.isoRadius");
+    if (n === 0) return this.mode === "axis-end" ? t("ellipse.axisEnd", { modes }) : t(this.mode === "arc" ? "ellipse.arcCenter" : "ellipse.center", { modes });
+    if (n === 1) return this.mode === "axis-end" ? t("ellipse.axisOther") : t("ellipse.axisOne");
+    if (n === 2) return t("ellipse.minor");
+    return n === 3 ? t("ellipse.arcStart") : t("ellipse.arcEnd");
   }
   busy(): boolean {
     return this.picks.length > 0;
@@ -578,13 +625,24 @@ export class EllipseTool implements Tool {
   }
   key(ctx: ToolContext, e: KeyboardEvent): boolean {
     if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey) return false;
-    const order: EllipseMode[] = ["axis-end", "center", "arc"];
-    this.mode = order[(order.indexOf(this.mode) + (e.shiftKey ? 2 : 1)) % 3];
+    const order: EllipseMode[] = ["axis-end", "center", "arc", "iso-top", "iso-left", "iso-right"];
+    this.mode = order[(order.indexOf(this.mode) + (e.shiftKey ? order.length - 1 : 1)) % order.length];
     this.cancel();
     ctx.redraw();
     return true;
   }
   typed(ctx: ToolContext, text: string): boolean {
+    const plane = isoPlaneOf(this.mode);
+    if (plane) {
+      // C-05: a typed number after the centre is the isometric radius.
+      if (this.picks.length !== 1) return false;
+      const r = parseLength(text, ctx.displayUnit());
+      const g = r !== null ? isoCircle(this.picks[0], r, plane) : null;
+      if (!g) return false;
+      this.add(ctx, g);
+      this.picks = [];
+      return true;
+    }
     if (this.picks.length !== 2) return false;
     const v = parseLength(text, ctx.displayUnit());
     if (v === null || v <= 0) return false;
@@ -602,6 +660,15 @@ export class EllipseTool implements Tool {
     if (last && dist(last, p.point) === 0) return;
     this.picks.push(p.point);
     const n = this.picks.length;
+    const plane = isoPlaneOf(this.mode);
+    if (plane) {
+      if (n === 2) {
+        const g = isoCircle(this.picks[0], isoRadiusThrough(this.picks[0], this.picks[1], plane), plane);
+        if (g) this.add(ctx, g);
+        this.picks = [];
+      }
+      return;
+    }
     if (n === 3 && this.mode !== "arc") this.commit(ctx);
     else if (n === 5) this.commit(ctx);
   }
@@ -638,6 +705,11 @@ export class EllipseTool implements Tool {
   preview(_ctx: ToolContext, cursor: Point | null): Entity[] {
     if (!cursor || this.picks.length === 0) return [];
     const n = this.picks.length;
+    const plane = isoPlaneOf(this.mode);
+    if (plane) {
+      const g = isoCircle(this.picks[0], isoRadiusThrough(this.picks[0], cursor, plane), plane);
+      return g ? [{ id: PREVIEW, type: "ellipse", ...g }, { id: PREVIEW + "-r", type: "line", a: this.picks[0], b: cursor }] : [];
+    }
     if (n === 1) return [{ id: PREVIEW, type: "line", a: this.picks[0], b: cursor }];
     if (n === 2) {
       const g = this.geometry(cursor);
@@ -670,10 +742,10 @@ export class PolygonTool implements Tool {
   private picks: Point[] = [];
 
   prompt(): string {
-    const modes = "(Tab: inscribed / circumscribed / by edge)";
-    if (this.picks.length === 0) return `Polygon, ${this.sides} sides — type a number to change: specify ${this.mode === "edge" ? "one end of an edge" : "the center"} ${modes}`;
-    if (this.mode === "edge") return "Specify the other end of the edge";
-    return this.mode === "inscribed" ? "Specify a vertex (or type the radius)" : "Specify the middle of an edge (or type the distance)";
+    const modes = t("polygon.modes");
+    if (this.picks.length === 0) return t(this.mode === "edge" ? "polygon.firstEdge" : "polygon.firstCenter", { count: this.sides, modes });
+    if (this.mode === "edge") return t("polygon.edgeEnd");
+    return this.mode === "inscribed" ? t("polygon.vertex") : t("polygon.edgeMiddle");
   }
   busy(): boolean {
     return this.picks.length > 0;
@@ -744,17 +816,17 @@ export class SlotTool implements Tool {
   private picks: Point[] = [];
 
   prompt(): string {
-    const modes = "(Tab: straight / arc)";
+    const modes = t("slot.modes");
     const n = this.picks.length;
     if (this.mode === "arc") {
-      if (n === 0) return `Arc slot: specify the arc's center ${modes}`;
-      if (n === 1) return "Specify the start of the centreline arc";
-      if (n === 2) return "Specify the end of the centreline arc (counterclockwise)";
-      return "Type the slot width, or pick a point at half the width from the centreline";
+      if (n === 0) return t("slot.arcCenter", { modes });
+      if (n === 1) return t("slot.arcStart");
+      if (n === 2) return t("slot.arcEnd");
+      return t("slot.width");
     }
-    if (n === 0) return `Slot: specify the first centre ${modes}`;
-    if (n === 1) return "Specify the second centre";
-    return "Type the slot width, or pick a point at half the width from the centreline";
+    if (n === 0) return t("slot.first", { modes });
+    if (n === 1) return t("slot.second");
+    return t("slot.width");
   }
   busy(): boolean {
     return this.picks.length > 0;
@@ -876,14 +948,14 @@ export class ArcTool implements Tool {
 
   prompt(): string {
     const n = this.picks.length;
-    const modes = "(Tab: three-point / center / tangent)";
+    const modes = t("arc.modes");
     if (this.mode === "center") {
-      return n === 0 ? `Center arc: specify center ${modes}` : n === 1 ? "Specify start point" : "Specify end point (Shift for clockwise)";
+      return n === 0 ? t("arc.center", { modes }) : n === 1 ? t("arc.start") : t("arc.endClockwise");
     }
     if (this.mode === "tangent") {
-      return n === 0 ? `Tangent arc: click near the end of a line or arc ${modes}` : "Specify end point";
+      return n === 0 ? t("arc.tangent", { modes }) : t("arc.end");
     }
-    return n === 0 ? `Three-point arc: specify start point ${modes}` : n === 1 ? "Specify end point" : "Specify a point on the arc";
+    return n === 0 ? t("arc.threeStart", { modes }) : n === 1 ? t("arc.end") : t("arc.threeOn");
   }
   busy(): boolean {
     return this.picks.length > 0;
@@ -1013,14 +1085,16 @@ export function splineFromPicks(
   points: Point[],
   mode: SplineMode,
   closed: boolean,
-): { degree: number; controlPoints: Point[]; knots: number[]; fitPoints?: Point[]; closed: boolean } | null {
+  fit: SplineFitOptions = {},
+): Omit<SplineEntity, "id" | "type"> | null {
   const pts = points.filter((p, i) => i === 0 || dist(p, points[i - 1]) > 0);
   const useClosed = closed && pts.length >= 3;
   const run = useClosed ? [...pts, pts[0]] : pts;
   if (run.length < 2) return null;
   if (mode === "fit") {
-    const fitted = interpolateNurbs(run, 3);
-    return fitted ? { degree: fitted.degree, controlPoints: fitted.controlPoints, knots: fitted.knots, fitPoints: run, closed: useClosed } : null;
+    // A closed curve has no ends to give a direction.
+    const fitted = fitSpline(run, useClosed ? { tolerance: fit.tolerance } : fit);
+    return fitted && { ...fitted, closed: useClosed };
   }
   const degree = Math.min(3, run.length - 1);
   return { degree, controlPoints: run, knots: clampedUniformKnots(run.length, degree), closed: useClosed };
@@ -1030,33 +1104,61 @@ export function splineFromPicks(
  * Spline tool (SPL). Click points; Enter or a double-click finishes, C closes,
  * Backspace drops the last point, Tab switches between fit points (the curve
  * passes through them) and control vertices (they pull the curve).
+ *
+ * C-06, fit points only: a number typed before the first point is the fit
+ * tolerance (the curve may miss the points by that much, and is smoother for
+ * it; 0 = exact). T sets the direction at an end with the next click: the
+ * start's after one point; later the end's, which finishes the curve, or with
+ * another T the start's.
  */
 export class SplineTool implements Tool {
   readonly id = "spline" as const;
   private points: Point[] = [];
   private mode: SplineMode = "fit";
+  /** Remembered fit tolerance, mm. */
+  tolerance = 0;
+  private start: Point | null = null;
+  /** The end whose direction the next click gives. */
+  private asking: "start" | "end" | null = null;
 
   prompt(): string {
-    const what = this.mode === "fit" ? "fit point" : "control vertex";
-    const modes = "Tab: fit points / control vertices";
-    if (this.points.length === 0) return `Specify first ${what} (${modes})`;
-    return `Specify next ${what} (Enter finishes, C closes, Backspace undoes, ${modes})`;
+    const modes = t("spline.modes");
+    if (this.asking) return t(this.asking === "start" ? "spline.startTangent" : "spline.endTangent");
+    if (this.points.length === 0) return this.mode === "fit" ? t("spline.firstFit", { modes, tolerance: this.tolerance }) : t("spline.firstCv", { modes });
+    return t(this.mode === "fit" ? "spline.nextFit" : "spline.nextCv", { modes });
   }
   busy(): boolean {
     return this.points.length > 0;
   }
   anchor(): Point | null {
-    return this.points[this.points.length - 1] ?? null;
+    return (this.asking === "start" ? this.points[0] : this.points[this.points.length - 1]) ?? null;
   }
   cancel(): void {
     this.points = [];
+    this.start = null;
+    this.asking = null;
   }
-  pick(_ctx: ToolContext, p: Pick): void {
+  typed(ctx: ToolContext, text: string): boolean {
+    if (this.points.length > 0 || this.mode !== "fit") return false;
+    const v = parseLength(text, ctx.displayUnit());
+    if (v === null || v < 0) return false;
+    this.tolerance = v;
+    return true;
+  }
+  pick(ctx: ToolContext, p: Pick): void {
     const last = this.anchor();
     if (last && dist(last, p.point) === 0) return; // repeat click on the point just placed (double-click finishes)
+    if (this.asking && last) {
+      const direction = { x: p.point.x - last.x, y: p.point.y - last.y };
+      if (this.asking === "end") return this.finish(ctx, false, direction);
+      this.start = direction;
+      this.asking = null;
+      return;
+    }
     this.points.push(p.point);
   }
   doubleClick(ctx: ToolContext): boolean {
+    if (this.asking) return true; // the second click of a hurried direction pick
     this.finish(ctx, false);
     return true;
   }
@@ -1064,6 +1166,7 @@ export class SplineTool implements Tool {
     if (e.ctrlKey || e.metaKey || e.altKey) return false;
     if (e.key === "Tab") {
       this.mode = this.mode === "fit" ? "cv" : "fit"; // the clicks stay: the same points read as the other kind
+      this.asking = null;
       ctx.redraw();
       return true;
     }
@@ -1076,8 +1179,16 @@ export class SplineTool implements Tool {
       this.finish(ctx, true);
       return true;
     }
+    if (e.key.toLowerCase() === "t" && !e.shiftKey && this.mode === "fit") {
+      const order = this.points.length > 1 ? ([null, "end", "start"] as const) : ([null, "start"] as const);
+      this.asking = order[(order.findIndex((a) => a === this.asking) + 1) % order.length];
+      ctx.redraw();
+      return true;
+    }
     if (e.key === "Backspace") {
-      this.points.pop();
+      if (this.asking) this.asking = null;
+      else this.points.pop();
+      if (this.points.length === 0) this.start = null;
       ctx.redraw();
       return true;
     }
@@ -1085,16 +1196,23 @@ export class SplineTool implements Tool {
   }
   preview(_ctx: ToolContext, cursor: Point | null): Entity[] {
     const pts = [...this.points];
+    const from = this.anchor();
+    if (this.asking && from && cursor && dist(from, cursor) > 0) {
+      const direction = { x: cursor.x - from.x, y: cursor.y - from.y };
+      const data = splineFromPicks(pts, this.mode, false, this.asking === "start" ? { tolerance: this.tolerance, start: direction } : { tolerance: this.tolerance, start: this.start, end: direction });
+      const leg: Entity = { id: PREVIEW + "-tangent", type: "line", a: from, b: cursor, construction: true };
+      return data ? [{ id: PREVIEW, type: "spline", ...data }, leg] : [leg];
+    }
     if (cursor && (pts.length === 0 || dist(pts[pts.length - 1], cursor) > 0)) pts.push(cursor);
-    const data = splineFromPicks(pts, this.mode, false);
+    const data = splineFromPicks(pts, this.mode, false, { tolerance: this.tolerance, start: this.start });
     if (!data) return [];
     const out: Entity[] = [{ id: PREVIEW, type: "spline", ...data }];
     if (this.mode === "cv" && pts.length >= 2) out.push({ id: PREVIEW + "-hull", type: "polyline", points: pts, closed: false, construction: true });
     return out;
   }
 
-  private finish(ctx: ToolContext, closed: boolean): void {
-    const data = splineFromPicks(this.points, this.mode, closed);
+  private finish(ctx: ToolContext, closed: boolean, end: Point | null = null): void {
+    const data = splineFromPicks(this.points, this.mode, closed, { tolerance: this.tolerance, start: this.start, end });
     if (data) {
       ctx.execute({
         type: "add-entity",

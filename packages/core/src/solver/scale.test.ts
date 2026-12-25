@@ -172,3 +172,25 @@ describe("staying on the nearest branch", () => {
     expect(l.b.x - l.a.x).toBeLessThan(0); // still runs right-to-left
   });
 });
+
+describe("one large connected sketch (SK-13)", () => {
+  it("counts freedom and names the redundant constraints", () => {
+    const entities: Entity[] = [];
+    const constraints: Constraint[] = [];
+    for (let i = 0; i < 150; i++) {
+      const x = Math.ceil(i / 2) * 10;
+      const y = Math.floor(i / 2) * 10;
+      const flat = i % 2 === 0;
+      entities.push(line(`s${i}`, x, y, x + (flat ? 10 : 0), y + (flat ? 0 : 10)));
+      constraints.push({ id: `o${i}`, type: flat ? "horizontal" : "vertical", entityId: `s${i}` });
+      if (i) constraints.push({ id: `j${i}`, type: "coincident", a: { entityId: `s${i - 1}`, point: "b" }, b: { entityId: `s${i}`, point: "a" } });
+    }
+    constraints.push({ id: "again", type: "horizontal", entityId: "s0" });
+    const result = solveSketch(entities, constraints);
+    // 600 coordinates, less 150 orientations and 149 joints of two equations each.
+    expect(result.dof).toBe(600 - 150 - 298);
+    expect(result.redundant.sort()).toEqual(["again", "o0"]);
+    expect(result.underDefined).toHaveLength(150);
+    expect(result.conflicts).toEqual([]);
+  });
+});

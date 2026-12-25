@@ -1,4 +1,5 @@
 import type { Bounds3, Model3D, ModelFormat, Vec3 } from "./types";
+import { t } from "../i18n";
 
 /**
  * F-11: STL, OBJ and PLY store no unit. They are read as millimetres; when
@@ -46,7 +47,6 @@ export function scaleModel(model: Model3D, k: number): Model3D {
       radius: scaleArr(model.edgeTable.radius, k),
     },
     nodes: { ...model.nodes, xyz: scaleArr(model.nodes.xyz, k) },
-    ...(model.wires ? { wires: scaleArr(model.wires, k) } : {}),
     parts: model.parts.map((p) => ({ ...p, area: p.area * k * k, volume: p.volume * k * k * k, centroid: scaleVec(p.centroid, k), bounds: scaleBounds(p.bounds, k) })),
     bounds: scaleBounds(model.bounds, k),
   };
@@ -62,8 +62,8 @@ export function unitHint(model: Model3D): string | null {
   const b = model.bounds;
   const size = Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]);
   if (!Number.isFinite(size) || size <= 0) return null;
-  if (size < 2) return `This ${model.format.toUpperCase()} is only ${size.toPrecision(2)} mm across. It has no units; if it was drawn in inches or metres, pick them under Units.`;
-  if (size > 5000) return `This ${model.format.toUpperCase()} is ${(size / 1000).toPrecision(3)} m across. It has no units; if that's wrong, pick the right ones under Units.`;
+  if (size < 2) return t("model.unitsSmall", { format: model.format.toUpperCase(), size: size.toPrecision(2) });
+  if (size > 5000) return t("model.unitsLarge", { format: model.format.toUpperCase(), size: (size / 1000).toPrecision(3) });
   return null;
 }
 

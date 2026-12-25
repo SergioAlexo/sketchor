@@ -419,7 +419,19 @@ pub fn parse(text: &str) -> Vec<Shape> {
     let (raws, blocks) = collect(&tokenize(text));
     let mut out = Vec::new();
     convert(&raws, &blocks, 0, &mut out);
+    out.retain(drawable);
     out
+}
+
+/// A coordinate of `nan`, `inf` or 1e300 would shrink everything else to a dot (or to NaN).
+fn drawable(shape: &Shape) -> bool {
+    let ok = |v: f64| v.abs() < 1e15; // false for NaN
+    let pt = |p: &Pt| ok(p.x) && ok(p.y);
+    match shape {
+        Shape::Line(a, b) => pt(a) && pt(b),
+        Shape::Circle(c, r) => pt(c) && ok(*r),
+        Shape::Fill(rings) => rings.iter().flatten().all(pt),
+    }
 }
 
 fn convert(raws: &[Raw], blocks: &HashMap<String, Block>, depth: usize, out: &mut Vec<Shape>) {
@@ -658,10 +670,10 @@ pub fn project(shapes: &[Shape], size: f64, pad: f64) -> Projection {
     let w = (b.max_x - b.min_x).max(1e-6);
     let h = (b.max_y - b.min_y).max(1e-6);
     let scale = ((size - pad * 2.0) / w).min((size - pad * 2.0) / h);
-    let off_x = (size - w * scale) / 2.0;
-    let off_y = (size - h * scale) / 2.0;
-    let sx = |x: f64| off_x + (x - b.min_x) * scale;
-    let sy = |y: f64| off_y + (b.max_y - y) * scale; // Y down
+    // From the middle, so a drawing without width or height is centred too.
+    let (cx, cy) = ((b.min_x + b.max_x) / 2.0, (b.min_y + b.max_y) / 2.0);
+    let sx = |x: f64| size / 2.0 + (x - cx) * scale;
+    let sy = |y: f64| size / 2.0 + (cy - y) * scale; // Y down
     for s in shapes {
         match s {
             Shape::Line(a, c) => lines.push(ProjLine {
@@ -824,5 +836,145 @@ mod spline_tests {
         let hatch = "0\nSECTION\n2\nENTITIES\n0\nHATCH\n2\nSOLID\n70\n1\n91\n1\n92\n0\n93\n1\n72\n4\n94\n2\n73\n0\n74\n0\n95\n6\n96\n3\n40\n0\n40\n0\n40\n0\n40\n1\n40\n1\n40\n1\n10\n0\n20\n0\n10\n5\n20\n10\n10\n10\n20\n0\n97\n0\n75\n0\n0\nENDSEC\n0\nEOF\n";
         let shapes = parse(hatch);
         assert!(shapes.iter().any(|s| matches!(s, Shape::Fill(_))));
+    }
+}
+
+/// Both Explorer and Finder draw exactly what these return, inside a process that
+/// can't be debugged: a wrong count or scale is a wrong picture on every file icon.
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+
+    /// An ENTITIES section from `code value` pairs written one per line.
+    fn dxf(body: &str) -> String {
+        let pairs: String = body.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| {
+            let (code, value) = l.split_once(' ').unwrap();
+            format!("{code}\n{value}\n")
+        }).collect();
+        format!("0\nSECTION\n2\nENTITIES\n{pairs}0\nENDSEC\n0\nEOF\n")
+    }
+
+    fn lines(shapes: &[Shape]) -> Vec<(Pt, Pt)> {
+        shapes.iter().filter_map(|s| if let Shape::Line(a, b) = s { Some((*a, *b)) } else { None }).collect()
+    }
+
+    fn circles(shapes: &[Shape]) -> usize {
+        shapes.iter().filter(|s| matches!(s, Shape::Circle(..))).count()
+    }
+
+    fn near(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-9
+    }
+
+    fn joined(run: &[(Pt, Pt)]) -> bool {
+        run.windows(2).all(|w| near(w[0].1.x, w[1].0.x) && near(w[0].1.y, w[1].0.y))
+    }
+
+    #[test]
+    fn a_real_drawing_gives_its_lines_and_circles() {
+        // A closed 4-corner LWPOLYLINE, three CIRCLEs and a 140 degree ARC (a chord per 6 degrees).
+        let shapes = parse(include_str!("../../dxf-thumbnailer/samples/gasket.dxf"));
+        assert_eq!(circles(&shapes), 3);
+        assert_eq!(lines(&shapes).len(), 4 + 24);
+    }
+
+    #[test]
+    fn arcs_become_joined_chords_on_the_circle_and_keep_their_ends() {
+        // Across zero degrees, where a naive end - start sweep is negative.
+        let run = lines(&parse(&dxf("0 ARC\n10 5\n20 5\n40 10\n50 270\n51 90")));
+        assert_eq!(run.len(), 30);
+        assert!(joined(&run));
+        for (a, _) in &run {
+            assert!(near((a.x - 5.0).hypot(a.y - 5.0), 10.0));
+            assert!(a.x >= 5.0 - 1e-9, "the arc is the right-hand half");
+        }
+        assert!(near(run[0].0.y, -5.0) && near(run[29].1.y, 15.0));
+    }
+
+    #[test]
+    fn an_arc_with_equal_angles_is_a_full_turn_and_a_bad_radius_is_nothing() {
+        let run = lines(&parse(&dxf("0 ARC\n40 1\n50 30\n51 30")));
+        assert!(near(run[0].0.x, run[run.len() - 1].1.x) && run.len() == 60);
+        for r in ["0", "-3", "abc", "nan"] {
+            assert!(parse(&dxf(&format!("0 ARC\n40 {r}\n50 0\n51 90\n0 CIRCLE\n40 {r}"))).is_empty(), "{r}");
+        }
+    }
+
+    #[test]
+    fn polylines_old_and_new_give_one_line_per_side() {
+        let new = |flag: i32| dxf(&format!("0 LWPOLYLINE\n70 {flag}\n10 0\n20 0\n10 4\n20 0\n10 4\n20 3"));
+        let old = |flag: i32| {
+            dxf(&format!(
+                "0 POLYLINE\n70 {flag}\n0 VERTEX\n10 0\n20 0\n0 VERTEX\n10 4\n20 0\n0 VERTEX\n10 4\n20 3\n0 SEQEND"
+            ))
+        };
+        for file in [new(0), old(0)] {
+            assert_eq!(lines(&parse(&file)).len(), 2);
+        }
+        for file in [new(1), old(1)] {
+            let run = lines(&parse(&file));
+            assert!(run.len() == 3 && joined(&run) && near(run[2].1.x, 0.0) && near(run[2].1.y, 0.0));
+        }
+    }
+
+    #[test]
+    fn fits_the_box_centred_with_the_margin_and_y_up() {
+        // 100 wide, 50 high: the width decides the scale.
+        let shapes = parse(&dxf("0 LINE\n10 0\n20 0\n11 100\n21 50\n0 CIRCLE\n10 50\n20 25\n40 10"));
+        let p = project(&shapes, 256.0, 25.6);
+        let l = p.lines[0];
+        assert!(near(l.x1, 25.6) && near(l.x2, 230.4), "{} {}", l.x1, l.x2);
+        // The drawing's bottom is lower on screen, i.e. the larger y, and both margins are equal.
+        assert!(l.y1 > l.y2 && near(l.y1 + l.y2, 256.0));
+        let c = p.circles[0];
+        assert!(near(c.cx, 128.0) && near(c.cy, 128.0) && near(c.r, 10.0 * 204.8 / 100.0));
+    }
+
+    #[test]
+    fn zero_extent_drawings_land_in_the_middle_without_dividing_by_zero() {
+        for file in ["0 LINE\n10 7\n20 7\n11 7\n21 7", "0 LINE\n10 0\n20 7\n11 10\n21 7", "0 LINE\n10 7\n20 0\n11 7\n21 10"] {
+            let p = project(&parse(&dxf(file)), 128.0, 12.8);
+            let l = p.lines[0];
+            for v in [l.x1, l.y1, l.x2, l.y2] {
+                assert!(v.is_finite() && (-1e-6..=128.0 + 1e-6).contains(&v), "{file}: {v}");
+            }
+            assert!((l.x1 + l.x2 - 128.0).abs() < 1e-3 && (l.y1 + l.y2 - 128.0).abs() < 1e-3, "{file}");
+        }
+    }
+
+    #[test]
+    fn nothing_to_draw_projects_to_nothing() {
+        assert!(bounds(&[]).is_none());
+        let p = project(&parse(""), 128.0, 12.8);
+        assert!(p.lines.is_empty() && p.circles.is_empty() && p.fills.is_empty());
+    }
+
+    #[test]
+    fn an_out_of_range_coordinate_does_not_blank_the_rest() {
+        for bad in ["nan", "inf", "-inf", "1e999"] {
+            let p = project(&parse(&dxf(&format!("0 LINE\n10 0\n20 0\n11 10\n21 10\n0 LINE\n10 0\n20 0\n11 {bad}\n21 0"))), 128.0, 12.8);
+            assert!(p.lines.iter().all(|l| [l.x1, l.y1, l.x2, l.y2].iter().all(|v| v.is_finite())), "{bad}");
+            assert!((p.lines[0].x2 - p.lines[0].x1).abs() > 50.0, "{bad}");
+        }
+    }
+
+    #[test]
+    fn damaged_files_return_and_never_panic() {
+        let whole = include_str!("../tests/parity.dxf");
+        for cut in (0..whole.len()).step_by(7).filter(|c| whole.is_char_boundary(*c)) {
+            project(&parse(&whole[..cut]), 64.0, 6.4);
+        }
+        // Every value replaced in turn by something the reader doesn't expect.
+        let rows: Vec<&str> = whole.lines().collect();
+        for i in 0..rows.len() {
+            for junk in ["", "-1", "99999999999", "1e308", "\u{fffd}"] {
+                let mut r = rows.clone();
+                r[i] = junk;
+                project(&parse(&r.join("\r\n")), 64.0, 6.4);
+            }
+        }
+        for text in ["\0\0\0", "0", "0\nSECTION", "AutoCAD Binary DXF\r\n\x1a\0", "0\nSECTION\n2\nENTITIES\n0\nVERTEX\n0\nSEQEND"] {
+            assert!(parse(text).is_empty());
+        }
     }
 }

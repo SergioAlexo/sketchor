@@ -1,4 +1,4 @@
-import type { Entity, EntityId } from "../entities";
+import { rotated, translated, type Entity, type EntityId } from "../entities";
 import type { PointRef } from "../constraints";
 import { konst, variable, add, cosNum, mul, scale, sinNum, sub, type Num, type Vec } from "./num";
 
@@ -31,8 +31,70 @@ export interface SketchModel {
   /** Parameters held still: a fixed entity's, and a drag's anchor. */
   frozen: Set<number>;
   entities: Map<EntityId, Entity>;
+  /** SK-08: members of a rigid group -> the group they share. */
+  rigid?: Map<EntityId, RigidGroup>;
   /** Auxiliary unknowns past the entity parameters: constraint id -> index in `values` (a foot parameter, see footCurves.ts). */
   aux?: Map<string, number>;
+  /** SK-10: tangent constraint id -> a point both its curves pass through anyway (tangentJoints.ts). */
+  joints?: Map<string, PointRef>;
+}
+
+/**
+ * SK-08: a rigid group has three unknowns - where its centre has moved to and
+ * how far it has turned (as an arc length at the group's own size, so that a
+ * turn and a shift of the same effect cost the solver the same).
+ */
+export interface RigidGroup {
+  members: EntityId[];
+  /** Index of dx in the parameter vector; dy and the turn follow. */
+  start: number;
+  cx: number;
+  cy: number;
+  size: number;
+  /** Each member's own parameter values as drawn. */
+  base: Map<EntityId, number[]>;
+}
+
+/** Which of a kind's parameters are points, directions and angles (the rest do not change when it is moved). */
+function paramLayout(entity: Entity): { points: number[]; vectors: number[]; angles: number[] } {
+  switch (entity.type) {
+    case "line":
+      return { points: [0, 2], vectors: [], angles: [] };
+    case "circle":
+    case "point":
+      return { points: [0], vectors: [], angles: [] };
+    case "arc":
+      return { points: [0], vectors: [], angles: [3, 4] };
+    case "polyline":
+      return { points: entity.points.map((_, i) => i * 2), vectors: [], angles: [] };
+    case "spline":
+      return { points: entity.controlPoints.map((_, i) => i * 2), vectors: [], angles: [] };
+    case "ellipse":
+      return { points: [0], vectors: [2], angles: [] };
+    case "text":
+    case "insert":
+      return { points: [0], vectors: [], angles: [2] };
+    default:
+      return { points: [], vectors: [], angles: [] };
+  }
+}
+
+/** The diagonal of the box around everything the model can move, as drawn. */
+export function modelSize(model: SketchModel): number {
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  const grow = (x: number, y: number, r = 0) => {
+    x0 = Math.min(x0, x - r);
+    y0 = Math.min(y0, y - r);
+    x1 = Math.max(x1, x + r);
+    y1 = Math.max(y1, y + r);
+  };
+  const add = (entity: Entity, v: readonly number[], at: number) => {
+    const reach = entity.type === "circle" || entity.type === "arc" ? Math.abs(v[at + 2]) : entity.type === "ellipse" ? Math.hypot(v[at + 2], v[at + 3]) : 0;
+    for (const i of paramLayout(entity).points) grow(v[at + i], v[at + i + 1], reach);
+  };
+  for (const [id, p] of model.byEntity) add(model.entities.get(id)!, model.values, p.start);
+  for (const [id, group] of model.rigid ?? []) add(model.entities.get(id)!, group.base.get(id)!, 0);
+  return x1 >= x0 ? Math.hypot(x1 - x0, y1 - y0) : 0;
 }
 
 /** How many parameters each entity kind contributes. */
@@ -97,12 +159,34 @@ function pushValues(entity: Entity, out: number[]): void {
 }
 
 /** Builds the parameter vector for `entities`, in document order. */
-export function buildModel(entities: readonly Entity[], referenced?: ReadonlySet<EntityId>): SketchModel {
+export function buildModel(entities: readonly Entity[], referenced?: ReadonlySet<EntityId>, rigidSets: readonly ReadonlySet<EntityId>[] = []): SketchModel {
   const values: number[] = [];
   const byEntity = new Map<EntityId, EntityParams>();
   const map = new Map<EntityId, Entity>();
+  const rigid = new Map<EntityId, RigidGroup>();
+  for (const entity of entities) map.set(entity.id, entity);
+  for (const set of rigidSets) {
+    const members = [...set].filter((id) => map.has(id));
+    if (members.length === 0) continue;
+    const base = new Map<EntityId, number[]>();
+    const points: { x: number; y: number }[] = [];
+    for (const id of members) {
+      const entity = map.get(id)!;
+      const own: number[] = [];
+      pushValues(entity, own);
+      base.set(id, own);
+      for (const i of paramLayout(entity).points) points.push({ x: own[i], y: own[i + 1] });
+    }
+    const n = points.length || 1;
+    const cx = points.reduce((s, p) => s + p.x, 0) / n;
+    const cy = points.reduce((s, p) => s + p.y, 0) / n;
+    const size = Math.max(1, ...points.map((p) => Math.hypot(p.x - cx, p.y - cy)));
+    const group: RigidGroup = { members, start: values.length, cx, cy, size, base };
+    values.push(0, 0, 0);
+    for (const id of members) rigid.set(id, group);
+  }
   for (const entity of entities) {
-    map.set(entity.id, entity);
+    if (rigid.has(entity.id)) continue;
     const count = paramCount(entity);
     if (count === 0) continue;
     // Text and inserts are everywhere in a drawing and mostly unconstrained; giving every one three free
@@ -117,11 +201,13 @@ export function buildModel(entities: readonly Entity[], referenced?: ReadonlySet
     });
     pushValues(entity, values);
   }
-  return { values, byEntity, frozen: new Set(), entities: map };
+  return { values, byEntity, frozen: new Set(), entities: map, rigid };
 }
 
 /** Marks every parameter of `id` as immovable (a `fix` constraint, or the untouched side of a drag). */
 export function freezeEntity(model: SketchModel, id: EntityId): void {
+  const group = model.rigid?.get(id);
+  if (group) for (let i = 0; i < 3; i++) model.frozen.add(group.start + i);
   const p = model.byEntity.get(id);
   if (!p) return;
   for (let i = 0; i < p.count; i++) model.frozen.add(p.start + i);
@@ -143,10 +229,36 @@ function param(model: SketchModel, index: number): Num {
   return model.frozen.has(index) ? konst(model.values[index]) : variable(index, model.values[index]);
 }
 
-function paramsOf(model: SketchModel, id: EntityId): { p: EntityParams; at: (offset: number) => Num } | null {
+/** A rigid member's parameters: its drawn values carried by the group's shift and turn. */
+function rigidParams(model: SketchModel, group: RigidGroup, id: EntityId): (offset: number) => Num {
+  const entity = model.entities.get(id)!;
+  const base = group.base.get(id)!;
+  const layout = paramLayout(entity);
+  const turn = scale(param(model, group.start + 2), 1 / group.size);
+  const cos = cosNum(turn);
+  const sin = sinNum(turn);
+  const spin = (x: number, y: number): Vec => ({ x: sub(mul(cos, konst(x)), mul(sin, konst(y))), y: add(mul(sin, konst(x)), mul(cos, konst(y))) });
+  return (offset) => {
+    for (const i of layout.points) {
+      if (offset !== i && offset !== i + 1) continue;
+      const r = spin(base[i] - group.cx, base[i + 1] - group.cy);
+      return offset === i ? add(add(konst(group.cx), param(model, group.start)), r.x) : add(add(konst(group.cy), param(model, group.start + 1)), r.y);
+    }
+    for (const i of layout.vectors) {
+      if (offset !== i && offset !== i + 1) continue;
+      const r = spin(base[i], base[i + 1]);
+      return offset === i ? r.x : r.y;
+    }
+    return layout.angles.includes(offset) ? add(konst(base[offset]), turn) : konst(base[offset]);
+  };
+}
+
+function paramsOf(model: SketchModel, id: EntityId): { at: (offset: number) => Num } | null {
+  const group = model.rigid?.get(id);
+  if (group) return { at: rigidParams(model, group, id) };
   const p = model.byEntity.get(id);
   if (!p) return null;
-  return { p, at: (offset: number) => param(model, p.start + offset) };
+  return { at: (offset: number) => param(model, p.start + offset) };
 }
 
 /** A line's direction vector (b − a), or null when `id` isn't a line-like entity. */
@@ -175,6 +287,14 @@ export function centerOf(model: SketchModel, id: EntityId): Vec | null {
   if (!e || !got) return null;
   if (e.type === "circle" || e.type === "arc" || e.type === "ellipse") return { x: got.at(0), y: got.at(1) };
   return null;
+}
+
+/** How far an arc turns, start to end the way it is drawn (radians, not wrapped). */
+export function sweepOf(model: SketchModel, id: EntityId): Num | null {
+  const e = model.entities.get(id);
+  const got = paramsOf(model, id);
+  if (!e || !got || e.type !== "arc") return null;
+  return e.ccw === false ? sub(got.at(3), got.at(4)) : sub(got.at(4), got.at(3));
 }
 
 /** The radius parameter of a circle or arc. */
@@ -283,6 +403,13 @@ export function applyModel(model: SketchModel, values: readonly number[], epsilo
     }
     if (!changed) continue;
     moved.push(withValues(entity, values, p.start));
+  }
+  // SK-08: a rigid member moves as a whole, whatever its kind.
+  for (const [id, group] of model.rigid ?? []) {
+    const [dx, dy, arc] = [0, 1, 2].map((i) => values[group.start + i] - model.values[group.start + i]);
+    if (Math.max(Math.abs(dx), Math.abs(dy), Math.abs(arc)) <= epsilon) continue;
+    const entity = model.entities.get(id);
+    if (entity) moved.push(translated(rotated(entity, { x: group.cx, y: group.cy }, arc / group.size), dx, dy));
   }
   return moved;
 }

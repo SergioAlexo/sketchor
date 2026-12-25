@@ -22,6 +22,7 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 use dxf_parse::{Pt, Shape};
+use file_preview::Preview;
 
 /// Segments handed to GDI at most: plenty for a 256px thumbnail, and keeps a
 /// million-edge assembly inside Explorer's patience.
@@ -38,21 +39,15 @@ pub fn is_step(path: &str) -> bool {
 }
 
 /// Where Sketchor drops sidecar previews. Must agree with
-/// `thumbnail_cache_dir` in apps/web/src-tauri/src/main.rs.
+/// `thumbnail_cache_dir` in apps/web/src-tauri/src/lib.rs.
 pub fn cache_dir() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA")?;
     Some(Path::new(&base).join("Sketchor").join("thumbs"))
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     digest.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// A decoded sidecar preview: RGBA8, square.
-pub struct Preview {
-    pub rgba: Vec<u8>,
-    pub size: u32,
 }
 
 /// Tier 1: the app-rendered preview for these exact bytes, if there is one.
@@ -82,23 +77,10 @@ pub fn sidecar(bytes: &[u8]) -> Option<Preview> {
     Some(Preview { rgba, size: info.width })
 }
 
-/// Tier 2: the STEP wireframe, projected isometrically, as 2D shapes for
-/// the shared DXF rasteriser. Empty for IGES or a file with no edges.
-pub fn wireframe(path: &str, text: &str) -> Vec<Shape> {
-    if !is_step(path) {
-        return Vec::new();
-    }
-    wireframe_step(text)
-}
-
-/// Tier 2 for text already known to be STEP.
+/// Tier 2: the wireframe of a STEP file's text, projected isometrically, as
+/// 2D shapes for the shared DXF rasteriser. Empty for a file with no edges.
 pub fn wireframe_step(text: &str) -> Vec<Shape> {
-    let mut segments = step_wire::parse(text);
-    if step_wire::is_y_up(text) {
-        step_wire::y_up_to_z_up(&mut segments);
-    }
-    let segments = step_wire::thin(&segments, MAX_DRAWN_SEGMENTS);
-    step_wire::project_iso(&segments)
+    step_wire::iso_wireframe(text, MAX_DRAWN_SEGMENTS)
         .into_iter()
         .map(|l| Shape::Line(Pt { x: l.x1, y: l.y1 }, Pt { x: l.x2, y: l.y2 }))
         .collect()

@@ -195,3 +195,54 @@ export function arcSlot(center: Point, radius: number, startAngle: number, endAn
 export function rotatedPoints(points: Point[], pivot: Point, angle: number): Point[] {
   return points.map((p) => rotatePoint(p, pivot, angle));
 }
+
+/**
+ * SK-15: a rectangle with its corners rounded, as one closed polyline whose
+ * corner segments are quarter arcs. The radius is capped at half the shorter
+ * side (a slot shape at the cap). `corners` run round the rectangle.
+ */
+export function roundedRect(corners: Point[], radius: number): { points: Point[]; bulges: number[] } | null {
+  if (corners.length !== 4 || !(radius > 0)) return null;
+  const sides = corners.map((p, i) => dist(p, corners[(i + 1) % 4]));
+  const r = Math.min(radius, ...sides.map((s) => s / 2));
+  if (!(r > 1e-9)) return null;
+  const toward = (from: Point, to: Point): Point => {
+    const d = dist(from, to);
+    return { x: from.x + ((to.x - from.x) * r) / d, y: from.y + ((to.y - from.y) * r) / d };
+  };
+  const [a, b, c] = corners;
+  const turn = Math.sign((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x));
+  const quarter = turn * Math.tan(Math.PI / 8);
+  const points: Point[] = [];
+  const bulges: number[] = [];
+  const add = (p: Point, bulge: number) => {
+    // At the radius cap a straight side has no length: the next arc starts where the last one ended.
+    if (points.length && dist(points[points.length - 1], p) < 1e-9) bulges[bulges.length - 1] = bulge;
+    else {
+      points.push(p);
+      bulges.push(bulge);
+    }
+  };
+  // Starts on a straight side, so the outline's own direction is the rectangle's.
+  for (let i = 0; i < 4; i++) {
+    add(toward(corners[i], corners[(i + 1) % 4]), 0);
+    add(toward(corners[(i + 1) % 4], corners[i]), quarter);
+  }
+  return { points, bulges };
+}
+
+/** SK-15: the inner outline of a frame `thickness` inside a rectangle; null when it would not fit. */
+export function insetRect(corners: Point[], thickness: number): Point[] | null {
+  if (corners.length !== 4 || !(thickness > 0)) return null;
+  const sides = corners.map((p, i) => dist(p, corners[(i + 1) % 4]));
+  if (Math.min(...sides) <= 2 * thickness + 1e-9) return null;
+  const unit = (from: Point, to: Point): Point => {
+    const d = dist(from, to);
+    return { x: (to.x - from.x) / d, y: (to.y - from.y) / d };
+  };
+  return corners.map((p, i) => {
+    const next = unit(p, corners[(i + 1) % 4]);
+    const prev = unit(p, corners[(i + 3) % 4]);
+    return { x: p.x + thickness * (next.x + prev.x), y: p.y + thickness * (next.y + prev.y) };
+  });
+}

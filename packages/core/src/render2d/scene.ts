@@ -1,12 +1,14 @@
 import type { Bounds } from "../dxf";
 import type { Entity } from "../entities";
-import { layerOf } from "../entities";
+import { layerOf, ownColor } from "../entities";
 import type { Point } from "../geometry";
 import { inDrawOrder } from "../drawOrder";
 import { kindBounds } from "../kinds/registry";
 import { classifyForView, viewWorldRect } from "./cull";
 import { drawEntity, drawFillHatch, type DrawEnv } from "./entity";
 import { beginHatchFrame } from "./hatch";
+import { effectiveLtscale } from "../linetypes";
+import { isPlainStroke, plainStrokeBounds, StrokeBatcher } from "./strokeBatch";
 import { worldToScreen, type View } from "./view";
 
 export interface DrawEntitiesOptions {
@@ -16,6 +18,8 @@ export interface DrawEntitiesOptions {
   env: DrawEnv;
   /** Layers not drawn. */
   hiddenLayers?: ReadonlySet<string>;
+  /** An entity's colour with its layer's behind it; default its own. Undefined = the ink. */
+  colorOf?: (e: Entity) => string | undefined;
   /** Z-04: an entity's BYLAYER-resolved linetype name; default its own. */
   linetypeOf?: (e: Entity) => string | undefined;
   /** The document's global linetype scale (`$LTSCALE`). */
@@ -39,21 +43,31 @@ export function drawEntities(ctx: CanvasRenderingContext2D, entities: readonly E
   const lw = opts.lineWidth ?? 1.5;
   const ltscale = opts.ltscale ?? 1;
   const specks = new Map<string, Point[]>();
+  const batch = new StrokeBatcher(ctx, view, opts.width, opts.height);
   const list = inDrawOrder(entities);
   for (const e of list) {
     if (opts.hiddenLayers?.has(layerOf(e))) continue;
     const vis = classifyForView(e, onScreen, view.scale);
     if (vis.vis === "offscreen") continue;
-    const color = opts.monochrome ?? e.color ?? opts.env.ink;
+    const color = opts.monochrome ?? (opts.colorOf ? opts.colorOf(e) : ownColor(e)) ?? opts.env.ink;
     if (vis.vis === "speck") {
       const pts = specks.get(color);
       if (pts) pts.push(vis.at);
       else specks.set(color, [vis.at]);
       continue;
     }
-    if (e.fill) drawFillHatch(ctx, view, e, opts.monochrome ?? e.fill);
-    drawEntity(ctx, view, e, color, lw, opts.env, opts.linetypeOf ? opts.linetypeOf(e) : e.linetype, ltscale);
+    const linetype = opts.linetypeOf ? opts.linetypeOf(e) : e.linetype;
+    const bounds = isPlainStroke(e) && !e.fill ? plainStrokeBounds(e) : null;
+    if (bounds) {
+      batch.stroke(e, bounds.minX, bounds.minY, bounds.maxX, bounds.maxY, { color, lineWidth: lw, linetype, ltscale: effectiveLtscale(ltscale, e), alpha: 1 });
+      continue;
+    }
+    batch.other(e.type === "line" ? null : kindBounds(e), () => {
+      if (e.fill) drawFillHatch(ctx, view, e, opts.monochrome ?? e.fill);
+      drawEntity(ctx, view, e, color, lw, opts.env, linetype, ltscale);
+    });
   }
+  batch.flush();
   for (const [color, pts] of specks) {
     ctx.fillStyle = color;
     ctx.beginPath();

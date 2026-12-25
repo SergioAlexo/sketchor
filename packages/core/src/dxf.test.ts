@@ -722,3 +722,14 @@ describe("X-04: entity colour", () => {
     expect(e.color).toBeUndefined();
   });
 });
+
+describe("damaged coordinates", () => {
+  it("skips shapes whose numbers overflow, and says so", () => {
+    const pair = (code: number, value: string | number) => `${code}\n${value}\n`;
+    const line = (x: string) => pair(0, "LINE") + pair(8, "0") + pair(10, x) + pair(20, 0) + pair(11, 5) + pair(21, 5);
+    const text = pair(0, "SECTION") + pair(2, "ENTITIES") + line("1") + line("1e308") + line("-1e999") + pair(0, "ENDSEC") + pair(0, "EOF");
+    const r = parseDxf(text);
+    expect(r.entities).toHaveLength(1);
+    expect(r.warnings.join(" ")).toMatch(/damaged/);
+  });
+});

@@ -5,7 +5,9 @@
  */
 import tauriConfRaw from "../../src-tauri/tauri.conf.json?raw";
 import thumbnailerLibRaw from "../../../../native/dxf-thumbnailer/src/lib.rs?raw";
-import desktopMainRaw from "../../src-tauri/src/main.rs?raw";
+import installScriptRaw from "../../../../native/dxf-thumbnailer/install-thumbnailer.ps1?raw";
+import installerHooksRaw from "../../src-tauri/installer-hooks.nsh?raw";
+import desktopMainRaw from "../../src-tauri/src/lib.rs?raw";
 import { describe, expect, it } from "vitest";
 import { FORMATS, acceptList, allExtensions, formatOf, mimeOf } from "./formats";
 
@@ -21,22 +23,39 @@ describe("format registry", () => {
     expect(mimeOf("x.unknown")).toBe("application/dxf");
   });
   it("builds accept lists", () => {
-    expect(acceptList((f) => f.kind === "2d")).toBe(".dxf,.svg,.dwg,.eps,.ai,.pdf");
+    expect(acceptList((f) => f.kind === "2d")).toBe(".dxf,.svg,.dwg,.eps,.ai,.pdf,.fcstd,.kicad_pcb");
   });
   it("tauri.conf.json fileAssociations equal the association-flagged formats", () => {
     const conf = JSON.parse(tauriConfRaw);
     const exts = (conf.bundle.fileAssociations as { ext: string[] }[]).flatMap((a) => a.ext);
     const mine = allExtensions((f) => f.association);
-    // .sketchor is Sketchor's own format, not in the import registry.
-    expect(exts.filter((e) => e !== "sketchor").sort()).toEqual([...mine].sort());
+    // Sketchor's own files, not in the import registry.
+    expect(exts.filter((e) => e !== "sketchor" && e !== "sketchor-theme").sort()).toEqual([...mine].sort());
   });
   it("the Explorer thumbnailer registers exactly the nativeThumbnail formats", () => {
     const lib = thumbnailerLibRaw;
     const list = /const EXTENSIONS: \[&str; \d+\] = \[([^\]]*)\]/.exec(lib)![1];
-    const exts = [...list.matchAll(/"\.([a-z]+)"/g)].map((m) => m[1]);
+    const exts = [...list.matchAll(/"\.([a-z0-9]+)"/g)].map((m) => m[1]);
     expect(exts.sort()).toEqual(allExtensions((f) => f.nativeThumbnail).sort());
   });
-  it("the desktop app opens and browses exactly the 3D formats (MODEL_EXTS in main.rs)", () => {
+  it("every place that writes Explorer's machine-wide marker lists the same formats", () => {
+    const mine = allExtensions((f) => f.nativeThumbnail).sort();
+    const app = /const THUMB_MARKER_EXTS: \[&str; \d+\] = \[([^\]]*)\]/.exec(desktopMainRaw)![1];
+    const script = /^\$exts = (.*)$/m.exec(installScriptRaw)![1];
+    for (const list of [app, script]) expect([...list.matchAll(/"\.([a-z0-9]+)"/g)].map((m) => m[1]).sort()).toEqual(mine);
+    const setup = [...installerHooksRaw.matchAll(/!insertmacro WRITE_THUMB_MARKER(_IF_MISSING)? "\.([a-z0-9]+)"/g)];
+    expect(setup.map((m) => m[2]).sort()).toEqual(mine);
+    // Formats other programs preview must never have their handler replaced.
+    expect(setup.filter((m) => !m[1]).map((m) => m[2]).sort()).toEqual(["dxf", "iges", "igs", "step", "stp"]);
+  });
+  it("the installer gives the default program back under the file class Tauri registered", () => {
+    // A wrong class name reads an empty backup, and Sketchor silently stays the default over the user's slicer.
+    const classes = new Map<string, string>((JSON.parse(tauriConfRaw) as { bundle: { fileAssociations: { ext: string[]; name: string }[] } }).bundle.fileAssociations.flatMap((a) => a.ext.map((e) => [`.${e}`, a.name] as const)));
+    const yielded = [...installerHooksRaw.matchAll(/!insertmacro YIELD_DEFAULT "([^"]+)" "([^"]+)"/g)];
+    expect(yielded.map((m) => m[1]).sort()).toEqual([".3dm", ".3mf", ".ai", ".eps", ".stl", ".svg"]);
+    for (const [, ext, fileClass] of yielded) expect(fileClass).toBe(classes.get(ext));
+  });
+  it("the desktop app opens and browses exactly the 3D formats (MODEL_EXTS in lib.rs)", () => {
     const list = /const MODEL_EXTS: \[&str; (\d+)\] = \[([^\]]*)\]/.exec(desktopMainRaw)!;
     const exts = [...list[2].matchAll(/"\.([a-z0-9]+)"/g)].map((m) => m[1]);
     expect(exts.length).toBe(+list[1]);

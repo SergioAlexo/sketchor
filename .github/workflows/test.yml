@@ -1,0 +1,75 @@
+name: test
+
+# Tests and typecheck on every pull request and every push to main. release.yml
+# and android.yml also call this file, and build only if it passes. Nothing here
+# publishes, deploys or reads a secret.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request or branch replaces the run in progress.
+# When called, github.workflow is the caller's name: without it, the release and
+# android runs of one tag would share a group and cancel each other.
+concurrency:
+  group: test-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Typechecks core, web and cli (tests included), then builds the app.
+      - name: Typecheck and build
+        run: npm run build
+
+      # The default limit is 5 s a test; a shared runner is a few times slower
+      # than the machines the heavier geometry tests were written on.
+      - name: Test
+        run: npm test -- --testTimeout=30000
+
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            native/dxf-parse
+            native/step-wire
+            native/file-preview
+            native/svg-raster
+
+      # The crates without Windows or macOS code. Each has its own lock file.
+      - name: Test
+        run: |
+          for crate in dxf-parse step-wire file-preview svg-raster; do
+            echo "::group::$crate"
+            cargo test --locked --manifest-path "native/$crate/Cargo.toml"
+            echo "::endgroup::"
+          done

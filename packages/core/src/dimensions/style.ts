@@ -8,9 +8,8 @@ import type { TableRecord } from "../tables";
  * a scaled block insert stays proportionate. The DXF variable each field
  * stands for is named in its comment; D-10 maps them.
  *
- * Fields the layout cannot honour yet (colours, line weights, block arrow
- * heads, text style) are still stored, so a style round-trips through
- * `.sketchor` and DXF without loss.
+ * Line weights print and export but do not show on the canvas, which draws
+ * every entity thin.
  */
 
 export type ArrowKind =
@@ -76,7 +75,7 @@ export interface DimStyle extends TableRecord {
   arrow2: ArrowKind | "";
   /** DIMLDRBLK — leader arrow (radial / diametric / ordinate leaders). */
   leaderArrow: ArrowKind | "";
-  /** Any block as the arrow head (DIMBLK names it); "" = use the kind above. Stored; drawn from B-xx later. */
+  /** A block of the drawing as the arrow head (DIMBLK names it); "" = use the kind above. An end with a kind of its own keeps that. Drawn at `arrowSize` for one block unit, tip at the base point, body towards -X. */
   arrowBlock: string;
   /** DIMASZ — arrow length; arrow head full opening angle, degrees. */
   arrowSize: number;
@@ -154,7 +153,7 @@ export interface DimStyle extends TableRecord {
   altRound: number;
   altPrefix: string;
   altSuffix: string;
-  /** Alternate value after the primary (below it needs MTEXT stacking — D-04). */
+  /** Alternate value after the primary, or on its own line below it (`\\X`, one line on each side of the dimension line). */
   altPlacement: "after" | "below";
 
   /* ---- Tolerances ---- */

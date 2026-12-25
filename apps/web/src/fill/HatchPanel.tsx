@@ -5,6 +5,8 @@ import { paintFromSettings } from "../tools/hatchTool";
 import { PatternSwatch } from "./PatternSwatch";
 import { PatternLibrary } from "./PatternLibrary";
 import { loadUserPatterns } from "./userLibrary";
+import { t } from "../i18n";
+import { coreText } from "../i18n/coreText";
 
 loadUserPatterns();
 
@@ -52,6 +54,8 @@ function applyToHatch(id: string, s: HatchSettings): void {
   });
 }
 
+const OTHER_CATEGORY = "Other";
+
 export function HatchPanel() {
   const s = useApp((st) => st.hatchSettings);
   const set = useApp((st) => st.setHatchSettings);
@@ -62,7 +66,7 @@ export function HatchPanel() {
   const byCategory = useMemo(() => {
     const m = new Map<string, string[]>();
     for (const p of registeredPatterns()) {
-      const c = p.category ?? "Other";
+      const c = p.category ?? OTHER_CATEGORY;
       m.set(c, [...(m.get(c) ?? []), p.name]);
     }
     return [...m.entries()].sort((a, b) => (PATTERN_CATEGORIES.indexOf(a[0]) + 99) % 99 - (PATTERN_CATEGORIES.indexOf(b[0]) + 99) % 99);
@@ -74,22 +78,22 @@ export function HatchPanel() {
     <div className="fill-panel" data-testid="hatch-panel" data-revision={revision} style={{ minWidth: 320 }}>
       {edit && (
         <div className="fill-row" data-testid="hatch-edit-bar">
-          <strong>Editing hatch</strong>
-          <button className="btn ghost" data-testid="hatch-edit-apply" onClick={() => applyToHatch(edit.id, s)}>Apply</button>
-          <button className={`btn ghost ${edit.pickOrigin ? "active" : ""}`} data-testid="hatch-edit-origin" disabled={s.kind !== "pattern"} onClick={() => setEdit({ id: edit.id, pickOrigin: true })}>Set origin…</button>
-          <button className="btn ghost" data-testid="hatch-edit-done" onClick={() => setEdit(null)}>Done</button>
+          <strong>{t("hatchpanel.editing")}</strong>
+          <button className="btn ghost" data-testid="hatch-edit-apply" onClick={() => applyToHatch(edit.id, s)}>{t("common.apply")}</button>
+          <button className={`btn ghost ${edit.pickOrigin ? "active" : ""}`} data-testid="hatch-edit-origin" disabled={s.kind !== "pattern"} onClick={() => setEdit({ id: edit.id, pickOrigin: true })}>{t("hatchpanel.setOrigin")}</button>
+          <button className="btn ghost" data-testid="hatch-edit-done" onClick={() => setEdit(null)}>{t("common.done")}</button>
         </div>
       )}
       <div className="fill-row">
         {(["pattern", "solid", "gradient"] as const).map((k) => (
           <button key={k} className={`btn ghost ${s.kind === k ? "active" : ""}`} data-testid={`hatch-kind-${k}`} onClick={() => set({ kind: k })}>
-            {k === "pattern" ? "Pattern" : k === "solid" ? "Solid" : "Gradient"}
+            {k === "pattern" ? t("hatchpanel.pattern") : k === "solid" ? t("hatchpanel.solid") : t("hatchpanel.gradient")}
           </button>
         ))}
         <span style={{ flex: 1 }} />
         {(["point", "objects", "match"] as const).map((m) => (
-          <button key={m} className={`btn ghost ${s.mode === m ? "active" : ""}`} data-testid={`hatch-mode-${m}`} onClick={() => set({ mode: m })} title={m === "point" ? "Click inside a region" : m === "objects" ? "Pick boundary objects, Enter" : "Copy another hatch"}>
-            {m === "point" ? "Points" : m === "objects" ? "Objects" : "Match"}
+          <button key={m} className={`btn ghost ${s.mode === m ? "active" : ""}`} data-testid={`hatch-mode-${m}`} onClick={() => set({ mode: m })} title={m === "point" ? t("hatchpanel.pointTitle") : m === "objects" ? t("hatchpanel.objectsTitle") : t("hatchpanel.matchTitle")}>
+            {m === "point" ? t("hatchpanel.points") : m === "objects" ? t("hatchpanel.objects") : t("hatchpanel.match")}
           </button>
         ))}
       </div>
@@ -98,9 +102,9 @@ export function HatchPanel() {
           <Swatch s={s} />
           <div style={{ display: "flex", flexDirection: "column", gap: 4, flex: 1 }}>
             <select value={s.pattern} data-testid="hatch-pattern" onChange={(e) => set({ pattern: e.target.value, scale: lookupPattern(e.target.value)?.defaultScale?.mm ?? 1 })}>
-              {!def && <option value={s.pattern}>{s.pattern} (not in library)</option>}
+              {!def && <option value={s.pattern}>{t("hatchpanel.notInLibrary", { name: s.pattern })}</option>}
               {byCategory.map(([cat, names]) => (
-                <optgroup key={cat} label={cat}>
+                <optgroup key={cat} label={coreText(cat)}>
                   {names.map((n) => (
                     <option key={n} value={n}>
                       {n}
@@ -109,8 +113,8 @@ export function HatchPanel() {
                 </optgroup>
               ))}
             </select>
-            <span className="straighten-hint" data-testid="hatch-desc">{def?.description ?? ""}</span>
-            <button className={`btn ghost ${showLib ? "active" : ""}`} data-testid="hatch-library" onClick={() => setShowLib(!showLib)}>Library…</button>
+            <span className="straighten-hint" data-testid="hatch-desc">{coreText(def?.description ?? "")}</span>
+            <button className={`btn ghost ${showLib ? "active" : ""}`} data-testid="hatch-library" onClick={() => setShowLib(!showLib)}>{t("hatchpanel.library")}</button>
           </div>
         </div>
       )}
@@ -118,11 +122,11 @@ export function HatchPanel() {
       {s.kind === "pattern" && (
         <div className="fill-row">
           <label>
-            Scale{" "}
+            {t("common.scale")}{" "}
             <input type="number" min={0.001} step="any" value={s.scale} style={{ width: 70 }} data-testid="hatch-scale" onChange={(e) => Number(e.target.value) > 0 && set({ scale: Number(e.target.value) })} />
           </label>
           <label>
-            Angle{" "}
+            {t("common.angle")}{" "}
             <input type="number" step="any" value={s.angle} style={{ width: 60 }} data-testid="hatch-angle" onChange={(e) => set({ angle: Number(e.target.value) || 0 })} />°
           </label>
         </div>
@@ -132,7 +136,7 @@ export function HatchPanel() {
           {PALETTE.map((c) => (
             <button key={c} className={`fill-swatch ${s.solidColor === c ? "active" : ""}`} style={{ background: c }} title={c} data-testid={`hatch-swatch-${c}`} onClick={() => set({ solidColor: c })} />
           ))}
-          <label className="fill-swatch fill-swatch-custom" title="Custom colour">
+          <label className="fill-swatch fill-swatch-custom" title={t("hatchpanel.customColour")}>
             <input type="color" value={s.solidColor} onChange={(e) => set({ solidColor: e.target.value })} data-testid="hatch-custom" />
           </label>
         </div>
@@ -154,51 +158,51 @@ export function HatchPanel() {
       {s.kind === "gradient" && (
         <div className="fill-row">
           <label>
-            Angle <input type="number" step="any" value={s.gradientAngle} style={{ width: 60 }} data-testid="hatch-grad-angle" onChange={(e) => set({ gradientAngle: Number(e.target.value) || 0 })} />°
+            {t("common.angle")}{" "}<input type="number" step="any" value={s.gradientAngle} style={{ width: 60 }} data-testid="hatch-grad-angle" onChange={(e) => set({ gradientAngle: Number(e.target.value) || 0 })} />°
           </label>
-          <label title="Off: the highlight moves by the shift amount">
-            <input type="checkbox" checked={s.gradientCentered} data-testid="hatch-grad-centered" onChange={(e) => set({ gradientCentered: e.target.checked })} /> Centered
+          <label title={t("hatchpanel.centredTitle")}>
+            <input type="checkbox" checked={s.gradientCentered} data-testid="hatch-grad-centered" onChange={(e) => set({ gradientCentered: e.target.checked })} />{" "}{t("hatchpanel.centred")}
           </label>
           <label>
-            Shift <input type="number" step={0.1} min={-1} max={1} disabled={s.gradientCentered} value={s.gradientShift} style={{ width: 55 }} onChange={(e) => set({ gradientShift: Math.max(-1, Math.min(1, Number(e.target.value) || 0)) })} />
+            {t("hatchpanel.shift")}{" "}<input type="number" step={0.1} min={-1} max={1} disabled={s.gradientCentered} value={s.gradientShift} style={{ width: 55 }} onChange={(e) => set({ gradientShift: Math.max(-1, Math.min(1, Number(e.target.value) || 0)) })} />
           </label>
         </div>
       )}
       <div className="fill-row">
-        <label title="0 = opaque, 100 = invisible">
-          Transparency{" "}
+        <label title={t("hatchpanel.transparencyTitle")}>
+          {t("hatchpanel.transparency")}{" "}
           <input type="number" min={0} max={100} step={5} value={Math.round(s.transparency * 100)} style={{ width: 55 }} data-testid="hatch-transparency" onChange={(e) => set({ transparency: Math.max(0, Math.min(1, (Number(e.target.value) || 0) / 100)) })} />%
         </label>
         {s.kind === "pattern" && (
-          <label title="Colour filled behind the pattern lines">
-            <input type="checkbox" checked={s.backgroundColor !== ""} data-testid="hatch-bg-on" onChange={(e) => set({ backgroundColor: e.target.checked ? "#ffffcc" : "" })} /> Background{" "}
+          <label title={t("hatchpanel.backgroundTitle")}>
+            <input type="checkbox" checked={s.backgroundColor !== ""} data-testid="hatch-bg-on" onChange={(e) => set({ backgroundColor: e.target.checked ? "#ffffcc" : "" })} />{" "}{t("hatchpanel.background")}{" "}
             <input type="color" value={s.backgroundColor || "#ffffcc"} disabled={s.backgroundColor === ""} data-testid="hatch-bg" onChange={(e) => set({ backgroundColor: e.target.value })} />
           </label>
         )}
       </div>
       <div className="fill-row">
         <label>
-          Islands{" "}
+          {t("hatchpanel.islands")}{" "}
           <select value={s.style} data-testid="hatch-style" onChange={(e) => set({ style: e.target.value as HatchSettings["style"] })}>
-            <option value="normal">Normal</option>
-            <option value="outer">Outer</option>
-            <option value="ignore">Ignore</option>
+            <option value="normal">{t("hatchpanel.normal")}</option>
+            <option value="outer">{t("hatchpanel.outer")}</option>
+            <option value="ignore">{t("hatchpanel.ignore")}</option>
           </select>
         </label>
-        <label title="Endpoints closer than this count as joined (AutoCAD HPGAPTOL)">
-          Gap tolerance{" "}
+        <label title={t("hatchpanel.gapTitle")}>
+          {t("hatchpanel.gap")}{" "}
           <input type="number" min={0} step="any" value={s.gapTol} style={{ width: 60 }} data-testid="hatch-gap" onChange={(e) => set({ gapTol: Math.max(0, Number(e.target.value) || 0) })} />
         </label>
-        <label title="The hatch follows its boundary objects when they change">
-          <input type="checkbox" checked={s.associative} data-testid="hatch-assoc" onChange={(e) => set({ associative: e.target.checked })} /> Associative
+        <label title={t("hatchpanel.associativeTitle")}>
+          <input type="checkbox" checked={s.associative} data-testid="hatch-assoc" onChange={(e) => set({ associative: e.target.checked })} />{" "}{t("hatchpanel.associative")}
         </label>
       </div>
       <div className="fill-row">
         <span className="straighten-hint" data-testid="hatch-hint">
-          {s.mode === "match" ? "Click a hatch to copy it" : s.mode === "objects" ? "Click boundary objects, Enter to hatch" : "Click inside a closed region; Shift+click collects several"}
+          {s.mode === "match" ? t("hatchpanel.hintMatch") : s.mode === "objects" ? t("hatchpanel.hintObjects") : t("hatchpanel.hintPoint")}
         </span>
-        <button className="btn ghost" disabled={filledCount === 0} data-testid="hatch-convert" onClick={convertFills} title="Turn legacy colour fills into solid hatches">
-          Convert fills ({filledCount})
+        <button className="btn ghost" disabled={filledCount === 0} data-testid="hatch-convert" onClick={convertFills} title={t("hatchpanel.convertTitle")}>
+          {t("hatchpanel.convert", { count: filledCount })}
         </button>
       </div>
     </div>

@@ -1,6 +1,10 @@
+import { BYBLOCK_TRANSPARENCY } from "../transparency";
 import type { Entity, EntityId, InsertEntity, PolylineEntity } from "../entities";
+import { BYBLOCK, UNSET_HATCH_COLOR } from "../entities";
 import type { Point } from "../geometry";
 import { kindTessellate, kindTransform, type Affine } from "../kinds/registry";
+import { contentForView } from "../annotative/annotative";
+import { inDrawOrder } from "../drawOrder";
 import { dynamicSpecOf, insertBody, paramValuesKey, resolveParamValues } from "./dynamic";
 import { expandFields, fieldRevision } from "./fields";
 import { MAX_BLOCK_DEPTH, type AttributeDef, type BlockDefinition, type BlocksHost } from "./types";
@@ -61,6 +65,7 @@ export function applyAffine(e: Entity, m: Affine): Entity {
       ...(linetype !== undefined ? { linetype } : {}),
       ...(lineweight !== undefined ? { lineweight } : {}),
       ...(construction !== undefined ? { construction } : {}),
+      ...(e.transparency !== undefined ? { transparency: e.transparency } : {}),
       center: e.center,
       majorAxis: { x: e.radius, y: 0 },
       ratio: 1,
@@ -89,6 +94,7 @@ export function applyAffine(e: Entity, m: Affine): Entity {
     ...(e.color !== undefined ? { color: e.color } : {}),
     ...(e.linetype !== undefined ? { linetype: e.linetype } : {}),
     ...(e.linetypeScale !== undefined ? { linetypeScale: e.linetypeScale } : {}),
+    ...(e.transparency !== undefined ? { transparency: e.transparency } : {}),
     points: pts,
     closed,
   };
@@ -96,16 +102,22 @@ export function applyAffine(e: Entity, m: Affine): Entity {
 }
 
 /** Layer "0" / BYBLOCK properties of a definition entity take the insert's values. */
-function inherit(e: Entity, insert: InsertEntity): Entity {
+export function inherit(e: Entity, insert: InsertEntity): Entity {
   let out = e;
   if ((e.layer === undefined || e.layer === "0") && insert.layer !== undefined && insert.layer !== "0") out = { ...out, layer: insert.layer };
-  if (e.color === "BYBLOCK") {
+  if (e.color === BYBLOCK) {
+    // A solid fill draws in its paint's colour; the one it was read with is only a stand-in.
+    if (out.type === "hatch" && out.paint.kind === "solid" && (out.paint.color === UNSET_HATCH_COLOR || out.paint.color === BYBLOCK)) out = { ...out, paint: { kind: "solid", color: insert.color ?? UNSET_HATCH_COLOR } };
     const { color: _c, ...rest } = out as Entity & { color?: string };
     out = (insert.color !== undefined ? { ...rest, color: insert.color } : rest) as Entity;
   }
   if (e.linetype === "BYBLOCK") {
     const { linetype: _l, ...rest } = out as Entity & { linetype?: string };
     out = (insert.linetype !== undefined ? { ...rest, linetype: insert.linetype } : rest) as Entity;
+  }
+  if (e.transparency === BYBLOCK_TRANSPARENCY) {
+    const { transparency: _t, ...rest } = out;
+    out = (insert.transparency !== undefined ? { ...rest, transparency: insert.transparency } : rest) as Entity;
   }
   return out;
 }
@@ -174,20 +186,24 @@ function placements(insert: InsertEntity, base: Point): { key: string; m: Affine
   return out;
 }
 
-function expandBody(host: BlocksHost, name: string, stack: readonly string[], insert?: Pick<InsertEntity, "params">): Entity[] {
+function expandBody(host: BlocksHost, name: string, stack: readonly string[], insert?: Pick<InsertEntity, "params" | "annoView">): Entity[] {
   const def = getBlock(host, name);
   if (!def || stack.includes(name) || stack.length >= MAX_BLOCK_DEPTH) return [];
   const cache = bodyCache(host);
   // A dynamic block's body depends on the instance's values (B-20): memoise per value set.
   const spec = dynamicSpecOf(def);
-  const cacheKey = spec ? `${name}|${paramValuesKey(resolveParamValues(def, spec, insert?.params))}` : name;
+  const view = insert?.annoView;
+  const cacheKey = (spec ? `${name}|${paramValuesKey(resolveParamValues(def, spec, insert?.params))}` : name) + (view ? `|@${view.scale}|${!!view.allVisible}` : "");
   // Only a top-level expansion is memoised: a body expanded mid-cycle was cut short and must not be reused.
   if (stack.length === 0) {
     const hit = cache.bodies.get(cacheKey);
     if (hit) return hit;
   }
   const out: Entity[] = [];
-  for (const e of insertBody(def, insert ?? {})) {
+  for (const raw of inDrawOrder(insertBody(def, insert ?? {}))) {
+    // D-08: annotative contents at the scale of the view the insert is drawn in.
+    const e = view ? contentForView(raw, view) : raw;
+    if (!e) continue;
     if (e.type === "insert") out.push(...evaluateWith(host, e, [...stack, name]));
     else out.push(e);
   }
@@ -235,6 +251,12 @@ const ATTRIBUTE_LINE_PITCH = 1.5;
 export const attributeToDxf = (value: string): string => value.replace(/\r\n?|\n/g, "\\P");
 export const attributeFromDxf = (value: string): string => value.replace(/\\P/g, "\n");
 
+/** B-10: where an attribute sits in the block's own coordinates for this instance (its own position if dragged, else the definition's). */
+export function attributeAt(a: AttributeDef, insert: Pick<InsertEntity, "attributePositions">): Point {
+  const p = insert.attributePositions?.[a.tag];
+  return p && Number.isFinite(p.x) && Number.isFinite(p.y) ? p : a.at;
+}
+
 export function attributeTexts(host: BlocksHost, insert: InsertEntity, newId: () => EntityId): Entity[] {
   const def = getBlock(host, insert.block);
   if (!def) return [];
@@ -253,10 +275,11 @@ export function attributeTexts(host: BlocksHost, insert: InsertEntity, newId: ()
           id: newId(),
           type: "text",
           ...(insert.layer !== undefined ? { layer: insert.layer } : {}),
-          at: mapPoint(m, { x: a.at.x + Math.sin(a.rotation) * down, y: a.at.y - Math.cos(a.rotation) * down }),
+          at: mapPoint(m, { x: attributeAt(a, insert).x + Math.sin(a.rotation) * down, y: attributeAt(a, insert).y - Math.cos(a.rotation) * down }),
           text: line,
           height: a.height * Math.hypot(m[2], m[3]),
           rotation: a.rotation + rot,
+          ...(a.textStyle ? { style: a.textStyle } : {}),
         });
       });
     }

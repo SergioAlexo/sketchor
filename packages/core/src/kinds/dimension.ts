@@ -6,6 +6,8 @@ import { pointInPolygon } from "../regions";
 import { dimTextBox, dimTextStrokes } from "../dimensions/explode";
 import { activeDimHost } from "../dimensions/context";
 import { layoutOf, resolveGeometry } from "../dimensions/resolve";
+import { dimTextAt } from "../dimensions/layout";
+import { leaderWrapWidth } from "../dimensions/leader";
 import { mapPoint, similarity } from "./affine";
 import { boundsOfPoints, type Affine, type EntityKind, type KindSnap } from "./registry";
 
@@ -19,6 +21,19 @@ import { boundsOfPoints, type Affine, type EntityKind, type KindSnap } from "./r
 
 /** Grip index offset for "move this def point" grips (index 0 is the text). */
 export const DEF_POINT_GRIP = 100;
+
+/** Grip that drags the wrap width of a leader's text (D-05). */
+export const WRAP_GRIP = 50;
+
+/** Where a leader's text starts beside its landing, which way it runs, and how wide it is now. Null without plain text. */
+function leaderTextSpan(e: DimensionEntity): { start: Point; side: 1 | -1; width: number } | null {
+  if (e.kind !== "leader" || e.balloon) return null;
+  const l = layoutOf(e);
+  if (!l.text || !l.anchor) return null;
+  const natural = Math.max(l.text.width, ...(l.more ?? []).map((t) => t.width));
+  const side = l.text.at.x >= l.anchor.x ? 1 : -1;
+  return { start: { x: l.text.at.x - (side * natural) / 2, y: l.anchor.y }, side, width: leaderWrapWidth(e) ?? natural };
+}
 
 /** Index of the def point that positions the dimension line / arc / leader, per kind. */
 export function locatorIndex(e: DimensionEntity): number {
@@ -35,6 +50,7 @@ export function locatorIndex(e: DimensionEntity): number {
     case "centermark":
     case "centerline":
     case "tolerance":
+    case "weld":
       return -1; // nothing to place: they follow their geometry / the one point is the frame itself
     case "leader":
       return e.defPoints.length - 1; // the attach point carries the content
@@ -68,12 +84,20 @@ function runs(e: DimensionEntity): Point[][] {
   const l = layoutOf(e);
   const out = [...l.lines, ...l.fills];
   if (l.text) out.push(...dimTextStrokes(l.text));
+  for (const t of l.more ?? []) out.push(...dimTextStrokes(t));
   return out;
 }
 
 function textBox(e: DimensionEntity): Point[] | null {
   const l = layoutOf(e);
-  return l.text && l.text.text ? dimTextBox(l.text) : null;
+  if (!l.text || !l.text.text) return null;
+  if (!l.more?.length) return dimTextBox(l.text);
+  // D-05: a multi-line note (always upright): the rectangle around every line's box.
+  const pts = [l.text, ...l.more].flatMap((t) => dimTextBox(t));
+  const xs = pts.map((p) => p.x);
+  const ys = pts.map((p) => p.y);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  return [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
 }
 
 export const dimensionKind: EntityKind<DimensionEntity> = {
@@ -131,15 +155,22 @@ export const dimensionKind: EntityKind<DimensionEntity> = {
   grips: (e) => {
     const l = layoutOf(e);
     const out = [];
-    if (l.text && e.kind !== "leader") out.push({ point: l.text.at, kind: "mid" as const, index: 0 });
+    if (l.text && e.kind !== "leader") out.push({ point: dimTextAt(l)!, kind: "mid" as const, index: 0 });
     const pts = resolveGeometry(e, (() => { const h = activeDimHost(); return h ? (id: string) => h.get(id) : undefined; })()).pts;
     for (const i of gripIndices(e)) {
       const p = pts[i] ?? e.defPoints[i];
       if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) out.push({ point: p, kind: "vertex" as const, index: DEF_POINT_GRIP + i });
     }
+    const span = leaderTextSpan(e);
+    if (span) out.push({ point: { x: span.start.x + span.side * span.width, y: span.start.y }, kind: "mid" as const, index: WRAP_GRIP });
     return out;
   },
   applyGrip: (e, g, to) => {
+    if (g.index === WRAP_GRIP) {
+      const span = leaderTextSpan(e);
+      const width = span ? ((to.x - span.start.x) * span.side) / (e.scale && e.scale > 0 ? e.scale : 1) : 0;
+      return width > 0 ? { ...e, textWidth: width } : e;
+    }
     if (g.index === 0) return { ...e, textPos: { x: to.x, y: to.y } };
     const i = g.index - DEF_POINT_GRIP;
     if (i < 0 || i >= e.defPoints.length) return e;

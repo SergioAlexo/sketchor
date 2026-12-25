@@ -16,8 +16,8 @@
 
 export const SITE = "https://sketchor.sergioalexo.com";
 
-/** Formats the embed draws. A link to anything else isn't offered as an oEmbed. */
-const PREVIEW_EXT = new Set(["stl", "obj", "ply", "3mf", "gltf", "glb"]);
+/** Formats the embed draws, models and drawings. A link to anything else isn't offered as an oEmbed. */
+const PREVIEW_EXT = new Set(["stl", "obj", "ply", "3mf", "gltf", "glb", "dxf", "svg", "eps", "ai", "pdf"]);
 
 type Check = (v: string) => string | null;
 
@@ -64,6 +64,11 @@ const CHECKS: Record<string, Check> = {
   layers: (v) => {
     const t = v.replace(/[\u0000-\u001f<>"]/g, "").trim();
     return t ? t.slice(0, 300) : null;
+  },
+  // A sheet's name (or number), under the same rules.
+  layout: (v) => {
+    const t = v.replace(/[\u0000-\u001f<>"]/g, "").trim();
+    return t ? t.slice(0, 255) : null;
   },
   "full-url": (v) => {
     const t = v.trim().toLowerCase();

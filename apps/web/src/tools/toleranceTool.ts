@@ -2,6 +2,7 @@ import type { DimensionEntity, Entity, Point } from "@sketchor/core";
 import { buildTolerance, fcfFromTyped, nextEntityName, parseFcf } from "@sketchor/core";
 import type { ToolId } from "../state/store";
 import { type Pick, type Tool, type ToolContext } from "./tool";
+import { t } from "../i18n";
 
 /**
  * Feature control frame tool (D-06). The frame's content is typed on the
@@ -20,7 +21,7 @@ export class ToleranceTool implements Tool {
   private content = DEFAULT_CONTENT;
 
   prompt(): string {
-    return `Frame ${this.content.replace(/\n/g, " / ")}: click where it goes (type e.g. "position *0.5(M) A B" to change it)`;
+    return t("tolerance.click", { content: this.content.replace(/\n/g, " / ") });
   }
 
   busy(): boolean {
