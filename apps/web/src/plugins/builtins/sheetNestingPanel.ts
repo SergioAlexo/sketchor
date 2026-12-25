@@ -1,4 +1,5 @@
 import { pickerAccept } from "../../android/androidBridge";
+import { PANEL_MESSAGES_JS } from "./panelTranslate";
 import { NEST_LANGUAGE_NAMES, NEST_LOCALES, scriptJson } from "./nestI18n";
 
 /**
@@ -117,56 +118,13 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
       const LANG_NAMES = ${scriptJson(NEST_LANGUAGE_NAMES)};
       let langPick = ""; // the user's choice; "" follows the browser / system
       let lang = "en", T = LOCALES.en.t, TT = LOCALES.en.tt, S = LOCALES.en.s;
-      function autoLang() {
-        const list = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || "en"];
-        for (const l of list) { const c = String(l).toLowerCase().split("-")[0]; if (LOCALES[c]) return c; }
-        return "en";
-      }
-      function setLang(pick) {
+${PANEL_MESSAGES_JS}      function setLang(pick) {
         langPick = LOCALES[pick] ? pick : "";
         lang = langPick || autoLang();
         T = LOCALES[lang].t; TT = LOCALES[lang].tt; S = LOCALES[lang].s;
         document.documentElement.lang = lang;
       }
       setLang("");
-      /** Fills {name} placeholders. The result is plain text: escape it before it goes into HTML. */
-      const tf = (text, vars) => text.replace(/\{(\w+)\}/g, (all, k) => (vars[k] == null ? all : String(vars[k])));
-      // Messages arrive from the plugin in finished English; each English pattern in msg becomes a regex that picks its values out.
-      const MATCHERS = Object.keys(LOCALES.en.msg).map((key) => {
-        const names = [];
-        let size = 0;
-        const src = LOCALES.en.msg[key].split(/(\{\w+\}|\[s\])/).map((part) => {
-          if (part === "[s]") return "s?";
-          const m = /^\{(\w+)\}$/.exec(part);
-          if (m) { names.push(m[1]); return /^n\d*$/.test(m[1]) ? "(\\d[\\d.,]*)" : "([\\s\\S]+?)"; }
-          size += part.length;
-          return part.replace(/[$.*+?^{}()|[\]\\]/g, "\\$&");
-        }).join("");
-        return { key, names, size, re: new RegExp("^" + src + "$") };
-      }).sort((a, b) => b.size - a.size);
-      function tmWhole(text) {
-        for (const m of MATCHERS) {
-          const hit = m.re.exec(text);
-          if (!hit) continue;
-          const vars = {};
-          m.names.forEach((n, i) => { vars[n] = n === "reason" || n === "material" ? tm(hit[i + 1]) : hit[i + 1]; });
-          return tf(LOCALES[lang].msg[m.key], vars);
-        }
-        return null;
-      }
-      /** Translates a message from the plugin: whole, else line by line, else each "name: reason" of a list. Unknown text stays as it is. */
-      function tm(msg) {
-        const text = String(msg == null ? "" : msg);
-        if (lang === "en" || !text) return text;
-        const whole = tmWhole(text);
-        if (whole !== null) return whole;
-        for (const sep of ["\n", "; "]) if (text.indexOf(sep) >= 0) return text.split(sep).map(tm).join(sep);
-        for (let i = text.indexOf(": "); i >= 0; i = text.indexOf(": ", i + 1)) {
-          const tail = tmWhole(text.slice(i + 2));
-          if (tail !== null) return text.slice(0, i + 2) + tail;
-        }
-        return text;
-      }
       function langRow() {
         return "<div class='credit'><label>" + S.language + " <select data-id='language' data-lang='1' style='width:auto'>" + optionsHtml(Object.assign({ "": S.languageAuto }, LANG_NAMES), langPick, [""].concat(Object.keys(LANG_NAMES))) + "</select></label></div>";
       }
@@ -919,6 +877,8 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
         if (f) post({ type: "open-job", text: await f.text() });
       });
 
+      // "Automatic" follows the language Sketchor is set to.
+      window.addEventListener("sketchorlocale", () => { if (!langPick) { setLang(""); if (V) render(); } });
       window.addEventListener("message", (e) => {
         const m = e.data && e.data.pluginMessage;
         if (!m) return;

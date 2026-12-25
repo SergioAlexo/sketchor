@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTheme } from "../theme/themeStore";
 import { panelThemeHead, panelThemeMessage, panelThemeVars } from "./host/panelTheme";
 import { hidePanel, listPanels, onPanelsChange, registerFrame, type PanelState } from "./host/uiManager";
-import { t } from "../i18n";
+import { t, useLocale } from "../i18n";
+import { coreText } from "../i18n/coreText";
+import { panelLocaleHead, panelLocaleMessage } from "./host/panelLocale";
 
 /**
  * Renders the sandboxed-iframe panels plugins open via `sketchor.ui.show(html)`,
@@ -33,8 +35,8 @@ export function PluginPanels() {
 const PANEL_CSP =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'";
 
-function withCsp(html: string, themeHead: string): string {
-  const meta = `<meta http-equiv="Content-Security-Policy" content="${PANEL_CSP}">${themeHead}`;
+function withCsp(html: string, head: string): string {
+  const meta = `<meta http-equiv="Content-Security-Policy" content="${PANEL_CSP}">${head}`;
   return /<head[\s>]/i.test(html)
     ? html.replace(/<head([^>]*)>/i, `<head$1>${meta}`)
     : `<!doctype html><html><head>${meta}</head><body>${html}</body></html>`;
@@ -43,17 +45,24 @@ function withCsp(html: string, themeHead: string): string {
 function PluginPanel({ panel }: { panel: PanelState }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const tokens = useTheme((s) => s.tokens);
-  // Baked in once per html: re-rendering srcDoc on a theme change would reload the panel and lose its state.
+  // Theme and language are baked in once per html: re-rendering srcDoc on a change would reload the panel and lose its state.
   const tokensRef = useRef(tokens);
   tokensRef.current = tokens;
+  const locale = useLocale((s) => s.locale);
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
   const srcDoc = useMemo(
-    () => withCsp(panel.html, panelThemeHead(panelThemeVars(tokensRef.current))),
+    () => withCsp(panel.html, panelThemeHead(panelThemeVars(tokensRef.current)) + panelLocaleHead(localeRef.current)),
     [panel.html],
   );
 
   useEffect(() => {
     ref.current?.contentWindow?.postMessage(panelThemeMessage(panelThemeVars(tokens)), "*");
   }, [tokens]);
+
+  useEffect(() => {
+    ref.current?.contentWindow?.postMessage(panelLocaleMessage(locale), "*");
+  }, [locale]);
 
   useEffect(() => {
     if (ref.current) return registerFrame(panel.pluginId, ref.current);
@@ -66,7 +75,7 @@ function PluginPanel({ panel }: { panel: PanelState }) {
       style={{ width: panel.width ? `${panel.width}px` : undefined }}
     >
       <div className="diagpanel-header">
-        <span>{panel.title}</span>
+        <span>{coreText(panel.title)}</span>
         <button className="btn ghost" onClick={() => hidePanel(panel.pluginId)} title={t("common.hidePanel")}>
           ✕
         </button>
@@ -74,7 +83,7 @@ function PluginPanel({ panel }: { panel: PanelState }) {
       <iframe
         ref={ref}
         className="pluginpanel-frame"
-        title={panel.title}
+        title={coreText(panel.title)}
         sandbox="allow-scripts"
         srcDoc={srcDoc}
         style={{ height: panel.height ? `${panel.height}px` : undefined }}
