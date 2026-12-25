@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { SHEET_SET_DEFAULTS, layoutList, planSheetSet, sheetSetAttributes } from "@sketchor/core";
 import { bus, doc } from "../state/store";
+import { t } from "../i18n";
 
 /**
  * L-04 sheet-set-lite: the attributes every title block shares (project, client, drawn by...) edited once for all
@@ -31,7 +32,7 @@ export function SheetsDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="fill-panel" data-testid="sheets-dialog" style={{ minWidth: 380, top: "15%", position: "fixed" }}>
-      <strong>Sheet set - shared title block attributes</strong>
+      <strong>{t("sheets.heading")}</strong>
       {keys.map((k) => (
         <div className="fill-row" key={k}>
           <label style={{ flex: 1 }}>
@@ -42,12 +43,12 @@ export function SheetsDialog({ onClose }: { onClose: () => void }) {
       ))}
       <div className="fill-row">
         <label>
-          Add attribute{" "}
-          <input type="text" value={extra} placeholder="name" style={{ width: 90 }} onChange={(e) => setExtra(e.target.value.replace(/[^A-Za-z0-9_]/g, ""))} />
+          {t("sheets.add")}{" "}
+          <input type="text" value={extra} placeholder={t("sheets.namePlaceholder")} style={{ width: 90 }} onChange={(e) => setExtra(e.target.value.replace(/[^A-Za-z0-9_]/g, ""))} />
         </label>
       </div>
-      <strong>Sheet titles</strong>
-      {layouts.length === 0 && <div className="straighten-hint">No layouts yet.</div>}
+      <strong>{t("sheets.titles")}</strong>
+      {layouts.length === 0 && <div className="straighten-hint">{t("sheets.none")}</div>}
       {layouts.map((l) => (
         <div className="fill-row" key={l.name}>
           <label style={{ flex: 1 }}>
@@ -57,8 +58,8 @@ export function SheetsDialog({ onClose }: { onClose: () => void }) {
         </div>
       ))}
       <div className="fill-row">
-        <button className="btn" data-testid="sheets-ok" onClick={apply}>OK</button>
-        <button className="btn ghost" onClick={onClose}>Cancel</button>
+        <button className="btn" data-testid="sheets-ok" onClick={apply}>{t("common.ok")}</button>
+        <button className="btn ghost" onClick={onClose}>{t("common.cancel")}</button>
       </div>
     </div>
   );

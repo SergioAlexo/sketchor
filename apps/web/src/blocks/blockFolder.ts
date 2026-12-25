@@ -1,4 +1,5 @@
 import { decodeDxfBytes, isBlockFile } from "@sketchor/core";
+import { t } from "../i18n";
 
 /**
  * B-06: the block library's folder of drawings and its favourite files. A file or folder is remembered by path in
@@ -34,13 +35,13 @@ export function desktopInvoke(): Invoke | undefined {
 /** `ask`: the browser wants a click before it lets the page read again. `gone`: missing, or not readable any more. */
 export type Outcome<T> = { ok: true; value: T } | { ok: false; reason: "ask" | "gone"; message: string };
 
-const gone = (name: string): { ok: false; reason: "gone"; message: string } => ({ ok: false, reason: "gone", message: `${name} is not available (moved, renamed, unplugged, or access was withdrawn)` });
+const gone = (name: string): { ok: false; reason: "gone"; message: string } => ({ ok: false, reason: "gone", message: t("blockfolder.gone", { name }) });
 
 async function readable(h: Permitted, name: string, ask: boolean): Promise<Outcome<null>> {
   let state = (await h.queryPermission?.({ mode: "read" })) ?? "granted";
   if (state === "prompt" && ask) state = (await h.requestPermission?.({ mode: "read" })) ?? "granted";
   if (state === "granted") return { ok: true, value: null };
-  return state === "prompt" ? { ok: false, reason: "ask", message: `Allow Sketchor to read ${name} again` } : gone(name);
+  return state === "prompt" ? { ok: false, reason: "ask", message: t("blockfolder.allowAgain", { name }) } : gone(name);
 }
 
 /** The DXF and .sketchor files directly inside `folder`, by name. `ask` may prompt for permission, so pass it only from a click. */
@@ -68,7 +69,7 @@ export const AUTO_READ_BYTES = 5_000_000;
 /** A file's text. With `maxBytes` a bigger file is refused with `reason: "ask"` instead of being read. */
 export async function readBlockFile(ref: BlockFileRef, opts: { ask?: boolean; maxBytes?: number } = {}, invoke = desktopInvoke()): Promise<Outcome<string>> {
   const tooBig = (size: number | undefined) => opts.maxBytes !== undefined && size !== undefined && size > opts.maxBytes;
-  const big: Outcome<string> = { ok: false, reason: "ask", message: "Large file" };
+  const big: Outcome<string> = { ok: false, reason: "ask", message: t("blockfolder.large") };
   try {
     let bytes: ArrayBuffer;
     if (ref.path !== undefined) {

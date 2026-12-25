@@ -1,4 +1,5 @@
 import { isThemeBundle, loadThemeBundle, type LoadedTheme, type ThemeBundle } from "@sketchor/core";
+import { t } from "../i18n";
 
 /**
  * TH-02: theme-only plugin bundles installed by the user. They hold no code
@@ -56,7 +57,7 @@ export type ThemeInstallResult = { ok: true; pluginId: string; themes: LoadedThe
 
 /** Validates and stores an unsigned theme bundle (replacing an earlier version of the same plugin). */
 export function installThemeBundle(bundle: unknown): ThemeInstallResult {
-  if (!isThemeBundle(bundle)) return { ok: false, reason: "That isn't a theme bundle." };
+  if (!isThemeBundle(bundle)) return { ok: false, reason: t("theme.notABundle") };
   const r = loadThemeBundle(bundle);
   if (!r.ok) return { ok: false, reason: r.errors.join("; ") };
   const others = readBundles().filter((b) => pluginIdOf(b) !== r.manifest.id);

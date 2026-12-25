@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { formatTileLines, nearestTileSegment, parseTileLines, snapTilePoint, type TileSegment } from "@sketchor/core";
+import { t } from "../i18n";
 
 /**
  * H-06: draw a hatch tile with the mouse. Press, drag and release draws a line (ends snap to the 12-way grid and to
@@ -10,7 +11,7 @@ import { formatTileLines, nearestTileSegment, parseTileLines, snapTilePoint, typ
 export function TileCanvas({ width, height, lines, onChange, size = 132 }: { width: number; height: number; lines: string; onChange: (lines: string) => void; size?: number }) {
   const svg = useRef<SVGSVGElement>(null);
   const [drag, setDrag] = useState<{ a: { x: number; y: number }; b: { x: number; y: number } } | null>(null);
-  if (!(width > 0) || !(height > 0)) return <span className="straighten-hint">Tile size must be positive</span>;
+  if (!(width > 0) || !(height > 0)) return <span className="straighten-hint">{t("hatchlib.tileSize")}</span>;
   const segs = parseTileLines(lines);
   const k = size / Math.max(width, height);
   const w = width * k;
@@ -57,7 +58,7 @@ export function TileCanvas({ width, height, lines, onChange, size = 132 }: { wid
         if (i >= 0) onChange(formatTileLines(segs.filter((_, j) => j !== i)));
       }}
     >
-      <title>Drag to draw a line; right-click a line to remove it</title>
+      <title>{t("hatchlib.tileHint")}</title>
       {[-1, 0, 1].flatMap((i) => [-1, 0, 1].flatMap((j) => (i === 0 && j === 0 ? [] : segs.map((s, n) => segLine(s, `r${i}${j}-${n}`, i * w, -j * h, true)))))}
       <rect x={0} y={0} width={w} height={h} fill="none" stroke="currentColor" strokeWidth={0.5} strokeDasharray="2 2" opacity={0.6} />
       {grid}

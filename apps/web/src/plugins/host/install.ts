@@ -17,6 +17,7 @@ import {
   type InstalledPlugin,
   type InstallOrigin,
 } from "./pluginStore";
+import { t } from "../../i18n";
 
 /**
  * The install flow — the plugin marketplace's trust gate. It turns a signed
@@ -61,26 +62,26 @@ export async function installBundle(
   try {
     parsed = JSON.parse(bundle.manifest);
   } catch {
-    return { ok: false, reason: "manifest.json is not valid JSON" };
+    return { ok: false, reason: t("plugins.badManifest") };
   }
   const validation = validateManifest(parsed);
-  if (!validation.ok) return { ok: false, reason: `Invalid manifest: ${validation.errors.join("; ")}` };
+  if (!validation.ok) return { ok: false, reason: t("plugins.invalidManifest", { errors: validation.errors.join("; ") }) };
   const manifest = validation.manifest;
 
   // 2. Host-API compatibility — refuse an incompatible plugin before anything else runs.
   if (!satisfiesHostApi(manifest.engines.sketchor)) {
     return {
       ok: false,
-      reason: `Needs Sketchor plugin API ${manifest.engines.sketchor}, but this host provides ${HOST_API_VERSION}.`,
+      reason: t("plugins.needsApi", { needed: manifest.engines.sketchor, provided: HOST_API_VERSION }),
     };
   }
 
   // 3. Signature — the code and manifest must be intact and signed by the embedded key.
   if (!bundle.signature || !bundle.publicKey) {
-    return { ok: false, reason: "Plugin is unsigned. Sketchor only installs signed plugins." };
+    return { ok: false, reason: t("plugins.unsigned") };
   }
   if (!(await verifyBundleSignature(bundle))) {
-    return { ok: false, reason: "Signature is invalid — the bundle is unsigned, corrupt, or tampered with." };
+    return { ok: false, reason: t("plugins.badSignature") };
   }
 
   // 4. Ask the user to trust the signer and grant permissions.
@@ -91,7 +92,7 @@ export async function installBundle(
     fingerprint: await keyFingerprint(bundle.publicKey),
     alreadyTrusted: isKeyTrusted(bundle.publicKey),
   });
-  if (!decision.approve) return { ok: false, reason: "Installation declined." };
+  if (!decision.approve) return { ok: false, reason: t("plugins.declined") };
 
   // Never grant a permission the manifest didn't request.
   const granted = decision.grantedPermissions.filter((p) => requested.includes(p));
@@ -109,7 +110,7 @@ export async function installBundle(
   try {
     await loadPlugin({ manifest, source: bundle.code, permissions: granted });
   } catch (err) {
-    return { ok: false, reason: `Installed, but failed to start: ${err instanceof Error ? err.message : String(err)}` };
+    return { ok: false, reason: t("plugins.startFailed", { error: err instanceof Error ? err.message : String(err) }) };
   }
   return { ok: true, pluginId: manifest.id };
 }

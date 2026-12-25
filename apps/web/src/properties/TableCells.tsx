@@ -2,6 +2,7 @@ import { useState } from "react";
 import { mergeAt, tableOf, updateTableCommand, withCell, withColumnAdded, withColumnRemoved, withMerge, withRowAdded, withRowRemoved, withUnmerge, type BlockDefinition, type InsertEntity, type TableSpec } from "@sketchor/core";
 import { bus, doc } from "../state/store";
 import { Section, TextField } from "./PropertiesPanel";
+import { t } from "../i18n";
 
 /**
  * D-12: the cells of a table (a block carrying `table` data): every cell editable in place, rows and columns added
@@ -29,34 +30,34 @@ export function TableCells({ insert }: { insert: InsertEntity }) {
     );
   };
   return (
-    <Section title="Table">
+    <Section title={t("table.heading")}>
       <div data-testid="prop-table" style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, minmax(3em, 1fr))`, gap: 2 }}>
         {spec.headers.map((h, c) => cell(-1, c, h))}
         {spec.rows.flatMap((r, i) => r.map((v, c) => cell(i, c, v)))}
       </div>
       <div className="propspanel-row propspanel-actions">
         <button className="btn ghost sm" data-testid="prop-table-add-row" onClick={() => apply(withRowAdded(spec))}>
-          + Row
+          {t("table.addRow")}
         </button>
         <button className="btn ghost sm" data-testid="prop-table-remove-row" disabled={spec.rows.length === 0} onClick={() => apply(withRowRemoved(spec, spec.rows.length - 1))}>
-          - Row
+          {t("table.removeRow")}
         </button>
         <button className="btn ghost sm" data-testid="prop-table-add-col" onClick={() => apply(withColumnAdded(spec))}>
-          + Column
+          {t("table.addColumn")}
         </button>
         <button className="btn ghost sm" data-testid="prop-table-remove-col" disabled={cols <= 1} onClick={() => apply(withColumnRemoved(spec, cols - 1))}>
-          - Column
+          {t("table.removeColumn")}
         </button>
       </div>
       <div className="propspanel-row propspanel-actions">
-        <button className="btn ghost sm" data-testid="prop-table-merge-right" title="Merge the selected cell with the one to its right" disabled={!box || box.col + box.cols >= cols} onClick={() => box && apply(withMerge(spec, box.row, box.col, box.rows, box.cols + 1))}>
-          Merge right
+        <button className="btn ghost sm" data-testid="prop-table-merge-right" title={t("table.mergeRightTitle")} disabled={!box || box.col + box.cols >= cols} onClick={() => box && apply(withMerge(spec, box.row, box.col, box.rows, box.cols + 1))}>
+          {t("table.mergeRight")}
         </button>
-        <button className="btn ghost sm" data-testid="prop-table-merge-down" title="Merge the selected cell with the one below" disabled={!box || box.row + box.rows >= spec.rows.length} onClick={() => box && apply(withMerge(spec, box.row, box.col, box.rows + 1, box.cols))}>
-          Merge down
+        <button className="btn ghost sm" data-testid="prop-table-merge-down" title={t("table.mergeDownTitle")} disabled={!box || box.row + box.rows >= spec.rows.length} onClick={() => box && apply(withMerge(spec, box.row, box.col, box.rows + 1, box.cols))}>
+          {t("table.mergeDown")}
         </button>
         <button className="btn ghost sm" data-testid="prop-table-unmerge" disabled={!block} onClick={() => block && apply(withUnmerge(spec, block.row, block.col))}>
-          Unmerge
+          {t("table.unmerge")}
         </button>
       </div>
     </Section>

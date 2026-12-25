@@ -2,6 +2,7 @@ import { useApp } from "../state/store";
 import { installThemeBundle } from "./installedThemes";
 import { parseThemeFile } from "./themeFileInstall";
 import { useTheme } from "./themeStore";
+import { t } from "../i18n";
 
 /**
  * TH-05: installs a theme file that arrived from outside — dropped on the
@@ -17,12 +18,12 @@ export async function installThemeFile(f: File): Promise<void> {
     return;
   }
   const names = r.titles.join(", ");
-  if (!window.confirm(`Install the unsigned theme ${names} and switch to it?\n\nThemes only change colours and can't run code.`)) return;
+  if (!window.confirm(t("theme.confirmUnsigned", { names }))) return;
   const res = installThemeBundle(r.bundle);
   if (!res.ok) {
-    notice({ kind: "error", message: `Not installed: ${res.reason}`, at: Date.now() });
+    notice({ kind: "error", message: t("theme.notInstalled", { reason: res.reason }), at: Date.now() });
     return;
   }
   useTheme.getState().setSetting(`custom:${res.themes[0].key}`);
-  notice({ kind: "saved", message: `Installed theme ${names}`, at: Date.now() });
+  notice({ kind: "saved", message: t("theme.installed", { names }), at: Date.now() });
 }

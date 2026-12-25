@@ -1,7 +1,7 @@
 import { emitFileSaved } from "./savedFiles";
 import { androidSave, isAndroidApp, pickerAccept } from "../android/androidBridge";
 import { foreignLossMessage, MM_PER_INSUNIT, type BlockDefinition, type LayerRecord, importPdf, importFcstd, importKicad, type ForeignRecord, type TextStyle, decodeDxfBytes, sizeWarning, entitiesToDxf, entitiesToDxf2018, entitiesToEps, entitiesToEpsFile, entitiesToSvgDocument, flattenInserts, modelEntities, layoutList, layoutEntities, sheetSetAttributes, annotationViewOf, shownIn, withByLayerStyle } from "@sketchor/core";
-import { DWG_UNREADABLE, dwgToDxfText } from "../browser/dwgImport";
+import { dwgUnreadable, dwgToDxfText } from "../browser/dwgImport";
 import { isModelFile, isPreviewOnlyFile, loadModel } from "../model3d/stepImport";
 import { openPreviewTab } from "./mcadPreview";
 import { acceptList, allExtensions, formatOf } from "./formats";
@@ -27,6 +27,7 @@ import {
 } from "../state/store";
 import { displayUnitToDxfCode, factorFromMm } from "../units";
 import { reportError, track } from "../metrics/metrics";
+import { t } from "../i18n";
 
 /**
  * Save / open of Sketchor's supported drawing formats: DXF and SVG for
@@ -42,15 +43,15 @@ import { reportError, track } from "../metrics/metrics";
 
 export type SaveFormat = "dxf" | "dxf-r12" | "dxf-r12-blocks" | "svg" | "svg-laser" | "eps" | "eps-preview";
 
-const SAVE_FORMAT: Record<SaveFormat, { mime: string; description: string }> = {
-  dxf: { mime: "application/dxf", description: "DXF Drawing" },
-  "dxf-r12": { mime: "application/dxf", description: "DXF R12 Drawing (CAM)" },
-  "dxf-r12-blocks": { mime: "application/dxf", description: "DXF R12 Drawing (keeps blocks)" },
-  svg: { mime: "image/svg+xml", description: "SVG Drawing" },
-  "svg-laser": { mime: "image/svg+xml", description: "SVG for laser / CAM (hairlines, one colour per layer)" },
-  eps: { mime: "application/postscript", description: "Encapsulated PostScript" },
-  "eps-preview": { mime: "application/postscript", description: "Encapsulated PostScript with TIFF preview" },
-};
+const saveFormats = (): Record<SaveFormat, { mime: string; description: string }> => ({
+  dxf: { mime: "application/dxf", description: t("filetype.dxf") },
+  "dxf-r12": { mime: "application/dxf", description: t("filetype.dxfR12") },
+  "dxf-r12-blocks": { mime: "application/dxf", description: t("filetype.dxfR12Blocks") },
+  svg: { mime: "image/svg+xml", description: t("filetype.svg") },
+  "svg-laser": { mime: "image/svg+xml", description: t("filetype.svgLaser") },
+  eps: { mime: "application/postscript", description: t("filetype.eps") },
+  "eps-preview": { mime: "application/postscript", description: t("filetype.epsPreview") },
+});
 
 /**
  * Which DXF flavour a plain "Save"/"Save As DXF" writes (X-01): AC1032
@@ -103,8 +104,8 @@ interface WindowWithFS extends Window {
   }) => Promise<FsFileHandle[]>;
 }
 
-const OPEN_TYPES: PickerType[] = [
-  { description: "Drawing or 3D model", accept: { "application/octet-stream": allExtensions().map((e) => `.${e}`) } },
+const openTypes = (): PickerType[] => [
+  { description: t("filetype.open"), accept: { "application/octet-stream": allExtensions().map((e) => `.${e}`) } },
 ];
 const OPEN_ACCEPT = acceptList();
 
@@ -237,7 +238,7 @@ function noticeSaved(name: string, lost: string | null): void {
     lossShown.set(activeSessionId(), lost);
     useApp.getState().setFileWarnings([lost]);
   }
-  useApp.getState().setSaveNotice({ kind: "saved", message: `Saved ${name}`, at: Date.now() });
+  useApp.getState().setSaveNotice({ kind: "saved", message: t("notice.saved", { name }), at: Date.now() });
 }
 
 /**
@@ -280,12 +281,12 @@ export async function saveDrawing(format: SaveFormat, suggestedName?: string, mo
   }
   if (isModelSession(getActiveSession())) {
     // A model tab has no drawing behind it; saving would write an empty DXF.
-    useApp.getState().setSaveNotice({ kind: "error", message: "3D models are view-only — nothing to save", at: Date.now() });
+    useApp.getState().setSaveNotice({ kind: "error", message: t("notice.modelViewOnly"), at: Date.now() });
     return;
   }
   const text = serialize(format);
   const lost = dxfLoss(format);
-  const { mime, description } = SAVE_FORMAT[format];
+  const { mime, description } = saveFormats()[format];
   const w = window as WindowWithFS;
   const sessionId = activeSessionId();
   const name = suggestedName ?? defaultSaveName(format);
@@ -305,7 +306,7 @@ export async function saveDrawing(format: SaveFormat, suggestedName?: string, mo
         // was simply ignored.
         useApp.getState().setSaveNotice({
           kind: "error",
-          message: `Couldn't write ${target.name} — choose a location`,
+          message: t("notice.cantWrite", { name: target.name }),
           at: Date.now(),
         });
         reportError(err, "save", { format, target: target.kind });
@@ -424,7 +425,7 @@ async function loadDrawingFileInner(name: string, file: File): Promise<void> {
     openIntoSession(name, () => importSketchResult(fc.entities, fc.constraints, fc.warnings));
   } else if (/\.dwg$/i.test(name)) {
     const text = await dwgToDxfText(await file.arrayBuffer());
-    openIntoSession(name, () => (text ? importDxfText(text) : importEntities([], [DWG_UNREADABLE])));
+    openIntoSession(name, () => (text ? importDxfText(text) : importEntities([], [dwgUnreadable()])));
   } else {
     const text = await fileDxfText(file);
     openIntoSession(name, () => importDxfText(text));
@@ -438,7 +439,7 @@ export async function openDrawing(): Promise<void> {
 
   if (typeof w.showOpenFilePicker === "function") {
     try {
-      const [handle] = await w.showOpenFilePicker({ multiple: false, types: OPEN_TYPES });
+      const [handle] = await w.showOpenFilePicker({ multiple: false, types: openTypes() });
       if (!handle) return;
       const file = await handle.getFile();
       await loadDrawingFile(handle.name, file);
@@ -476,7 +477,7 @@ export async function openDrawing(): Promise<void> {
 export async function overlayDrawingFile(name: string, file: File): Promise<{ count: number; warnings: string[]; layer: string }> {
   const label = name.replace(/\.(dxf|svg|dwg|eps|ai|pdf|fcstd|kicad_pcb)$/i, "");
   if (isModelFile(name)) {
-    const warnings = ["3D models open in their own tab and can't be overlaid on a drawing"];
+    const warnings = [t("notice.modelOverlay")];
     useApp.getState().setFileWarnings(warnings);
     return { count: 0, warnings, layer: label };
   }
@@ -503,8 +504,8 @@ export async function overlayDrawingFile(name: string, file: File): Promise<{ co
   if (/\.dwg$/i.test(name)) {
     const text = await dwgToDxfText(await file.arrayBuffer());
     if (text) return overlayDxfText(text, label);
-    useApp.getState().setFileWarnings([DWG_UNREADABLE]);
-    return { ...overlayEntities([], label), warnings: [DWG_UNREADABLE] };
+    useApp.getState().setFileWarnings([dwgUnreadable()]);
+    return { ...overlayEntities([], label), warnings: [dwgUnreadable()] };
   }
   const text = await fileDxfText(file);
   return overlayDxfText(text, label);
@@ -516,7 +517,7 @@ export async function overlayDrawing(): Promise<{ count: number; warnings: strin
 
   if (typeof w.showOpenFilePicker === "function") {
     try {
-      const [handle] = await w.showOpenFilePicker({ multiple: false, types: OPEN_TYPES });
+      const [handle] = await w.showOpenFilePicker({ multiple: false, types: openTypes() });
       if (!handle) return null;
       const file = await handle.getFile();
       return await overlayDrawingFile(handle.name, file);

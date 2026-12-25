@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Point } from "@sketchor/core";
+import { t } from "../i18n";
 
 /**
  * The post-commit quick-edit box (T-08): after a line, circle, arc,
@@ -45,7 +46,7 @@ export function QuickEditBox({
           ev.stopPropagation();
         }}
       />
-      <div className="typed-input-hint">{label} · F2 to edit · Enter applies</div>
+      <div className="typed-input-hint">{t("quickedit.hint", { label })}</div>
     </div>
   );
 }

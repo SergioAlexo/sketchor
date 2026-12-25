@@ -10,6 +10,7 @@ import { isModelFile, isPreviewOnlyFile } from "../model3d/stepImport";
 import { acceptList, browserAddFilter, mimeOf } from "../io/formats";
 import { epsThumbnail, fileThumbnail, fileToSvg, isDrawingFile, isEpsFile, queueThumbnail } from "./thumbnail";
 import { blobReader, epsThumbnailDataUrl, importEpsFromReader, tauriReader, type RangeReader } from "../io/epsImport";
+import { t } from "../i18n";
 
 interface Entry {
   name: string;
@@ -57,8 +58,8 @@ function sortEntries(list: Entry[], mode: SortMode, dir: SortDir): Entry[] {
 function formatSize(bytes: number | undefined): string {
   if (bytes === undefined) return "";
   if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes < 1024 * 1024) return t("files.kb", { size: (bytes / 1024).toFixed(1) });
+  return t("update.mb", { size: (bytes / (1024 * 1024)).toFixed(1) });
 }
 
 function formatDate(ms: number | undefined): string {
@@ -128,7 +129,7 @@ async function readEntryBytes(entry: Entry): Promise<ArrayBuffer> {
 async function openEntry(entry: Entry, text: string): Promise<void> {
   if (isEpsFile(entry.name)) {
     const reader = await entryReader(entry);
-    const eps = reader ? await importEpsFromReader(reader) : { entities: [], warnings: ["the EPS/AI file could not be read"] };
+    const eps = reader ? await importEpsFromReader(reader) : { entities: [], warnings: [t("import.epsUnreadable")] };
     openIntoSession(entry.name, () => importEpsResult(eps.entities, eps.warnings));
     return;
   }
@@ -718,12 +719,12 @@ export function FileExplorerPanel({ hidden, onClose }: { hidden: boolean; onClos
   };
 
   const tagSelected = () => {
-    const tag = window.prompt(`Tag ${selectedEntries.length} file(s) as:`);
+    const tag = window.prompt(t("files.tagPrompt", { count: selectedEntries.length }));
     if (tag) addTagTo(selectedEntries, tag);
   };
 
   const editTags = (entry: Entry) => {
-    const next = window.prompt(`Tags for ${entry.name} (comma-separated):`, tagsOf(entry).join(", "));
+    const next = window.prompt(t("files.editTags", { name: entry.name }), tagsOf(entry).join(", "));
     if (next !== null) setEntryTags(entry, next.split(",").map((t) => t.trim()).filter(Boolean));
   };
 
@@ -734,17 +735,17 @@ export function FileExplorerPanel({ hidden, onClose }: { hidden: boolean; onClos
       style={{ width, display: hidden ? "none" : undefined }}
     >
       <div className="filexplorer-header">
-        <span className="filexplorer-title">{folderLabel ?? "Files"}</span>
+        <span className="filexplorer-title">{folderLabel ?? t("files.heading")}</span>
         <div className="filexplorer-actions">
           {(supportsDirPicker || isDesktop) && (
             <button className="btn ghost" onClick={openFolder} data-testid="file-explorer-open-folder">
-              Open folder…
+              {t("files.openFolder")}
             </button>
           )}
           <button className="btn ghost" onClick={() => fileInputRef.current?.click()} data-testid="file-explorer-add-files">
-            Add files…
+            {t("files.addFiles")}
           </button>
-          <button className="btn ghost" onClick={onClose} title="Hide panel">
+          <button className="btn ghost" onClick={onClose} title={t("common.hidePanel")}>
             ✕
           </button>
         </div>
@@ -764,37 +765,37 @@ export function FileExplorerPanel({ hidden, onClose }: { hidden: boolean; onClos
             ref={searchRef}
             className="filexplorer-search"
             type="search"
-            placeholder="Filter… (Ctrl+F)"
+            placeholder={t("files.filter")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             data-testid="file-explorer-search"
           />
           {/* The list view sorts from its column headers; the grid has none, so it keeps a compact toggle. */}
           {viewMode === "grid" && (
-            <div className="filexplorer-toggle" role="group" aria-label="Sort by">
+            <div className="filexplorer-toggle" role="group" aria-label={t("files.sortByLabel")}>
               <button
                 className={sortMode === "name" ? "active" : ""}
                 onClick={() => sortByColumn("name")}
-                title="Sort by name"
+                title={t("files.sortBy.name")}
                 data-testid="file-explorer-sort-name"
               >
-                Name
+                {t("common.name")}
               </button>
               <button
                 className={sortMode === "date" ? "active" : ""}
                 onClick={() => sortByColumn("date")}
-                title="Sort by date modified"
+                title={t("files.sortDate")}
                 data-testid="file-explorer-sort-date"
               >
-                Date
+                {t("files.date")}
               </button>
             </div>
           )}
-          <div className="filexplorer-toggle" role="group" aria-label="View">
+          <div className="filexplorer-toggle" role="group" aria-label={t("files.view")}>
             <button
               className={viewMode === "grid" ? "active" : ""}
               onClick={() => setViewMode("grid")}
-              title="Grid view"
+              title={t("files.grid")}
               data-testid="file-explorer-view-grid"
             >
               <GridIcon />
@@ -802,7 +803,7 @@ export function FileExplorerPanel({ hidden, onClose }: { hidden: boolean; onClos
             <button
               className={viewMode === "list" ? "active" : ""}
               onClick={() => setViewMode("list")}
-              title="List view"
+              title={t("files.list")}
               data-testid="file-explorer-view-list"
             >
               <ListIcon />
@@ -818,7 +819,7 @@ export function FileExplorerPanel({ hidden, onClose }: { hidden: boolean; onClos
               key={tag}
               className={`filetag ${activeTags.includes(tag) ? "active" : ""}`}
               onClick={() => toggleActiveTag(tag)}
-              title={activeTags.includes(tag) ? `Stop filtering by "${tag}"` : `Show only files tagged "${tag}"`}
+              title={activeTags.includes(tag) ? t("files.stopTag", { tag }) : t("files.onlyTag", { tag })}
               data-testid={`file-explorer-tag-${tag}`}
             >
               {tag}
@@ -826,7 +827,7 @@ export function FileExplorerPanel({ hidden, onClose }: { hidden: boolean; onClos
           ))}
           {activeTags.length > 0 && (
             <button className="filetag clear" onClick={() => setActiveTags([])} data-testid="file-explorer-tags-clear">
-              Clear
+              {t("common.clear")}
             </button>
           )}
         </div>
@@ -834,15 +835,15 @@ export function FileExplorerPanel({ hidden, onClose }: { hidden: boolean; onClos
 
       {selectedEntries.length > 0 && (
         <div className="filexplorer-selbar" data-testid="file-explorer-selbar">
-          <span>{selectedEntries.length} selected</span>
+          <span>{t("files.selected", { count: selectedEntries.length })}</span>
           <button className="btn ghost sm" onClick={tagSelected} data-testid="file-explorer-tag-selected">
-            Tag…
+            {t("files.tag")}
           </button>
           <button className="btn ghost sm" onClick={() => void exportSelected()} data-testid="file-explorer-export-selected">
-            Export
+            {t("common.export")}
           </button>
           <button className="btn ghost sm" onClick={() => setSelected([])}>
-            Clear
+            {t("common.clear")}
           </button>
         </div>
       )}
@@ -850,19 +851,19 @@ export function FileExplorerPanel({ hidden, onClose }: { hidden: boolean; onClos
       {loading ? (
         <div className="filexplorer-loading" data-testid="file-explorer-loading">
           <span className="spinner" aria-hidden="true" />
-          <span>Reading {folderLabel ?? "folder"}…</span>
+          <span>{folderLabel ? t("files.reading", { folder: folderLabel }) : t("files.readingFolder")}</span>
         </div>
       ) : entries.length === 0 ? (
         <div className="filexplorer-empty">
           {isDesktop
-            ? "Open a .dxf, .svg or .step file, or pick a folder, to browse its drawings and models."
+            ? t("files.emptyDesktop")
             : supportsDirPicker
-              ? "Use Open folder… or Add files… to browse drawings."
-              : "Use Add files… to preview and open drawings."}
+              ? t("files.emptyPicker")
+              : t("files.emptyAdd")}
         </div>
       ) : displayEntries.length === 0 ? (
         <div className="filexplorer-empty">
-          {query ? `No files match "${query}".` : "No files carry all of the selected tags."}
+          {query ? t("files.noMatch", { query }) : t("files.noTagged")}
         </div>
       ) : viewMode === "grid" ? (
         <div className="filexplorer-scroll" ref={win.attachScroll} onScroll={win.onScroll}>
@@ -894,9 +895,9 @@ export function FileExplorerPanel({ hidden, onClose }: { hidden: boolean; onClos
         <>
           {/* Outside the scroller, so the columns stay put while you scroll. */}
           <div className="filexplorer-list-head">
-            <SortHeader label="Name" mode="name" active={sortMode} dir={sortDir} onSort={sortByColumn} />
-            <SortHeader label="Modified" mode="date" active={sortMode} dir={sortDir} onSort={sortByColumn} />
-            <SortHeader label="Size" mode="size" active={sortMode} dir={sortDir} onSort={sortByColumn} />
+            <SortHeader label={t("common.name")} mode="name" active={sortMode} dir={sortDir} onSort={sortByColumn} />
+            <SortHeader label={t("files.modified")} mode="date" active={sortMode} dir={sortDir} onSort={sortByColumn} />
+            <SortHeader label={t("files.size")} mode="size" active={sortMode} dir={sortDir} onSort={sortByColumn} />
           </div>
           <div className="filexplorer-scroll" ref={win.attachScroll} onScroll={win.onScroll}>
             <div
@@ -931,7 +932,7 @@ export function FileExplorerPanel({ hidden, onClose }: { hidden: boolean; onClos
         onPointerDown={onResizeStart}
         onPointerMove={onResizeMove}
         onPointerUp={onResizeEnd}
-        title="Drag to resize"
+        title={t("files.resize")}
         data-testid="file-explorer-resize"
       />
     </aside>
@@ -980,7 +981,7 @@ function SortHeader({
     <button
       className={`filexplorer-col ${isActive ? "active" : ""}`}
       onClick={() => onSort(mode)}
-      title={`Sort by ${label.toLowerCase()}`}
+      title={t(`files.sortBy.${mode}`)}
       data-testid={`file-explorer-col-${mode}`}
     >
       {label}
@@ -1103,7 +1104,7 @@ function FileCard({ entry, activeSessionId, tags, reserveTags, selected, onToggl
       className={`filecard ${isActive ? "active" : ""} ${selected ? "selected" : ""}`}
       data-testid="file-card"
       data-vitem=""
-      title={`Open ${entry.name}${tags.length ? ` — tagged ${tags.join(", ")}` : ""}\nCtrl-click to select · drag out to copy the file · right-click to tag`}
+      title={t("files.cardTitle", { name: entry.name, tagged: tags.length ? t("files.cardTagged", { tags: tags.join(", ") }) : "" })}
       onClick={(e) => (e.ctrlKey || e.metaKey || e.shiftKey ? onToggleSelect(true) : void handleOpen())}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -1151,7 +1152,7 @@ function FileRow({ entry, activeSessionId, tags, selected, onToggleSelect, onEdi
       className={`filerow ${isActive ? "active" : ""} ${selected ? "selected" : ""}`}
       data-testid="file-row"
       data-vitem=""
-      title={`Open ${entry.name}${tags.length ? ` — tagged ${tags.join(", ")}` : ""}\nCtrl-click to select · drag out to copy the file · right-click to tag`}
+      title={t("files.cardTitle", { name: entry.name, tagged: tags.length ? t("files.cardTagged", { tags: tags.join(", ") }) : "" })}
       onClick={(e) => (e.ctrlKey || e.metaKey || e.shiftKey ? onToggleSelect(true) : void handleOpen())}
       onContextMenu={(e) => {
         e.preventDefault();

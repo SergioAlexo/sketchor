@@ -3,6 +3,7 @@ import { installThemeBundle } from "./installedThemes";
 import { parseThemeFileText } from "./themeFileInstall";
 import { themeTarget, withoutThemeParam } from "./themeTarget";
 import { useTheme } from "./themeStore";
+import { t } from "../i18n";
 
 /**
  * TH-05/TH-07: `/app?theme=<id | url>` — the theme gallery's "Open in
@@ -23,7 +24,7 @@ export async function initThemeFromUrl(): Promise<void> {
   const notice = useApp.getState().setSaveNotice;
   if (target.kind === "setting") {
     useTheme.getState().setSetting(target.setting);
-    notice({ kind: "saved", message: `Switched to the ${target.name} theme`, at: Date.now() });
+    notice({ kind: "saved", message: t("theme.switched", { name: target.name }), at: Date.now() });
     return;
   }
   const host = new URL(target.url).host;
@@ -33,12 +34,12 @@ export async function initThemeFromUrl(): Promise<void> {
     const r = parseThemeFileText(await res.text());
     if (!r.ok) throw new Error(r.reason);
     const names = r.titles.join(", ");
-    if (!window.confirm(`Install the theme ${names} from ${host} and switch to it?\n\nThemes only change colours and can't run code.`)) return;
+    if (!window.confirm(t("theme.confirmFrom", { names, host }))) return;
     const installed = installThemeBundle(r.bundle);
     if (!installed.ok) throw new Error(installed.reason);
     useTheme.getState().setSetting(`custom:${installed.themes[0].key}`);
-    notice({ kind: "saved", message: `Installed theme ${names}`, at: Date.now() });
+    notice({ kind: "saved", message: t("theme.installed", { names }), at: Date.now() });
   } catch (err) {
-    notice({ kind: "error", message: `The theme from ${host} could not be installed (${(err as Error).message})`, at: Date.now() });
+    notice({ kind: "error", message: t("theme.installFromFailed", { host, error: (err as Error).message }), at: Date.now() });
   }
 }

@@ -579,9 +579,9 @@ async function exportViaPlugin(id: string, ext: string): Promise<void> {
     a.download = `${base}.${ext}`;
     a.click();
     URL.revokeObjectURL(url);
-    setSaveNotice({ kind: "saved", message: `Exported ${base}.${ext}`, at: Date.now() });
+    setSaveNotice({ kind: "saved", message: t("notice.exported", { name: base, ext }), at: Date.now() });
   } catch (err) {
-    setSaveNotice({ kind: "error", message: `Export failed: ${err instanceof Error ? err.message : String(err)}`, at: Date.now() });
+    setSaveNotice({ kind: "error", message: t("notice.exportFailed", { error: err instanceof Error ? err.message : String(err) }), at: Date.now() });
   }
 }
 

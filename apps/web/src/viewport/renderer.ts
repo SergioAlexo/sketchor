@@ -33,6 +33,7 @@ import type { Snap } from "./snapping";
 import { getCachedImage } from "./imageCache";
 import { beginHatchFrame } from "./hatchRender";
 import { span } from "@sketchor/core";
+import { t } from "../i18n";
 
 /** A pending rigid transform (rotate about a pivot) previewed dashed over the real geometry. */
 export interface TransformPreview {
@@ -653,7 +654,7 @@ function drawDistanceMeasurement(
   const angleLine =
     referenceAngleDeg === null
       ? `${fmtLength(d)}  ${fmtNum(angle)}°`
-      : `${fmtLength(d)}  ${fmtNum(angle)}°  (∠ edge ${fmtNum(wrapDeg(angle - referenceAngleDeg))}°)`;
+      : `${fmtLength(d)}  ${fmtNum(angle)}°  (${t("measure.edgeAngle", { angle: fmtNum(wrapDeg(angle - referenceAngleDeg)) })})`;
   drawLabel(ctx, cx, cy, [angleLine, `Δx ${fmtLength(dx)}  Δy ${fmtLength(dy)}`]);
 }
 
@@ -682,7 +683,7 @@ function drawLengthMeasurement(
   }
   if (!lastMid) return;
   const label =
-    m.ids.length > 1 ? `Total ${fmtLength(m.total)}  (${m.ids.length} entities)` : `Length ${fmtLength(m.total)}`;
+    m.ids.length > 1 ? t("canvas.total", { length: fmtLength(m.total), count: m.ids.length }) : t("canvas.length", { length: fmtLength(m.total) });
   drawLabel(ctx, lastMid.x, lastMid.y - 14, [label]);
 }
 
@@ -710,7 +711,7 @@ function drawRadiusMeasurement(
   ctx.fill();
 
   const lines = [`R ${fmtLength(m.radius)}   Ø ${fmtLength(m.radius * 2)}`];
-  if (m.arcLength !== undefined) lines.push(`Arc length ${fmtLength(m.arcLength)}`);
+  if (m.arcLength !== undefined) lines.push(t("canvas.arcLength", { length: fmtLength(m.arcLength) }));
   drawLabel(ctx, (c.x + edge.x) / 2, (c.y + edge.y) / 2 - 14, lines);
 }
 
@@ -748,7 +749,7 @@ function drawAreaMeasurement(
   ctx.globalAlpha = 1;
   cx /= region.points.length;
   cy /= region.points.length;
-  drawLabel(ctx, cx, cy, [`Area ${fmtArea(region.area)}`, `Perimeter ${fmtLength(perimeterOf(region.points))}`]);
+  drawLabel(ctx, cx, cy, [t("canvas.area", { area: fmtArea(region.area) }), t("canvas.perimeter", { perimeter: fmtLength(perimeterOf(region.points)) })]);
 }
 
 function roundRect(

@@ -1,4 +1,5 @@
 import { isPatternBundle, loadPatternBundle, parsePat, registerContributed, registerImported, removeContributed, removeImported, writePat, type PatternBundle, type PatternDef } from "@sketchor/core";
+import { t } from "../i18n";
 
 /**
  * The user's imported / edited hatch patterns, kept as `.pat` text in
@@ -66,9 +67,9 @@ export function installPatternPack(text: string): InstallResult {
   try {
     parsed = JSON.parse(text);
   } catch {
-    return { ok: false, reason: "That file isn't valid JSON." };
+    return { ok: false, reason: t("common.badJson") };
   }
-  if (!isPatternBundle(parsed)) return { ok: false, reason: "That isn't a Sketchor pattern pack ({manifest, patterns})." };
+  if (!isPatternBundle(parsed)) return { ok: false, reason: t("hatchlib.notAPack") };
   const r = loadPatternBundle(parsed);
   if (!r.ok) return { ok: false, reason: r.errors.join("; ") };
   const packs = readPacks();

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTheme } from "../theme/themeStore";
 import { panelThemeHead, panelThemeMessage, panelThemeVars } from "./host/panelTheme";
 import { hidePanel, listPanels, onPanelsChange, registerFrame, type PanelState } from "./host/uiManager";
+import { t } from "../i18n";
 
 /**
  * Renders the sandboxed-iframe panels plugins open via `sketchor.ui.show(html)`,
@@ -66,7 +67,7 @@ function PluginPanel({ panel }: { panel: PanelState }) {
     >
       <div className="diagpanel-header">
         <span>{panel.title}</span>
-        <button className="btn ghost" onClick={() => hidePanel(panel.pluginId)} title="Hide panel">
+        <button className="btn ghost" onClick={() => hidePanel(panel.pluginId)} title={t("common.hidePanel")}>
           ✕
         </button>
       </div>

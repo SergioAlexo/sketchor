@@ -1,6 +1,7 @@
 import { useApp } from "../state/store";
 import { loadDrawingFile } from "./drawingFile";
 import { openTarget } from "./openTarget";
+import { t } from "../i18n";
 
 /**
  * E-06: `/app?open=<url>` — the embed's "Open in Sketchor" link. Fetches the
@@ -19,8 +20,8 @@ export async function initOpenFromUrl(): Promise<void> {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const blob = await res.blob();
     await loadDrawingFile(target.name, new File([blob], target.name, { type: blob.type }));
-    app.setSaveNotice({ kind: "saved", message: `Opened ${target.name} from ${new URL(target.url).host} — save to keep a copy`, at: Date.now() });
+    app.setSaveNotice({ kind: "saved", message: t("notice.openedFrom", { name: target.name, host: new URL(target.url).host }), at: Date.now() });
   } catch (err) {
-    app.setSaveNotice({ kind: "error", message: `${target.name} from ${new URL(target.url).host} could not be opened (${(err as Error).message})`, at: Date.now() });
+    app.setSaveNotice({ kind: "error", message: t("notice.openFromFailed", { name: target.name, host: new URL(target.url).host, error: (err as Error).message }), at: Date.now() });
   }
 }

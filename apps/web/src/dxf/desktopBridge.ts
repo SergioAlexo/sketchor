@@ -1,9 +1,10 @@
 import { importDxfText, importEntities, importEpsResult, importSvgText, openIntoSession, useApp } from "../state/store";
-import { DWG_UNREADABLE, dwgToDxfText } from "../browser/dwgImport";
+import { dwgUnreadable, dwgToDxfText } from "../browser/dwgImport";
 import { importEpsFromReader, tauriReader } from "../io/epsImport";
 import { decodeDxfBytes } from "@sketchor/core";
 import { bindDxfVersion, bindSavePath, openModelBytes } from "../io/drawingFile";
 import { installThemeFile } from "../theme/installThemeFile";
+import { t } from "../i18n";
 
 /**
  * Desktop-only: when Sketchor is launched by double-clicking a file (or via
@@ -107,7 +108,7 @@ export function initDesktopFileOpen(): void {
         openIntoSession(payload.name, () => importEpsResult(eps.entities, eps.warnings));
         revealFolder(payload.dir);
       },
-      () => openIntoSession(payload.name, () => importEntities([], ["the EPS/AI file could not be read"])),
+      () => openIntoSession(payload.name, () => importEntities([], [t("import.epsUnreadable")])),
     );
   });
 
@@ -130,7 +131,7 @@ export function initDesktopFileOpen(): void {
     payloadBytes(tauri, payload).then((bytes) => {
       if (!bytes) return;
       dwgToDxfText(bytes).then((text) => {
-        openIntoSession(payload.name, () => (text ? importDxfText(text) : importEntities([], [DWG_UNREADABLE])));
+        openIntoSession(payload.name, () => (text ? importDxfText(text) : importEntities([], [dwgUnreadable()])));
         revealFolder(payload.dir);
       });
     });

@@ -7,6 +7,8 @@ import { constraintHint } from "../constraints/constraintText";
 import { CircleTool, LineTool, RectangleTool } from "../tools/drawTools";
 import type { ToolContext } from "../tools/tool";
 import { SNAP_KIND_LABELS } from "../tools/snapSettings";
+import { DXF_UNIT_NAMES } from "../units";
+import { coreId, coreText } from "./coreText";
 import { CATALOGUES, LOCALES, t, useLocale } from "./index";
 import { formatMessage, localeChain, matchLocale, placeholders, translate, type Message } from "./messages";
 
@@ -65,13 +67,28 @@ describe("catalogues", () => {
   it("en.json has no message the code no longer uses", () => {
     const literal = new Set(used.flatMap((u) => u.literal));
     const patterns = used.flatMap((u) => u.patterns);
-    expect(ids.filter((id) => !literal.has(id) && !patterns.some((p) => p.test(id)))).toEqual([]);
+    // `core.*` is looked up by its English text; the next test accounts for those.
+    expect(ids.filter((id) => !id.startsWith("core.") && !literal.has(id) && !patterns.some((p) => p.test(id)))).toEqual([]);
+  });
+
+  it("every core.* message is text the core (or a constant here) really produces, under the id made from it", () => {
+    const code = ["core/src", "embed/src/three"]
+      .map((dir) => fileURLToPath(new URL(`../../../../packages/${dir}`, import.meta.url)))
+      .flatMap((dir) => (readdirSync(dir, { recursive: true }) as string[]).map((f) => join(dir, f)))
+      .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))
+      .map((f) => readFileSync(f, "utf8"))
+      .concat(sources.map((s) => s.text))
+      .join("\n");
+    const core = ids.filter((id) => id.startsWith("core."));
+    expect(core.length).toBeGreaterThan(100);
+    expect(core.filter((id) => coreId(en[id] as string) !== id || !(code.includes(`"${en[id]}"`) || code.includes(`\`${en[id]} (`)))).toEqual([]);
   });
 
   it("covers the constants defined elsewhere, with the same English text", () => {
     const constants: [string, string][] = [
       ...Object.entries(CONSTRAINT_LABELS).map(([k, v]): [string, string] => [`constraint.${k}`, v]),
       ...Object.entries(CONSTRAINT_HINTS).map(([k, v]): [string, string] => [`constraint.${k}.hint`, v]),
+      ...Object.entries(DXF_UNIT_NAMES).map(([code, name]): [string, string] => [`unitname.${code}`, name]),
       ...SNAP_KIND_LABELS.flatMap((k): [string, string][] => [[`snap.${k.id}`, k.label], [`snap.${k.id}.hint`, k.hint]]),
       // The rail's table is private to App.tsx, so it is read from the source.
       ...[...sources.find((s) => s.file === "App.tsx")!.text.matchAll(/^ {4}id: "(\w+)",\r?\n {4}label: "([^"]+)"/gm)].map((m): [string, string] => [`toolrail.${m[1]}`, m[2]]),
@@ -153,6 +170,14 @@ describe("in the app", () => {
     expect(line.prompt()).toMatch(/^Indique el primer punto/);
     useLocale.setState({ locale: "uk" });
     expect(line.prompt()).toMatch(/^Вкажіть першу точку/);
+  });
+
+  it("translates finished English text from the core, and leaves anything it does not know alone", () => {
+    expect(coreText("Dangling end")).toBe("Dangling end");
+    useLocale.setState({ locale: "es" });
+    expect(coreText("Dangling end")).toBe("Extremo suelto");
+    // Same id as "Dangling end", but it is somebody's layer name.
+    expect(coreText("Dangling-end")).toBe("Dangling-end");
   });
 
   it("translates the core's constraint hints, including the refusals", () => {

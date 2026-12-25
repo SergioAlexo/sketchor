@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 /**
  * DWG import via @mlightcad/libredwg-web (GNU LibreDWG compiled to
  * WebAssembly). This is a GPL-3.0 dependency — see NOTICE.md at the repo
@@ -16,7 +17,7 @@
  */
 
 /** Shown when LibreDWG can't convert a file. */
-export const DWG_UNREADABLE = "could not read this DWG file (unsupported version or corrupt data)";
+export const dwgUnreadable = () => t("import.dwgUnreadable");
 
 interface LibreDwgInstance {
   dwg_write_dxf(fileContent: ArrayBuffer): Uint8Array | null;

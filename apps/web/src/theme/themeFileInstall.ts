@@ -1,4 +1,5 @@
 import { isThemeBundle, loadThemeBundle, themeBundleFor, themeBundleFromZip, validateTheme, type ThemeBundle } from "@sketchor/core";
+import { t } from "../i18n";
 
 /**
  * TH-05: what a dropped or picked file means as a theme. A theme-only plugin
@@ -28,7 +29,7 @@ export function parseThemeFileText(text: string): ThemeFileParse {
   try {
     parsed = JSON.parse(text);
   } catch {
-    return { ok: false, reason: "That file isn't valid JSON.", notATheme: true };
+    return { ok: false, reason: t("common.badJson"), notATheme: true };
   }
   let bundle: ThemeBundle;
   if (isThemeBundle(parsed)) {
@@ -38,7 +39,7 @@ export function parseThemeFileText(text: string): ThemeFileParse {
     if (!v.ok) return { ok: false, reason: v.issues.map((i) => `${i.path} ${i.message}`.trim()).join("; "), notATheme: false };
     bundle = themeBundleFor(v.theme);
   } else {
-    return { ok: false, reason: "That isn't a Sketchor theme.", notATheme: true };
+    return { ok: false, reason: t("theme.notATheme"), notATheme: true };
   }
   const r = loadThemeBundle(bundle);
   if (!r.ok) return { ok: false, reason: r.errors.join("; "), notATheme: false };

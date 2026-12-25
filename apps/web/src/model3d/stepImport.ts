@@ -1,5 +1,7 @@
 import { create } from "zustand";
-import { describeImportError } from "./importError";
+import { t } from "../i18n";
+import { coreText } from "../i18n/coreText";
+import { describeImportError, formatBytes, isOomError } from "./importError";
 import { COARSE_THRESHOLD_BYTES } from "./tessellation";
 import type { ParseRequest, ParseResponse } from "./occt.worker";
 import type { Model3D, ModelFormat } from "./types";
@@ -122,7 +124,7 @@ function spawn(): Slot {
     retire(slot);
     if (job) {
       const raw = ev.message || "import worker crashed";
-      job.reject(new Error(describeImportError(raw, job.name, job.bytes)));
+      job.reject(new Error(shownImportError(describeImportError(raw, job.name, job.bytes), job.name, job.bytes)));
     }
     pump();
   };
@@ -148,7 +150,7 @@ function onMessage(slot: Slot, msg: ParseResponse): void {
   useModelLoads.getState().remove(job.id);
   inflight.delete(job.hash);
   if (msg.ok) job.resolve(msg.model);
-  else job.reject(new Error(msg.error));
+  else job.reject(new Error(shownImportError(msg.error, job.name, job.bytes)));
   // Keep the worker warm briefly — the next thumbnail in a folder is
   // seconds away — then let it go so its wasm heap is returned.
   slot.idleTimer = setTimeout(() => {
@@ -188,6 +190,15 @@ function pump(): void {
   }
 }
 
+/** The worker reports in English (it has no locale); this is the same message in the interface's language. */
+export function shownImportError(message: string, name: string, bytes: number): string {
+  const size = formatBytes(bytes);
+  const tail = ` (reading ${name}, ${size})`;
+  if (message.endsWith(tail)) return t("model.importReading", { message: coreText(message.slice(0, -tail.length)), name, size });
+  if (message === describeImportError("out of memory", name, bytes)) return t("model.importOom", { name, size });
+  return coreText(message);
+}
+
 /**
  * Loads a model from raw file bytes, from the cache when it has been seen
  * before and by parsing otherwise. Concurrent requests for the same content
@@ -202,7 +213,7 @@ export function loadModel(
   knownHash?: string,
 ): Promise<Model3D> {
   const format = modelFormatOf(name);
-  if (!format) return Promise.reject(new Error(`${name} is not a supported 3D model file`));
+  if (!format) return Promise.reject(new Error(t("model.notSupported", { name })));
   const id = nextId++;
   const bytes = buffer.byteLength;
   const loads = useModelLoads.getState();

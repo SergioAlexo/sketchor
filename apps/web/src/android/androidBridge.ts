@@ -1,4 +1,5 @@
 import { formatOf } from "../io/formats";
+import { t } from "../i18n";
 
 /**
  * Android only: the web half of `MainActivity.kt`, which exposes
@@ -115,13 +116,13 @@ export async function openWaitingFiles(
   if (!api) return;
   for (const { name, path } of JSON.parse(api.takeOpenedFiles()) as OpenedFile[]) {
     if (!formatOf(name)) {
-      fail(`${name}: not a format Sketchor opens`);
+      fail(t("notice.unknownFormat", { name }));
       continue;
     }
     try {
       await open(name, new File([await read(path)], name));
     } catch (err) {
-      fail(`${name}: could not be opened (${(err as Error).message ?? err})`);
+      fail(t("notice.couldNotOpen", { name, error: (err as Error).message ?? err }));
     }
   }
 }
