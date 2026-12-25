@@ -164,6 +164,7 @@ export * from "./axisAlignment";
 export * from "./fcstd";
 export * from "./kicad";
 export * from "./configurations";
+export * from "./paramRename";
 export * from "./inspect";
 export * from "./equationCurve";
 export * from "./profile";

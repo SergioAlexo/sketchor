@@ -2056,6 +2056,7 @@
   "variables.name": "назва",
   "variables.expression": "вираз",
   "variables.selectedDimension": "Вибраний розмір",
+  "variables.renameTitle": "Перейменувати змінну; усе, що її використовує, оновиться",
   "structure.assembly": "Збірка",
   "structure.heading": "Структура",
   "structure.showAllTitle": "Показати всі сховані деталі",
@@ -2744,6 +2745,9 @@
   "core.nothing-to-import-was-found-on-this-page": "на цій сторінці не знайдено нічого для імпорту",
   "core.a-mirrored-image-was-imported-unmirrored": "віддзеркалене <image> імпортовано без віддзеркалення",
   "core.an-image-had-a-skewed-transform-imported-as-a-plain-rotated-rectangle": "<image> мало скошене перетворення — імпортовано як звичайний повернутий прямокутник",
+  "core.No-such-variable": "Немає такої змінної",
+  "core.That-name-is-already-used": "Ця назва вже використовується",
+  "core.A-curve-s-formulas-use-t-for-their-own-range": "Формули кривої використовують t для власного діапазону",
   "corev.clipWhole": {
     "one": "{count} зображення показано повністю, хоча його обрізає контур",
     "few": "{count} зображення показано повністю, хоча їх обрізає контур",

@@ -17,7 +17,8 @@ import { followPatternParams, followPatternSources, patternsWithExpressions, pat
 import { carryRigid, rigidSnapshot } from "./rigidCarry";
 import { followEquation } from "./equationCurve";
 import { PARAMS_TABLE, paramEnv, refreshExpressions, validateParam, type ParamEnv } from "./expr";
-import { entityRefRewritersFor, recordRefRewritersFor, type DocSettings, type TableRecord } from "./tables";
+import { renameParamError } from "./paramRename";
+import { constraintRefRewritersFor, entityRefRewritersFor, recordRefRewritersFor, type DocSettings, type TableRecord } from "./tables";
 
 /**
  * Every mutation of the document is a plain-data command.
@@ -428,12 +429,14 @@ export class CommandBus {
       case "rename-table-record": {
         const { table, from, to } = command;
         if (from === to || to === "" || !doc.hasRecord(table, from) || doc.hasRecord(table, to)) return [];
+        const rewrites = command.rewrite !== false;
+        if (table === PARAMS_TABLE && rewrites && renameParamError(doc, from, to)) return [];
         doc._renameRecord(table, from, to);
         // Undo renames back *without* rewriting (rewriting again could catch
         // entities that already used the old name for another reason), then
         // puts every rewritten entity and record back exactly as it was.
         const inverse: Command[] = [{ type: "rename-table-record", table, from: to, to: from, rewrite: false }];
-        if (command.rewrite !== false) {
+        if (rewrites) {
           for (const rewrite of entityRefRewritersFor(table)) {
             for (const entity of doc.all()) {
               const next = rewrite(entity, from, to);
@@ -448,6 +451,14 @@ export class CommandBus {
               if (!next) continue;
               inverse.push({ type: "put-table-record", table: owner, record });
               doc._putRecord(owner, next);
+            }
+          }
+          for (const rewrite of constraintRefRewritersFor(table)) {
+            for (const constraint of doc.constraints()) {
+              const next = rewrite(constraint, from, to);
+              if (!next) continue;
+              inverse.push({ type: "update-constraint", constraint });
+              doc._putConstraint(next);
             }
           }
         }

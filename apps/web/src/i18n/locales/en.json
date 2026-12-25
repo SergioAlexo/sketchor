@@ -1841,6 +1841,7 @@
   "variables.name": "name",
   "variables.expression": "expression",
   "variables.selectedDimension": "Selected dimension",
+  "variables.renameTitle": "Rename the variable; everything that uses it follows",
   "structure.assembly": "Assembly",
   "structure.heading": "Structure",
   "structure.showAllTitle": "Show every hidden part",
@@ -2491,6 +2492,9 @@
   "core.nothing-to-import-was-found-on-this-page": "nothing to import was found on this page",
   "core.a-mirrored-image-was-imported-unmirrored": "a mirrored <image> was imported unmirrored",
   "core.an-image-had-a-skewed-transform-imported-as-a-plain-rotated-rectangle": "an <image> had a skewed transform — imported as a plain rotated rectangle",
+  "core.No-such-variable": "No such variable",
+  "core.That-name-is-already-used": "That name is already used",
+  "core.A-curve-s-formulas-use-t-for-their-own-range": "A curve's formulas use t for their own range",
   "corev.clipWhole": {
     "one": "{count} picture shown whole although a clipping path cuts it",
     "other": "{count} pictures shown whole although a clipping path cuts them"

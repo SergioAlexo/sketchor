@@ -3839,6 +3839,7 @@ kbd.shortcut-key-fixed {
 .variable-row { display: flex; gap: 6px; align-items: center; padding: 2px 10px; }
 .variable-row .propspanel-input { flex: 1; min-width: 0; }
 .variable-name { font-family: monospace; min-width: 48px; }
+.variable-row input.variable-name { flex: 0 1 84px; }
 .variable-value { opacity: 0.7; font-size: 11px; min-width: 40px; }
 .variable-row input[aria-invalid="true"] { outline: 1px solid #e5484d; }
 

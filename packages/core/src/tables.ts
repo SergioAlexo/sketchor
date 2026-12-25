@@ -1,3 +1,4 @@
+import type { Constraint } from "./constraints";
 import type { Entity } from "./entities";
 
 /**
@@ -100,6 +101,10 @@ export type EntityRefRewriter = (entity: Entity, from: string, to: string) => En
 /** Same for one table's records pointing at another's (a layer's linetype, a dim style's text style). */
 export type RecordRefRewriter = (record: TableRecord, from: string, to: string) => TableRecord | null;
 
+/** Same for constraints (a value typed as an expression names the `params` it reads). */
+export type ConstraintRefRewriter = (constraint: Constraint, from: string, to: string) => Constraint | null;
+
+const constraintRewriters = new Map<string, ConstraintRefRewriter[]>();
 const entityRewriters = new Map<string, EntityRefRewriter[]>();
 const recordRewriters = new Map<string, { owner: string; fn: RecordRefRewriter }[]>();
 
@@ -115,6 +120,15 @@ export function registerRecordRefRewriter(table: string, owner: string, fn: Reco
   const list = recordRewriters.get(table) ?? [];
   list.push({ owner, fn });
   recordRewriters.set(table, list);
+}
+
+/** Registers how constraints reference records of `table`. */
+export function registerConstraintRefRewriter(table: string, fn: ConstraintRefRewriter): void {
+  constraintRewriters.set(table, [...(constraintRewriters.get(table) ?? []), fn]);
+}
+
+export function constraintRefRewritersFor(table: string): readonly ConstraintRefRewriter[] {
+  return constraintRewriters.get(table) ?? [];
 }
 
 export function entityRefRewritersFor(table: string): readonly EntityRefRewriter[] {

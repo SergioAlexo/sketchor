@@ -1931,6 +1931,7 @@
   "variables.name": "nombre",
   "variables.expression": "expresión",
   "variables.selectedDimension": "Cota seleccionada",
+  "variables.renameTitle": "Cambia el nombre de la variable; todo lo que la usa se actualiza",
   "structure.assembly": "Ensamblaje",
   "structure.heading": "Estructura",
   "structure.showAllTitle": "Mostrar todas las piezas ocultas",
@@ -2585,6 +2586,9 @@
   "core.nothing-to-import-was-found-on-this-page": "no se encontró nada que importar en esta página",
   "core.a-mirrored-image-was-imported-unmirrored": "un <image> reflejado se importó sin reflejar",
   "core.an-image-had-a-skewed-transform-imported-as-a-plain-rotated-rectangle": "un <image> tenía una transformación sesgada — se importó como un simple rectángulo girado",
+  "core.No-such-variable": "No existe esa variable",
+  "core.That-name-is-already-used": "Ese nombre ya está en uso",
+  "core.A-curve-s-formulas-use-t-for-their-own-range": "Las fórmulas de una curva usan t para su propio rango",
   "corev.clipWhole": {
     "one": "se muestra entera {count} imagen aunque un trazado la recorta",
     "other": "se muestran enteras {count} imágenes aunque un trazado las recorta"

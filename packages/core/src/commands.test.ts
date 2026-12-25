@@ -134,6 +134,7 @@ const CASES: { name: string; command: Command }[] = [
   { name: "delete-param", command: { type: "delete-param", name: "w" } },
   { name: "rename-table-record (rewrites entities)", command: { type: "rename-table-record", table: "layers", from: "outline", to: "profile" } },
   { name: "rename-table-record (no rewrite)", command: { type: "rename-table-record", table: "layers", from: "outline", to: "profile", rewrite: false } },
+  { name: "rename-table-record (a variable and what reads it)", command: { type: "rename-table-record", table: "params", from: "w", to: "width" } },
   { name: "define-block (convert)", command: { type: "define-block", name: "NEW", basePoint: { x: 1, y: 1 }, ids: ["e1", "e2"], insertId: "i9" } },
   { name: "define-block (retain)", command: { type: "define-block", name: "NEW", basePoint: { x: 0, y: 0 }, ids: ["e1"], insertId: "i9", mode: "retain" } },
   { name: "define-block (delete)", command: { type: "define-block", name: "NEW", basePoint: { x: 0, y: 0 }, ids: ["e1"], insertId: "i9", mode: "delete" } },
