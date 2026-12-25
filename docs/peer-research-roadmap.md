@@ -43,6 +43,8 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-25 | **AG-02** follow-up | The MCP `render` tool returns PNG as well as SVG, and the CLI writes `.png` (`render2d/raster.ts`, pure TypeScript). Lettering is a stroke font in capitals, Latin and Cyrillic; the reply names characters it cannot draw. Driven over stdio, not from a real MCP client. |
+| 2026-12-25 | **UX-01** follow-up | Mesh notes, sketch-code errors, `.pat` and theme or pack file problems are in Ukrainian and Spanish. Translations are machine-made and unreviewed. |
 | 2026-12-24 | **MF-01** follow-up | `dogbone 6` / `tbone 6`, or Properties with several objects selected, joins a closed loop of lines and arcs and relieves it in one undo step (constraints on the lines are expected to be lost, as with Join). Dogbone checked in a browser. |
 | 2026-12-24 | **AI-01** (README roadmap item 1) | Assistant panel in the app (`core/src/assistant`, `apps/web/src/assistant`): Claude API with the user's own key; tools work on a scratch copy and end in one dashed proposal; Accept is one undo step and is refused when the drawing changed underneath. Checked in a browser against a mocked API only; no real API call has been made. |
 | 2026-12-24 | **UX-01** last part | The Properties panel, the pallet and truck planners and core messages with values are in Ukrainian and Spanish; plugin panels follow the app's language. Printed sheets and reports stay in English. Mesh-import notes, sketch-code errors and `.pat` / theme-file warnings are still English. |

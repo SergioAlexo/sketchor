@@ -1,8 +1,9 @@
-import { TEXT_STYLE_PRESETS } from "@sketchor/core";
+import { TEXT_STYLE_PRESETS, withTransparency } from "@sketchor/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { dynamicSpecOf, paramFields, resetParams, withParamValue } from "@sketchor/core";
 import type { BlockDefinition, BlockTreeNode, Command, Entity, HatchEntity, InsertEntity, PolylineEntity, SplineEntity } from "@sketchor/core";
 import { parseLin, resetAttributePositions } from "@sketchor/core";
+import { typedNumber, type TypedNumberKind } from "@sketchor/core";
 import { changeEquation, curveText, paramEnv, PARAMS_TABLE } from "@sketchor/core";
 import { GRADIENT_NAMES, blockTree, editableAttributes, isMirroredInsert, withAttributeValues, withInsertArray, withInsertScale, explodeHatchCommands, recreateBoundaryCommands, drawOrderCommands, sameVariantIds, entityArea, entityLength, arcPointAt, arcSweep, bulgeToArc, BUILTIN_LINETYPES, dist, ellipseSweep, nurbsDomain, nurbsPointAt, findClosedRegions, isFullEllipse, layerOf, polylineLength, addSplinePoint, polylineToSpline, rebuildSpline, refitSpline, removeSplinePoint, splineToControlPoints, splineToPolyline, relieveCorners, type ReliefStyle } from "@sketchor/core";
 import { TableCells } from "./TableCells";
@@ -17,6 +18,7 @@ import { settingsFromHatch } from "../tools/hatchTool";
 import { parseLength } from "../tools/typedInput";
 import { useTextStyleUi } from "../textstyles/textStyleUi";
 import { factorFromMm, formatArea, formatLength, type DisplayUnit } from "../units";
+import { automaticColour, useTheme } from "../theme/themeStore";
 import { t, tOr, type MessageId } from "../i18n";
 import { coreText } from "../i18n/coreText";
 
@@ -37,6 +39,7 @@ const FCF_EXAMPLE = "position|Ø0.5(M)|A|B";
  * degrees. A field commits on Enter or blur and reverts on Escape.
  */
 export function PropertiesPanel({ onClose }: { onClose: () => void }) {
+  const automatic = useTheme((s) => automaticColour(s.tokens));
   const selection = useApp((s) => s.selection);
   const revision = useApp((s) => s.revision);
   const layers = useApp((s) => s.layers);
@@ -62,6 +65,9 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
     const values = new Set(entities.map((e) => (key === "layer" ? layerOf(e) : String(e[key] ?? ""))));
     return values.size === 1 ? [...values][0] : null;
   };
+
+  const transparencies = new Set(entities.map((e) => e.transparency ?? 0));
+  const transparency = transparencies.size === 1 ? [...transparencies][0] : null;
 
   return (
     <aside className="propspanel" data-testid="properties-panel">
@@ -107,7 +113,7 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
               <input
                 type="color"
                 className="propspanel-swatch"
-                value={cssToHex(common("color") ?? "") ?? cssToHex(getComputedStyle(document.documentElement).getPropertyValue("--text").trim()) ?? "#dfe1e5"}
+                value={cssToHex(common("color") ?? "") ?? automatic}
                 onChange={(e) => applyAll((en) => ({ ...en, color: e.target.value }))}
                 title={t("props.pickColor")}
               />
@@ -142,8 +148,8 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
                 placeholder={common("lineweight") === null ? t("props.varies") : BYLAYER}
                 testId="prop-lineweight"
                 onCommit={(v) => {
-                  const n = v.trim() === "" ? null : Number(v);
-                  applyAll((en) => (n !== null && Number.isFinite(n) && n >= 0 ? { ...en, lineweight: n } : stripKey(en, "lineweight")));
+                  if (!v.trim()) return applyAll((en) => stripKey(en, "lineweight"));
+                  return commitNumber(v, "number", (n) => applyAll((en) => (n >= 0 ? { ...en, lineweight: n } : stripKey(en, "lineweight"))));
                 }}
               />
             </Row>
@@ -153,8 +159,19 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
                 placeholder={common("linetypeScale") === null ? t("props.varies") : "1"}
                 testId="prop-linetype-scale"
                 onCommit={(v) => {
-                  const n = v.trim() === "" ? null : Number(v);
-                  applyAll((en) => (n !== null && Number.isFinite(n) && n > 0 && n !== 1 ? { ...en, linetypeScale: n } : stripKey(en, "linetypeScale")));
+                  if (!v.trim()) return applyAll((en) => stripKey(en, "linetypeScale"));
+                  return commitNumber(v, "number", (n) => applyAll((en) => (n > 0 && n !== 1 ? { ...en, linetypeScale: n } : stripKey(en, "linetypeScale"))));
+                }}
+              />
+            </Row>
+            <Row label={t("props.transparencyPct")}>
+              <TextField
+                value={transparency === null || transparency <= 0 ? "" : String(Math.round(transparency * 1000) / 10)}
+                placeholder={transparency === null ? t("props.varies") : "0"}
+                testId="prop-transparency"
+                onCommit={(v) => {
+                  const n = v.trim() === "" ? 0 : Number(v.replace("%", ""));
+                  if (Number.isFinite(n)) applyAll((en) => withTransparency(en, Math.min(100, Math.max(0, n)) / 100));
                 }}
               />
             </Row>
@@ -198,7 +215,7 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
   );
 }
 
-function stripKey(e: Entity, key: "layer" | "color" | "construction" | "linetype" | "lineweight" | "linetypeScale" | "style" | "halign" | "valign" | "widthFactor" | "oblique"): Entity {
+function stripKey(e: Entity, key: "layer" | "color" | "construction" | "linetype" | "lineweight" | "linetypeScale" | "style" | "halign" | "valign" | "widthFactor" | "oblique" | "twist"): Entity {
   const copy = { ...e } as Record<string, unknown>;
   delete copy[key];
   return copy as unknown as Entity;
@@ -377,7 +394,6 @@ function Geometry({ entity, unit }: { entity: Entity; unit: DisplayUnit }) {
               </Row>
             </>
           )}
-          <NumberRow label={t("props.transparency")} value={Math.round((entity.transparency ?? 0) * 100)} suffix="%" testId="prop-hatch-transparency" onCommit={(v) => update(withTransparency(entity, Math.max(0, Math.min(100, v)) / 100))} />
           {p.kind === "pattern" && (
             <Row label={t("props.background")}>
               <TextField value={entity.backgroundColor ?? ""} testId="prop-hatch-bg" onCommit={(v) => update(withBackground(entity, v))} />
@@ -466,6 +482,7 @@ function Geometry({ entity, unit }: { entity: Entity; unit: DisplayUnit }) {
           <LengthRow label={t("props.width")} value={entity.width} unit={unit} testId="prop-width" onCommit={(v) => v > 0 && update({ ...entity, width: v })} />
           <LengthRow label={t("common.height")} value={entity.height} unit={unit} testId="prop-height" onCommit={(v) => v > 0 && update({ ...entity, height: v })} />
           <NumberRow label={t("props.viewportScale")} value={entity.scale} testId="prop-vp-scale" onCommit={(v) => v > 0 && update({ ...entity, scale: v })} />
+          <NumberRow label={t("props.viewportTwist")} value={((entity.twist ?? 0) * 180) / Math.PI} suffix="°" testId="prop-vp-twist" onCommit={(v) => update(v % 360 ? { ...entity, twist: (v * Math.PI) / 180 } : stripKey(entity, "twist"))} />
           <Row label={t("props.locked")}>
             <input type="checkbox" checked={!!entity.locked} data-testid="prop-vp-locked" onChange={(ev) => update(ev.target.checked ? { ...entity, locked: true } : (({ locked: _l, ...rest }) => rest)(entity))} />
           </Row>
@@ -680,10 +697,7 @@ function CustomBlockParams({ entities, applyAll }: { entities: Entity[]; applyAl
               <TextField
                 value={String(f.control === "angle" ? deg(Number(f.value)) : round(Number(f.value)))}
                 testId={`prop-param-${f.key}`}
-                onCommit={(v) => {
-                  const n = Number(v.trim());
-                  if (Number.isFinite(n)) set(f.key, f.control === "angle" ? (n * Math.PI) / 180 : n);
-                }}
+                onCommit={(v) => commitNumber(v, f.control === "angle" ? "degrees" : "number", (n) => set(f.key, f.control === "angle" ? (n * Math.PI) / 180 : n))}
               />
             )}
           </Row>
@@ -818,7 +832,8 @@ function PolylineGeometry({ entity, unit }: { entity: PolylineEntity; unit: Disp
   const [cutter, setCutter] = useState("6");
   const [reliefNote, setReliefNote] = useState<string | null>(null);
   const relieve = (style: ReliefStyle) => {
-    const diameter = Number(cutter) / factorFromMm(unit);
+    const typed = typedNumber(cutter, "length", paramEnv(doc.records(PARAMS_TABLE)), 1 / factorFromMm(unit));
+    const diameter = typed.ok ? typed.value : 0;
     if (!(diameter > 0)) return setReliefNote(t("props.cutterFirst"));
     const r = relieveCorners(entity, diameter / 2, style);
     if (r.relieved) update(r.entity);
@@ -1042,8 +1057,8 @@ function ToleranceFrame({ dim }: { dim: DimensionEntity }) {
           placeholder={t("props.fromStyle", { value: styleHeight })}
           testId="prop-fcf-height"
           onCommit={(v) => {
-            const n = v.trim() === "" ? null : Number(v);
-            update(toleranceWithTextHeight(dim, n !== null && Number.isFinite(n) && n > 0 ? n : null));
+            if (!v.trim()) return update(toleranceWithTextHeight(dim, null));
+            return commitNumber(v, "number", (n) => update(toleranceWithTextHeight(dim, n > 0 ? n : null)));
           }}
         />
       </Row>
@@ -1167,23 +1182,37 @@ function ReadRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-/** A text field that commits on Enter/blur and reverts on Escape, re-syncing when the value changes underneath it. */
-export function TextField({ value, onCommit, testId, placeholder }: { value: string; onCommit: (v: string) => void; testId?: string; placeholder?: string }) {
+/** What a numeric field does with typed text: `apply` gets the number an expression comes to, or the reason it is none comes back. */
+function commitNumber(text: string, kind: TypedNumberKind, apply: (n: number) => void, unit: DisplayUnit = "mm"): string | void {
+  // Feet and inches (2'6") are a way of writing a length, not an expression.
+  const written = kind === "length" ? parseLength(text, unit) : null;
+  const r = written !== null ? { ok: true as const, value: written } : typedNumber(text, kind, paramEnv(doc.records(PARAMS_TABLE)), 1 / factorFromMm(unit));
+  if (!r.ok) return coreText(r.error);
+  apply(r.value);
+}
+
+/** A text field that commits on Enter/blur and reverts on Escape, re-syncing when the value changes underneath it. A text returned by `onCommit` is the reason it was refused: the field keeps the draft, marked. */
+export function TextField({ value, onCommit, testId, placeholder }: { value: string; onCommit: (v: string) => string | void; testId?: string; placeholder?: string }) {
   const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    setDraft(value);
+    setError("");
+  }, [value]);
   return (
     <input
       className="propspanel-input"
       value={draft}
+      title={error || undefined}
+      aria-invalid={error ? true : undefined}
       placeholder={placeholder}
       data-testid={testId}
       spellCheck={false}
       onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => draft !== value && onCommit(draft)}
+      onBlur={() => setError(draft === value ? "" : onCommit(draft) || "")}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
-          if (draft !== value) onCommit(draft);
-          (e.target as HTMLInputElement).blur();
+          (e.target as HTMLInputElement).blur(); // commits
         } else if (e.key === "Escape") {
           setDraft(value);
           (e.target as HTMLInputElement).blur();
@@ -1207,10 +1236,7 @@ function LengthRow({ label, value, unit, onCommit, testId }: { label: string; va
       <TextField
         value={shown}
         testId={testId}
-        onCommit={(v) => {
-          const w = parseLength(v, unit);
-          if (w !== null) onCommit(w);
-        }}
+        onCommit={(v) => commitNumber(v, "length", onCommit, unit)}
       />
     </Row>
   );
@@ -1222,10 +1248,7 @@ function NumberRow({ label, value, suffix, onCommit, testId }: { label: string; 
       <TextField
         value={String(round(value))}
         testId={testId}
-        onCommit={(v) => {
-          const n = Number(v.trim());
-          if (Number.isFinite(n)) onCommit(n);
-        }}
+        onCommit={(v) => commitNumber(v, suffix === "°" ? "degrees" : "number", onCommit)}
       />
     </Row>
   );
@@ -1238,18 +1261,12 @@ function PointRow({ label, p, unit, onCommit, testId }: { label: string; p: { x:
       <TextField
         value={String(round(p.x * f))}
         testId={testId ? `${testId}-x` : undefined}
-        onCommit={(v) => {
-          const w = parseLength(v, unit);
-          if (w !== null) onCommit({ x: w, y: p.y });
-        }}
+        onCommit={(v) => commitNumber(v, "length", (x) => onCommit({ x, y: p.y }), unit)}
       />
       <TextField
         value={String(round(p.y * f))}
         testId={testId ? `${testId}-y` : undefined}
-        onCommit={(v) => {
-          const w = parseLength(v, unit);
-          if (w !== null) onCommit({ x: p.x, y: w });
-        }}
+        onCommit={(v) => commitNumber(v, "length", (y) => onCommit({ x: p.x, y }), unit)}
       />
     </Row>
   );
@@ -1257,12 +1274,6 @@ function PointRow({ label, p, unit, onCommit, testId }: { label: string; p: { x:
 
 function fmtPoint(p: { x: number; y: number }, unit: DisplayUnit): string {
   return `${formatLength(p.x, unit)}, ${formatLength(p.y, unit)}`;
-}
-
-function withTransparency(h: HatchEntity, value: number): HatchEntity {
-  const { transparency: _was, ...rest } = h;
-  void _was;
-  return value > 0 ? { ...rest, transparency: value } : rest;
 }
 
 function withBackground(h: HatchEntity, color: string): HatchEntity {

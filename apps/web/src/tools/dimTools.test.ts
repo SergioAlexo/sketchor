@@ -128,6 +128,44 @@ describe("DimTool", () => {
     expect(s.added()).toHaveLength(2);
     expect(s.commits()).toBe(1);
   });
+
+  const press = (s: ReturnType<typeof setup>, t: DimTool, key: string) => t.key(s.ctx, { key } as KeyboardEvent);
+
+  it("qdim: shows the objects picked so far, and Esc drops them", () => {
+    const s = setup([line("a", 0, 0, 10, 0), line("b", 10, 0, 25, 0)]);
+    const t = tool("qdim");
+    s.click(t, { x: 5, y: 0 });
+    s.click(t, { x: 20, y: 0 });
+    expect(t.preview(s.ctx, null).map((e) => e.type)).toEqual(["line", "line"]);
+    t.cancel();
+    expect(t.busy()).toBe(false);
+    expect(t.preview(s.ctx, { x: 0, y: 0 })).toEqual([]);
+  });
+
+  it("qdim: S staggers, D takes a datum point and leaves nothing behind for the next run", () => {
+    const s = setup([line("a", 0, 0, 10, 0), line("b", 10, 0, 25, 0), line("c", 25, 0, 40, 0)], ["a", "b", "c"]);
+    const t = tool("qdim");
+    s.click(t, { x: 0, y: 0 });
+    expect(press(s, t, "s")).toBe(true);
+    expect(t.preview(s.ctx, { x: 12, y: -10 })).toHaveLength(2);
+    expect(press(s, t, "d")).toBe(true);
+    s.click(t, { x: 25, y: 0 });
+    s.click(t, { x: 12, y: -10 });
+    expect(s.added().map((d) => [d.defPoints[0].x, d.defPoints[1].x])).toEqual([[25, 10], [25, 40], [25, 0]]);
+    s.click(t, { x: 0, y: 0 });
+    expect(t.preview(s.ctx, { x: 12, y: -10 }).map((d) => (d as DimensionEntity).defPoints[0].x)).toEqual([0, 0, 0]);
+  });
+
+  it("three-point angles and ordinates keep what they were clicked on, so they can drive", () => {
+    const s = setup([line("a", 0, 0, 10, 0), line("b", 0, 0, 0, 10)]);
+    const t = tool("angular");
+    t.pick(s.ctx, { point: { x: 0, y: 0 }, world: { x: 0, y: 0 }, snap: { kind: "endpoint" }, shiftKey: false, altKey: false } as unknown as Pick);
+    for (const p of [{ x: 10, y: 0 }, { x: 0, y: 10 }, { x: 4, y: 4 }]) s.click(t, p);
+    const o = tool("ordinate");
+    s.click(o, { x: 10, y: 0 });
+    s.click(o, { x: 10, y: 8 });
+    expect(s.added().map((d) => d.refs?.map((r) => r && `${r.entityId}.${r.point}`))).toEqual([["a.a", "a.b", "b.b", null], ["a.a", "a.b", null]]);
+  });
 });
 
 describe("DimTool: centre marks and centrelines (D-07)", () => {

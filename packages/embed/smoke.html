@@ -113,6 +113,7 @@
           record(false, name, e?.message ?? String(e));
         }
       };
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
       const nextEvent = (el, type, ms = 15000) => new Promise((res, rej) => {
         const t = setTimeout(() => rej(new Error(`no ${type} event within ${ms} ms`)), ms);
@@ -477,8 +478,25 @@
         const bytes = obj();
         bytes[bytes.length - 1] = 10; // keep content identical across both loads
         const first = await loadInto(el, bytes, "c.obj");
+        await sleep(600); // the entry is written when the page is idle
         const second = await loadInto(el, bytes, "c.obj");
         assert(second.cached === true, `first cached=${first.cached}, second cached=${second.cached}`);
+      });
+
+      await check("a large drawing comes from the cache the second time, under its new name; a small one is not kept", async () => {
+        const el = view({ motion: "none" });
+        const lines = Array.from({ length: 4000 }, (_, i) => `0\nLINE\n8\nL${i % 5}\n10\n${i}\n20\n0\n11\n${i}\n21\n${50 + (i % 7)}\n`).join("");
+        const big = new TextEncoder().encode(`0\nSECTION\n2\nENTITIES\n${lines}0\nENDSEC\n0\nEOF\n`);
+        const first = await loadInto(el, big, "a.dxf");
+        await sleep(1500);
+        const second = await loadInto(el, big, "b.dxf");
+        assert(!first.cached && second.cached, `first cached=${first.cached}, second cached=${second.cached}`);
+        assert(second.entities === first.entities && second.name === "b.dxf", JSON.stringify(second));
+        assert(inked(el) > 0, "nothing drawn from the cached drawing");
+        const small = new TextEncoder().encode("0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n11\n9\n21\n9\n0\nENDSEC\n0\nEOF\n");
+        await loadInto(el, small, "s.dxf");
+        await sleep(600);
+        assert((await loadInto(el, small, "s.dxf")).cached === false, "a small drawing was kept");
       });
 
       await check("auto-upgrade turns a marked link into a preview", async () => {

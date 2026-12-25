@@ -9,6 +9,7 @@ import { initFirstOpenDemo } from "./demo/firstOpen";
 import { initOpenFromUrl } from "./io/openFromUrl";
 import { initThemeFromUrl } from "./theme/themeFromUrl";
 import { installPluginDevHandle, loadFirstPartyPlugins, loadInstalledPlugins } from "./plugins";
+import { whileStarting } from "./plugins/host/registries";
 import { loadStoredFonts } from "./textstyles/fontStore";
 import { initAndroid } from "./android/androidBridge";
 import "./styles.css";
@@ -43,8 +44,7 @@ initMetrics();
 // the command palette and the export menu), and keep the console dev handle
 // (window.sketchorPlugins) for the sandbox/pattern acceptance checks.
 installPluginDevHandle();
-void loadFirstPartyPlugins();
-void loadInstalledPlugins();
+whileStarting(Promise.all([loadFirstPartyPlugins(), loadInstalledPlugins()]));
 
 // Web build, first open: show the built-in showcase drawing (?demo forces, ?blank skips).
 initFirstOpenDemo();

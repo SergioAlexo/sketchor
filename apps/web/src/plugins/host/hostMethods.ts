@@ -14,6 +14,7 @@ import {
 import { bus, doc, openNamedTab, useApp } from "../../state/store";
 import { factorFromMm, type DisplayUnit } from "../../units";
 import { hidePanel, isPanelOpen, onPanelsChange, postToPanel, showPanel, subscribeToPanel } from "./uiManager";
+import { runHandoff } from "./registries";
 import { printHtml } from "../../print/printHtml";
 import { listDirectory, readPickedFile, type DirHandleLike } from "./pickedFolder";
 import {
@@ -272,6 +273,10 @@ export async function dispatchCall(ctx: HostContext, method: string, args: unkno
       prunePluginHighlightsWithPanels();
       // With its panel closed a plugin has nothing on screen to explain markers, so it can't place any.
       useApp.getState().setPluginHighlight(ctx.pluginId, isPanelOpen(ctx.pluginId) ? sanitizeHighlightMarks(args[0]) : []);
+      return undefined;
+
+    case "commands.run":
+      await runHandoff(String(args[0]), args[1]);
       return undefined;
 
     case "app.displayUnit":

@@ -262,6 +262,10 @@ const plugin: PluginModule = {
           await sketchor.app.fitDrawing();
           return;
         }
+        case "send-to-load":
+          await sketchor.commands.run("truck-nesting.receive-pallets", plan);
+          say("Plan sent to the Truck Load Planner.");
+          return;
         case "group-scene":
           await applyScene({ type: "group" });
           return;

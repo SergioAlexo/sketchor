@@ -142,7 +142,7 @@ describe("asNewDriving (Sketch mode)", () => {
 
   it("leaves a dimension that cannot drive as it is, without a note", () => {
     const { doc } = sketch();
-    const r = asNewDriving(hdim({ kind: "ordinate" }), doc.all(), doc.solverConstraints());
+    const r = asNewDriving(hdim({ kind: "ordinate", refs: undefined }), doc.all(), doc.solverConstraints());
     expect(r.dim.driving).toBe(false);
     expect(r.note).toBeUndefined();
   });

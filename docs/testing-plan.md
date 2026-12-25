@@ -327,9 +327,9 @@ All in `packages/core/src`.
 - **Not in CI**: the Tauri shell and `dxf-thumbnailer` (Windows), the Quick Look
   extension (macOS, Swift), and the DXF audit (`npm run dxf:audit`, needs
   Python and ezdxf).
-- **No component tests**: the `.tsx` files, `state/store.ts` itself (a
-  module-level singleton that is awkward to reset), `uiManager.ts` and most of
-  `io/drawingFile.ts`. When something in them deserves a test, move it into a
+- **No component tests**: most `.tsx` files. Tabs (`state/sessions.test.ts`),
+  the save path (`io/drawingFile.test.ts`) and plugin panels
+  (`plugins/host/uiManager.test.ts`) are covered since 2026-12-25. When something in them deserves a test, move it into a
   pure module first, as `state/` already did.
 - **Wall-clock limits** in a few performance tests (`hatch/perf`,
   `projection/hiddenLines`, `mesh/decimate`) are generous, but they are the ones

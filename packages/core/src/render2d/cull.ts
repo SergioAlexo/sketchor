@@ -2,7 +2,7 @@ import { kindBounds } from "../kinds/registry";
 import type { Entity } from "../entities";
 import type { Point } from "../geometry";
 import { isPlainStroke, plainStrokeBounds } from "./strokeBatch";
-import type { View } from "./view";
+import { screenToWorld, type View } from "./view";
 
 /** The world rectangle a `width` x `height` canvas shows, grown by `padPx` screen pixels on every side. */
 export interface WorldRect {
@@ -13,6 +13,12 @@ export interface WorldRect {
 }
 
 export function viewWorldRect(view: View, width: number, height: number, padPx: number): WorldRect {
+  if (view.rot) {
+    const at = [[-padPx, -padPx], [width + padPx, -padPx], [width + padPx, height + padPx], [-padPx, height + padPx]].map(([x, y]) => screenToWorld(view, { x, y }));
+    const xs = at.map((p) => p.x);
+    const ys = at.map((p) => p.y);
+    return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
+  }
   return {
     minX: (-padPx - view.ox) / view.scale,
     maxX: (width + padPx - view.ox) / view.scale,

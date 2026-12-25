@@ -141,16 +141,19 @@ export function dimOfTwoLines(l1: LineEntity, l2: LineEntity, placement: Point, 
   return base("aligned", [m, foot, placement], o);
 }
 
+/** `refs` as an entity field, padded for the placement point; nothing when no point is attached. */
+const attached = (refs?: readonly (PointRef | null)[]): Partial<DimensionEntity> => (refs?.some(Boolean) ? { refs: [...refs, null] } : {});
+
 /** Angle at `vertex` between the rays to p1 and p2, arc through `placement`. */
-export function dimAngle3(vertex: Point, p1: Point, p2: Point, placement: Point, o: DimBuildOptions = {}): DimensionEntity {
-  return base("angular3p", [vertex, p1, p2, placement], o);
+export function dimAngle3(vertex: Point, p1: Point, p2: Point, placement: Point, o: DimBuildOptions = {}, refs?: readonly (PointRef | null)[]): DimensionEntity {
+  return base("angular3p", [vertex, p1, p2, placement], o, attached(refs));
 }
 
 /** Ordinate from `origin`: with no axis given, a leader running up/down reads X and one running sideways reads Y. */
-export function dimOrdinate(origin: Point, feature: Point, leaderEnd: Point, axis?: "x" | "y", o: DimBuildOptions = {}): DimensionEntity {
+export function dimOrdinate(origin: Point, feature: Point, leaderEnd: Point, axis?: "x" | "y", o: DimBuildOptions = {}, refs?: readonly (PointRef | null)[]): DimensionEntity {
   const d = sub(leaderEnd, feature);
   const ax = axis ?? (Math.abs(d.y) >= Math.abs(d.x) ? "x" : "y");
-  return base("ordinate", [origin, feature, leaderEnd], o, { axis: ax });
+  return base("ordinate", [origin, feature, leaderEnd], o, { axis: ax, ...attached(refs) });
 }
 
 /* --------------------- baseline / continue / quick dimension --------------------- */
@@ -194,14 +197,22 @@ export function chainDimension(
   return out;
 }
 
-export type QDimMode = "continued" | "baseline" | "ordinate";
+export type QDimMode = "continued" | "baseline" | "ordinate" | "staggered";
+
+/** The point baseline and ordinate chains measure from, when it is not the selection's first. */
+export interface QDimDatum {
+  p: Point;
+  ref?: PointRef | null;
+}
 
 /**
  * QDIM: the selection plus a placement point give a chain of linear
  * dimensions across the selection's vertices. `orientation` "auto" measures X
  * (horizontal) when the placement is above/below the selection and Y when it
  * is beside it. Circles and arcs in the selection get diameter / radius
- * dimensions instead.
+ * dimensions instead. `staggered` nests the dimensions around the middle,
+ * widest outermost; an odd point out splits the innermost one in two, so every
+ * vertex is dimensioned.
  */
 export function quickDimension(
   entities: Entity[],
@@ -210,6 +221,7 @@ export function quickDimension(
   spacing: number,
   orientation: "horizontal" | "vertical" | "auto" = "auto",
   o: DimBuildOptions = {},
+  datum?: QDimDatum | null,
 ): DimensionEntity[] {
   const out: DimensionEntity[] = [];
   for (const c of entities) {
@@ -223,7 +235,7 @@ export function quickDimension(
     else if (e.type === "polyline") e.points.forEach((p, i) => owners.push({ p, ref: { entityId: e.id, point: "vertex", index: i } }));
     else if (e.type === "point") owners.push({ p: e.p, ref: { entityId: e.id, point: "a" } });
   }
-  if (owners.length < 2) return out;
+  if (owners.length < (datum && mode !== "continued" && mode !== "staggered" ? 1 : 2)) return out;
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   for (const { p } of owners) {
     minX = Math.min(minX, p.x);
@@ -238,21 +250,41 @@ export function quickDimension(
   const sorted = owners.slice().sort((a, b) => key(a.p) - key(b.p));
   const uniq: typeof owners = [];
   for (const s of sorted) if (!uniq.length || Math.abs(key(s.p) - key(uniq[uniq.length - 1].p)) > 1e-9) uniq.push(s);
-  if (uniq.length < 2) return out;
+  const from = mode === "baseline" || mode === "ordinate" ? datum : null;
+  if (uniq.length < (from ? 1 : 2)) return out;
   const angle = horizontal ? 0 : Math.PI / 2;
   const side = (horizontal ? placement.y >= (minY + maxY) / 2 : placement.x >= (minX + maxX) / 2) ? 1 : -1;
   const lineAt = (step: number): Point => (horizontal ? { x: uniq[0].p.x, y: placement.y + side * step } : { x: placement.x + side * step, y: uniq[0].p.y });
-  const first = uniq[0];
-  for (let i = 1; i < uniq.length; i++) {
-    const b = uniq[i];
-    if (mode === "ordinate") {
-      out.push(dimOrdinate(first.p, b.p, horizontal ? { x: b.p.x, y: placement.y } : { x: placement.x, y: b.p.y }, horizontal ? "x" : "y", o));
-      continue;
+  type End = { p: Point; ref: PointRef | null };
+  const linear = (a: End, b: End, step: number): void => {
+    out.push(base("linear", [a.p, b.p, lineAt(step)], o, { angle, refs: [a.ref, b.ref, null] }));
+  };
+  if (mode === "staggered") {
+    const pairs = Math.floor(uniq.length / 2);
+    const middle = uniq.length % 2 ? pairs : -1;
+    for (let k = 0; k < pairs; k++) {
+      const a = uniq[pairs - 1 - k];
+      const b = uniq[uniq.length - pairs + k];
+      if (k === 0 && middle >= 0) {
+        linear(a, uniq[middle], 0);
+        linear(uniq[middle], b, 0);
+      } else linear(a, b, k * spacing);
     }
-    const a = mode === "continued" ? uniq[i - 1] : first;
-    const loc = mode === "baseline" ? lineAt((i - 1) * spacing) : lineAt(0);
-    out.push(base("linear", [a.p, b.p, loc], o, { angle, refs: [a.ref, b.ref, null] }));
+    return out;
   }
+  if (mode === "continued") {
+    for (let i = 1; i < uniq.length; i++) linear(uniq[i - 1], uniq[i], 0);
+    return out;
+  }
+  const first: End = from ? { p: from.p, ref: from.ref ?? null } : uniq[0];
+  // Out from the datum on either side, the nearest on the innermost line.
+  const rest = uniq
+    .filter((b) => Math.abs(key(b.p) - key(first.p)) > 1e-9)
+    .sort((a, b) => Math.abs(key(a.p) - key(first.p)) - Math.abs(key(b.p) - key(first.p)));
+  rest.forEach((b, i) => {
+    if (mode === "ordinate") out.push(dimOrdinate(first.p, b.p, horizontal ? { x: b.p.x, y: placement.y } : { x: placement.x, y: b.p.y }, horizontal ? "x" : "y", o, [first.ref, b.ref]));
+    else linear(first, b, i * spacing);
+  });
   return out;
 }
 

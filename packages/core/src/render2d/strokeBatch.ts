@@ -11,8 +11,9 @@ import type { View } from "./view";
  * entities that look the same (colour, width, dashes, alpha) share a path. Paint order is kept: see {@link StrokeBatcher}.
  */
 
-/** The kinds that are one stroke in one style and nothing else (no text, no fill of their own, no nested parts). */
+/** The kinds that are one stroke in one style and nothing else (opaque, no text, no fill of their own, no nested parts). */
 export function isPlainStroke(e: Entity): boolean {
+  if (e.transparency !== undefined && e.transparency > 0) return false;
   switch (e.type) {
     case "line":
       return !e.infinite;

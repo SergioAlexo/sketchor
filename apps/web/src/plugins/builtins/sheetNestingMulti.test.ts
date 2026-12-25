@@ -66,7 +66,7 @@ async function startPlugin() {
     },
     selection: { onChange: async () => noop, read: async () => canvas.selection },
     document: {
-      read: async () => ({ entities: canvas.entities }),
+      read: async () => ({ entities: canvas.entities, constraints: [] }),
       onChange: async (fn: typeof onDoc) => {
         onDoc = fn;
         return noop;

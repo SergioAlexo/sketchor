@@ -27,6 +27,7 @@ import {
   type LayoutRecord,
   type ViewportEntity,
   viewportOutline,
+  viewportModelWindow,
   viewportShowsLayer,
   annotatedFor,
   annotationViewOf,
@@ -35,13 +36,13 @@ import {
 } from "@sketchor/core";
 import { drawSheet, viewportScreenView } from "./sheetRender";
 import type { MeasureResult } from "../state/store";
-import { gridStep, worldToScreen, type View } from "./view";
+import { gridStep, turnCanvas, worldToScreen, type View } from "./view";
 import { classifyForView, regionWorthDrawing, viewWorldRect, type WorldRect } from "./cull";
 import type { Snap } from "./snapping";
 import { useGpuDrawing } from "./gpu/gpuDrawing";
-import { canvasStages, strokeColors } from "./gpu/strokeColors";
+import { canvasStages, strokeColors, tintedOnGpu } from "./gpu/strokeColors";
 import { getCachedImage } from "./imageCache";
-import { beginHatchFrame } from "./hatchRender";
+import { beginHatchFrame, noteHatchTinted } from "./hatchRender";
 import { span, withActiveDocument } from "@sketchor/core";
 import { PROPOSAL_STYLE } from "../assistant/assistantUi";
 import { t } from "../i18n";
@@ -436,16 +437,17 @@ function drawProposal(ctx: CanvasRenderingContext2D, view: View, { diff, result 
  */
 function beginGpuStrokes(ctx: CanvasRenderingContext2D, view: View, width: number, height: number, list: DisplayList, ui: RenderUiState): { left: (readonly number[])[]; paint: (stage: number) => void } | null {
   const layer = useGpuDrawing.getState().layer;
-  const buffers = layer?.buffersFor(list, view);
+  const buffers = layer?.buffersFor(list, view, ui.lockedLayers);
   if (!layer || !buffers) return null;
   const special = [...ui.selection, ui.referenceEdgeId, ui.hoverId];
   const colors = strokeColors(ctx, list, { ink: COLORS.entity, hidden: ui.hiddenLayers, locked: ui.lockedLayers, special, tint: (id) => dofColour(ui, id), tinted: ui.dofStates });
   if (!layer.begin(buffers, colors, view, width, height, ctx.getTransform().a, 1.5)) return null;
   const rect = viewWorldRect(view, width, height, 4);
+  if (tintedOnGpu(list, buffers, view.scale, ui.hiddenLayers, rect)) noteHatchTinted();
   return {
     left: canvasStages(list, buffers, special),
     paint: (stage) => {
-      const image = layer.stage(buffers, stage, rect);
+      const image = layer.stage(buffers, stage, rect, view.scale);
       if (!image) return;
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -461,7 +463,6 @@ function beginGpuStrokes(ctx: CanvasRenderingContext2D, view: View, width: numbe
  * linetype overrides applied. `active` (MSPACE) also shows selection and handles.
  */
 function drawViewportContents(ctx: CanvasRenderingContext2D, paper: View, doc: SketchDocument, vp: ViewportEntity, ui: RenderUiState, active: boolean): void {
-  const mv = viewportScreenView(paper, vp);
   const outline = viewportOutline(vp).map((p) => worldToScreen(paper, p));
   ctx.save();
   ctx.beginPath();
@@ -469,15 +470,13 @@ function drawViewportContents(ctx: CanvasRenderingContext2D, paper: View, doc: S
   ctx.closePath();
   ctx.clip();
   const ltscale = doc.settings.ltscale ?? 1;
-  const a = worldToScreen(paper, { x: vp.center.x - vp.width / 2, y: vp.center.y + vp.height / 2 });
-  // Culling: the window's model rectangle, via the same screen mapping.
-  const minX = (a.x - mv.ox) / mv.scale;
-  const maxX = (a.x + vp.width * paper.scale - mv.ox) / mv.scale;
-  const maxY = (mv.oy - a.y) / mv.scale;
-  const minY = (mv.oy - (a.y + vp.height * paper.scale)) / mv.scale;
+  // L-07: a twisted window turns the canvas, so everything below draws in a plain view.
+  const { view: mv, width, height } = turnCanvas(ctx, viewportScreenView(paper, vp), ctx.canvas.width, ctx.canvas.height);
+  // Culling: the window's model rectangle.
+  const { minX, minY, maxX, maxY } = viewportModelWindow(vp);
   // L-05: annotative objects take the window's own annotation scale; unsupported ones are hidden (unless ANNOALLVISIBLE is on).
   const annoScale = viewportAnnotationScale(vp);
-  const batch = new StrokeBatcher(ctx, mv, ctx.canvas.width, ctx.canvas.height);
+  const batch = new StrokeBatcher(ctx, mv, width, height);
   for (const raw of inDrawOrder(doc.all())) {
     if (spaceOf(raw)) continue;
     const layer = layerOf(raw);
@@ -600,13 +599,15 @@ function drawGroupHandle(
   gh: { bounds: Bounds; pivot: Point },
 ): void {
   const bb = gh.bounds;
-  const topLeft = worldToScreen(view, { x: bb.minX, y: bb.maxY });
-  const bottomRight = worldToScreen(view, { x: bb.maxX, y: bb.minY });
+  const corners = [{ x: bb.minX, y: bb.maxY }, { x: bb.maxX, y: bb.maxY }, { x: bb.maxX, y: bb.minY }, { x: bb.minX, y: bb.minY }].map((p) => worldToScreen(view, p));
 
   ctx.strokeStyle = COLORS.selected;
   ctx.lineWidth = 1;
   ctx.setLineDash([5, 4]);
-  ctx.strokeRect(topLeft.x, topLeft.y, bottomRight.x - topLeft.x, bottomRight.y - topLeft.y);
+  ctx.beginPath();
+  corners.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+  ctx.closePath();
+  ctx.stroke();
   ctx.setLineDash([]);
 
   const topCenter = worldToScreen(view, { x: (bb.minX + bb.maxX) / 2, y: bb.maxY });

@@ -17,6 +17,7 @@ import {
   type TrailerProfile,
   type ValidationFinding,
 } from "@sketchor/plugin-truck-nesting";
+import { addPalletPlanToLoad, hasPalletDrawing } from "@sketchor/plugin-pallet-planning";
 import {
   drawEntitiesToPdf,
   entitiesToSvgDocument,
@@ -257,7 +258,9 @@ const plugin: PluginModule = {
     /** Shows an error in the panel, which translates it: a new text needs a pattern in `plannerI18n/en.ts`. */
     const fail = (text: string) => void sketchor.ui.postMessage({ type: "error", message: text });
 
-    const pushInit = () => void sketchor.ui.postMessage({ type: "init", state, unit, palette: ORDER_COLORS });
+    /** What a pallet plan just changed in the load. Kept until the user does something: a panel that was closed only asks once it has loaded. */
+    let notice = "";
+    const pushInit = () => void sketchor.ui.postMessage({ type: "init", state, unit, palette: ORDER_COLORS, notice });
 
     void sketchor.app.onDisplayUnitChange((info) => {
       unit = info;
@@ -266,6 +269,22 @@ const plugin: PluginModule = {
 
     sketchor.commands.register("truck-nesting.open", () => {
       void sketchor.ui.show(PANEL_HTML, { title: "Load Plan", width: 400, height: 640 });
+      pushInit();
+    });
+
+    // The Pallet Size Generator's "Send to load planner". `input` is another plugin's word, so it goes through the plan parser.
+    sketchor.commands.register("truck-nesting.receive-pallets", async ({ input }) => {
+      const free = (used: string[]) => ORDER_COLORS.find((c) => !used.includes(c)) ?? ORDER_COLORS[used.length % ORDER_COLORS.length]!;
+      const load = addPalletPlanToLoad(input, state.orders, free);
+      state = { ...state, orders: load.orders };
+      await sketchor.storage.set(STORAGE_KEY, state).catch(() => undefined);
+      const say = (text: string) => text; // marks the texts for the translation check (plannerI18n.test.ts)
+      notice = [
+        say(`Pallet plan received: ${load.pallets} pallet${load.pallets === 1 ? "" : "s"}, ${load.added} new drop${load.added === 1 ? "" : "s"}, ${load.updated} updated.`),
+        ...(load.added ? [say("Set the city of each new drop, drag the drops into load order, then Auto-nest.")] : []),
+        ...(load.kept ? [say(`${load.kept} pallet row${load.kept === 1 ? "" : "s"} entered by hand kept in the updated drops - delete any the plan replaces.`)] : []),
+      ].join("\n");
+      await sketchor.ui.show(PANEL_HTML, { title: "Load Plan", width: 400, height: 640 });
       pushInit();
     });
 
@@ -281,6 +300,7 @@ const plugin: PluginModule = {
         return;
       }
       if (msg.type === "persist") {
+        notice = "";
         state = asState(msg.state);
         await sketchor.storage.set(STORAGE_KEY, state).catch(() => undefined);
         return;
@@ -309,7 +329,13 @@ const plugin: PluginModule = {
         try {
           const result: NestResult = nestByOrders(trailer, orders, { palletMargin });
           const findings: ValidationFinding[] = validateNest(result);
-          const model = await sketchor.document.read();
+          let model = await sketchor.document.read();
+          const ownTab = hasPalletDrawing(model);
+          if (ownTab) {
+            // Both drawings start at the origin: the trailer would lie on top of the products.
+            await sketchor.app.openDocumentTab("Load plan");
+            model = await sketchor.document.read();
+          }
           await sketchor.document.apply([
             ...clearPreviousLayout(model),
             ...buildNestLayout(result, {
@@ -320,6 +346,7 @@ const plugin: PluginModule = {
               findings,
             }),
           ]);
+          if (ownTab) await sketchor.app.fitDrawing();
           lastResult = result;
           lastFindings = findings;
           void sketchor.ui.postMessage({ type: "result", result, findings });
@@ -1271,6 +1298,7 @@ export const PANEL_HTML = `<!doctype html>
         const box = $("results");
         shown = m;
         if (m.type === "cleared") { setNested(false); box.innerHTML = "<div class='muted'>" + te("cleared") + "</div>"; return; }
+        if (m.type === "notice") { box.innerHTML = m.message.split("\\n").map((x) => "<div class='f info'>" + esc(tm(x)) + "</div>").join(""); return; }
         if (m.type === "error") { box.innerHTML = "<div class='f error'>" + esc(tm(m.message)) + "</div>"; return; }
         setNested(true);
         const r = m.result;
@@ -1322,6 +1350,7 @@ export const PANEL_HTML = `<!doctype html>
           renderTrailer();
           renderOrders();
           if (!$("presets").hidden) renderPresets();
+          if (m.notice) renderResult({ type: "notice", message: m.notice });
           return;
         }
         if (m.type === "folder") {

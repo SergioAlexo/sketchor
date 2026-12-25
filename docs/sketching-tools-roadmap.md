@@ -15,6 +15,9 @@ why it never got ticked off here.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-25 | **T-46** rename | Renaming a variable rewrites every expression that uses it (variables, dimensions, constraints, patterns, formula curves, configurations, title-block fields) in one undo step. |
+| 2026-12-25 | **T-42** ordinates | Ordinate dimensions drive geometry and 3-point angles attach to it. Driving an ordinate can also move the origin's geometry unless that is fixed. |
+| 2026-12-25 | **T-45** fields | Numeric Properties fields and held rotations accept expressions; bad input is marked. |
 | 2026-12-24 | **T-27** end grips | Line and arc end grips have a menu: Stretch, Lengthen (typed total, +5 or %) and Radius for arcs. |
 | 2026-12-24 | **T-46** expressions | Pattern counts, spacings and sweep accept expressions of variables and follow them (counts round down; a failing expression keeps the last value). Renaming a variable does not rewrite them. |
 | 2026-12-24 | C-06, SK-01, SK-15 | Spline takes a typed fit tolerance and `T` sets its end directions; the dimension value box says when Enter scales the whole sketch; a rounded rectangle drawn in Sketch mode keeps its radius and tangency. |

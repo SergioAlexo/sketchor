@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
-import { BUILTIN_THEMES, DEFAULT_DARK, DEFAULT_LIGHT, resolveTheme } from "@sketchor/core";
-import { effectiveSetting, nativeScheme, resolveMode, useTheme } from "./themeStore";
+import { describe, expect, it, vi } from "vitest";
+import { BUILTIN_THEMES, contrastRatio, DEFAULT_DARK, DEFAULT_LIGHT, resolveTheme } from "@sketchor/core";
+import { automaticColour, effectiveSetting, nativeScheme, pairFor, resolveMode, useTheme } from "./themeStore";
 
 /**
  * Z-03: the theme store is the one place a mode picks real tokens and pushes
@@ -73,7 +73,7 @@ describe("effectiveSetting + pairing (TH-03)", () => {
     useTheme.getState().setSetting("dark");
     expect(useTheme.getState().previewing).toBeNull();
     useTheme.getState().setPair({ light: "dark" });
-    expect(JSON.parse(localStorage.getItem("sketchor.theme.pair.v1") ?? "{}")).toEqual({ dark: "dark", light: "dark" });
+    expect(JSON.parse(localStorage.getItem("sketchor.theme.pair.v1") ?? "{}")).toEqual({ light: "dark" });
     useTheme.getState().setPair({ light: "light" });
   });
 
@@ -83,6 +83,40 @@ describe("effectiveSetting + pairing (TH-03)", () => {
     expect(useTheme.getState().tokens).toEqual(DEFAULT_LIGHT);
     useTheme.getState().setPair({ dark: "dark" });
     useTheme.getState().setSetting("dark");
+  });
+});
+
+describe("the OS contrast setting (prefers-contrast)", () => {
+  it("turns an unpicked pair into High Contrast and leaves every pick alone, the plain themes included", () => {
+    expect(pairFor({}, false)).toEqual({ dark: "dark", light: "light" });
+    expect(pairFor({}, true)).toEqual({ dark: "builtin:high-contrast", light: "builtin:high-contrast" });
+    expect(pairFor({ light: "light" }, true)).toEqual({ dark: "builtin:high-contrast", light: "light" });
+    expect(pairFor({ dark: "builtin:nord", light: "builtin:paper" }, true)).toEqual({ dark: "builtin:nord", light: "builtin:paper" });
+  });
+
+  it("follows the OS live in System mode only", async () => {
+    const on = new Map<string, boolean>();
+    const listeners = new Map<string, () => void>();
+    vi.stubGlobal("matchMedia", (q: string) => ({ get matches() { return on.get(q) ?? false; }, addEventListener: (_: string, f: () => void) => listeners.set(q, f) }));
+    localStorage.clear();
+    vi.resetModules();
+    const { useTheme: fresh } = await import("./themeStore");
+    const more = "(prefers-contrast: more)";
+    const turn = (v: boolean) => { on.set(more, v); listeners.get(more)!(); };
+    expect(fresh.getState().tokens).toEqual(DEFAULT_LIGHT);
+    turn(true);
+    const high = resolveTheme(BUILTIN_THEMES.find((x) => x.id === "high-contrast")!);
+    expect(fresh.getState().tokens).toEqual(high);
+    turn(false);
+    expect(fresh.getState().tokens).toEqual(DEFAULT_LIGHT);
+    fresh.getState().setSetting("dark"); // an explicit theme stays
+    turn(true);
+    expect(fresh.getState().tokens).toEqual(DEFAULT_DARK);
+    fresh.getState().setSetting("system");
+    expect(fresh.getState().tokens).toEqual(high);
+    fresh.getState().setPair({ light: "light" }); // so does an explicit side of the pair
+    expect(fresh.getState().tokens).toEqual(DEFAULT_LIGHT);
+    vi.unstubAllGlobals();
   });
 });
 
@@ -110,6 +144,15 @@ describe("built-in themes (TH-06)", () => {
     expect(useTheme.getState().tokens.ui.bg).toBe("#2e3440");
     useTheme.getState().setPair({ dark: "dark" });
     useTheme.getState().setSetting("dark");
+  });
+});
+
+describe("automaticColour", () => {
+  it("is each shipped theme's own geometry colour, in the form a colour input accepts", () => {
+    for (const tokens of [DEFAULT_DARK, DEFAULT_LIGHT, ...BUILTIN_THEMES.map(resolveTheme)]) {
+      expect(automaticColour(tokens)).toMatch(/^#[0-9a-f]{6}$/);
+      expect(contrastRatio(automaticColour(tokens), tokens.canvas.entity)).toBeCloseTo(1, 1);
+    }
   });
 });
 

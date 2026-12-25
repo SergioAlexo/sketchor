@@ -32,6 +32,7 @@ import {
   dimEditValue,
   dimValueKind,
   drivingCheck,
+  dimTextAt,
   layoutOf,
   onHatchFillReady,
   explodeTextCommands,
@@ -130,7 +131,7 @@ import { startGpuDrawing, useGpuDrawing } from "./gpu/gpuDrawing";
 import { installHatchOffload } from "./hatchOffload";
 import { findSnap, snapMovingSelection, snapRotation, SNAP_PX, type Snap } from "./snapping";
 import { acquireLine, acquirePoint, parallelTrack, trackAlignment, trackingAngles, type TrackLine } from "./objectTracking";
-import { fitToBounds, gridStep, screenToWorld, wheelZoomFactor, worldToScreen, zoomAt, type View } from "./view";
+import { fitToBounds, gridStep, screenToWorld, viewTurnedTo, wheelZoomFactor, worldToScreen, zoomAt, type View } from "./view";
 import { getTool, type Pick, type PointerGesture, type ToolContext } from "../tools";
 import { copySelectionToClipboard, pasteFromClipboard } from "../io/clipboard";
 import { dragHeldBack, DragSolver } from "../tools/dragSolve";
@@ -421,14 +422,21 @@ export function Viewport() {
    * so zooming/panning means changing the viewport's own scale and view centre. Called at the top of every redraw
    * (every view change ends in one); the change is committed to the document, debounced, as one undoable update.
    */
+  const viewCentre = (): Point => ({ x: (canvasRef.current?.clientWidth ?? 0) / 2, y: (canvasRef.current?.clientHeight ?? 0) / 2 });
   const syncMspace = () => {
     const vp = mspaceVpRef.current;
     const paper = paperViewRef.current;
-    if (!vp || !paper) return;
+    if (!vp || !paper) {
+      // A view remembered inside a twisted window (zoom previous) must not turn the sheet.
+      if (viewRef.current.rot) viewRef.current = viewTurnedTo(viewRef.current, 0, viewCentre());
+      return;
+    }
     if (vp.locked) {
       viewRef.current = viewportScreenView(paper, vp);
       return;
     }
+    // Zoom extents and the like frame the model straight; the window's own turn goes back on about the middle (L-07).
+    if ((viewRef.current.rot ?? 0) !== (vp.twist ?? 0)) viewRef.current = viewTurnedTo(viewRef.current, vp.twist ?? 0, viewCentre());
     const next = viewportFromModelView(paper, viewRef.current, vp);
     if (Math.abs(next.scale - vp.scale) < 1e-12 * vp.scale && Math.abs(next.viewCenter.x - vp.viewCenter.x) < 1e-9 && Math.abs(next.viewCenter.y - vp.viewCenter.y) < 1e-9) return;
     mspaceVpRef.current = next;
@@ -604,7 +612,7 @@ export function Viewport() {
 
   /** D-02b: opens the value editor on a dimension, beside its text. */
   const openDimEdit = (dim: DimensionEntity) => {
-    const at = layoutOf(dim).text?.at ?? dim.defPoints[dim.defPoints.length - 1];
+    const at = dimTextAt(layoutOf(dim)) ?? dim.defPoints[dim.defPoints.length - 1];
     if (at) setDimEdit({ id: dim.id, screen: worldToScreen(viewRef.current, at) });
   };
 
@@ -974,7 +982,7 @@ export function Viewport() {
     if (!live || !paper || mspaceTimerRef.current) return;
     const stored = doc.get(live.id);
     if (!stored || stored.type !== "viewport") return;
-    if (stored.scale !== live.scale || stored.viewCenter.x !== live.viewCenter.x || stored.viewCenter.y !== live.viewCenter.y || stored.locked !== live.locked) {
+    if (stored.scale !== live.scale || stored.viewCenter.x !== live.viewCenter.x || stored.viewCenter.y !== live.viewCenter.y || stored.twist !== live.twist || stored.locked !== live.locked) {
       mspaceVpRef.current = stored;
       activeMspaceVp = stored;
       viewRef.current = viewportScreenView(paper, stored);
@@ -1723,6 +1731,13 @@ export function Viewport() {
 
   /** Runs one command-line entry and returns what to echo back. */
   const runCommand = (line: string): void => {
+    const active = getTool(useApp.getState().tool);
+    if (active?.claims?.(toolCtx, line) && active.typed?.(toolCtx, line.trim())) {
+      setCommandEcho((prev) => [...prev, { text: line, kind: "in" as const }].slice(-8));
+      syncPrompt();
+      redraw();
+      return;
+    }
     const parsed = parseCommand(line);
     // Counted like a button or a shortcut would be: the action it resolved
     // to, never the line — that can hold coordinates the user typed.

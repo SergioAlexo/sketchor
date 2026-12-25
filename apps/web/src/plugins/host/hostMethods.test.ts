@@ -11,6 +11,7 @@ vi.mock("../../state/store", () => ({
 }));
 
 import { dispatchCall, dispatchPost, dispatchSubscribe } from "./hostMethods";
+import { listActions, registerContributions, unregisterContributions } from "./registries";
 
 const a = { pluginId: "com.a.tool" };
 const b = { pluginId: "com.b.tool" };
@@ -65,4 +66,27 @@ it("refuses a method it doesn't know, and file access outside the desktop app", 
   expect(() => dispatchSubscribe(a, "nope", [], () => {})).toThrow(/nope/);
   expect(() => dispatchPost(a, "nope", [])).toThrow(/nope/);
   await expect(dispatchCall(a, "filesystem.readFile", ["/etc/passwd"])).rejects.toThrow(/desktop/);
+});
+
+describe("commands.run", () => {
+  const invoke = vi.fn(async () => undefined);
+  const manifest = { id: "com.b.tool", contributes: { commands: [{ id: "b.open", title: "Open" }, { id: "b.receive", title: "Receive", handoff: true }] } };
+  beforeEach(() => {
+    invoke.mockClear();
+    registerContributions({ invoke } as never, manifest as never);
+    return () => unregisterContributions("com.b.tool");
+  });
+
+  it("hands data to a command another plugin opened, and to no other", async () => {
+    await dispatchCall(a, "commands.run", ["b.receive", { n: 1 }]);
+    expect(invoke).toHaveBeenCalledWith("command", "b.receive", { n: 1 });
+    invoke.mockClear();
+    await expect(dispatchCall(a, "commands.run", ["b.open", {}])).rejects.toThrow(/No plugin accepts/);
+    await expect(dispatchCall(a, "commands.run", ["c.missing"])).rejects.toThrow(/No plugin accepts/);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("keeps such a command out of the palette, where there is nothing to hand it", () => {
+    expect(listActions().map((x) => x.id)).toEqual(["b.open"]);
+  });
 });

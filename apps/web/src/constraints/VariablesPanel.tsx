@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { DimensionEntity } from "@sketchor/core";
-import { activateConfiguration, captureConfiguration, configurations, matchesConfiguration, evaluateValue, paramEnv, PARAMS_TABLE, resolveParams, validateParam } from "@sketchor/core";
+import { activateConfiguration, captureConfiguration, configurations, matchesConfiguration, evaluateValue, paramEnv, PARAMS_TABLE, renameParamError, resolveParams, validateParam } from "@sketchor/core";
 import { bus, doc, useApp } from "../state/store";
 import { t } from "../i18n";
 import { coreText } from "../i18n/coreText";
@@ -15,7 +15,16 @@ import { coreText } from "../i18n/coreText";
 function ParamRow({ name, expression, comment }: { name: string; expression: string; comment?: string }) {
   const [text, setText] = useState(expression);
   const [error, setError] = useState<string | null>(null);
+  const [newName, setNewName] = useState(name);
+  const [nameError, setNameError] = useState<string | null>(null);
   const resolved = resolveParams(doc.records(PARAMS_TABLE)).get(name);
+  /** T-46: everything that reads the variable follows the new name, in one undo step. */
+  const rename = () => {
+    const to = newName.trim();
+    const err = to === name ? null : renameParamError(doc, name, to);
+    setNameError(err);
+    if (!err && to !== name) bus.execute({ type: "rename-table-record", table: PARAMS_TABLE, from: name, to });
+  };
   const commit = () => {
     if (text === expression) return;
     const err = validateParam(doc.records(PARAMS_TABLE), name, text);
@@ -24,7 +33,23 @@ function ParamRow({ name, expression, comment }: { name: string; expression: str
   };
   return (
     <div className="variable-row" data-testid={`variable-${name}`}>
-      <span className="variable-name">{name}</span>
+      <input
+        className="propspanel-input variable-name"
+        value={newName}
+        spellCheck={false}
+        data-testid={`variable-rename-${name}`}
+        onChange={(e) => setNewName(e.target.value)}
+        onBlur={rename}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") rename();
+          else if (e.key === "Escape") {
+            setNewName(name);
+            setNameError(null);
+          }
+        }}
+        title={nameError ? coreText(nameError) : t("variables.renameTitle")}
+        aria-invalid={!!nameError}
+      />
       <input
         className="propspanel-input"
         value={text}

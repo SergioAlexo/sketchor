@@ -1,23 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { getSessions, isModelSession, restoreRecoveredTab } from "../state/store";
-import { ORPHAN_AFTER_MS, createAutosaver, indexedDbRecoveryStore, orphaned, type RecoverableTab, type RecoverySnapshot } from "./recovery";
+import { restoreRecoveredTab } from "../state/store";
+import { recoverableTabs } from "./recoverableTabs";
+import { ORPHAN_AFTER_MS, createAutosaver, indexedDbRecoveryStore, orphaned, type RecoverySnapshot } from "./recovery";
 import { t } from "../i18n";
 
 /** How often a dirty tab is written (ms); also the heartbeat that tells a later launch this window is alive. */
 const INTERVAL_MS = 10_000;
-
-function tabs(): RecoverableTab[] {
-  return getSessions().map((s) => ({
-    id: s.id,
-    name: s.name,
-    dirty: s.dirty,
-    // Nothing to keep for a 3D model; a block editor's changes reach its parent tab when saved.
-    skip: isModelSession(s) || !!s.blockEdit,
-    revision: s.doc.revision,
-    entityCount: s.doc.all().length,
-    toJSON: () => s.doc.toJSON(),
-  }));
-}
 
 /**
  * QA-01: keeps unsaved tabs in IndexedDB while they are open and, at launch, offers back what a crash, a killed
@@ -43,7 +31,7 @@ export function RecoveryBanner() {
     void look();
     // A window that crashed a moment ago still counts as alive; look once more after its grace period has passed.
     const again = window.setTimeout(() => void look(), ORPHAN_AFTER_MS + 5_000);
-    const tick = () => void saver.tick(tabs());
+    const tick = () => void saver.tick(recoverableTabs());
     const timer = window.setInterval(tick, INTERVAL_MS);
     const onHide = () => document.visibilityState === "hidden" && tick();
     document.addEventListener("visibilitychange", onHide);

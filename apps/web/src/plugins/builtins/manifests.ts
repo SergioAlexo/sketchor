@@ -68,7 +68,7 @@ export const BUILTIN_MANIFESTS: PluginManifest[] = [
     main: "truckNestingPlugin.ts",
     ui: "truckNesting.html",
     contributes: {
-      commands: [{ id: "truck-nesting.open", title: "Truck Load Planner (panel)" }],
+      commands: [{ id: "truck-nesting.open", title: "Truck Load Planner (panel)" }, { id: "truck-nesting.receive-pallets", title: "Add a pallet plan to the load", handoff: true }],
     },
     permissions: ["read-document", "write-document", "storage"],
   },

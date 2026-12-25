@@ -488,13 +488,11 @@ export function hatchSeedPoints(h: HatchEntity): Point[] {
 }
 
 /**
- * The HATCH-specific groups (everything after `100 AcDbHatch`'s entity head), and the transparency group (440) to put in the
- * entity head. `sources` (associative hatches only): per loop, the handles of the objects that bound it.
+ * The HATCH-specific groups (everything after `100 AcDbHatch`'s entity head) and the ones for the entity head. `sources` (associative hatches only): per loop, the handles of the objects that bound it.
  */
 export function hatchDxfPairs(h: HatchEntity, sources?: readonly (readonly string[])[]): { head: OutPair[]; body: OutPair[] } {
   const p = h.paint;
   const head: OutPair[] = [];
-  if (h.transparency && h.transparency > 0) head.push([440, 0x02000000 | Math.round((1 - Math.min(1, h.transparency)) * 255), "i"]);
   const solid = p.kind !== "pattern";
   const body: OutPair[] = [
     [10, 0, "f"], [20, 0, "f"], [30, 0, "f"],

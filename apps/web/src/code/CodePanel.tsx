@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { diffToCommands, parseCode, toCode, type ParseIssue } from "@sketchor/core";
 import { bus, doc, useApp } from "../state/store";
 import { t } from "../i18n";
+import { coreText } from "../i18n/coreText";
 
 /**
  * Two-way code view of the sketch.
@@ -87,7 +88,7 @@ export function CodePanel() {
         <div className="code-errors" data-testid="code-errors">
           {errors.map((err, i) => (
             <div key={i}>
-              {t("code.error", { line: err.line, message: err.message })}
+              {t("code.error", { line: err.line, message: coreText(err.message) })}
             </div>
           ))}
         </div>

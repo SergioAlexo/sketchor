@@ -79,6 +79,10 @@ D-05: leaders, multileaders and balloons are `DimensionEntity` kind `leader` (`d
 
 D-06: GD&T feature control frames are `DimensionEntity` kind `tolerance` (`defPoints[0]` = left edge of the first row, `angle`, content in `textOverride` as `position|Ø0.5(M)|A|B` rows); `dimensions/gdt.ts` is the pure parse/layout (strokes only)/DXF-string code, AC1032 writes a real TOLERANCE, tool `tolerance` (`tol`/`gdt`) takes the typed content.
 
+Lay dimensions out through `layoutOf`, never bare `layoutDimension`: `dimensions/resolve.ts` (`layoutInStyle`, `drawnDimStyle`) looks up the style's text style and arrow block. `dimTextAt(layout)` is where the text sits (`text.at` is only the upper row of a stack). `arrowBlock.ts`: tip at the base point, body towards -X, one unit = the arrow size, the same numbers in any DXF unit. `styleFile.ts` imports styles with their text styles and arrow blocks.
+
+**Variables:** a new place that stores an expression must register a rewriter in `paramRename.ts` (constraints: `registerConstraintRefRewriter`), or renaming a variable freezes it. Numeric UI fields go through `typedNumber`.
+
 ## Draw order (`drawOrder.ts`, H-08)
 
 Every entity may carry `drawOrder` (absent = 0, lower paints first, ties in document order). Anything new that
@@ -98,6 +102,12 @@ Change how strokes look in both. Measure with `apps/web/bench-render.html` (neve
 ## MTEXT (`packages/core/src/mtext/`, plan D-04)
 
 `MTextEntity.text` holds the MTEXT inline codes verbatim; `parse.ts` (`parseMtext`/`serializeMtext`, never throws) is the grammar, `layout.ts` (`layoutMText`) the one pure word-wrap layout (text measured by `setMTextMetrics`, default = stroke-font estimate) that the canvas draws and `explode.ts` turns into TEXT runs + rules + solid HATCH background. `explodeDimensions` also explodes MTEXT, which is how R12 DXF, SVG, PDF and EPS show it; AC1032 writes a real MTEXT (`dxfw/entities.ts`). The web editor (`apps/web/src/mtext/`) is a contentEditable bridged by `domCodec.ts` - the DOM is a view of the codes, never the source of truth.
+
+`layoutMText().runs` are estimated word positions for exporters; canvases draw `.segments` through `flowSegment` (`mtext/flow.ts`), which follows the real font. Paragraph properties are `MParagraph.props`; columns are `MTextEntity.columns` (`mtext/dxfColumns.ts`).
+
+## Transparency (`transparency.ts`, SV-03)
+
+`transparency` (absent or 0 = opaque, 1 = invisible, -1 = BYBLOCK). Anything deriving an entity copies it, as it does `linetypeScale`; transparent entities are not `isPlainStroke`; a hatch applies its own. `dxfLosses.ts` finds what an import would drop silently; a new `dxf.ts` warning needs its message in all three languages.
 
 ## Hatching (`packages/core/src/hatch/`, plan §6)
 
@@ -154,7 +164,7 @@ treats "a tab" as a file (save, `isSessionBlank`) must respect `session.blockEdi
 
 ## Paper space (`packages/core/src/layouts/`, plan §10 L-xx)
 
-A layout is a `layouts` table record (`LayoutRecord`: paper size/orientation/units, margins, plot settings); an entity is on a sheet when its `space` field names it (absent = model space; read it with `spaceOf`, never `e.space` on the union). Commands `add-layout / rename-layout / delete-layout / reorder-layouts / move-to-space` are macros in `layouts/ops.ts`. `CommandBus.activeSpace` stamps every new `add-entity` that names no space, so tools and plugins draw on whichever sheet is showing; paste drops the copied `space` for the same reason. Model-space exports (`modelEntities`) skip paper entities. UI state (which tab, which viewport is entered) is `apps/web/src/layouts/layoutState.ts` - not saved, not a command; `inActiveSpace` filters selection, snapping and rendering. `ViewportEntity` (L-03: window centre/size in paper mm, `viewCenter` + `scale` = paper per model unit, optional `clip` polygon, `frozenLayers`, `locked`; no rotation) draws the model clipped through `viewportScreenView` (`viewport/sheetRender.ts`) - a plain scale+offset, so the whole model renderer is reused. MSPACE keeps `viewRef` = the entered viewport's model view and the sheet fixed at `paperViewRef`; `syncMspace` turns any zoom/pan into the viewport's own scale/centre (debounced `update-entity`). L-04: title-block fields are `blocks/fields.ts` expansions; an insert with a `space` is evaluated under `layoutFieldContext` (`layouts/fields.ts`: sheet = layout index, scale = viewport under the insert, `{{param:NAME}}`, sheet-set attributes from `settings.sheetSet` + the layout record's `attributes`), and `planTitleBlock` / `planSheetSet` (`layouts/titleBlock.ts`) are the pure edits behind the layout bar's "Title block" and "Sheets..." buttons. DXF: AC1032 writes paper space in plot units (`paperScale`: inches for inch/foot drawings, else mm) and model space in file units, so a paper insert's scale carries the ratio; the reader mirrors it. L-08: `planLayoutFromModel` (`layouts/fromModel.ts`) builds layout + title block + framed viewport as one batch (web: `LayoutWizard.tsx`, "From model..."). L-09: `contributes.layoutTemplates` = data-only `.dxf`/`.sketchor` sheets (`plugin/layoutTemplateBundle.ts`, host API 0.12.0, installed via `layouts/templateStore.ts`); `planFromTemplate` adds their layouts + paper entities (fresh ids) + missing blocks and refits viewports to the drawing.
+A layout is a `layouts` table record (`LayoutRecord`: paper size/orientation/units, margins, plot settings); an entity is on a sheet when its `space` field names it (absent = model space; read it with `spaceOf`, never `e.space` on the union). Commands `add-layout / rename-layout / delete-layout / reorder-layouts / move-to-space` are macros in `layouts/ops.ts`. `CommandBus.activeSpace` stamps every new `add-entity` that names no space, so tools and plugins draw on whichever sheet is showing; paste drops the copied `space` for the same reason. Model-space exports (`modelEntities`) skip paper entities. UI state (which tab, which viewport is entered) is `apps/web/src/layouts/layoutState.ts` - not saved, not a command; `inActiveSpace` filters selection, snapping and rendering. `ViewportEntity` (L-03: window centre/size in paper mm, `viewCenter` + `scale` = paper per model unit, optional `clip` polygon, `frozenLayers`, `locked`, `twist`) draws the model clipped through `viewportScreenView` (`viewport/sheetRender.ts`); `View.rot` is the twist (L-07). `worldToScreen`/`screenToWorld` handle it; code that draws more than points must go through `turnCanvas` (`drawEntity` and `withPass` do), culling uses `viewportModelWindow`, and `viewTurnedTo` restores the turn after a fit. MSPACE keeps `viewRef` = the entered viewport's model view and the sheet fixed at `paperViewRef`; `syncMspace` turns any zoom/pan into the viewport's own scale/centre (debounced `update-entity`). L-04: title-block fields are `blocks/fields.ts` expansions; an insert with a `space` is evaluated under `layoutFieldContext` (`layouts/fields.ts`: sheet = layout index, scale = viewport under the insert, `{{param:NAME}}`, sheet-set attributes from `settings.sheetSet` + the layout record's `attributes`), and `planTitleBlock` / `planSheetSet` (`layouts/titleBlock.ts`) are the pure edits behind the layout bar's "Title block" and "Sheets..." buttons. DXF: AC1032 writes paper space in plot units (`paperScale`: inches for inch/foot drawings, else mm) and model space in file units, so a paper insert's scale carries the ratio; the reader mirrors it. L-08: `planLayoutFromModel` (`layouts/fromModel.ts`) builds layout + title block + framed viewport as one batch (web: `LayoutWizard.tsx`, "From model..."). L-09: `contributes.layoutTemplates` = data-only `.dxf`/`.sketchor` sheets (`plugin/layoutTemplateBundle.ts`, host API 0.12.0, installed via `layouts/templateStore.ts`); `planFromTemplate` adds their layouts + paper entities (fresh ids) + missing blocks and refits viewports to the drawing.
 
 ## Annotative scaling (`packages/core/src/annotative/`, plan D-08 / L-05)
 
@@ -213,6 +223,21 @@ only inside a block definition: draw with `ownColor`/`resolveColor`, never `e.co
 are `settings.colorNames`, keyed by hex. `ViewportEntity.twist` is kept for the file and warned about, never drawn.
 Tables stay a block (no ACAD_TABLE is written): ezdxf's auditor accepts even a nonsense record, so nothing here can vouch
 for one.
+
+## Saving
+
+A save target is bound to one file load of a tab (`DocSession.loads`), not to the tab. Desktop writes go through
+`src-tauri/src/save_file.rs` (temporary file, then swap). `print/printHtml.ts`: a print body holding the
+`PDF_FRAME_ID` iframe prints that PDF, not the page.
+
+## GPU strokes (opt-in, `render2d/stroke*.ts`, `viewport/gpu/`)
+
+`updateStrokeBuffers(prev, list, opts)` shares untouched blocks and must equal `buildStrokeBuffers`
+(`strokeUpdate.test.ts`); a block's `geo` is immutable, and `strokeMemory.ts` places blocks in GPU buffers. Display
+lists are compared by entity identity, so never mutate an entity; `lineage` marks lists of one document and space.
+Flags and record layout in `strokeWriter.ts` are mirrored in `gpu/strokes.wgsl.ts`: change both. `hatchStrokes.ts`
+decides which hatches the GPU draws. Bench: `bench-render.html?gpu=1&edit=move|recolor|append|delete`,
+`kinds=hatched`; `?look=1&gpu=1` compares the two pictures.
 
 ## Theming
 
@@ -768,6 +793,13 @@ viewer's touch handling is OrbitControls plus tap/double-tap/long-press.
 `pointer: coarse` media query, toggle in the topbar) that puts `.app.touch`
 on the root — the tool rail moves to the bottom as big labelled buttons, and
 so does the model toolbar. A "pan" tool exists so one finger can pan too.
+## Drawings outside the browser, and plugins handing over data
+
+`render2d/raster.ts` (`RasterContext`) is the canvas for Node (CLI and MCP PNG): a new `ctx` call in `render2d` must
+be added there (`raster.test.ts` fails otherwise). `commands.run` reaches only plugin commands declared
+`handoff: true`; the receiver must validate its input. Pass the job's `joinTolerance` to `buildCutPlan`, or a nested
+part can go uncut; `machineTimeSec`'s `onMove` drives the toolpath playback, so clock and quote cannot differ.
+
 ## Usage statistics (`apps/web/src/metrics/`)
 
 Opt-out PostHog analytics; `README.md` says what is sent. The rules that

@@ -135,7 +135,7 @@ export function printHtml(bodyHtml: string, options: PrintOptions = {}): void {
       else say(outcome.message, true);
       if (!outcome.ok && outcome.reason !== "no-folder") return; // let them see why before printing
     }
-    printPage(title);
+    if (!printPdfFrame(root)) printPage(title);
   });
 
   escHandler = (e: KeyboardEvent) => {
@@ -148,6 +148,24 @@ export function printHtml(bodyHtml: string, options: PrintOptions = {}): void {
     cleanup();
   };
   window.addEventListener("afterprint", afterprint);
+}
+
+/**
+ * A body that shows its PDF in a frame of this id is printed from the PDF: every sheet at its own paper size. Printing
+ * the page around it would give the viewer as it looks on screen - its first sheet, cut off, with the toolbar.
+ */
+export const PDF_FRAME_ID = "sketchor-print-pdf";
+
+function printPdfFrame(root: HTMLElement): boolean {
+  const frame = root.querySelector<HTMLIFrameElement>(`#${PDF_FRAME_ID}`);
+  if (!frame?.contentWindow || !navigator.pdfViewerEnabled) return false;
+  try {
+    frame.contentWindow.focus();
+    frame.contentWindow.print();
+    return true;
+  } catch {
+    return false; // a viewer that keeps its window to itself: the page, as before
+  }
 }
 
 export function escapeHtml(s: string): string {

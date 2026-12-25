@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { nestByOrders, validateNest } from "@sketchor/plugin-truck-nesting";
 import {
   buildPalletDrawing, clearPalletDrawing, editPalletPlan, generatePalletPlan, parsePalletPlan,
-  REFERENCE_RULES, toTruckOrders, type PalletRules, type ProductRow,
+  REFERENCE_RULES, addPalletPlanToLoad, toTruckOrders, type PalletRules, type ProductRow,
 } from "./index";
 
 const IN = 25.4;
@@ -170,5 +170,48 @@ describe("handoff to the existing Truck Load Planner", () => {
     const confirmed = editPalletPlan(plan, { type: "confirm" }, "confirmed");
     expect(() => toTruckOrders(confirmed, [])).toThrow(/Assign job demo/);
     expect(() => toTruckOrders(confirmed, [stop, { ...stop, id: "stop-2" }])).toThrow(/one mapping per job/);
+  });
+
+  describe("sending a plan to the load", () => {
+    const color = (used: string[]) => ["red", "green", "blue"].find(c => !used.includes(c)) ?? "grey";
+    const confirmed = () => editPalletPlan(generate(), { type: "confirm" }, "confirmed");
+    const blank = { id: "o", jobNumber: "", city: "", state: "", color: "red", pallets: [{ id: "p", width: 1, length: 1, shape: "rect" as const, qty: 1 }] };
+    const other = { ...blank, id: "x", jobNumber: "777", city: "Fargo" };
+
+    it("replaces the empty order the planner opens with, and only that one", () => {
+      const load = addPalletPlanToLoad(confirmed(), [blank], color);
+      expect(load).toMatchObject({ added: 1, updated: 0, pallets: 1, kept: 0 });
+      expect(load.orders.map(o => o.jobNumber)).toEqual(["demo"]);
+      expect(addPalletPlanToLoad(confirmed(), [other], color).orders.map(o => [o.jobNumber, o.color])).toEqual([["777", "red"], ["demo", "green"]]);
+    });
+
+    it("keeps the drop a job already has - place, city, colour and pallets typed by hand - and says so", () => {
+      const load = addPalletPlanToLoad(confirmed(), [{ ...stop, pallets: blank.pallets }, other], color);
+      expect(load).toMatchObject({ added: 0, updated: 1, kept: 1 });
+      expect(load.orders.map(o => o.id)).toEqual(["stop-1", "x"]);
+      expect(load.orders[0]).toMatchObject({ city: "Winnipeg", color: "#5499cb" });
+      expect(load.orders[0].pallets).toHaveLength(2);
+    });
+
+    it("sent twice, changes nothing the second time", () => {
+      const once = addPalletPlanToLoad(confirmed(), [other], color).orders;
+      expect(addPalletPlanToLoad(confirmed(), once, color).orders).toEqual(once);
+    });
+
+    it("sent again without a job, takes that job's pallets out, but not a pallet added to it by hand", () => {
+      const plan = confirmed();
+      const once = addPalletPlanToLoad(plan, [other], color).orders;
+      const renamed = { ...plan, generation: undefined, products: plan.products.map(r => ({ ...r, jobId: "new" })), pallets: plan.pallets.map(p => ({ ...p, jobId: "new" })) };
+      expect(addPalletPlanToLoad(renamed, once, color).orders.map(o => o.jobNumber)).toEqual(["777", "new"]);
+      const touched = once.map(o => (o.jobNumber === "demo" ? { ...o, pallets: [...o.pallets, ...blank.pallets] } : o));
+      expect(addPalletPlanToLoad(renamed, touched, color).orders.map(o => [o.jobNumber, o.pallets.length])).toEqual([["777", 1], ["demo", 1], ["new", 1]]);
+    });
+
+    it("refuses a draft and anything that is not a plan, leaving the load alone", () => {
+      const load = [other];
+      expect(() => addPalletPlanToLoad(generate(), load, color)).toThrow(/Confirm/);
+      for (const bad of [undefined, null, {}, "x", { pallets: [] }]) expect(() => addPalletPlanToLoad(bad, load, color)).toThrow();
+      expect(load).toEqual([other]);
+    });
   });
 });

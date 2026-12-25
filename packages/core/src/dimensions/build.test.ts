@@ -121,6 +121,25 @@ describe("quick dimension", () => {
     expect(out.every((d) => d.kind === "ordinate")).toBe(true);
     expect(out.map((d) => Math.round(layoutOf(d, null).measure))).toEqual([10, 25, 40]);
   });
+  it("ordinates are attached to the vertices they read", () => {
+    const [d] = quickDimension(ents, { x: 20, y: -10 }, "ordinate", 6);
+    expect(d.refs?.slice(0, 2)).toEqual([{ entityId: "a", point: "a" }, { entityId: "a", point: "b" }]);
+  });
+  it("staggered nests around the middle, widest outermost, and dimensions every vertex", () => {
+    const spans = (es: LineEntity[]) => quickDimension(es, { x: 20, y: -10 }, "staggered", 6).map((d) => [d.defPoints[0].x, d.defPoints[1].x, d.defPoints[2].y]);
+    expect(spans(ents)).toEqual([[10, 25, -10], [0, 40, -16]]);
+    expect(spans([...ents, line("e", 40, 0, 60, 0)])).toEqual([[10, 25, -10], [25, 40, -10], [0, 60, -16]]);
+    expect(spans([ents[0]])).toEqual([[0, 10, -10]]);
+  });
+  it("a datum point is what baseline and ordinate measure from, nearest first on either side", () => {
+    const datum = { p: { x: 25, y: 0 }, ref: { entityId: "b", point: "b" as const } };
+    const run = (mode: "baseline" | "ordinate" | "continued") => quickDimension(ents, { x: 20, y: -10 }, mode, 6, "auto", {}, datum);
+    const base = run("baseline");
+    expect(base.map((d) => [d.defPoints[1].x, d.defPoints[2].y])).toEqual([[10, -10], [40, -16], [0, -22]]);
+    expect(base.every((d) => d.refs?.[0]?.entityId === "b")).toBe(true);
+    expect(run("ordinate").map((d) => Math.round(layoutOf(d, null).measure))).toEqual([15, 15, 25]);
+    expect(run("continued").map((d) => Math.round(layoutOf(d, null).measure))).toEqual([10, 15, 15]);
+  });
   it("placement beside the selection measures vertically; circles get their own dimension; degenerate input is empty", () => {
     const v = quickDimension([line("a", 0, 0, 0, 10), line("b", 0, 10, 0, 30)], { x: -8, y: 5 }, "continued", 6);
     expect(v.map((d) => d.angle)).toEqual([Math.PI / 2, Math.PI / 2]);

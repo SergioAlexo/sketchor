@@ -1,12 +1,15 @@
 import { shownText } from "../dimensions/context";
-import type { Entity, TextEntity } from "../entities";
+import type { DimensionEntity, Entity, TextEntity } from "../entities";
 import { entityPoints, ownColor, textWidth } from "../entities";
 import type { Point } from "../geometry";
 import { insertContents } from "../kinds/insert";
 import { builtinLinetype, effectiveLtscale, screenDashPattern } from "../linetypes";
+import { flowSegment, type MTextPart } from "../mtext/flow";
 import { layoutMText } from "../mtext/layout";
 import { layoutOf } from "../dimensions/resolve";
-import { dimRunColor, dimTextFillBox } from "../dimensions/layout";
+import "../dimensions/arrowBlock";
+import { dimTextEntities } from "../dimensions/explode";
+import { dimRunColor, dimTextFillBox, type DimLayout } from "../dimensions/layout";
 import { shxFontFor, type ShxFont } from "../shx";
 import { textAsShxStrokes } from "../textOutline";
 import type { TableRecord } from "../tables";
@@ -14,7 +17,8 @@ import { canvasFontFamily, resolveTextLook } from "../textStyle";
 import { GREEK_TEXT_PX } from "./cull";
 import { drawHatchEntity } from "./hatch";
 import { traceStroke } from "./strokeBatch";
-import { worldToScreen, type View } from "./view";
+import { entityOpacity } from "../transparency";
+import { turnCanvas, worldToScreen, type View } from "./view";
 
 /**
  * E-01: Canvas 2D drawing of one entity, shared by the app's viewport, the
@@ -49,6 +53,18 @@ function shxCanvasStrokes(e: TextEntity, font: ShxFont, widthFactor: number, obl
   return strokes;
 }
 
+const dimTextCache = new WeakMap<DimensionEntity, { key: string; texts: TextEntity[] }>();
+
+/** A dimension's texts as TEXT entities, the same objects until they change, so their lettering stays cached. */
+function styledDimText(e: DimensionEntity, layout: DimLayout): TextEntity[] {
+  const texts = dimTextEntities(e, layout);
+  const key = JSON.stringify(texts);
+  const hit = dimTextCache.get(e);
+  if (hit?.key === key) return hit.texts;
+  dimTextCache.set(e, { key, texts });
+  return texts;
+}
+
 /** Traces `pts` (world) into the current path, screen-mapped. */
 function tracePath(ctx: CanvasRenderingContext2D, view: View, pts: readonly { x: number; y: number }[], close = false): void {
   pts.forEach((pt, i) => {
@@ -74,6 +90,24 @@ export function drawEntity(
   linetypeName: string | undefined = entity.linetype,
   ltscale = 1,
 ): void {
+  if (view.rot) {
+    ctx.save();
+    drawEntity(ctx, turnCanvas(ctx, view, 0, 0).view, entity, color, lineWidth, env, linetypeName, ltscale);
+    ctx.restore();
+    return;
+  }
+  const opacity = entity.type === "hatch" ? 1 : entityOpacity(entity); // a hatch applies its own
+  if (opacity < 1) {
+    ctx.save();
+    ctx.globalAlpha *= opacity;
+    drawOpaque(ctx, view, entity, color, lineWidth, env, linetypeName, ltscale);
+    ctx.restore();
+    return;
+  }
+  drawOpaque(ctx, view, entity, color, lineWidth, env, linetypeName, ltscale);
+}
+
+function drawOpaque(ctx: CanvasRenderingContext2D, view: View, entity: Entity, color: string, lineWidth: number, env: DrawEnv, linetypeName: string | undefined, ltscale: number): void {
   ctx.strokeStyle = color;
   ctx.lineWidth = lineWidth;
 
@@ -155,26 +189,44 @@ export function drawEntity(
     const look = resolveTextLook({ style: entity.style } as never, env.textStyle);
     ctx.textBaseline = "alphabetic";
     ctx.textAlign = "left";
-    for (const r of lay.runs) {
-      const p = worldToScreen(view, r.at);
-      ctx.save();
-      ctx.translate(p.x, p.y);
-      ctx.rotate(-r.rotation);
-      ctx.fillStyle = r.color && r.color.startsWith("#") ? r.color : color;
+    // Neighbouring words are drawn as the font sets them: the layout's word positions are an estimate (flow.ts).
+    const setFont = (r: MTextPart, height: number): number => {
+      const px = Math.max(1, height * view.scale);
       const family = r.font && !/^sketchor/i.test(r.font) ? `"${r.font}", ${canvasFontFamily(look.font)}` : canvasFontFamily(look.font);
-      ctx.font = `${r.italic ? "italic " : ""}${r.bold ? "bold " : ""}${Math.max(1, r.height * view.scale)}px ${family}`;
-      const wf = (r.widthFactor ?? 1) * look.widthFactor;
-      if (wf !== 1) ctx.scale(wf, 1);
-      ctx.fillText(r.text, 0, 0);
-      ctx.restore();
-    }
+      ctx.font = `${r.italic ? "italic " : ""}${r.bold ? "bold " : ""}${px}px ${family}`;
+      return px;
+    };
+    const wf = (r: MTextPart) => (r.widthFactor ?? 1) * look.widthFactor;
+    const measure = (r: MTextPart, text: string, height: number) => {
+      const px = setFont(r, height);
+      return (ctx.measureText(text).width / px) * height * wf(r);
+    };
     ctx.strokeStyle = color;
     ctx.lineWidth = Math.max(1, entity.height * view.scale * 0.06);
     ctx.setLineDash([]);
-    for (const seg of lay.lines) {
-      ctx.beginPath();
-      tracePath(ctx, view, seg);
-      ctx.stroke();
+    for (const seg of lay.segments) {
+      const p = worldToScreen(view, seg.at);
+      const k = view.scale;
+      const flow = flowSegment(seg, measure);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(-seg.rotation);
+      for (const t of flow.texts) {
+        setFont(t.part, t.height);
+        ctx.fillStyle = t.part.color && t.part.color.startsWith("#") ? t.part.color : color;
+        ctx.save();
+        ctx.translate(t.x * k, -t.y * k);
+        if (wf(t.part) * t.scaleX !== 1) ctx.scale(wf(t.part) * t.scaleX, 1);
+        ctx.fillText(t.text, 0, 0);
+        ctx.restore();
+      }
+      for (const r of flow.rules) {
+        ctx.beginPath();
+        ctx.moveTo(r.x0 * k, -r.y * k);
+        ctx.lineTo(r.x1 * k, -r.y * k);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
     return;
   }
@@ -209,6 +261,10 @@ export function drawEntity(
         tracePath(ctx, view, dimTextFillBox(t, layout.textFill.pad), true);
         ctx.fill();
       }
+    }
+    if (layout.textStyle) {
+      for (const t of styledDimText(entity, layout)) drawEntity(ctx, view, t, own.colors?.text ?? color, lineWidth, env);
+      return;
     }
     ctx.fillStyle = own.colors?.text ?? color;
     for (const t of texts) {
@@ -286,6 +342,7 @@ export function drawEntity(
  */
 export function drawFillHatch(ctx: CanvasRenderingContext2D, view: View, entity: Entity, fill: string): void {
   ctx.save();
+  if (view.rot) view = turnCanvas(ctx, view, 0, 0).view;
   ctx.beginPath();
   if (entity.type === "circle") {
     const c = worldToScreen(view, entity.center);
@@ -312,7 +369,7 @@ export function drawFillHatch(ctx: CanvasRenderingContext2D, view: View, entity:
   const span = maxX - minX + (maxY - minY);
   const gap = 7;
   ctx.strokeStyle = fill;
-  ctx.globalAlpha = 0.32;
+  ctx.globalAlpha = 0.32 * entityOpacity(entity);
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let d = -span; d <= span; d += gap) {

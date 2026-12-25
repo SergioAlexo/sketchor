@@ -42,6 +42,8 @@ const REQUIRED: Record<string, Permission | null> = {
   // Draws throwaway markers over the open drawing: no read of it, no write to
   // it, nothing saved - and the host sanitises and caps what it is handed.
   "ui.highlight": null,
+  // Reaches only commands their own plugin opened to others (`handoff`), which run under that plugin's grants.
+  "commands.run": null,
   "app.displayUnit": null,
   "app.fitDrawing": null,
   "app.onDisplayUnitChange": null,

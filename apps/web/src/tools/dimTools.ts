@@ -16,6 +16,7 @@ import {
   quickDimension,
   refAtPoint,
   type DimBuildOptions,
+  type QDimDatum,
   type QDimMode,
 } from "@sketchor/core";
 import type { ToolId } from "../state/store";
@@ -35,8 +36,9 @@ import { t } from "../i18n";
  *               and the centreline midway between two lines (D-07).
  *  - DBA / DCO  baseline / continue from an existing linear or aligned dimension.
  *  - QDIM       select geometry, Enter (or a click when something is already
- *               selected), then place the chain; B / C / O switch baseline,
- *               continued and ordinate while it is waiting for the placement.
+ *               selected), then place the chain; B / C / O / S switch baseline,
+ *               continued, ordinate and staggered while it is waiting for the
+ *               placement, D picks the datum point baseline and ordinate use.
  *
  * Which dimension a set of picks becomes is decided in core
  * (`dimensions/build.ts`, tested); this file only collects picks.
@@ -44,6 +46,7 @@ import { t } from "../i18n";
 
 export type DimMode = "smart" | "linear" | "aligned" | "angular" | "radial" | "diametric" | "arclength" | "ordinate" | "jogged" | "baseline" | "continue" | "centermark" | "centerline" | "qdim";
 
+const ORIGIN: Point = { x: 0, y: 0 };
 const PREVIEW_ID = "__dim_preview__";
 /** Snap kinds that mean "this exact point", not "this entity". */
 const POINT_SNAPS = new Set(["endpoint", "midpoint", "center", "quadrant", "intersection", "node", "origin"]);
@@ -56,11 +59,13 @@ type Stage =
   | { s: "round"; entity: Entity }
   | { s: "pt2"; p1: Point; r1: PointRef | null }
   | { s: "pt3"; p1: Point; p2: Point; r1: PointRef | null; r2: PointRef | null }
-  | { s: "ang3"; pts: Point[] }
-  | { s: "ordinate" ; feature: Point }
+  | { s: "ang3"; pts: Point[]; refs: (PointRef | null)[] }
+  | { s: "ordinate"; feature: Point; ref: PointRef | null }
   | { s: "chain"; prev: DimensionEntity }
   | { s: "qsel"; ents: Entity[] }
-  | { s: "qplace"; ents: Entity[]; mode: QDimMode };
+  | { s: "qplace"; ents: Entity[]; mode: QDimMode; datum?: QDimDatum }
+  /** Waiting for the point baseline and ordinate chains measure from. */
+  | { s: "qdatum"; ents: Entity[]; mode: QDimMode };
 
 export class DimTool implements Tool {
   private st: Stage = { s: "first" };
@@ -142,6 +147,7 @@ export class DimTool implements Tool {
       case "ordinate": return t("dim.leaderEnd");
       case "chain": return this.mode === "baseline" ? t("dim.baselineNext") : t("dim.continueNext");
       case "qsel": return t("dim.quickMore", { count: s.ents.length });
+      case "qdatum": return t("dim.quickDatum");
       case "qplace": return t("dim.quickPlace", { mode: t(`dim.quickMode.${s.mode}`) });
     }
     return "";
@@ -217,14 +223,14 @@ export class DimTool implements Tool {
       }
       case "ang3": {
         if (s.pts.length < 3) {
-          this.st = { s: "ang3", pts: [...s.pts, p.point] };
+          this.st = { s: "ang3", pts: [...s.pts, p.point], refs: [...s.refs, this.refAt(ctx, p.point)] };
           return;
         }
-        this.commit(ctx, [dimAngle3(s.pts[0], s.pts[1], s.pts[2], p.point, o)]);
+        this.commit(ctx, [dimAngle3(s.pts[0], s.pts[1], s.pts[2], p.point, o, s.refs)]);
         return this.done(ctx);
       }
       case "ordinate":
-        this.commit(ctx, [dimOrdinate({ x: 0, y: 0 }, s.feature, p.point, undefined, o)]);
+        this.commit(ctx, [dimOrdinate(ORIGIN, s.feature, p.point, undefined, o, [this.refAt(ctx, ORIGIN), s.ref])]);
         return this.done(ctx);
       case "chain": {
         const next = chainDimension(s.prev, p.point, this.mode === "baseline" ? "baseline" : "continue", this.spacing(ctx), o, this.refAt(ctx, p.point));
@@ -238,8 +244,11 @@ export class DimTool implements Tool {
         if (e && e.type !== "dimension" && !s.ents.some((x) => x.id === e.id)) this.st = { s: "qsel", ents: [...s.ents, e] };
         return;
       }
+      case "qdatum":
+        this.st = { s: "qplace", ents: s.ents, mode: s.mode, datum: { p: p.point, ref: this.refAt(ctx, p.point) } };
+        return;
       case "qplace": {
-        this.commit(ctx, quickDimension(s.ents, p.point, s.mode, this.spacing(ctx), "auto", o));
+        this.commit(ctx, quickDimension(s.ents, p.point, s.mode, this.spacing(ctx), "auto", o, s.datum));
         return this.done(ctx);
       }
     }
@@ -260,7 +269,7 @@ export class DimTool implements Tool {
         return;
       case "angular":
         if (e?.type === "line") this.st = { s: "line", line: e };
-        else this.st = { s: "ang3", pts: [p.point] };
+        else this.st = { s: "ang3", pts: [p.point], refs: [this.refAt(ctx, p.point)] };
         return;
       case "radial": case "diametric": case "jogged":
         if (e && (e.type === "circle" || e.type === "arc")) this.st = { s: "round", entity: e };
@@ -269,7 +278,7 @@ export class DimTool implements Tool {
         if (e?.type === "arc") this.st = { s: "round", entity: e };
         return;
       case "ordinate":
-        this.st = { s: "ordinate", feature: p.point };
+        this.st = { s: "ordinate", feature: p.point, ref: this.refAt(ctx, p.point) };
         return;
       case "centermark":
         if (e && (e.type === "circle" || e.type === "arc")) {
@@ -312,10 +321,17 @@ export class DimTool implements Tool {
     }
     if (s.s === "qplace" && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const k = e.key.toLowerCase();
-      const m: QDimMode | null = k === "b" ? "baseline" : k === "c" ? "continued" : k === "o" ? "ordinate" : null;
+      const m: QDimMode | null = k === "b" ? "baseline" : k === "c" ? "continued" : k === "o" ? "ordinate" : k === "s" ? "staggered" : null;
       if (m) {
         this.qmode = m;
-        this.st = { s: "qplace", ents: s.ents, mode: m };
+        this.st = { ...s, mode: m };
+        return true;
+      }
+      if (k === "d") {
+        // Only baseline and ordinate measure from one point: asking for a datum in another mode means a baseline set.
+        const mode = s.mode === "ordinate" ? s.mode : "baseline";
+        this.qmode = mode;
+        this.st = { s: "qdatum", ents: s.ents, mode };
         return true;
       }
     }
@@ -323,8 +339,10 @@ export class DimTool implements Tool {
   }
 
   preview(ctx: ToolContext, cursor: Point | null): Entity[] {
-    if (!cursor) return [];
     const s = this.st;
+    // What has been picked so far, drawn dashed over the drawing.
+    if (s.s === "qsel" || s.s === "qdatum") return s.ents.map((e, i) => ({ ...e, id: `${PREVIEW_ID}${i}` }));
+    if (!cursor) return [];
     const o = { ...this.opts(ctx), id: PREVIEW_ID };
     let d: DimensionEntity | null = null;
     switch (s.s) {
@@ -337,9 +355,9 @@ export class DimTool implements Tool {
       case "round": d = this.mode === "arclength" ? dimOfArcLength(s.entity, cursor, o) : dimOfCircle(s.entity, cursor, this.mode === "radial" || this.mode === "diametric" || this.mode === "jogged" ? this.mode : undefined, o); break;
       case "pt3": d = dimBetweenPoints(s.p1, s.p2, cursor, this.mode === "aligned" ? "aligned" : "linear", o); break;
       case "ang3": d = s.pts.length === 3 ? dimAngle3(s.pts[0], s.pts[1], s.pts[2], cursor, o) : null; break;
-      case "ordinate": d = dimOrdinate({ x: 0, y: 0 }, s.feature, cursor, undefined, o); break;
+      case "ordinate": d = dimOrdinate(ORIGIN, s.feature, cursor, undefined, o); break;
       case "chain": d = chainDimension(s.prev, cursor, this.mode === "baseline" ? "baseline" : "continue", this.spacing(ctx), o); break;
-      case "qplace": return quickDimension(s.ents, cursor, s.mode, this.spacing(ctx), "auto", o).map((x, i) => ({ ...x, id: `${PREVIEW_ID}${i}` }));
+      case "qplace": return quickDimension(s.ents, cursor, s.mode, this.spacing(ctx), "auto", o, s.datum).map((x, i) => ({ ...x, id: `${PREVIEW_ID}${i}` }));
       default: break;
     }
     return d ? [d] : [];

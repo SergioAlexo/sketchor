@@ -1,3 +1,4 @@
+import { BYBLOCK_TRANSPARENCY, transparencyFromGroup } from "./transparency";
 import { shownText } from "./dimensions/context";
 import { attributeFromDxf } from "./blocks/evaluate";
 import { parseDxfHatch } from "./hatch/hatchDxf";
@@ -10,7 +11,7 @@ import { invertAffine } from "./blocks/refedit";
 import { mergeCustomProperties, readCustomProperties } from "./dxfCustomProps";
 import { BUILTIN_LINETYPES, type LinetypeRecord } from "./linetypes";
 import type { LayerRecord } from "./tables";
-import { BYBLOCK, UNSET_HATCH_COLOR, layerOf, imageCorners, newEntityId, polylineSegments, textCorners, transformed } from "./entities";
+import { BYBLOCK, UNSET_HATCH_COLOR, layerOf, imageCorners, newEntityId, polylineSegments, scaledColumns, textCorners, transformed } from "./entities";
 import type { Point } from "./geometry";
 import { kindBounds, kindTessellate, kindTransform } from "./kinds/registry";
 import { arcExtentPoints, arcPointAt, arcSweep, bulgeToArc, dist, rotatePoint } from "./geometry";
@@ -18,6 +19,7 @@ import { aciToHex } from "./aci";
 import { transformEllipse } from "./ellipse";
 import { clampedUniformKnots as clampedKnots, interpolateNurbs, isValidNurbs, type NurbsData } from "./nurbs";
 import { unescapeDxfText } from "./dxfText";
+import { columnsFromDxf, splitEmbedded } from "./mtext/dxfColumns";
 import { binaryDxfToText } from "./dxfBinary";
 import { STANDARD_TEXT_STYLE, hAlignFromCode, vAlignFromCode, type TextStyle } from "./textStyle";
 import { overridesFromDstyle, readDstyleXdata, type RawPair } from "./dimensions/dxfOverrides";
@@ -33,11 +35,12 @@ import { adoptLeaderStyle, leaderExtras, leaderStyleName, leaderStylesFromDxf } 
 import { arrowKindOf } from "./dimensions/dxfVars";
 import { leaderFromRecord, mleaderBlockFromRecord, mleaderFromRecord } from "./dimensions/dxfLeader";
 import { toleranceFromRecord } from "./dimensions/gdt";
-import { dimStyleFromDxf } from "./dimensions/dxfVars";
+import { LEADER_ARROW, arrowOnlyBlocks, dimStyleFromDxf, handlesToNames } from "./dimensions/dxfVars";
 import { tableBlock, tableBody, tableOf, type TableSpec } from "./blocks/table";
 import { scaleTable, tableFromDxf } from "./blocks/dxfTable";
 import { layoutDimension } from "./dimensions/layout";
 import { DEFAULT_DIM_STYLE, dimStyleOf, type DimStyle } from "./dimensions/style";
+import { appsWithXdata, externalReferences, hasHeights, listNames, transparentLayers } from "./dxfLosses";
 import { collectForeignObjects, type ForeignRecord } from "./foreign";
 import { planDynamicImport, type DynamicImportPlan } from "./blocks/dynamicImport";
 import { span } from "./profile";
@@ -468,6 +471,33 @@ function rawLinetypeScale(raw: RawEntity): number | undefined {
   return undefined;
 }
 
+/** SV-03: group 440 inside `AcDbEntity`; BYBLOCK (-1) only counts inside a block definition. */
+function rawTransparency(raw: RawEntity, byBlock: boolean): number | undefined {
+  let inEntity = !raw.pairs.some((p) => p.code === 100);
+  for (const p of raw.pairs) {
+    if (p.code === 100) inEntity = p.value.trim() === "AcDbEntity";
+    else if (p.code === 440 && inEntity) {
+      const t = transparencyFromGroup(parseInt(p.value, 10) || 0);
+      return t === BYBLOCK_TRANSPARENCY && !byBlock ? undefined : t;
+    }
+  }
+  return undefined;
+}
+
+/** An entity's own colour, linetype, linetype scale, lineweight and transparency. */
+function applyOwnStyle(target: Entity, raw: RawEntity, byBlock: boolean): void {
+  const color = rawColor(raw) ?? (byBlock && num(raw, 62, 256) === 0 ? BYBLOCK : undefined);
+  if (color) target.color = color;
+  const linetype = rawLinetype(raw) ?? (byBlock && str(raw, 6, "").toUpperCase() === BYBLOCK ? BYBLOCK : undefined);
+  if (linetype) target.linetype = linetype;
+  const lineweight = rawLineweight(raw);
+  if (lineweight !== undefined) target.lineweight = lineweight;
+  const linetypeScale = rawLinetypeScale(raw);
+  if (linetypeScale !== undefined) target.linetypeScale = linetypeScale;
+  const transparency = rawTransparency(raw, byBlock);
+  if (transparency !== undefined) target.transparency = transparency;
+}
+
 function line(a: Point, b: Point, layer?: string): Entity {
   return { id: newEntityId(), type: "line", a, b, ...(layer ? { layer } : {}) };
 }
@@ -795,7 +825,7 @@ const mleaderStyleHandle = (raw: RawEntity): string => mleaderHandle(raw, 340);
 const mleaderArrowHandle = (raw: RawEntity): string => mleaderHandle(raw, 342);
 
 /** D-10: the DIMSTYLE table as `dimStyles` records, lengths in mm (`k` mm per file unit). A bare default Standard carries no information. */
-function collectDimStyles(pairs: Pair[], k: number): TableRecord[] {
+function collectDimStyles(pairs: Pair[], k: number, nameOf: (code: number, handle: string) => string | undefined): TableRecord[] {
   const out: TableRecord[] = [];
   const records = collectSectionRecords(pairs, "TABLES");
   const ours = records.some((r) => r.type === "APPID" && str(r, 2, "") === "SKETCHOR");
@@ -805,7 +835,7 @@ function collectDimStyles(pairs: Pair[], k: number): TableRecord[] {
     if (!name) continue;
     // Our writer leaves a style the drawing has no record of without variables; that is no statement about units, as it is in another program's file.
     const bare = ours && r.pairs.every((p) => [2, 70, 100, 105, 330].includes(p.code));
-    out.push(bare ? { name } : dimStyleFromDxf(name, r.pairs, k));
+    out.push(bare ? { name } : dimStyleFromDxf(name, handlesToNames(r.pairs, nameOf), k));
   }
   return out;
 }
@@ -1000,7 +1030,7 @@ function placeEntity(
     case "text":
       return { ...entity, id, at: map(entity.at), height: entity.height * radiusScale, rotation: entity.rotation + rotation };
     case "mtext":
-      return { ...entity, id, at: map(entity.at), height: entity.height * radiusScale, width: entity.width * Math.abs(sx), rotation: entity.rotation + rotation };
+      return { ...entity, id, at: map(entity.at), height: entity.height * radiusScale, width: entity.width * Math.abs(sx), rotation: entity.rotation + rotation, ...(entity.columns ? { columns: scaledColumns(entity.columns, Math.abs(sx)) } : {}) };
     case "dimension": {
       // Same map as above as a matrix; a shearing insert leaves the dimension unmoved (its parts are not recomputed here).
       const a = cos * sx;
@@ -1070,6 +1100,9 @@ interface ConvertContext {
   tables?: Map<string, TableSpec>;
 }
 
+/** An MTEXT record's text: the 250-character chunks of group 3, then group 1. */
+const mtextContent = (r: RawEntity): string => r.pairs.filter((p) => p.code === 3).map((p) => p.value).join("") + str(r, 1, "");
+
 /**
  * Converts a run of raw DXF records into entities. Used for the ENTITIES
  * section and, recursively, for each block body an INSERT instantiates.
@@ -1093,6 +1126,23 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
       if (ti === undefined || claimed.has(ti)) return;
       claimed.add(ti);
       leaderText.set(i, raws[ti]);
+    });
+  }
+  // D-04: up to AutoCAD 2013 the columns of an MTEXT are records of their own; they are the first one's text, not more entities.
+  const columnParts = new Map<number, RawEntity[]>();
+  if (raws.some((r) => r.type === "MTEXT" && r.pairs.some((p) => p.code === 1005))) {
+    const at = new Map<string, number>();
+    raws.forEach((r, i) => {
+      if (r.type === "MTEXT") at.set(str(r, 5, "").toUpperCase(), i);
+    });
+    raws.forEach((r, i) => {
+      if (r.type !== "MTEXT" || claimed.has(i)) return;
+      const linked = columnsFromDxf(r.pairs)?.linked.map((h) => at.get(h)) ?? [];
+      const parts = linked.filter((k): k is number => k !== undefined && k !== i && !claimed.has(k));
+      if (parts.length < linked.length) warnings.push("a multi-column text names a column the file does not have - its other columns were kept");
+      if (parts.length === 0) return;
+      for (const k of parts) claimed.add(k);
+      columnParts.set(i, parts.map((k) => raws[k]));
     });
   }
   for (let ri = 0; ri < raws.length; ri++) {
@@ -1225,26 +1275,30 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
       }
       case "MTEXT": {
         // D-04: keep the inline codes (formatting, stacks, wrapping); the entity lays them out.
-        const code = unescapeDxfText(raw.pairs.filter((p) => p.code === 3).map((p) => p.value).join("") + str(raw, 1, ""));
+        // The embedded object (columns) reuses group codes, so the record's own values are read without it.
+        const own: RawEntity = { ...raw, pairs: splitEmbedded(raw.pairs).own };
+        const cols = columnsFromDxf(raw.pairs);
+        const code = unescapeDxfText(mtextContent(own) + (columnParts.get(ri) ?? []).map(mtextContent).join(""));
         if (!code) break;
-        const hasDir = raw.pairs.some((p) => p.code === 11) && !raw.pairs.some((p) => p.code === 50);
-        const style = str(raw, 7, "");
-        const spacing = num(raw, 44, 1);
-        const att = Math.round(num(raw, 71, 1));
+        const hasDir = own.pairs.some((p) => p.code === 11) && !own.pairs.some((p) => p.code === 50);
+        const style = str(own, 7, "");
+        const spacing = num(own, 44, 1);
+        const att = Math.round(num(own, 71, 1));
         entities.push({
           id: newEntityId(),
           type: "mtext",
           layer,
-          at: { x: num(raw, 10), y: num(raw, 20) },
-          width: Math.max(0, num(raw, 41, 0)),
+          at: { x: num(own, 10), y: num(own, 20) },
+          width: cols?.width || Math.max(0, num(own, 41, 0)),
           attachment: att >= 1 && att <= 9 ? att : 1,
           text: code,
-          height: num(raw, 40, 2.5) || 2.5,
-          rotation: hasDir ? Math.atan2(num(raw, 21), num(raw, 11)) : (num(raw, 50, 0) * Math.PI) / 180,
+          height: num(own, 40, 2.5) || 2.5,
+          rotation: hasDir ? Math.atan2(num(own, 21), num(own, 11)) : (num(own, 50, 0) * Math.PI) / 180,
           ...(style && style !== "Standard" ? { style } : {}),
+          ...(cols ? { columns: cols.columns } : {}),
           ...(spacing > 0 && spacing !== 1 ? { lineSpacing: spacing } : {}),
-          ...((Math.round(num(raw, 90, 0)) & 3) !== 0
-            ? { background: { ...(Math.round(num(raw, 90, 0)) & 1 && raw.pairs.some((p) => p.code === 421) ? { color: `#${(Math.round(num(raw, 421, 0)) & 0xffffff).toString(16).padStart(6, "0")}` } : {}), ...(num(raw, 45, 0) > 0 ? { scale: num(raw, 45) } : {}) } }
+          ...((Math.round(num(own, 90, 0)) & 3) !== 0
+            ? { background: { ...(Math.round(num(own, 90, 0)) & 1 && own.pairs.some((p) => p.code === 421) ? { color: `#${(Math.round(num(own, 421, 0)) & 0xffffff).toString(16).padStart(6, "0")}` } : {}), ...(num(own, 45, 0) > 0 ? { scale: num(own, 45) } : {}) } }
             : {}),
         });
         break;
@@ -1493,15 +1547,7 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
       // After the id is settled: hatch sources, groups and the draw-order table look entities up by handle.
       if (handle && ctx.handleToId && ctx.depth === 0) ctx.handleToId.set(handle.toUpperCase(), target.id);
       if (boundaryHandles) ctx.hatchSources?.set(target.id, boundaryHandles);
-      const byBlock = !!ctx.definition && ctx.depth === 0;
-      const color = rawColor(raw) ?? (byBlock && num(raw, 62, 256) === 0 ? BYBLOCK : undefined);
-      if (color) entities[entities.length - 1].color = color;
-      const linetype = rawLinetype(raw) ?? (byBlock && str(raw, 6, "").toUpperCase() === BYBLOCK ? BYBLOCK : undefined);
-      if (linetype) entities[entities.length - 1].linetype = linetype;
-      const lineweight = rawLineweight(raw);
-      if (lineweight !== undefined) entities[entities.length - 1].lineweight = lineweight;
-      const linetypeScale = rawLinetypeScale(raw);
-      if (linetypeScale !== undefined) entities[entities.length - 1].linetypeScale = linetypeScale;
+      applyOwnStyle(target, raw, !!ctx.definition && ctx.depth === 0);
       if (target.type === "dimension" && raw.pairs.some((p) => p.code === 1001 && p.value.trim().toUpperCase() === "ACAD")) ctx.dstyle?.set(target.id, raw.pairs);
       if (raw.type === "MULTILEADER" && target.type === "dimension") ctx.mleaders?.set(target.id, raw);
       if (calloutParts?.length) ctx.callouts?.set(target.id, calloutParts.map((e) => e.id));
@@ -1510,7 +1556,7 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
   }
 
   // Second pass for legacy POLYLINE/VERTEX sequences.
-  stitchLegacyPolylines(raws, entities, ctx.insertLayer);
+  stitchLegacyPolylines(raws, entities, ctx.insertLayer, !!ctx.definition && ctx.depth === 0);
 
   return entities;
 }
@@ -1707,7 +1753,13 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
       }
     }
   }
-  const dimStyles = collectDimStyles(allPairs, MM_PER_INSUNIT[insUnits] || 1);
+  const styleTables = collectSectionRecords(allPairs, "TABLES");
+  const namesOf = (type: string) => new Map(styleTables.filter((r) => r.type === type).map((r) => [str(r, 5, "").toUpperCase(), str(r, 2, "")] as const));
+  const blockRecords = namesOf("BLOCK_RECORD");
+  const fontNames = namesOf("STYLE");
+  /** What a dimension variable points at by handle: DIMTXSTY a text style, the others an arrow block. */
+  const dimVarName = (code: number, handle: string) => (code === 340 ? fontNames : blockRecords).get(handle);
+  const dimStyles = collectDimStyles(allPairs, MM_PER_INSUNIT[insUnits] || 1, dimVarName);
   for (const exact of sketchor.data?.dimStyles ?? []) {
     const i = dimStyles.findIndex((r) => r.name === exact.name);
     if (i >= 0) dimStyles[i] = exact;
@@ -1715,12 +1767,8 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
   }
   // D-10: another program's per-dimension overrides, and sizes in the units of the space they sit in. A Sketchor record for the dimension is the exact truth and wins.
   const foreignDims = [...entities, ...paper.entities].filter((e): e is DimensionEntity => e.type === "dimension" && !sketchor.data?.dims?.[e.id]);
-  const styleTables = collectSectionRecords(allPairs, "TABLES");
-  const namesOf = (type: string) => new Map(styleTables.filter((r) => r.type === type).map((r) => [str(r, 5, "").toUpperCase(), str(r, 2, "")] as const));
-  const blockRecords = namesOf("BLOCK_RECORD");
   // D-05: MLEADERSTYLEs as style records: those a MULTILEADER uses, and any other the author made. A Sketchor-written file's
   // own (made from a style that is here already) add nothing.
-  const fontNames = namesOf("STYLE");
   const leaderStyles = leaderStylesFromDxf(collectSectionRecords(allPairs, "OBJECTS"), MM_PER_INSUNIT[insUnits] || 1, (h) => blockRecords.get(h), (h) => fontNames.get(h));
   const leaderStyleUsed = new Map<string, string>();
   for (const e of foreignDims) {
@@ -1735,10 +1783,19 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
   }
   for (const e of foreignDims) {
     const raw = dstyle.get(e.id);
-    const over = raw ? readDstyleXdata(raw, (h) => blockRecords.get(h)) : [];
+    const over = raw ? readDstyleXdata(raw, dimVarName) : [];
     const base = dimStyles.find((r) => r.name === (e.style || "Standard"));
     applyForeignDimStyle(e, base, over, MM_PER_INSUNIT[insUnits] || 1, paper.dimUnits.get(e.id));
     const ml = mleaders.get(e.id);
+    if (e.kind === "leader" && !ml) {
+      // DIMLDRBLK heads leaders only, while a style's leader arrow here is on radial dimensions too: it stays with the leader.
+      const style = styleTables.find((r) => r.type === "DIMSTYLE" && str(r, 2, "") === (e.style || "Standard"));
+      const head = [...over, ...handlesToNames(style?.pairs ?? [], dimVarName)].find((p) => p.code === LEADER_ARROW);
+      // Left out it is the closed filled arrow; R12 (no subclass markers) had no such variable.
+      const kind = head ? arrowKindOf(head.value) : style?.pairs.some((p) => p.code === 100) ? "closed" : undefined;
+      const st = dimStyleOf(base, e.overrides);
+      if (kind && kind !== (st.leaderArrow || (st.arrowBlock ? "" : st.arrow))) e.overrides = { ...e.overrides, leaderArrow: kind };
+    }
     if (!ml || !e.style || !leaderExtras(base)) continue;
     // The record states every value it is drawn with; only those that differ from the style are the leader's own.
     const st = dimStyleOf(base);
@@ -1749,6 +1806,7 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     if (Object.keys(own).length > 0) e.overrides = own;
     else delete e.overrides;
   }
+  settleArrowBlocks(blockDefs, dimStyles, [...entities, ...paper.entities], MM_PER_INSUNIT[insUnits] || 1, !!sketchor.data);
   // X-08: an associative hatch gets its boundary back when every boundary entity is still in the file.
   if (sketchor.data?.hatches) {
     const present = new Set([...entities, ...paper.entities].map((e) => e.id));
@@ -1797,6 +1855,19 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
   const saneBlocks = blockDefs.map((d) => (d.entities.every((e) => saneNumbers(e)) ? d : { ...d, entities: usable(d.entities) }));
   if (unusable) warnings.push(`${unusable} damaged ${unusable === 1 ? "shape" : "shapes"} with impossible coordinates skipped`);
 
+  // What is left behind without a shape going missing (dxfLosses.ts).
+  const omitted: string[] = [];
+  const foreignObjects = keepForeignObjects(allPairs, omitted);
+  if (omitted.length > 0) warnings.push(`data another program keeps in the file was left out: ${listNames(omitted)}`);
+  const unread = new Set<RawEntity>([...foreignRaws, ...paper.foreign.flatMap((f) => f.raws)]);
+  const drawn = [...allRaws, ...[...blocks.values()].flatMap((b) => b.body)].filter((r) => !unread.has(r) && (SUPPORTED_TYPES.has(r.type) || r.type === "POLYLINE"));
+  const apps = appsWithXdata(drawn);
+  if (apps.length > 0) warnings.push(`data other programs attached to shapes is not kept: ${listNames(apps)}`);
+  const faded = transparentLayers(collectSectionRecords(allPairs, "TABLES"));
+  if (faded.length > 0) warnings.push(`see-through layers are shown opaque: ${listNames(faded)}`);
+  if (hasHeights([...drawn, ...allRaws.filter((r) => r.type === "VERTEX")])) warnings.push("the drawing has heights (Z) - it is shown flat, and saving it writes every height as zero");
+  for (const x of externalReferences(collectSectionRecords(allPairs, "BLOCKS"))) warnings.push(`an external reference is not loaded: '${x.name}' (${x.path})`);
+
   return {
     entities: sortByDrawOrderTable(sane, handleToId, sortents),
     blocks: saneBlocks,
@@ -1811,7 +1882,7 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     foreign: [
       ...keepForeign(foreignRaws, allPairs, insUnits, foreignBody),
       ...paper.foreign.flatMap((f, i) => keepForeign(f.raws, allPairs, f.units, foreignBody, `foreign-p${i + 1}`).map((r) => ({ ...r, space: f.space }))),
-      ...keepForeignObjects(allPairs),
+      ...foreignObjects,
     ],
     groups: sketchor.groups,
     constraints: sketchor.data?.constraints ?? [],
@@ -1825,6 +1896,25 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     ...colorNamesOf(allPairs),
     ...(sketchor.data?.annotation ? { annotation: sketchor.data.annotation } : {}),
   };
+}
+
+/**
+ * D-03: the blocks dimension arrows are drawn from. AutoCAD's standard ones are arrow kinds here, not blocks of the
+ * drawing (unless something places one); a block of the drawing's own is measured in arrow sizes, not in file units
+ * (`k` mm), so it gets its numbers back - and one that is also placed as an insert, which has a size in mm, is no arrow (in a file of ours, `own`, the style says so itself).
+ */
+function settleArrowBlocks(blocks: BlockDefinition[], styles: TableRecord[], entities: readonly Entity[], k: number, own: boolean): void {
+  const all = [...entities, ...blocks.flatMap((b) => b.entities)];
+  const placed = new Set(all.flatMap((e) => (e.type === "insert" ? [e.block] : [])));
+  for (let i = blocks.length - 1; i >= 0; i--) if (blocks[i].name.startsWith("_") && arrowKindOf(blocks[i].name) && !placed.has(blocks[i].name)) blocks.splice(i, 1);
+  if (k === 1) return;
+  const dims = all.filter((e): e is DimensionEntity => e.type === "dimension");
+  const holders = [...styles, ...styles.flatMap((r) => Object.values((r.children as object | undefined) ?? {})), ...dims.map((e) => e.overrides)] as ({ arrowBlock?: string } | undefined)[];
+  const heads = arrowOnlyBlocks(holders.flatMap((h) => h?.arrowBlock || []), blocks, entities);
+  blocks.forEach((b, i) => {
+    if (heads.has(b.name)) blocks[i] = scaleBlockDefinition(b, 1 / k);
+  });
+  if (!own) for (const h of holders) if (h?.arrowBlock && !heads.has(h.arrowBlock)) delete h.arrowBlock;
 }
 
 /** X-04: a solid hatch without a colour of its own shows its layer's (the fill keeps its colour in its paint). */
@@ -1865,8 +1955,8 @@ function saneNumbers(value: unknown, depth = 0): boolean {
 }
 
 /** X-09: other applications' root-dictionary data (XRECORD / DICTIONARY trees) as `foreign` records with `objects`. */
-function keepForeignObjects(pairs: Pair[]): ForeignRecord[] {
-  return collectForeignObjects(collectSectionRecords(pairs, "OBJECTS"), [SKETCHOR_DICT_KEY]).map((objects, i) => ({
+function keepForeignObjects(pairs: Pair[], omitted: string[]): ForeignRecord[] {
+  return collectForeignObjects(collectSectionRecords(pairs, "OBJECTS"), [SKETCHOR_DICT_KEY], omitted).map((objects, i) => ({
     name: `foreign-obj-${i + 1}`,
     type: "OBJECTS",
     layer: "0",
@@ -2056,7 +2146,6 @@ function viewportFromRaw(raw: RawEntity, kp: number, modelK: number, layerName: 
   const at = twist ? rotatePoint(inView, ORIGIN, -twist) : inView;
   const [dx, dy, dz] = [num(raw, 16, 0), num(raw, 26, 0), num(raw, 36, 1)];
   if (Math.hypot(dx, dy) > 1e-6 * Math.abs(dz) || dz < 0) ctx.warnings.push(`a viewport on sheet '${space}' looks at the model from the side - it is shown from above`);
-  if (twist) ctx.warnings.push(`a viewport on sheet '${space}' is turned by ${Math.round(degrees * 100) / 100} degrees - it is shown unturned, and the turn is kept when you save as DXF 2018`);
   const e: ViewportEntity = {
     id: newEntityId(),
     type: "viewport",
@@ -2253,13 +2342,16 @@ function dedupe(list: string[]): string[] {
   return [...new Set(list)];
 }
 
-function stitchLegacyPolylines(raws: RawEntity[], entities: Entity[], insertLayer?: string): void {
+function stitchLegacyPolylines(raws: RawEntity[], entities: Entity[], insertLayer?: string, byBlock = false): void {
   let verts: Vertex[] | null = null;
+  let head: RawEntity | null = null;
   let closed = false;
   let layer = "0";
   const flush = () => {
     if (verts && verts.length > 1) {
+      const from = entities.length;
       emitPolylineWithBulges(verts, closed && verts.length > 2, entities, layer);
+      if (head) for (const e of entities.slice(from)) applyOwnStyle(e, head, byBlock);
     }
     verts = null;
     closed = false;
@@ -2268,6 +2360,7 @@ function stitchLegacyPolylines(raws: RawEntity[], entities: Entity[], insertLaye
     if (raw.type === "POLYLINE") {
       flush();
       verts = [];
+      head = raw;
       closed = (num(raw, 70) & 1) === 1;
       const own = str(raw, 8, "0") || "0";
       layer = own === "0" && insertLayer ? insertLayer : own;

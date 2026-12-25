@@ -36,7 +36,11 @@ import {
   parseTubeInput,
   FALLBACK_RAPID_MM_PER_MIN,
   type PartPiece,
+  DEFAULT_JOIN_TOLERANCE,
+  MAX_JOIN_TOLERANCE,
+  narrowestGap,
   openChainMarks,
+  untiedJoints,
   type OpenChainInfo,
   fmtDuration,
   fmtMm,
@@ -112,7 +116,7 @@ import {
   type StockRow,
   type TrueNestSheet,
 } from "@sketchor/plugin-nest";
-import { BUILTIN_POSTS, DEFAULT_POST_ID, buildCutPlan, builtinPost, isCustomPostId, parseCustomPosts, postProfileFromSpec, removeCustomPost, resolvePost, cutTimeSec, machineTimeSec, toolpathPreview, toolpathPreviewScale, upsertCustomPost, writeGcode, type GcodePlacement, type PostProfileSpec } from "@sketchor/plugin-gcode";
+import { BUILTIN_POSTS, DEFAULT_POST_ID, buildCutPlan, builtinPost, isCustomPostId, parseCustomPosts, postProfileFromSpec, removeCustomPost, resolvePost, machineTimeSec, toolpathPlayback, type MachineMotion, toolpathPreview, toolpathPreviewScale, upsertCustomPost, writeGcode, type GcodePlacement, type PostProfileSpec } from "@sketchor/plugin-gcode";
 
 /** N-53: tab width used when a job asks for tabs but never set one. */
 const DEFAULT_TAB_WIDTH_MM = 3;
@@ -266,6 +270,17 @@ export function recFromExtracted(
   };
 }
 
+/** SK-03: what is open in a file and where, in the file's own coordinates (`per` = mm in one of its units), so it can be found there. */
+function openChainsText(chains: OpenChainInfo[], per: number, nothingClosed: boolean): string {
+  const n = chains.length;
+  const at = narrowestGap(chains)!;
+  const v = (mm: number) => String(Math.round((mm / per) * 1000) / 1000);
+  const x = v(at.at.x), y = v(at.at.y);
+  const len = `${v(at.gap ?? 0)}${{ 1: " mm", 10: " cm", 1000: " m", 25.4: " in", 304.8: " ft" }[per] ?? ""}`;
+  if (nothingClosed) return at.gap === null ? `${n} open shape(s), no closed outline: a piece at (${x}, ${y}) meets nothing` : `${n} open shape(s), no closed outline: gap of ${len} at (${x}, ${y})`;
+  return at.gap === null ? `${n} open shape(s) ignored: a piece at (${x}, ${y}) meets nothing` : `${n} open shape(s) ignored: gap of ${len} at (${x}, ${y})`;
+}
+
 /** Parses one drawing file's text into parts. Never throws. `unit` forces the file's units ($INSUNITS code). */
 export function loadDxfFile(key: string, name: string, text: string, unit: number | null, joinTolerance?: number): FileRec {
   const base: FileRec = { key, name, text, unit, usedUnit: 0, unitGuessed: false, parts: [], warnings: [] };
@@ -281,14 +296,14 @@ export function loadDxfFile(key: string, name: string, text: string, unit: numbe
     const lookup = new Map(entities.map((e) => [e.id, e]));
     const { parts, openChains, notes } = extractPartsWithDiagnostics(entities, new Set(entities.map((e) => e.id)), { joinTolerance, singlePart: true });
     if (parts.length === 0) {
-      base.error = openChains.length > 0 ? `${openChains.length} open shape(s) - no closed outline found` : "no closed shape found";
+      base.error = openChains.length > 0 ? openChainsText(openChains, forced, true) : "no closed shape found";
       return base;
     }
     // NT-01: one file is one part - separate outlines stay together, positioned as drawn.
     const merged = mergeIntoOnePart(parts, name)!;
     base.parts = [recFromExtracted(merged, `${key}#0`, lookup, notes.filter((n) => n.kind !== "multi-outer"), key)];
     if (parts.length > 1) base.warnings.push(`${parts.length} separate pieces - nested together as one part`);
-    if (openChains.length > 0) base.warnings.push(`${openChains.length} open shape(s) ignored`);
+    if (openChains.length > 0) base.warnings.push(openChainsText(openChains, forced, false));
     return base;
   } catch (err) {
     base.error = err instanceof Error ? err.message : String(err);
@@ -751,6 +766,14 @@ const plugin: PluginModule = {
       if (prof && m) return { feedRateMmPerMin: m.feedMmPerMin, pierceTimeSec: m.pierceSec, rapidMmPerMin: profileMotionMm(prof).rapidMmPerMin || FALLBACK_RAPID_MM_PER_MIN, source: "profile" };
       return resolveCutSpeeds(job.machine, job.params, cutTableRowFor(row, CUT_TABLE));
     };
+    /** How the machine moves at these speeds: the machine file's own values, or plain length / feed when there is none. */
+    const motionOf = (speeds: CutSpeeds): { motion: MachineMotion; loadSec: number } => {
+      const base = { feedMmPerMin: speeds.feedRateMmPerMin, rapidMmPerMin: speeds.rapidMmPerMin, pierceSec: speeds.pierceTimeSec };
+      const prof = speeds.source === "profile" ? activeProfile() : null;
+      if (!prof) return { motion: { ...base, cutAccel: 0, rapidAccel: 0, headLiftSec: 0 }, loadSec: 0 };
+      const mo = profileMotionMm(prof);
+      return { motion: { ...base, cutAccel: mo.cutAccel, rapidAccel: mo.rapidAccel, headLiftSec: mo.headLiftSec, cornerAngleDeg: mo.cornerAngleDeg, smallHoleMm: mo.smallHoleMm, smallHoleFeedPct: mo.smallHoleFeedPct }, loadSec: mo.sheetLoadSec };
+    };
     /**
      * One sheet's machine time. With a machine file: acceleration, corner
      * stops, small-hole feed, head lift and the sheet load/unload time
@@ -759,11 +782,8 @@ const plugin: PluginModule = {
     const sheetTimeSec = (placements: LastNestPlacement[], i: number, row: StockRow | undefined): number | null => {
       const speeds = speedsForStock(row);
       if (!speeds) return null;
-      const features = sheetCutPlan(placements, i).features;
-      const prof = speeds.source === "profile" ? activeProfile() : null;
-      if (!prof) return cutTimeSec(toolpathPreview(features).stats, speeds);
-      const mo = profileMotionMm(prof);
-      return machineTimeSec(features, { feedMmPerMin: speeds.feedRateMmPerMin, rapidMmPerMin: speeds.rapidMmPerMin, pierceSec: speeds.pierceTimeSec, cutAccel: mo.cutAccel, rapidAccel: mo.rapidAccel, headLiftSec: mo.headLiftSec, cornerAngleDeg: mo.cornerAngleDeg, smallHoleMm: mo.smallHoleMm, smallHoleFeedPct: mo.smallHoleFeedPct }).totalSec + mo.sheetLoadSec;
+      const { motion, loadSec } = motionOf(speeds);
+      return machineTimeSec(sheetCutPlan(placements, i).features, motion).totalSec + loadSec;
     };
 
     /** The built-in estimate for the job as set up now, shown greyed in the blank speed fields so the user sees what "blank" means. */
@@ -921,6 +941,7 @@ const plugin: PluginModule = {
       else if (patch.commonLine === false) delete next.commonLine;
       if (patch.leadIn === "arc") next.leadIn = "arc";
       else if (patch.leadIn === "line") delete next.leadIn;
+      if (patch.joinTolerance !== undefined) { const t = Math.max(0, Math.min(MAX_JOIN_TOLERANCE, num(patch.joinTolerance))); if (t > 0) next.joinTolerance = t; else delete next.joinTolerance; }
       if (typeof patch.postId === "string" && (builtinPost(patch.postId) || custom.posts.some((p) => p.id === patch.postId))) {
         if (patch.postId === DEFAULT_POST_ID) delete next.postId;
         else next.postId = patch.postId;
@@ -931,7 +952,10 @@ const plugin: PluginModule = {
       }
       // NT-02: a machine file fills the machine, bed and kerf (for the material and thickness) so the nest spaces parts the way that machine cuts.
       if (next.profileId && (patch.profileId !== undefined || patch.material !== undefined || patch.thickness !== undefined)) applyProfile(next);
+      const reread = next.joinTolerance !== job.joinTolerance;
       job = next;
+      // The tolerance decides which outlines close, so every drawing is read again with it.
+      if (reread) for (const set of [files, groupFiles]) for (const [k, f] of set) if (f.text) set.set(k, loadDxfFile(f.key, f.name, f.text, f.unit, job.joinTolerance));
       persistJob();
     };
 
@@ -1587,7 +1611,7 @@ const plugin: PluginModule = {
             return out;
           });
         });
-      return buildCutPlan(gp, { kerf: lastSheetKerf[sheetIndex] ?? jobParamsMm(job).kerf, tabs: job.tabCount ? { count: job.tabCount, width: job.tabWidth ?? DEFAULT_TAB_WIDTH_MM } : undefined, leadIn: job.leadIn ?? "line", ...(job.commonLine ? { commonLine: true } : {}) });
+      return buildCutPlan(gp, { kerf: lastSheetKerf[sheetIndex] ?? jobParamsMm(job).kerf, tabs: job.tabCount ? { count: job.tabCount, width: job.tabWidth ?? DEFAULT_TAB_WIDTH_MM } : undefined, leadIn: job.leadIn ?? "line", ...(job.commonLine ? { commonLine: true } : {}), joinTolerance: job.joinTolerance ?? DEFAULT_JOIN_TOLERANCE });
     };
 
     /** N-43: one sheet's cut order, pierces and dashed rapids, in a tab of its own so the result drawing is never touched. */
@@ -1605,6 +1629,31 @@ const plugin: PluginModule = {
       await sketchor.app.openDocumentTab(`Toolpath – ${label}`, [outline, title, ...entities].map((e) => add(e)));
       const fmt = (mm: number) => fmtMm(mm, job.outputUnit);
       notify(`${label}: ${stats.contours} cut${stats.contours === 1 ? "" : "s"}, ${stats.pierces} pierce${stats.pierces === 1 ? "" : "s"} - ${fmt(stats.cutLength)} cut, ${fmt(stats.rapidLength)} of rapids.`);
+    };
+
+    /** N-43: the same cut plan and the same clock as the sheet's cutting time, for the panel to play back. */
+    const playToolpath = async (msg: Record<string, unknown>) => {
+      const ln = await currentNest();
+      if (!ln) return fail("Nothing to preview - nest some parts first.");
+      const sheetIndex = typeof msg.sheetIndex === "number" ? msg.sheetIndex : 0;
+      const sheet = ln.sheets[sheetIndex];
+      if (!sheet) return fail("That sheet no longer exists - nest again.");
+      const speeds = speedsForStock(lastStock[sheet.stockIndex] as StockRow | undefined);
+      if (!speeds) return fail("No feed rate - pick a machine file or enter the feed to get a cutting time.");
+      const plan = sheetCutPlan(ln.placements, sheetIndex);
+      const { motion, loadSec } = motionOf(speeds);
+      const p = toolpathPlayback(plan.features, motion, { loadSec, tolerance: Math.max(sheet.width, sheet.height) / 20000 });
+      const r2 = (v: number) => Math.round(v * 100) / 100;
+      await sketchor.ui.postMessage({
+        type: "toolpath-play",
+        label: ln.sheetLabels[sheetIndex],
+        w: sheet.width,
+        h: sheet.height,
+        contours: p.contours,
+        total: p.totalSec,
+        start: loadSec,
+        steps: p.steps.map((s) => [s.kind, s.feature, s.sec, s.points.flatMap((q) => [r2(q.x), r2(q.y)])]),
+      });
     };
 
     const exportGcode = async (msg: Record<string, unknown>) => {
@@ -1690,7 +1739,8 @@ const plugin: PluginModule = {
         persistJob();
         persistFiles();
         await pushView();
-        notify(`${added} added, ${parts.length - added} already in the list - ${job.parts.length} part(s) in the job.${openChains.length > 0 ? ` ${openChains.length} open shape(s) skipped.` : ""}`);
+        const loose = untiedJoints(entities, model.constraints, new Set(parts.flatMap((p) => p.sourceIds)), job.joinTolerance);
+        notify(`${added} added, ${parts.length - added} already in the list - ${job.parts.length} part(s) in the job.${openChains.length > 0 ? ` ${openChains.length} open shape(s) skipped.` : ""}${loose > 0 ? ` ${loose} corner(s) only touch: with no constraint holding them, changing a size can open the outline.` : ""}`);
         return;
       }
 
@@ -2021,6 +2071,7 @@ const plugin: PluginModule = {
 
       if (type === "export-dxf") return void (await exportDxf(msg));
       if (type === "export-gcode") return void (await exportGcode(msg));
+      if (type === "play-toolpath") return void (await playToolpath(msg));
       if (type === "preview-toolpath") return void (await previewToolpath(msg));
       if (type === "post-save") {
         // N-42: the panel's profile editor. A built-in is saved as a custom copy; the user's own is replaced.

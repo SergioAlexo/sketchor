@@ -1,8 +1,9 @@
-import type { DimensionEntity, Entity, HatchEntity, PolylineEntity, TextEntity } from "../entities";
+import type { DimensionEntity, Entity, PolylineEntity, TextEntity } from "../entities";
 import { textToStrokes } from "../font";
 import type { Point } from "../geometry";
 import { activeDimHost, type DimHost } from "./context";
-import { dimRunColor, dimRunWeight, dimTextFillBox, type DimText } from "./layout";
+import { ringHatch } from "./ringHatch";
+import { dimRunColor, dimRunWeight, dimTextFillBox, type DimLayout, type DimText } from "./layout";
 import { layoutOf } from "./resolve";
 import { explodeMText } from "../mtext/explode";
 
@@ -36,9 +37,7 @@ export function explodeDimension(e: DimensionEntity, host: DimHost | null = acti
   // Arrow heads are SOLID fills, not a 30 % tint (what `fill` on a closed polyline means everywhere else), so they are solid hatches: opaque in SVG/PDF/EPS and a real HATCH in DXF.
   for (const run of layout.fills) {
     if (run.length < 3) continue;
-    const ring = Math.hypot(run[0].x - run[run.length - 1].x, run[0].y - run[run.length - 1].y) < 1e-9 ? run.slice(0, -1) : run;
-    const edges = ring.map((a, i) => ({ type: "line" as const, a, b: ring[(i + 1) % ring.length] }));
-    out.push({ id: `${e.id}:${n++}`, type: "hatch", ...base, ...tint(arrowColor), lineweight: 0, loops: [{ edges }], paint: { kind: "solid", color: arrowColor ?? e.color ?? "#000000" }, style: "normal" } as HatchEntity);
+    out.push({ ...base, ...tint(arrowColor), ...ringHatch(`${e.id}:${n++}`, run, arrowColor ?? e.color ?? "#000000") });
   }
   const texts = layout.text ? [layout.text, ...(layout.more ?? [])] : [];
   // DIMTFILL: a solid box under each text, over the lines (exports have no canvas background, so "background" is paper white).
@@ -46,29 +45,32 @@ export function explodeDimension(e: DimensionEntity, host: DimHost | null = acti
     const color = layout.textFill.color === "background" ? "#ffffff" : layout.textFill.color;
     for (const dt of texts) {
       if (!dt.text) continue;
-      const ring = dimTextFillBox(dt, layout.textFill.pad);
-      const edges = ring.map((a, i) => ({ type: "line" as const, a, b: ring[(i + 1) % ring.length] }));
-      out.push({ id: `${e.id}:${n++}`, type: "hatch", ...base, color, lineweight: 0, loops: [{ edges }], paint: { kind: "solid", color }, style: "normal" } as HatchEntity);
+      out.push({ ...base, color, ...ringHatch(`${e.id}:${n++}`, dimTextFillBox(dt, layout.textFill.pad), color) });
     }
   }
-  for (const dt of texts) {
-    if (!dt.text) continue;
-    const t: TextEntity = {
+  out.push(...dimTextEntities(e, layout, n));
+  return out;
+}
+
+/** The texts of a laid out dimension as TEXT entities, ids numbered from `n`: what every writer without a DIMENSION record shows, and what the canvas letters in a text style. */
+export function dimTextEntities(e: DimensionEntity, layout: DimLayout, n = 0): TextEntity[] {
+  const texts = layout.text ? [layout.text, ...(layout.more ?? [])] : [];
+  return texts
+    .filter((dt) => dt.text)
+    .map((dt) => ({
       id: `${e.id}:${n++}`,
       type: "text",
       ...(e.layer !== undefined ? { layer: e.layer } : {}),
       ...(e.color !== undefined ? { color: e.color } : {}),
-      ...tint(layout.colors?.text),
+      ...(layout.colors?.text ? { color: layout.colors.text } : {}),
       at: dt.at,
       text: dt.text,
       height: dt.height,
       rotation: dt.rotation,
       halign: "center",
       valign: "middle",
-    };
-    out.push(t);
-  }
-  return out;
+      ...(layout.textStyle ? { style: layout.textStyle } : {}),
+    }));
 }
 
 /** Every dimension in `entities` replaced by its parts (other entities pass through). */

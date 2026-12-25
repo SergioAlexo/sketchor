@@ -9,6 +9,7 @@ import { refAtPoint } from "./build";
 import { formatNumber } from "./format";
 import { fieldUnitFor } from "./objectFields";
 import { leaderPlainText } from "./leader";
+import { dimTextAt } from "./layout";
 import { layoutOf } from "./resolve";
 import { dimStyleOf, type DimStyle } from "./style";
 
@@ -290,6 +291,6 @@ function build(f: Found, rest: Entity[], style: DimStyle, styleName: string | un
   };
   // Text that was moved off its usual place (to clear something) stays where it was put.
   const was = centreOf(label);
-  const now = layoutOf(dim, doc).text?.at;
+  const now = dimTextAt(layoutOf(dim, doc));
   return was && now && dist(was, now) > 1.5 * label.height ? { ...dim, textPos: was } : dim;
 }

@@ -1,4 +1,4 @@
-import type { Entity } from "../entities";
+import { scaledColumns, type Entity } from "../entities";
 import type { Command } from "../commands";
 import type { SketchDocument } from "../document";
 import type { DocSettings } from "../tables";
@@ -106,7 +106,7 @@ function resized<T extends Entity>(e: T, factor: number): T {
     case "text":
       return { ...x, height: x.height * factor } as T;
     case "mtext":
-      return { ...x, height: x.height * factor, width: x.width * factor } as T;
+      return { ...x, height: x.height * factor, width: x.width * factor, ...(x.columns ? { columns: scaledColumns(x.columns, factor) } : {}) } as T;
     case "hatch":
       return x.paint.kind === "pattern" ? ({ ...x, paint: { ...x.paint, scale: x.paint.scale * factor } } as T) : e;
     case "insert":
@@ -337,7 +337,7 @@ function resizedBack(edited: Entity, stored: Entity, shown: Entity): Entity {
       const own = stored as typeof edited;
       // Width 0 means "no wrapping" and stays 0 when scaled, so the height gives the ratio for a width dragged out of nothing.
       const width = d.width !== 0 ? back(edited.width, d.width, own.width) : (edited.width * own.height) / d.height;
-      return { ...edited, height: back(edited.height, d.height, own.height), width };
+      return { ...edited, height: back(edited.height, d.height, own.height), width, ...(edited.columns ? { columns: scaledColumns(edited.columns, own.height / d.height) } : {}) };
     }
     case "hatch": {
       const d = shown as typeof edited;

@@ -98,10 +98,11 @@ export function createClient(transport: RpcTransport): PluginHostApi {
       openDocumentTab: (name: string, commands?: Command[]) => transport.call("app.openDocumentTab", [name, commands ?? []]) as Promise<void>,
     },
 
-    // Contribution registration is local to the sandbox — no RPC. Handlers land
+    // Contribution registration is local to the sandbox — no RPC (`commands.run` is the exception: it reaches another plugin). Handlers land
     // in the store the worker bootstrap dispatches from; the host invokes by id.
     commands: {
       register: (id: string, handler: CommandHandler) => void store.commands.set(id, handler),
+      run: (id: string, input?: unknown) => transport.call("commands.run", [id, input]) as Promise<void>,
     },
     generators: {
       register: (id: string, handler: GeneratorHandler) => void store.generators.set(id, handler),

@@ -1,5 +1,5 @@
-import type { MTextEntity } from "../entities";
-import { distToSegment } from "../geometry";
+import { scaledColumns, type MTextEntity } from "../entities";
+import { distToSegment, type Point } from "../geometry";
 import type { Grip } from "../grips";
 import { pointInPolygon } from "../regions";
 import { layoutMText } from "../mtext/layout";
@@ -24,7 +24,7 @@ export const mtextKind: EntityKind<MTextEntity> = {
   transform: (e, m: Affine) => {
     const s = similarity(m);
     if (!s || s.mirrored) return null;
-    return { ...e, at: mapPoint(m, e.at), rotation: e.rotation + s.rotation, height: e.height * s.scale, width: e.width * s.scale };
+    return { ...e, at: mapPoint(m, e.at), rotation: e.rotation + s.rotation, height: e.height * s.scale, width: e.width * s.scale, ...(e.columns ? { columns: scaledColumns(e.columns, s.scale) } : {}) };
   },
   path: () => null,
   snaps: (e): KindSnap[] => [{ point: e.at, kind: "endpoint" }],
@@ -32,7 +32,11 @@ export const mtextKind: EntityKind<MTextEntity> = {
     const out: Grip[] = [{ point: e.at, kind: "mid", index: 0 }];
     if (e.width > 0) {
       const b = layoutMText(e).box;
-      out.push({ point: { x: (b[1].x + b[2].x) / 2, y: (b[1].y + b[2].y) / 2 }, kind: "vertex" as const, index: MTEXT_WIDTH_GRIP });
+      // With columns the handle still sets one column's width, so it sits on the first column's edge.
+      const k = e.columns ? e.width / (Math.hypot(b[1].x - b[0].x, b[1].y - b[0].y) || 1) : 1;
+      const on = (from: Point, to: Point) => ({ x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k });
+      const [low, high] = [on(b[0], b[1]), on(b[3], b[2])];
+      out.push({ point: { x: (low.x + high.x) / 2, y: (low.y + high.y) / 2 }, kind: "vertex" as const, index: MTEXT_WIDTH_GRIP });
     }
     return out;
   },
@@ -40,6 +44,11 @@ export const mtextKind: EntityKind<MTextEntity> = {
     if (g.index === 0) return { ...e, at: { x: to.x, y: to.y } };
     if (g.index !== MTEXT_WIDTH_GRIP) return e;
     // Distance of the dragged point along the text's x axis, measured from the box's left edge.
+    if (e.columns) {
+      const b = layoutMText(e).box[0];
+      const w = (to.x - b.x) * Math.cos(e.rotation) + (to.y - b.y) * Math.sin(e.rotation);
+      return w > e.height * 0.1 ? { ...e, width: w } : e;
+    }
     const col = (Math.min(9, Math.max(1, Math.round(e.attachment || 1))) - 1) % 3;
     const along = (to.x - e.at.x) * Math.cos(e.rotation) + (to.y - e.at.y) * Math.sin(e.rotation);
     const w = col === 0 ? along : col === 1 ? Math.abs(along) * 2 : -along;

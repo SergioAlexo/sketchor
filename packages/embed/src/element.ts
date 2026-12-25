@@ -1,5 +1,4 @@
 import { defaultPalette, needsThemeFile, paletteCss, pickMode, type EmbedPalette } from "./embedTheme";
-import { cacheKey, getCachedModel, putCachedModel, sha256Hex } from "./modelCache";
 import { parseDrawingOffThread, parseOffThread } from "./parseClient";
 import { CSS } from "./styles";
 import {
@@ -19,6 +18,7 @@ import type { Motion2D, Stage2D } from "./viewer2d";
 import type { Measurement } from "./three/measure";
 import type { LayerInfo } from "./measure2d";
 import type { Drawing2D } from "./parse2d";
+import type { Model3D } from "./three/types";
 import type { PartRow } from "./partList";
 
 type ViewerModule = typeof import("./viewer");
@@ -73,7 +73,7 @@ type State = "empty" | "loading" | "idle" | "playing" | "paused" | "error";
  * `full-url` (`auto` | `none` | URL), `logo` (`on` | `off`), `theme` (`auto` |
  * `dark` | `light` | built-in theme id | theme JSON URL), `up` (`auto` |
  * `y` | `z`), `max-size` (MB), `loading` (`lazy` | `eager`), `label`,
- * `cache` (`on` | `off` — parsed models kept in IndexedDB, E-03), `fit-padding`
+ * `cache` (`on` | `off` — parsed models and larger drawings kept in IndexedDB, E-03), `fit-padding`
  * (margin, `0.15` or `15%`), `layers` (drawings: `Outline,Holes` shows only
  * those, `-Notes` hides one), `layout` (drawings: a paper-space sheet by name
  * or number, `model` = model space).
@@ -469,6 +469,18 @@ export class SketchorView extends HTMLElement {
     this.stage?.resize(r.width, r.height);
   }
 
+  /** E-03: the parsed file from this browser's cache, else `parse()` and kept for the next visit. */
+  private async cached<T extends Model3D | Drawing2D>(bytes: Uint8Array, format: string, up: string, parse: () => Promise<T>): Promise<{ value: T; cached: boolean }> {
+    if (this.getAttribute("cache") === "off") return { value: await parse(), cached: false };
+    const cache = await import("./modelCache").catch(() => null);
+    const worth = cache && (up !== "" || bytes.byteLength >= cache.MIN_DRAWING_BYTES);
+    const key = worth ? await cache.keyFor(bytes, format, up) : null;
+    const hit = key ? await cache!.getCached<T>(key) : null;
+    const value = hit ?? (await parse());
+    if (key && !hit) void cache!.putCached(key, value);
+    return { value, cached: hit !== null };
+  }
+
   private async startLoad(source?: string | Blob | ArrayBuffer | Uint8Array, nameHint?: string): Promise<void> {
     const token = ++this.loadToken;
     this.abort?.abort();
@@ -500,7 +512,8 @@ export class SketchorView extends HTMLElement {
 
       if (verdict.kind === "drawing") {
         const viewer2dP = loadViewer2d();
-        const drawing = await parseDrawingOffThread(bytes, name, verdict.format);
+        const { value: drawing, cached } = await this.cached(bytes, verdict.format, "", () => parseDrawingOffThread(bytes, name, verdict.format));
+        drawing.name = name; // the same file may have been cached under another name
         const viewer2d = await viewer2dP;
         if (token !== this.loadToken || !this.connected) return;
         this.stage?.dispose();
@@ -531,23 +544,16 @@ export class SketchorView extends HTMLElement {
         stage.renderOnce();
         this.setState("idle");
         this.setAttribute("data-ready", "");
-        this.dispatchEvent(new CustomEvent("load", { detail: { name, kind: "2d", entities: shown.length, warnings: drawing.warnings, layout: stage.currentLayout(), layouts: drawing.sheets?.layouts.map((l) => l.name) ?? [] } }));
+        this.dispatchEvent(new CustomEvent("load", { detail: { name, kind: "2d", entities: shown.length, warnings: drawing.warnings, layout: stage.currentLayout(), layouts: drawing.sheets?.layouts.map((l) => l.name) ?? [], cached } }));
         if (this.hasAttribute("autoplay") && !this.reducedMotion) this.play();
         return;
       }
 
       const upAttr = this.getAttribute("up");
       const up = upAttr === "y" || upAttr === "z" ? upAttr : "auto";
-      const useCache = this.getAttribute("cache") !== "off";
       const viewerP = loadViewer();
-      const key = useCache ? cacheKey(await sha256Hex(bytes).catch(() => ""), verdict.format, up) : "";
-      let model = key && !key.endsWith(":") ? await getCachedModel(key) : null;
-      const cachedHit = model !== null;
+      const { value: model, cached } = await this.cached(bytes, verdict.format, up, () => parseOffThread(bytes, name, verdict.format, up));
       const viewer = await viewerP;
-      if (!model) {
-        model = await parseOffThread(bytes, name, verdict.format, up);
-        if (key && !key.endsWith(":")) void putCachedModel(key, model);
-      }
       if (token !== this.loadToken || !this.connected) return;
 
       this.stage?.dispose();
@@ -576,7 +582,7 @@ export class SketchorView extends HTMLElement {
       this.stage.renderOnce();
       this.setState("idle");
       this.setAttribute("data-ready", "");
-      this.dispatchEvent(new CustomEvent("load", { detail: { name, kind: "3d", parts: model.parts.length, cached: !!cachedHit } }));
+      this.dispatchEvent(new CustomEvent("load", { detail: { name, kind: "3d", parts: model.parts.length, cached } }));
       if (this.hasAttribute("autoplay") && !this.reducedMotion) this.play();
     } catch (err) {
       if (token !== this.loadToken || (err as Error)?.name === "AbortError") return;

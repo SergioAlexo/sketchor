@@ -1,11 +1,12 @@
 import type { Entity, ViewportEntity } from "../entities";
-import type { Point } from "../geometry";
+import { rotatePoint, type Point } from "../geometry";
 import { newEntityId } from "../entities";
 import { pointInPolygon } from "../regions";
 
 /**
- * L-03: the pure geometry of a paper-space viewport. `paper = (model -
- * viewCenter) * scale + center`; the window is the rectangle `width x height`
+ * L-03: the pure geometry of a paper-space viewport. `paper = turn(model -
+ * viewCenter) * scale + center`, where `turn` is the view twist (L-07,
+ * counterclockwise, usually none); the window is the rectangle `width x height`
  * around `center` unless a `clip` polygon replaces it.
  */
 
@@ -40,21 +41,31 @@ export function viewportBounds(v: ViewportEntity): Bounds4 {
   };
 }
 
-export function modelToPaper(v: ViewportEntity, p: Point): Point {
+const ORIGIN: Point = { x: 0, y: 0 };
+
+export function modelToPaper(v: ViewportEntity, model: Point): Point {
+  const p = v.twist ? rotatePoint(model, v.viewCenter, v.twist) : model;
   return { x: (p.x - v.viewCenter.x) * v.scale + v.center.x, y: (p.y - v.viewCenter.y) * v.scale + v.center.y };
 }
 
 export function paperToModel(v: ViewportEntity, p: Point): Point {
   const s = v.scale > 1e-12 ? v.scale : 1e-12;
-  return { x: (p.x - v.center.x) / s + v.viewCenter.x, y: (p.y - v.center.y) / s + v.viewCenter.y };
+  const m = { x: (p.x - v.center.x) / s + v.viewCenter.x, y: (p.y - v.center.y) / s + v.viewCenter.y };
+  return v.twist ? rotatePoint(m, v.viewCenter, -v.twist) : m;
 }
 
-/** The model-space rectangle that can be seen through the window (its bounding box when clipped). */
+/** The model-space rectangle that can be seen through the window (its bounding box when clipped or turned). */
 export function viewportModelWindow(v: ViewportEntity): Bounds4 {
   const b = viewportBounds(v);
-  const a = paperToModel(v, { x: b.minX, y: b.minY });
-  const c = paperToModel(v, { x: b.maxX, y: b.maxY });
-  return { minX: Math.min(a.x, c.x), minY: Math.min(a.y, c.y), maxX: Math.max(a.x, c.x), maxY: Math.max(a.y, c.y) };
+  const at = [
+    { x: b.minX, y: b.minY },
+    { x: b.maxX, y: b.minY },
+    { x: b.maxX, y: b.maxY },
+    { x: b.minX, y: b.maxY },
+  ].map((p) => paperToModel(v, p));
+  const xs = at.map((p) => p.x);
+  const ys = at.map((p) => p.y);
+  return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
 }
 
 export function pointInViewport(v: ViewportEntity, paper: Point): boolean {
@@ -89,7 +100,7 @@ export function withLayerOverride(v: ViewportEntity, layer: string, patch: { col
 /** Pans the view inside the window by a paper-space delta (what a drag of the cursor means). Refused when locked. */
 export function panViewport(v: ViewportEntity, dxPaper: number, dyPaper: number): ViewportEntity {
   if (v.locked) return v;
-  return { ...v, viewCenter: { x: v.viewCenter.x - dxPaper / v.scale, y: v.viewCenter.y - dyPaper / v.scale } };
+  return { ...v, viewCenter: paperToModel(v, { x: v.center.x - dxPaper, y: v.center.y - dyPaper }) };
 }
 
 /** Zooms about a paper point so the model point under it stays put. Refused when locked. */
@@ -97,7 +108,8 @@ export function zoomViewport(v: ViewportEntity, aboutPaper: Point, factor: numbe
   if (v.locked || !(factor > 0)) return v;
   const scale = Math.min(1000, Math.max(1e-6, v.scale * factor));
   const m = paperToModel(v, aboutPaper);
-  return { ...v, scale, viewCenter: { x: m.x - (aboutPaper.x - v.center.x) / scale, y: m.y - (aboutPaper.y - v.center.y) / scale } };
+  const off = rotatePoint({ x: (aboutPaper.x - v.center.x) / scale, y: (aboutPaper.y - v.center.y) / scale }, ORIGIN, -(v.twist ?? 0));
+  return { ...v, scale, viewCenter: { x: m.x - off.x, y: m.y - off.y } };
 }
 
 /** Sets the scale about the window's own centre (the status-bar scale dropdown). Refused when locked. */
@@ -206,12 +218,15 @@ export function niceScaleBelow(scale: number): number {
 /**
  * What a new window of paper size `w x h` should show: the model extents centred,
  * at the largest standard scale that still fits them (10 percent breathing room).
- * An empty model gets 1:1 around the origin.
+ * An empty model gets 1:1 around the origin. `twist`: the window's view twist, which the turned extents must fit under.
  */
-export function fitViewportView(w: number, h: number, modelBounds: Bounds4 | null): { center: Point; scale: number } {
+export function fitViewportView(w: number, h: number, modelBounds: Bounds4 | null, twist = 0): { center: Point; scale: number } {
   if (!modelBounds) return { center: { x: 0, y: 0 }, scale: 1 };
-  const mw = Math.max(modelBounds.maxX - modelBounds.minX, 1e-6);
-  const mh = Math.max(modelBounds.maxY - modelBounds.minY, 1e-6);
+  const bw = Math.max(modelBounds.maxX - modelBounds.minX, 1e-6);
+  const bh = Math.max(modelBounds.maxY - modelBounds.minY, 1e-6);
+  const [c, n] = [Math.abs(Math.cos(twist)), Math.abs(Math.sin(twist))];
+  const mw = bw * c + bh * n;
+  const mh = bw * n + bh * c;
   return {
     center: { x: (modelBounds.minX + modelBounds.maxX) / 2, y: (modelBounds.minY + modelBounds.maxY) / 2 },
     scale: niceScaleBelow(Math.min(w / mw, h / mh) * 0.9),

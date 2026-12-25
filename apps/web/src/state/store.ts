@@ -113,6 +113,8 @@ export interface DocSession {
   modelError?: string | null;
   /** B-04: set on a tab that edits a block definition of another tab (see {@link beginBlockEdit}). */
   blockEdit?: BlockEditSession;
+  /** Files loaded into this tab so far: what was bound to it (the file a Save overwrites) belongs to one load only. */
+  loads?: number;
 }
 
 /** The state of one block-editor tab: where the definition came from and what it was before editing. */
@@ -432,6 +434,7 @@ export type ToolId =
   | "balloon"
   | "leaderadd"
   | "tolerance"
+  | "datum"
   | "weld"
   | "eqcurve"
   | "viewport"
@@ -497,9 +500,10 @@ export const TOOL_HINTS: Record<ToolId, string> = {
   eqcurve: "Curve from formulas: eqcurve x(t) ; y(t) ; from ; to [; samples], then click the origin",
   weld: "Weld symbol: type the content after the command (weld fillet 5 | v | around field | MAG), then click the joint and the reference line",
   tolerance: "Feature control frame: type the content after the command (tol position *0.5(M) A B, * = diameter, / = next row), then click where it goes",
+  datum: "Datum feature symbol: click the surface, then where the box goes (Alt-click lets the line lean) - letters count up by themselves, or type one after the command, e.g. datum C",
   leaderadd: "Add leader line: click a leader, then each new arrow tip - Esc finishes",
   balloon: "Balloon: click the part, then where the numbered callout goes (Alt-click adds a bend) - numbers count up by themselves",
-  qdim: "Quick dimension: select objects (or click them), Enter, then place the chain - B baseline, C continued, O ordinate",
+  qdim: "Quick dimension: select objects (or click them), Enter, then place the chain - B baseline, C continued, O ordinate, S staggered, D datum point",
   pan: "Drag to pan the view - pinch with two fingers to zoom - double-tap to fit the drawing",
   move: "Select, then click a base point and a destination - or type @dx,dy or a distance - Ctrl-click the destination to copy instead",
   copy: "Select, then click a base point; every further click places another copy - Enter or Esc stops",
@@ -1318,17 +1322,20 @@ export function openNamedTab(name: string): void {
   bumpSessionsVersion();
 }
 
-/** Closes a tab (prompting if it has unsaved changes); always leaves at least one tab open. */
+/** Closes a tab and the block editors opened from it (prompting if any has unsaved changes); always leaves at least one tab open. */
 export function closeTab(id: string): void {
   const idx = sessions.findIndex((s) => s.id === id);
   if (idx === -1) return;
-  if (sessions[idx].dirty) {
+  // A block editor without its drawing has nowhere to save to.
+  const editors = sessions.filter((s) => s.blockEdit?.parentId === id);
+  if (sessions[idx].dirty || editors.some((s) => s.dirty)) {
     const ok = window.confirm(t("tabs.confirmClose", { name: sessions[idx].name }));
     if (!ok) return;
   }
-  if (sessions[idx].blockEdit) restoreBlockOriginal(sessions[idx]);
-  const wasActive = useApp.getState().activeSessionId === id;
-  sessions.splice(idx, 1);
+  const closing = [sessions[idx], ...editors];
+  for (const s of closing) if (s.blockEdit) restoreBlockOriginal(s);
+  const wasActive = closing.some((s) => s.id === useApp.getState().activeSessionId);
+  for (const s of closing) sessions.splice(sessions.indexOf(s), 1);
   if (sessions.length === 0) sessions.push(newSession(nextUntitledName()));
   if (wasActive) {
     // The closed session is already gone from `sessions`, so switchToSession's
@@ -1342,12 +1349,15 @@ export function closeTab(id: string): void {
 /**
  * Targets a tab for opening a file into: if a tab with this name is already
  * open, switches to it and re-runs `load` there (so re-opening a file never
- * duplicates its tab — reloads it instead). Otherwise reuses the active tab
+ * duplicates its tab — reloads it instead) — unless that tab has unsaved
+ * changes, which a reload would throw away: then the file gets a tab of its
+ * own (it may also be another folder's file of the same name). Otherwise reuses the active tab
  * if it's still blank (a fresh, unmodified "Untitled" tab), else opens a new
  * one — matching Ctrl+O / desktop file-association behavior from the spec.
  */
 export function openIntoSession(name: string, load: () => void): void {
-  const existing = sessions.find((s) => s.named && s.name === name);
+  const unsaved = (s: DocSession) => s.dirty || sessions.some((e) => e.blockEdit?.parentId === s.id);
+  const existing = sessions.find((s) => s.named && s.name === name && !unsaved(s));
   let active: DocSession;
   if (existing) {
     switchToSession(existing.id);
@@ -1364,6 +1374,7 @@ export function openIntoSession(name: string, load: () => void): void {
   // format (extension only), size bucket and how long the load took. Model
   // tabs report from openModelIntoSession once the worker has answered.
   const started = performance.now();
+  active.loads = (active.loads ?? 0) + 1;
   try {
     load();
   } catch (err) {
@@ -1433,13 +1444,13 @@ export function getActiveSession(): DocSession {
   return activeSession();
 }
 
-/** Marks the active tab as saved under `name` (e.g. after a successful Save-as). */
-export function finishSessionSave(name: string): void {
-  const active = sessions.find((s) => s.id === useApp.getState().activeSessionId);
-  if (!active) return;
-  active.name = name;
-  active.named = true;
-  active.dirty = false;
+/** Marks tab `id` as saved under `name`. Writing takes time: anything drawn since `revision`, the state that was written, stays unsaved. */
+export function finishSessionSave(name: string, id: string, revision: number): void {
+  const saved = sessions.find((s) => s.id === id);
+  if (!saved) return;
+  saved.name = name;
+  saved.named = true;
+  saved.dirty = saved.doc.revision !== revision;
   bumpSessionsVersion();
 }
 
@@ -1523,7 +1534,8 @@ function liveSyncBlock(editor: DocSession): void {
   const be = editor.blockEdit;
   const parent = be && sessions.find((x) => x.id === be.parentId);
   if (!be || !parent) return;
-  const cur = getBlock(parent.doc, be.name) ?? be.original;
+  const cur = getBlock(parent.doc, be.name);
+  if (!cur) return; // renamed or deleted in the drawing meanwhile: writing here would bring the old block back
   parent.doc._putRecord("blocks", { ...cur, ...blockEditChanges(editor.doc), basePoint: be.basePoint, attributeDefs: be.attributeDefs, dynamic: specForSave(be.dynamic) });
   parent.bus.notify();
 }
@@ -1533,11 +1545,17 @@ function restoreBlockOriginal(editor: DocSession): void {
   if (!be) return;
   be.unbind();
   const parent = sessions.find((x) => x.id === be.parentId);
-  if (parent) {
+  if (parent && getBlock(parent.doc, be.name)) {
     parent.doc._putRecord("blocks", be.original);
     parent.bus.notify();
   }
   editor.blockEdit = undefined;
+}
+
+/** Whether a tab is editing block `name` of the active drawing: it must be finished before the block is renamed or deleted. */
+export function isBlockBeingEdited(name: string): boolean {
+  const parent = activeSession();
+  return sessions.some((s) => s.blockEdit?.parentId === parent.id && s.blockEdit.name === name);
 }
 
 /** The active tab's block-edit session, if it is one. */
@@ -1632,6 +1650,8 @@ export function saveBlockEdit(): string | null {
     finish();
     return null;
   }
+  if (parent.bus.locked) return t("notice.viewOnly");
+  if (!getBlock(parent.doc, be.name)) return t("blockedit.noBlock", { name: be.name });
   const changes = { ...blockEditChanges(editor.doc), basePoint: be.basePoint, attributeDefs: be.attributeDefs, dynamic: specForSave(be.dynamic) };
   parent.doc._putRecord("blocks", be.original); // the command's inverse must restore the pre-edit body
   parent.bus.execute({ type: "update-block", name: be.name, changes });
@@ -1640,7 +1660,7 @@ export function saveBlockEdit(): string | null {
     liveSyncBlock(editor); // refused (e.g. a cycle): keep the live state and stay in the editor
     return t("blockedit.selfContained");
   }
-  parent.dirty = true;
+  if (editor.dirty) parent.dirty = true;
   finish();
   return null;
 }
@@ -1663,6 +1683,7 @@ export function setBlockEditBase(p: { x: number; y: number }): void {
   const editor = activeSession();
   if (!editor.blockEdit) return;
   editor.blockEdit.basePoint = { x: p.x, y: p.y };
+  editor.dirty = true;
   liveSyncBlock(editor);
   useApp.setState((s) => ({ sessionsVersion: s.sessionsVersion + 1 }));
 }
@@ -1672,6 +1693,7 @@ export function setBlockEditAttributes(defs: AttributeDef[]): void {
   const editor = activeSession();
   if (!editor.blockEdit) return;
   editor.blockEdit.attributeDefs = defs;
+  editor.dirty = true;
   liveSyncBlock(editor);
   useApp.setState((s) => ({ sessionsVersion: s.sessionsVersion + 1 }));
 }
@@ -1681,6 +1703,7 @@ export function setBlockEditDynamic(spec: DynamicSpec | undefined): void {
   const editor = activeSession();
   if (!editor.blockEdit) return;
   editor.blockEdit.dynamic = spec;
+  editor.dirty = true;
   liveSyncBlock(editor);
   useApp.setState((s) => ({ sessionsVersion: s.sessionsVersion + 1 }));
 }

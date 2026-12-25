@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Entity } from "./entities";
+import "./kinds/builtin";
 import {
   entitiesCrossedByFence,
   entitiesInPolygon,
@@ -183,6 +184,22 @@ describe("outlineOf", () => {
     const out = outlineOf(open);
     expect(out.closed).toBe(false);
     expect(out.points).toEqual(open.type === "polyline" ? open.points : []);
+  });
+});
+
+describe("an entity drawn in several strokes", () => {
+  // A dimension 100 long at y = 10: its line and its extension lines are separate strokes, and each counts.
+  const dim = { id: "d", type: "dimension", kind: "linear", defPoints: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 10 }], style: "Standard" } as unknown as Entity;
+  const loop = (x0: number, x1: number, y0: number, y1: number) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+
+  it("is taken by a crossing loop or a fence over any of them, by a window only whole", () => {
+    expect(entityInPolygon(dim, loop(20, 25, 5, 15), "crossing")).toBe(true); // the dimension line
+    expect(entityInPolygon(dim, loop(-2, 2, 4, 6), "crossing")).toBe(true); // an extension line
+    expect(entityInPolygon(dim, loop(20, 25, 2, 6), "crossing")).toBe(false);
+    expect(entityInPolygon(dim, loop(-5, 50, -5, 20), "window")).toBe(false);
+    expect(entityInPolygon(dim, loop(-20, 120, -20, 40), "window")).toBe(true);
+    expect(entityCrossedByFence(dim, [{ x: 20, y: 5 }, { x: 20, y: 15 }])).toBe(true);
+    expect(entityCrossedByFence(dim, [{ x: -3, y: 5 }, { x: 3, y: 5 }])).toBe(true);
   });
 });
 

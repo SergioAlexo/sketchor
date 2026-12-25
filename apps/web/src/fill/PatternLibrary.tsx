@@ -53,7 +53,7 @@ export function PatternLibrary({ current, onPick }: { current: string; onPick: (
     for (const f of Array.from(files)) {
       const r = parsePat(await f.text());
       defs.push(...r.patterns);
-      issues.push(...r.issues.map((i) => `${f.name}:${i.line} ${i.message}`));
+      issues.push(...r.issues.map((i) => `${f.name}:${i.line} ${coreText(i.message)}`));
     }
     const names = saveUserPatterns(defs);
     setVersion((v) => v + 1);
@@ -68,7 +68,7 @@ export function PatternLibrary({ current, onPick }: { current: string; onPick: (
     const r = installPatternPack(await f.text());
     if (r.ok) {
       setVersion((v) => v + 1);
-      setMsg(t("hatchlib.installed", { count: r.names.length, id: r.id, warnings: r.warnings.length ? t("common.warningsFirst", { count: r.warnings.length, first: r.warnings[0] }) : "" }));
+      setMsg(t("hatchlib.installed", { count: r.names.length, id: r.id, warnings: r.warnings.length ? t("common.warningsFirst", { count: r.warnings.length, first: coreText(r.warnings[0]) }) : "" }));
     } else {
       setMsg(r.reason);
     }
@@ -79,7 +79,7 @@ export function PatternLibrary({ current, onPick }: { current: string; onPick: (
     const r = tileToFamilies(tile.w, tile.h, parseTileLines(tile.lines));
     const head = editDef ? `*${editDef.name}, ${editDef.description}` : "*TILE1, drawn tile";
     setEditor(writePat([{ name: head.slice(1).split(",")[0], description: head.split(",").slice(1).join(",").trim(), families: r.families }]));
-    setMsg(r.issues.length ? r.issues.join("; ") : t("hatchlib.families", { count: r.families.length }));
+    setMsg(r.issues.length ? r.issues.map(coreText).join("; ") : t("hatchlib.families", { count: r.families.length }));
   };
 
   return (
@@ -129,7 +129,7 @@ export function PatternLibrary({ current, onPick }: { current: string; onPick: (
           </div>
         </div>
       )}
-      {editParsed && editParsed.issues.length > 0 && <span className="straighten-hint">{t("hatchlib.issue", { line: editParsed.issues[0].line, message: editParsed.issues[0].message })}</span>}
+      {editParsed && editParsed.issues.length > 0 && <span className="straighten-hint">{t("hatchlib.issue", { line: editParsed.issues[0].line, message: coreText(editParsed.issues[0].message) })}</span>}
       {msg && <span className="straighten-hint" data-testid="lib-msg">{msg}</span>}
     </div>
   );

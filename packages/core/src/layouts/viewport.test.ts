@@ -5,6 +5,7 @@ import { SketchDocument } from "../document";
 import { entitiesToDxf } from "../dxfExport";
 import { rotated, transformed, translated, type ViewportEntity } from "../entities";
 import { boundsOf } from "../dxf";
+import type { Point } from "../geometry";
 import "../kinds/builtin";
 import { kindBounds, kindHitDistance, kindTessellate, kindTransform } from "../kinds/registry";
 import { diffToCommands, parseCode, toCode } from "../sketchtext";
@@ -18,6 +19,7 @@ import {
   panViewport,
   parseScale,
   pointInViewport,
+  viewportOutline,
   scaleLabel,
   setViewportScale,
   standardScaleName,
@@ -220,5 +222,48 @@ describe("per-viewport layer overrides", () => {
     expect(Object.keys((doc.get("v1") as typeof vp).layerOverrides!)).toEqual(["Outer"]);
     bus.undo();
     expect(doc.get("v1")).toEqual(vp);
+  });
+});
+
+describe("a twisted viewport (L-07)", () => {
+  // Everything that maps between sheet and model has to agree, or a click lands on something other than what is drawn there.
+  const v: ViewportEntity = { ...newViewport({ x: 20, y: 30, w: 150, h: 100 }, { center: { x: 500, y: 250 }, scale: 0.1 }, { id: "vp" }), twist: Math.PI / 6 };
+  const near = (a: Point, b: Point) => {
+    expect(a.x).toBeCloseTo(b.x, 8);
+    expect(a.y).toBeCloseTo(b.y, 8);
+  };
+
+  it("turns the model counterclockwise about the view centre, and back", () => {
+    near(modelToPaper(v, v.viewCenter), v.center);
+    near(modelToPaper(v, { x: 600, y: 250 }), { x: v.center.x + 10 * Math.cos(Math.PI / 6), y: v.center.y + 5 });
+    for (const p of [{ x: 21, y: 31 }, { x: 100, y: 90 }]) near(modelToPaper(v, paperToModel(v, p)), p);
+  });
+
+  it("the model window covers every corner of the paper window", () => {
+    const w = viewportModelWindow(v);
+    for (const c of viewportOutline(v)) {
+      const m = paperToModel(v, c);
+      expect(m.x).toBeGreaterThanOrEqual(w.minX - 1e-9);
+      expect(m.x).toBeLessThanOrEqual(w.maxX + 1e-9);
+      expect(m.y).toBeGreaterThanOrEqual(w.minY - 1e-9);
+      expect(m.y).toBeLessThanOrEqual(w.maxY + 1e-9);
+    }
+    expect(w.maxX - w.minX).toBeCloseTo(1500 * Math.cos(Math.PI / 6) + 1000 * 0.5, 6);
+  });
+
+  it("a pan moves the picture with the cursor, a zoom keeps the point under it", () => {
+    const m = { x: 530, y: 280 };
+    const before = modelToPaper(v, m);
+    near(modelToPaper(panViewport(v, 7, -3), m), { x: before.x + 7, y: before.y - 3 });
+    const z = zoomViewport(v, before, 2);
+    expect(z.scale).toBeCloseTo(0.2, 12);
+    near(modelToPaper(z, m), before);
+  });
+
+  it("a fitted view leaves room for the turned extents", () => {
+    const b = { minX: 0, minY: 0, maxX: 1000, maxY: 100 };
+    const quarter = fitViewportView(150, 100, b, Math.PI / 2);
+    expect(quarter.scale * 1000).toBeLessThanOrEqual(100);
+    expect(fitViewportView(150, 100, b).scale).toBeGreaterThan(quarter.scale);
   });
 });

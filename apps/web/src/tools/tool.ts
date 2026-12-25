@@ -172,6 +172,8 @@ export interface Tool {
    * it as a coordinate and calls `pick`.
    */
   typed?(ctx: ToolContext, text: string): boolean;
+  /** True when a command line is this tool's own typed word rather than the command of that name (`polyline` while editing a spline). */
+  claims?(ctx: ToolContext, line: string): boolean;
   /**
    * Entities to draw dashed as the live preview, given the current cursor
    * (already snapped/tracked), or null when the pointer isn't over the canvas.

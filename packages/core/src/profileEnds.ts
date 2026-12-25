@@ -135,3 +135,46 @@ export function profileSummary(ends: readonly ProfileEnd[]): Record<EndStatus, n
   for (const e of ends) out[e.status]++;
   return out;
 }
+
+/** A run of joined curves that did not close: its two free ends, and how many curves it is made of. */
+export interface OpenRun {
+  start: Point;
+  end: Point;
+  pieces: number;
+}
+
+/** One free end and what it should have met: the nearest other free end, or null when nothing is near enough to be meant. */
+export interface EndGap {
+  run: number;
+  at: Point;
+  to: Point | null;
+  gap: number;
+}
+
+/** Above this many runs only a run's own other end is looked at. */
+const MAX_GAP_RUNS = 1500;
+
+/**
+ * Where open outlines fail to meet, two entries per run (start, end). An outline broken in two places is two runs, and
+ * each gap lies between one's end and the other's - not between the ends of the same run, which are far apart. A lone
+ * curve's own two ends are never a gap, and it only counts as nearly meeting something closer than half its length.
+ */
+export function endGaps(runs: readonly OpenRun[]): EndGap[] {
+  const ends = runs.flatMap((r, run) => [{ run, at: r.start }, { run, at: r.end }]);
+  return ends.map(({ run, at }, i) => {
+    const own = runs[run].pieces > 1 ? ends[i ^ 1].at : null;
+    let to = own;
+    let gap = own ? dist(at, own) : runs[run].pieces > 1 ? Infinity : dist(runs[run].start, runs[run].end) / 2;
+    if (runs.length <= MAX_GAP_RUNS) {
+      for (const other of ends) {
+        if (other.run === run) continue;
+        const d = dist(at, other.at);
+        if (d < gap) {
+          gap = d;
+          to = other.at;
+        }
+      }
+    }
+    return { run, at, to, gap: to ? gap : 0 };
+  });
+}

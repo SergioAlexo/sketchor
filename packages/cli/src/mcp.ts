@@ -14,7 +14,7 @@ import {
   validateCommand,
   type Command,
 } from "@sketchor/core";
-import { emptyDrawing, formatForName, FORMATS, readDrawing, writeDrawing, type Drawing, type Format } from "./drawing";
+import { emptyDrawing, formatForName, FORMATS, PNG_SIDE, readDrawing, renderPng, writeDrawing, type Drawing, type Format } from "./drawing";
 
 /**
  * AG-02: Sketchor as an MCP server (stdio, newline-delimited JSON-RPC 2.0).
@@ -36,6 +36,11 @@ A constraint looks like {"id": "k1", "type": "horizontal", "entityId": "..."}.`;
 
 /** A problem with the caller's request: reported as a tool error, not a crash. */
 class ToolError extends Error {}
+
+/** A tool's answer when it is more than one piece of text. */
+class Content {
+  constructor(readonly parts: object[]) {}
+}
 
 type Args = Record<string, unknown>;
 
@@ -178,7 +183,22 @@ export function createMcpServer(allowedRoots: readonly string[]) {
       required: ["name", "expression"],
       run: (a) => apply([{ type: "put-param", name: text(a, "name"), expression: text(a, "expression") }], false),
     },
-    render: { description: "The drawing as SVG.", run: () => new TextDecoder().decode(writeDrawing(drawing, "svg")) },
+    render: {
+      description: `The drawing as SVG text, or as a PNG picture to look at. size: the PNG's longest side in pixels, ${PNG_SIDE.min} to ${PNG_SIDE.max} (${PNG_SIDE.usual} when absent).`,
+      properties: { format: { type: "string", enum: ["svg", "png"] }, size: { type: "integer", minimum: PNG_SIDE.min, maximum: PNG_SIDE.max } },
+      run: (a) => {
+        if (a.format === undefined || a.format === "svg") return new TextDecoder().decode(writeDrawing(drawing, "svg"));
+        if (a.format !== "png") throw new ToolError('"format" must be "svg" or "png"');
+        const size = a.size ?? PNG_SIDE.usual;
+        if (typeof size !== "number" || !Number.isInteger(size) || size < PNG_SIDE.min || size > PNG_SIDE.max) throw new ToolError(`"size" must be a whole number from ${PNG_SIDE.min} to ${PNG_SIDE.max}`);
+        const png = renderPng(drawing, size);
+        const note = png.missing.length ? ` Characters the built-in lettering lacks are shown as boxes: ${png.missing.slice(0, 40).join(" ")}` : "";
+        return new Content([
+          { type: "image", data: Buffer.from(png.bytes).toString("base64"), mimeType: "image/png" },
+          { type: "text", text: `${png.width} x ${png.height} px.${note}` },
+        ]);
+      },
+    },
     undo: {
       description: "Undo the last change.",
       run: () => {
@@ -256,6 +276,7 @@ export function createMcpServer(allowedRoots: readonly string[]) {
         if (!Object.prototype.hasOwnProperty.call(tools, name)) return failure(m.id, -32602, `unknown tool ${name}`);
         try {
           const out = await tools[name].run((params.arguments ?? {}) as Args);
+          if (out instanceof Content) return reply(m.id, { content: out.parts });
           return reply(m.id, { content: [{ type: "text", text: typeof out === "string" ? out : JSON.stringify(out) }] });
         } catch (e) {
           return reply(m.id, { content: [{ type: "text", text: (e as Error).message }], isError: true });
