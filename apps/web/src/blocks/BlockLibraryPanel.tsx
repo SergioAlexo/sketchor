@@ -75,7 +75,7 @@ export function BlockLibraryPanel({ onClose }: { onClose: () => void }) {
     const r = installBlockPack(await f.text());
     if (r.ok) {
       setPackVersion((v) => v + 1);
-      setNote(t("blocks.installed", { count: r.count, id: r.id, warnings: r.warnings.length ? t("common.warningsFirst", { count: r.warnings.length, first: r.warnings[0] }) : "" }));
+      setNote(t("blocks.installed", { count: r.count, id: r.id, warnings: r.warnings.length ? t("common.warningsFirst", { count: r.warnings.length, first: coreText(r.warnings[0]) }) : "" }));
     } else setNote(r.reason);
   };
   const shippedShown = shipped.filter((s) => `${s.entry.def.name} ${s.category} ${s.entry.def.description ?? ""}`.toLowerCase().includes(q));
