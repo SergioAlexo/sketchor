@@ -20,7 +20,7 @@ import {
   type Command,
   type LibraryEntry,
 } from "@sketchor/core";
-import { beginBlockEdit, bus, doc, useApp } from "../state/store";
+import { beginBlockEdit, bus, doc, isBlockBeingEdited, useApp } from "../state/store";
 import { downloadText } from "./download";
 import { addToLibrary, loadLibrary, removeFromLibrary, setLibraryTags } from "./libraryStore";
 import { filterLibrary, libraryTags, parseTags } from "@sketchor/core";
@@ -105,7 +105,14 @@ export function BlockLibraryPanel({ onClose }: { onClose: () => void }) {
     bus.execute({ type: "batch", commands: plan });
     setNote(t("blocks.purged", { items: summary }));
   };
+  /** An open editor would lose the block it is about to save. */
+  const beingEdited = (name: string): boolean => {
+    if (!isBlockBeingEdited(name)) return false;
+    setNote(t("blocks.finishEditing", { name }));
+    return true;
+  };
   const rename = (name: string) => {
+    if (beingEdited(name)) return;
     const to = window.prompt(t("blocks.renamePrompt", { name }), name)?.trim();
     if (to && to !== name) bus.execute({ type: "rename-block", from: name, to });
   };
@@ -225,6 +232,7 @@ export function BlockLibraryPanel({ onClose }: { onClose: () => void }) {
                     className="btn ghost sm"
                     title={(counts.get(b.name) ?? 0) > 0 ? t("blocks.removeWithInstances") : t("blocks.remove")}
                     onClick={() => {
+                      if (beingEdited(b.name)) return;
                       const used = (counts.get(b.name) ?? 0) > 0;
                       if (used && !window.confirm(t("blocks.confirmDelete", { name: b.name, count: counts.get(b.name) ?? 0 }))) return;
                       bus.execute({ type: "delete-block", name: b.name, purge: used });

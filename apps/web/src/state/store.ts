@@ -1532,7 +1532,8 @@ function liveSyncBlock(editor: DocSession): void {
   const be = editor.blockEdit;
   const parent = be && sessions.find((x) => x.id === be.parentId);
   if (!be || !parent) return;
-  const cur = getBlock(parent.doc, be.name) ?? be.original;
+  const cur = getBlock(parent.doc, be.name);
+  if (!cur) return; // renamed or deleted in the drawing meanwhile: writing here would bring the old block back
   parent.doc._putRecord("blocks", { ...cur, ...blockEditChanges(editor.doc), basePoint: be.basePoint, attributeDefs: be.attributeDefs, dynamic: specForSave(be.dynamic) });
   parent.bus.notify();
 }
@@ -1542,11 +1543,17 @@ function restoreBlockOriginal(editor: DocSession): void {
   if (!be) return;
   be.unbind();
   const parent = sessions.find((x) => x.id === be.parentId);
-  if (parent) {
+  if (parent && getBlock(parent.doc, be.name)) {
     parent.doc._putRecord("blocks", be.original);
     parent.bus.notify();
   }
   editor.blockEdit = undefined;
+}
+
+/** Whether a tab is editing block `name` of the active drawing: it must be finished before the block is renamed or deleted. */
+export function isBlockBeingEdited(name: string): boolean {
+  const parent = activeSession();
+  return sessions.some((s) => s.blockEdit?.parentId === parent.id && s.blockEdit.name === name);
 }
 
 /** The active tab's block-edit session, if it is one. */
@@ -1642,6 +1649,7 @@ export function saveBlockEdit(): string | null {
     return null;
   }
   if (parent.bus.locked) return t("notice.viewOnly");
+  if (!getBlock(parent.doc, be.name)) return t("blockedit.noBlock", { name: be.name });
   const changes = { ...blockEditChanges(editor.doc), basePoint: be.basePoint, attributeDefs: be.attributeDefs, dynamic: specForSave(be.dynamic) };
   parent.doc._putRecord("blocks", be.original); // the command's inverse must restore the pre-edit body
   parent.bus.execute({ type: "update-block", name: be.name, changes });

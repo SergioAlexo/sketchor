@@ -189,6 +189,18 @@ describe("a block being edited in its own tab", () => {
     expect([getActiveSession(), bodyOf(), host.dirty]).toEqual([host, ["h1"], false]);
   });
 
+  it("a block renamed or deleted in the drawing meanwhile does not come back under its old name", () => {
+    for (const command of [{ type: "rename-block", from: "B", to: "C" }, { type: "delete-block", name: "B", purge: true }] as const) {
+      const { host, editor } = start();
+      host.bus.execute(command);
+      draw("n1");
+      expect(saveBlockEdit()).not.toBeNull(); // told, and the editor stays open with the work in it
+      expect(getActiveSession()).toBe(editor);
+      discardBlockEdit();
+      expect(getBlock(host.doc, "B")).toBeFalsy();
+    }
+  });
+
   it("a new base point or attribute counts as unsaved like any drawn line", () => {
     const { editor } = start();
     expect(editor.dirty).toBe(false);

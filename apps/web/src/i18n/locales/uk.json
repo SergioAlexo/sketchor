@@ -1529,6 +1529,7 @@
     "many": ", {count} попереджень: {first}",
     "other": ", {count} попереджень: {first}"
   },
+  "blocks.finishEditing": "Блок {name} відкрито в редакторі блоків. Спочатку збережіть або відхиліть зміни.",
   "blocks.nothingToPurge": "Немає чого очищати",
   "blocks.confirmPurge": "Вилучити невикористане: {items}?",
   "blocks.purged": "Вилучено: {items}",

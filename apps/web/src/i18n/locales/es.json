@@ -1421,6 +1421,7 @@
     "one": ", {count} advertencia: {first}",
     "other": ", {count} advertencias: {first}"
   },
+  "blocks.finishEditing": "El bloque {name} está abierto en el editor de bloques. Guárdelo o descarte los cambios primero.",
   "blocks.nothingToPurge": "No hay nada que limpiar",
   "blocks.confirmPurge": "¿Limpiar {items}?",
   "blocks.purged": "Eliminado: {items}",

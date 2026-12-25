@@ -1361,6 +1361,7 @@
     "other": "Installed {count} blocks from {id}{warnings}"
   },
   "common.warningsFirst": ", {count} warning(s): {first}",
+  "blocks.finishEditing": "Block {name} is open in the block editor. Save or discard it first.",
   "blocks.nothingToPurge": "Nothing to purge",
   "blocks.confirmPurge": "Purge {items}?",
   "blocks.purged": "Purged {items}",
