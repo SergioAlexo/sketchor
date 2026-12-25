@@ -29,6 +29,8 @@ export interface LastNestPlacement {
   mirrored: boolean;
   /** Net area (outer − holes), mm². */
   area: number;
+  /** The part was reshaped by hand: what its contours are now. */
+  cut?: { cutLength: number; pierceCount: number };
   /** NT-01: a compound part (one file, several outlines): entity counts per piece, in order, slicing `outerEntities` / `holeEntities`. */
   pieces?: { outer: number; holes: number }[];
   /** N-55: the part's priority and due date (Sheet Nesting); absent = normal, undated. */
@@ -94,7 +96,7 @@ export interface LastNest {
   /** Sheet Nesting: job header, label / value pairs already formatted. */
   details?: [string, string][];
   /** Sheet Nesting groups mode: one section per group, replacing the single ordered-vs-placed table. */
-  groupSections?: { title: string; sheets: string[]; parts: { name: string; ordered: number; placed: number; unplaced: number }[] }[];
+  groupSections?: { title: string; sheets: string[]; /** 0-based, for a recount after hand edits. */ sheetIndices?: number[]; parts: { key?: string; name: string; ordered: number; placed: number; unplaced: number }[] }[];
   /** Sheet Nesting: draw a tall sheet rotated to landscape and cap the drawing height so a sheet fits one page (print only). */
   fitPage?: boolean;
   /**

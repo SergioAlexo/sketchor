@@ -3,7 +3,8 @@ import type { TtfContour, TtfPoint } from "./ttf";
 /**
  * D-01: the outlines of an OpenType font with PostScript curves (`.otf`, the `CFF ` table). A Compact Font Format
  * reader for exactly that: the INDEX / DICT structure, name-keyed and CID-keyed fonts (FDArray / FDSelect, each with
- * its own subroutines), and a Type 2 charstring interpreter (hints and hint masks skipped, the four flex operators,
+ * its own subroutines), glyph names, the built-in encoding and widths for fonts embedded bare in PDF and PostScript
+ * files, and a Type 2 charstring interpreter (hints and hint masks skipped, the four flex operators,
  * accented letters built by `endchar`). Curves come out as cubic control points, `ttf.ts` flattens them.
  *
  * Font files come from the user: every read is bounds-checked, and an operation budget, a subroutine depth, an operand
@@ -92,6 +93,24 @@ function readDict(b: Uint8Array, start: number, end: number): Map<number, number
   return out;
 }
 
+const AZ = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+/** CFF's predefined strings 0..228: the glyph names of ordinary fonts (the Expert ones that follow are left unnamed). */
+const STANDARD_STRINGS = [
+  ".notdef", ..."space exclam quotedbl numbersign dollar percent ampersand quoteright parenleft parenright asterisk plus comma hyphen period slash zero one two three four five six seven eight nine colon semicolon less equal greater question at".split(" "),
+  ...AZ, ..."bracketleft backslash bracketright asciicircum underscore quoteleft".split(" "), ...AZ.map((c) => c.toLowerCase()),
+  ...("braceleft bar braceright asciitilde exclamdown cent sterling fraction yen florin section currency quotesingle quotedblleft guillemotleft guilsinglleft guilsinglright fi fl endash dagger daggerdbl periodcentered paragraph bullet quotesinglbase quotedblbase quotedblright guillemotright ellipsis perthousand questiondown " +
+    "grave acute circumflex tilde macron breve dotaccent dieresis ring cedilla hungarumlaut ogonek caron emdash AE ordfeminine Lslash Oslash OE ordmasculine ae dotlessi lslash oslash oe germandbls onesuperior logicalnot mu trademark Eth onehalf plusminus Thorn onequarter divide brokenbar degree thorn threequarters twosuperior registered minus eth multiply threesuperior copyright " +
+    "Aacute Acircumflex Adieresis Agrave Aring Atilde Ccedilla Eacute Ecircumflex Edieresis Egrave Iacute Icircumflex Idieresis Igrave Ntilde Oacute Ocircumflex Odieresis Ograve Otilde Scaron Uacute Ucircumflex Udieresis Ugrave Yacute Ydieresis Zcaron " +
+    "aacute acircumflex adieresis agrave aring atilde ccedilla eacute ecircumflex edieresis egrave iacute icircumflex idieresis igrave ntilde oacute ocircumflex odieresis ograve otilde scaron uacute ucircumflex udieresis ugrave yacute ydieresis zcaron").split(" "),
+];
+const PREDEFINED_STRINGS = 391;
+
+/** The glyph name Adobe StandardEncoding gives a code, "" for none. */
+export function standardEncodingName(code: number): string {
+  const sid = standardSid(code);
+  return sid ? STANDARD_STRINGS[sid]! : "";
+}
+
 /** Adobe StandardEncoding code -> string id; the accent letters of `endchar` are named through it. */
 function standardSid(code: number): number {
   const runs: [from: number, to: number, sid: number][] = [
@@ -111,13 +130,28 @@ const mul = (a: Matrix, b: Matrix): Matrix => [
 
 interface FontDict {
   subrs: Index;
+  /** Width of a glyph that states none, and what a stated one is relative to. */
+  defaultWidth: number;
+  nominalWidth: number;
   /** Charstring units -> font units, when that is not the identity. */
   matrix: Matrix | null;
 }
 
 export interface CffFont {
+  /** The PostScript name in the Name INDEX. */
+  name: string;
   numGlyphs: number;
   contours(glyph: number): TtfContour[];
+  /** Advance width, same units as the contours. */
+  advance(glyph: number): number;
+  /** CID-keyed: glyphs are found by {@link glyphOfCid}, there are no names. */
+  cidKeyed: boolean;
+  /** 0 = missing. */
+  glyphOfCid(cid: number): number;
+  glyphOfName(name: string): number;
+  /** The font's own encoding (single-byte code -> glyph). */
+  glyphOfCode(code: number): number;
+  nameOf(glyph: number): string;
 }
 
 /** Reads a `CFF ` table; null when it is damaged beyond use. */
@@ -141,8 +175,13 @@ export function parseCff(b: Uint8Array, unitsPerEm: number): CffFont | null {
   const fontDict = (d: Map<number, number[]>, fd: Matrix | null): FontDict => {
     const [size, off] = d.get(18) ?? [];
     let subrs: Index = EMPTY;
+    let defaultWidth = 0;
+    let nominalWidth = 0;
     if (size !== undefined && off !== undefined && size > 0 && off > 0 && off + size <= b.length) {
-      const rel = readDict(b, off, off + size).get(19)?.[0];
+      const priv = readDict(b, off, off + size);
+      defaultWidth = priv.get(20)?.[0] ?? 0;
+      nominalWidth = priv.get(21)?.[0] ?? 0;
+      const rel = priv.get(19)?.[0];
       if (rel) subrs = readIndex(b, off + rel) ?? EMPTY;
     }
     const topM = matrixOf(top);
@@ -151,7 +190,7 @@ export function parseCff(b: Uint8Array, unitsPerEm: number): CffFont | null {
     // Anything but a matrix that undoes unitsPerEm is rare; an absurd one is a damaged file and is ignored.
     const det = k ? Math.abs(k[0]! * k[3]! - k[1]! * k[2]!) : 1;
     const identity = !k || (Math.abs(k[0]! - 1) < 1e-3 && Math.abs(k[3]! - 1) < 1e-3 && Math.abs(k[1]!) < 1e-3 && Math.abs(k[2]!) < 1e-3 && k[4] === 0 && k[5] === 0);
-    return { subrs, matrix: identity || !(det > 1e-4 && det < 1e4) ? null : k! };
+    return { subrs, defaultWidth, nominalWidth, matrix: identity || !(det > 1e-4 && det < 1e4) ? null : k! };
   };
 
   let dicts: FontDict[];
@@ -174,7 +213,49 @@ export function parseCff(b: Uint8Array, unitsPerEm: number): CffFont | null {
     return sids.get(standardSid(code)) ?? 0;
   };
 
+  const cidKeyed = top.has(1230);
+  let byName: Map<string, number> | null = null;
+  let codes: Map<number, number> | null = null;
+  const charset = () => (sids ??= readCharset(b, top.get(15)?.[0] ?? 0, chars.count));
+  const stringOf = (sid: number): string => {
+    if (sid < PREDEFINED_STRINGS) return STANDARD_STRINGS[sid] ?? "";
+    const r = strings!.at(sid - PREDEFINED_STRINGS);
+    return r ? String.fromCharCode(...b.subarray(r[0], Math.min(r[1], r[0] + 200))) : "";
+  };
+  let glyphNames: string[] | null = null;
+  const nameOf = (g: number): string => {
+    if (cidKeyed) return "";
+    if (!glyphNames) {
+      glyphNames = [".notdef"];
+      for (const [sid, k] of charset()) glyphNames[k] = stringOf(sid);
+    }
+    return glyphNames[g] ?? "";
+  };
+
+  const nameAt = names.at(0);
   return {
+    name: nameAt ? String.fromCharCode(...b.subarray(nameAt[0], Math.min(nameAt[1], nameAt[0] + 200))) : "",
+    cidKeyed,
+    glyphOfCid: (cid) => (cidKeyed ? (charset().get(cid) ?? 0) : cid < chars.count ? cid : 0),
+    nameOf,
+    glyphOfName: (name) => {
+      if (!byName) {
+        byName = new Map();
+        for (let g = chars.count - 1; g > 0; g--) if (nameOf(g)) byName.set(nameOf(g), g);
+      }
+      return byName.get(name) ?? 0;
+    },
+    glyphOfCode: (code) => {
+      codes ??= readEncoding(b, top.get(16)?.[0] ?? 0, chars.count, (sid) => charset().get(sid) ?? 0);
+      return codes.get(code) ?? 0;
+    },
+    advance: (g) => {
+      const fd = dicts[fdOf(g)];
+      if (!fd) return 0;
+      const run = new Charstring(b, gsubrs, fd.subrs, chars, glyphOfStandardCode);
+      run.glyph(g);
+      return (run.width === null ? fd.defaultWidth : fd.nominalWidth + run.width) * (fd.matrix?.[0] ?? 1);
+    },
     numGlyphs: chars.count,
     contours(g) {
       const fd = dicts[fdOf(g)];
@@ -206,6 +287,26 @@ function readFdSelect(b: Uint8Array, o: number, numGlyphs: number): (g: number) 
     }
     return 0;
   };
+}
+
+/** Code -> glyph of the Encoding at `o` (0 = StandardEncoding; the Expert one is not known here). */
+function readEncoding(b: Uint8Array, o: number, numGlyphs: number, glyphOfSid: (sid: number) => number): Map<number, number> {
+  const out = new Map<number, number>();
+  if (o < 2 || o >= b.length) {
+    if (o === 0) for (let c = 0; c < 256; c++) if (glyphOfSid(standardSid(c))) out.set(c, glyphOfSid(standardSid(c)));
+    return out;
+  }
+  const format = b[o]!;
+  const n = b[o + 1] ?? 0;
+  let p = o + 2;
+  let g = 1;
+  for (let i = 0; i < n; i++) {
+    const code = b[p++] ?? 0;
+    const left = (format & 127) === 1 ? (b[p++] ?? 0) : 0;
+    for (let k = 0; k <= left && g < numGlyphs; k++, g++) out.set(code + k, g);
+  }
+  if (format & 128) for (let k = b[p++] ?? 0; k > 0; k--, p += 3) out.set(b[p] ?? 0, glyphOfSid(((b[p + 1] ?? 0) << 8) | (b[p + 2] ?? 0)));
+  return out;
 }
 
 /** String id -> glyph. */
@@ -246,6 +347,9 @@ class Charstring {
   private points = 0;
   private done = false;
   private widthSeen = false;
+  /** The width stated in the charstring (relative to nominalWidthX), or null. */
+  width: number | null = null;
+  private nested = false;
   private transient: number[] = [];
 
   constructor(
@@ -306,12 +410,15 @@ class Charstring {
     this.push(this.x, this.y, true);
   }
 
-  /** The glyph width may precede the first operator's own arguments; it is not needed (hmtx has it). */
+  /** The glyph width may precede the first operator's own arguments. */
   private args(expected: number | "even"): number[] {
     let s = this.st;
     if (!this.widthSeen) {
       this.widthSeen = true;
-      if (expected === "even" ? s.length % 2 === 1 : s.length > expected) s = s.slice(1);
+      if (expected === "even" ? s.length % 2 === 1 : s.length > expected) {
+        if (!this.nested) this.width = s[0]!;
+        s = s.slice(1);
+      }
     }
     this.st = [];
     return s;
@@ -402,6 +509,7 @@ class Charstring {
       this.st = [];
       this.hints = 0;
       this.widthSeen = false;
+      this.nested = true;
       this.done = false;
       this.glyph(g, true);
       if (this.ops > MAX_OPS || this.points > MAX_CFF_POINTS) return;

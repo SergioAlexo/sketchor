@@ -22,6 +22,8 @@ export interface TtfFont {
   advance(glyph: number): number;
   /** The glyph's closed contours (font units, y up); see {@link TtfPoint} for the curves between them. */
   contours(glyph: number): TtfContour[];
+  /** Glyph for a raw character code through the font's symbol / Macintosh map (fonts embedded in a PDF); 0 = missing. */
+  glyphOfCode(code: number): number;
 }
 
 export interface TtfPoint {
@@ -71,16 +73,16 @@ class Reader {
   }
 }
 
-/** Reads a TrueType font file. */
-export function parseTtf(bytes: Uint8Array): TtfResult {
+/** Reads a TrueType font file. `embedded`: a subset from inside a document, which may lack its character map. */
+export function parseTtf(bytes: Uint8Array, opts: { embedded?: boolean } = {}): TtfResult {
   try {
-    return parse(new Reader(bytes));
+    return parse(new Reader(bytes), opts.embedded === true);
   } catch {
     return { error: "This font file could not be read." };
   }
 }
 
-function parse(r: Reader): TtfResult {
+function parse(r: Reader, embedded: boolean): TtfResult {
   if (!r.ok(0, 12)) return { error: "Not a font file (too short)." };
   let base = 0;
   if (r.tag(0) === "ttcf") {
@@ -109,7 +111,7 @@ function parse(r: Reader): TtfResult {
   const cmap = need("cmap");
   const cffTable = need("CFF ");
   if (otto && !cffTable) return { error: need("CFF2") ? "Variable OpenType fonts (CFF2 outlines) are not supported; use a static .otf or .ttf font." : "The font has no outlines (missing CFF table)." };
-  if (!head || !maxp || !hhea || !hmtx || !cmap || (!otto && (!loca || !glyf))) return { error: "The font has no TrueType outlines (missing glyf / loca / cmap tables)." };
+  if (!head || !maxp || !hhea || !hmtx || (!cmap && !embedded) || (!otto && (!loca || !glyf))) return { error: "The font has no TrueType outlines (missing glyf / loca / cmap tables)." };
   if (head.len < 54 || maxp.len < 6 || hhea.len < 36) return { error: "Damaged font header." };
 
   const unitsPerEm = r.u16(head.off + 18) || 1000;
@@ -137,7 +139,7 @@ function parse(r: Reader): TtfResult {
     return r.ok(o, 2) ? r.u16(o) : 0;
   };
 
-  const glyphIndex = makeCmap(r, cmap.off, cmap.len, numGlyphs);
+  const glyphIndex = cmap ? makeCmap(r, cmap.off, cmap.len, numGlyphs) : () => 0;
 
   const memo = new Map<number, TtfContour[]>();
   let components = 0;
@@ -169,11 +171,28 @@ function parse(r: Reader): TtfResult {
       glyphIndex,
       advance,
       contours: (g) => contours(g),
+      glyphOfCode: cmap ? codeMap(r, cmap.off, cmap.len, numGlyphs) : () => 0,
     },
   };
 }
 
-function makeCmap(r: Reader, off: number, len: number, numGlyphs: number): (cp: number) => number {
+/** Raw single-byte codes: the (3,0) symbol map (codes at 0xF000) first, then the Macintosh one (formats 0 and 6). */
+function codeMap(r: Reader, off: number, len: number, numGlyphs: number): (code: number) => number {
+  const n = Math.min(r.u16(off + 2), 256);
+  const symbol = makeCmap(r, off, len, numGlyphs, (p, e) => p === 3 && e === 0);
+  let mac = 0;
+  for (let i = 0; i < n; i++) if (r.u16(off + 4 + i * 8) === 1) mac = off + r.u32(off + 8 + i * 8);
+  const clamp = (g: number) => (g < numGlyphs ? g : 0);
+  return (code) => {
+    const s = symbol(0xf000 + code) || symbol(code);
+    if (s || !mac || code < 0 || code > 255) return s;
+    if (r.u16(mac) === 0) return clamp(r.u8(mac + 6 + code));
+    const first = r.u16(mac + 6);
+    return r.u16(mac) === 6 && code >= first && code < first + r.u16(mac + 8) ? clamp(r.u16(mac + 10 + (code - first) * 2)) : 0;
+  };
+}
+
+function makeCmap(r: Reader, off: number, len: number, numGlyphs: number, wanted = (platform: number, enc: number) => platform === 0 || (platform === 3 && (enc === 1 || enc === 10))): (cp: number) => number {
   const n = r.u16(off + 2);
   let best: { off: number; format: number; rank: number } | null = null;
   for (let i = 0; i < n; i++) {
@@ -186,8 +205,7 @@ function makeCmap(r: Reader, off: number, len: number, numGlyphs: number): (cp: 
     const format = r.u16(sub);
     if (format !== 4 && format !== 12) continue;
     // Full Unicode (format 12) beats BMP-only; Windows / Unicode platforms only.
-    const unicode = platform === 0 || (platform === 3 && (enc === 1 || enc === 10));
-    if (!unicode) continue;
+    if (!wanted(platform, enc)) continue;
     const rank = format === 12 ? 2 : 1;
     if (!best || rank > best.rank) best = { off: sub, format, rank };
   }

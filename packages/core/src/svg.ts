@@ -1,3 +1,5 @@
+import { embeddableImage, imageSize } from "./image/codec";
+import { placeRaster } from "./image/place";
 import { shownText } from "./dimensions/context";
 import { explodeDimensions } from "./dimensions/explode";
 import { inDrawOrder, layerRuns } from "./drawOrder";
@@ -1272,14 +1274,29 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
               warnings.push("an <image> referencing an external file (not an embedded data: URI) was skipped");
               break;
             }
+            // By default a picture keeps its proportions inside the box ("meet"); "slice" crops, which is not done here.
+            const fit = /^\s*(?:x(Min|Mid|Max)Y(Min|Mid|Max))?\s*(none|meet|slice)?/.exec(child.getAttribute("preserveAspectRatio") ?? "");
+            const px = fit?.[3] ? (fit[3] === "meet" ? imageSize(href) : null) : imageSize(href);
+            const k = px ? Math.min(w / px.width, h / px.height) : 0;
+            const [bw, bh] = px ? [px.width * k, px.height * k] : [w, h];
+            const share = (v: string | undefined) => (v === "Min" ? 0 : v === "Max" ? 1 : 0.5);
+            const bx = x + (w - bw) * share(fit?.[1]);
+            const by = y + (h - bh) * share(fit?.[2]);
             const [ma, mb, mc, md] = m;
             const colScaleA = Math.hypot(ma, mb);
             const colScaleC = Math.hypot(mc, md);
-            const orthogonalAndUniform =
-              Math.abs(ma * mc + mb * md) < 1e-6 * (colScaleA * colScaleC || 1) &&
-              Math.abs(colScaleA - colScaleC) < 1e-6 * (colScaleA || 1);
-            if (!orthogonalAndUniform) {
-              warnings.push("an <image> had a skewed or non-uniform transform — imported as a plain rotated rectangle");
+            if (Math.abs(ma * mc + mb * md) >= 1e-6 * (colScaleA * colScaleC || 1)) warnings.push("an <image> had a skewed transform — imported as a plain rotated rectangle");
+            if (ma * md - mb * mc < 0) {
+              // Mirrored: an image entity has no mirror, so the picture itself is turned over.
+              const [p, q, r] = [applyMat(m, bx, by), applyMat(m, bx + bw, by), applyMat(m, bx, by + bh)].map(fromSvgPoint);
+              const src = embeddableImage(href);
+              // An EXIF turn of its own would have to be combined with the mirror; that is left alone.
+              const placed = src && (src.kind !== "jpeg" || src.info.orientation === 1) && placeRaster(src.kind === "jpeg" ? { kind: "jpeg", bytes: src.bytes } : src, [q.x - p.x, q.y - p.y, r.x - p.x, r.y - p.y, p.x, p.y], null, (wx, wy) => ({ x: wx, y: wy }), layer);
+              if (placed) {
+                entities.push(placed.entity);
+                break;
+              }
+              warnings.push("a mirrored <image> was imported unmirrored");
             }
             entities.push({
               id: newEntityId(),
@@ -1287,9 +1304,9 @@ export function parseSvgText(text: string, options: SvgImportOptions = {}): SvgI
               ...(layer ? { layer } : {}),
               // The un-rotated bottom-left corner in world (Y-up) is (x, y + h)
               // in SVG (Y-down) space — same recipe as export, run backwards.
-              insert: fromSvgPoint(applyMat(m, x, y + h)),
-              width: w * matScale(m),
-              height: h * matScale(m),
+              insert: fromSvgPoint(applyMat(m, bx, by + bh)),
+              width: bw * colScaleA,
+              height: bh * colScaleC,
               rotation: -Math.atan2(mb, ma),
               dataUrl: href,
             } as ImageEntity);

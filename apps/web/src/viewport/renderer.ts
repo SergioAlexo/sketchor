@@ -553,7 +553,7 @@ function drawHealMarker(ctx: CanvasRenderingContext2D, view: View, p: Point, col
 }
 
 /** A plugin's `ui.highlight` marker: the crossings detector's violet ring, plus its label beside it. */
-const PLUGIN_TONE = { error: "#f0616d", warn: "#e0912f" } as const;
+const PLUGIN_TONE = { error: "#f0616d", warn: "#e0912f", info: "#35a36b" } as const;
 
 function drawPluginMarker(ctx: CanvasRenderingContext2D, view: View, m: HighlightMark): void {
   const color = m.tone ? PLUGIN_TONE[m.tone] : m.outline ? PLUGIN_TONE.error : COLORS.crossingMarker;
@@ -567,11 +567,12 @@ function drawPluginMarker(ctx: CanvasRenderingContext2D, view: View, m: Highligh
       else ctx.lineTo(s.x, s.y);
     });
     ctx.closePath();
-    ctx.globalAlpha = 0.22;
+    const calm = m.tone === "info";
+    ctx.globalAlpha = calm ? 0.12 : 0.22;
     ctx.fillStyle = color;
     ctx.fill();
     ctx.globalAlpha = 1;
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = calm ? 1.5 : 2.5;
     ctx.strokeStyle = color;
     ctx.stroke();
     ctx.restore();

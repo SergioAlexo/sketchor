@@ -122,7 +122,7 @@ export const UK: NestStrings = {
     fromList: "{size} (зі списку)",
     added: "додано: {name}",
     sheetOne: "Лист {n}", sheetRange: "Листи {list}", sheetOf: "Лист {n}/{n2} – {rest}",
-    overlaps: "#{n} накладається на #{n2}", offSheet: "#{n} за межами листа", inMargin: "#{n} у відступі від краю", onClamp: "#{n} на смузі затискачів", inGap: "#{n} ближче за зазор", reshaped: "#{n} форму змінено",
+    overlaps: "#{n} накладається на #{n2}", offSheet: "#{n} за межами листа", inMargin: "#{n} у відступі від краю", onClamp: "#{n} на смузі затискачів", inGap: "#{n} ближче за зазор", reshaped: "#{n} форму змінено", extraShape: "додано вручну - не буде вирізано",
     turnedEnd: "кінцями навпаки", turnedUp: "догори дном", turnedBoth: "кінцями навпаки, догори дном",
     matSs: "Нержавійка", matCs: "Вуглецева сталь", matPlastic: "Пластик", matPlywood: "Фанера", matStone: "Камінь", matQuartz: "Кварц",
     barsToGet: "Потрібно прутків", piecesK: "Деталі", stockLength: "Довжина заготовок", yield: "Вихід", drop: "Відходи", stockCost: "Вартість заготовок", sawTime: "Час пиляння", cuts: "Різи", stockWeight: "Вага заготовок", cutPerEnd: "Різ на кінець", cutTime: "Час різання", beamOn: "Промінь увімкнено", handling: "Допоміжний час",

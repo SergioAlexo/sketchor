@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { PdfBuilder, PDF_LETTER_LANDSCAPE, pdfTextWidth } from "./pdf";
 import { drawEntitiesToPdf } from "./entitiesPdf";
-import type { Entity, PolylineEntity } from "./entities";
+import type { Entity, ImageEntity, PolylineEntity } from "./entities";
+import { bytesToBase64, rgbaToPngDataUrl } from "./eps/png";
+import { dataUrlBytes, decodePng } from "./image/codec";
+import { fakeJpeg } from "./image/testImages";
+import { importPdf } from "./pdf/index";
 
 /**
  * This writer produces the file that gets saved into someone's print folder
@@ -149,5 +153,45 @@ describe("drawing entities into a PDF", () => {
     const pdf = new PdfBuilder();
     expect(() => drawEntitiesToPdf(pdf, [], box)).not.toThrow();
     expect(decode(pdf.bytes()).startsWith("%PDF-1.")).toBe(true);
+  });
+});
+
+describe("pictures in the PDF", () => {
+  const MM = 72 / 25.4;
+  const px = Uint8Array.from({ length: 4 * 3 * 4 }, (_, i) => (i * 29) & 255);
+  const png: ImageEntity = { id: "i", type: "image", insert: { x: 20, y: 30 }, width: 40, height: 15, rotation: 0.3, dataUrl: rgbaToPngDataUrl(4, 3, px) };
+  const jpg: ImageEntity = { ...png, id: "j", rotation: 0, insert: { x: 100, y: 30 }, dataUrl: "data:image/jpeg;base64," + bytesToBase64(fakeJpeg(8, 4, 3)) };
+  const write = (es: Entity[]) => {
+    const pdf = new PdfBuilder();
+    drawEntitiesToPdf(pdf, es, { x: 0, y: 0, width: 0, height: 0 }, { fixed: { scale: MM, ox: 0, oy: pdf.height } });
+    return pdf.bytes();
+  };
+
+  it("come back from the reader where they were: transparency, JPEG bytes and all, each stored once", () => {
+    const bytes = write([png, jpg, { ...jpg, id: "k", insert: { x: 100, y: 80 } }]);
+    const r = importPdf(bytes);
+    expect(r.warnings).toEqual([]);
+    const got = r.entities as ImageEntity[];
+    expect(got.map((e) => e.type)).toEqual(["image", "image", "image"]);
+    [png, jpg].forEach((w, i) => {
+      const g = got[i]!;
+      for (const [a, b] of [[g.insert.x, w.insert.x], [g.insert.y, w.insert.y], [g.width, w.width], [g.height, w.height], [g.rotation, w.rotation]] as const) expect(Math.abs(a - b)).toBeLessThan(0.001);
+    });
+    const back = decodePng(dataUrlBytes(got[0]!.dataUrl)!.bytes)!.rgba;
+    // Colour under full transparency is nobody's business.
+    for (let i = 0; i < px.length; i += 4) expect(Array.from(back.slice(i, i + 4))).toEqual(px[i + 3] ? Array.from(px.slice(i, i + 4)) : expect.anything());
+    expect(got[1]!.dataUrl).toBe(jpg.dataUrl);
+    expect(decode(bytes).match(/\/Subtype \/Image/g)).toHaveLength(3); // the PNG, its transparency and one JPEG
+
+    const out = decode(bytes);
+    const offsets = [...out.matchAll(/^(\d{10}) 00000 n $/gm)].map((m) => Number(m[1]));
+    offsets.forEach((off, i) => expect(out.slice(off, off + 10)).toContain(`${i + 1} 0 obj`));
+  });
+
+  it("count in what is fitted to the box, and an unreadable one leaves its frame", () => {
+    const pdf = new PdfBuilder();
+    expect(drawEntitiesToPdf(pdf, [{ ...png, rotation: 0 }], { x: 0, y: 0, width: 80, height: 80 }).scale).toBeCloseTo(2, 6);
+    const r = importPdf(write([{ ...png, dataUrl: "data:image/webp;base64,AAAA" }]));
+    expect(r.entities.map((e) => e.type)).toEqual(["polyline"]);
   });
 });

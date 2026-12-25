@@ -4,12 +4,10 @@
  * every chain (Prev links, page-tree kids, reference chains) is cycle- and
  * depth-guarded. A damaged cross-reference triggers one linear rebuild scan.
  */
-import { inflate } from "./inflate";
+import { decodeFilter, type FilterParams } from "../image/filters";
 import { isDict, isName, isWs, Lexer, PdfCmd, PdfDict, PdfError, PdfName, PdfRef, PdfStr, PdfStream, type PdfVal } from "./objects";
 
 type XEntry = { t: 1; off: number } | { t: 2; stm: number; idx: number };
-
-export const MAX_STREAM_BYTES = 256 * 1024 * 1024;
 
 export interface PageInfo {
   dict: PdfDict;
@@ -414,68 +412,26 @@ export class PdfDoc {
   }
 
   private decode(s: PdfStream): Uint8Array | null {
+    const r = this.partlyDecoded(s);
+    return r.rest.length ? null : r.data; // a picture codec is left over
+  }
+
+  /** The stream with every filter undone up to the first one that is a picture codec; `rest` names what remains. */
+  partlyDecoded(s: PdfStream): { data: Uint8Array; rest: string[]; params: PdfDict | null } {
     let data: Uint8Array = s.buf.subarray(s.start, s.end);
     const filters = this.filtersOf(s);
     const pr = this.resolve(s.dict.m.get("DecodeParms") ?? s.dict.m.get("DP"));
     const parms = Array.isArray(pr) ? pr.map((p) => this.dict(p)) : [this.dict(pr)];
     for (let i = 0; i < filters.length; i++) {
-      const f = filters[i];
+      if (filters[i] === "Crypt") continue;
       const dp = parms[i] ?? null;
-      if (f === "FlateDecode") data = this.predict(inflate(data, MAX_STREAM_BYTES), dp);
-      else if (f === "LZWDecode") data = this.predict(lzw(data, this.num(dp?.m.get("EarlyChange"), 1)), dp);
-      else if (f === "ASCIIHexDecode") data = asciiHex(data);
-      else if (f === "ASCII85Decode") data = ascii85(data);
-      else if (f === "RunLengthDecode") data = runLength(data);
-      else if (f === "Crypt") continue;
-      else return null; // DCT / CCITT / JBIG2 / JPX — images only
+      const params: FilterParams = {};
+      for (const k of ["Predictor", "Colors", "BitsPerComponent", "Columns", "EarlyChange"] as const) if (dp?.m.has(k)) params[k] = this.num(dp.m.get(k), k === "BitsPerComponent" ? 8 : 1);
+      const next = decodeFilter(filters[i], data, params);
+      if (!next) return { data, rest: filters.slice(i), params: dp };
+      data = next;
     }
-    return data;
-  }
-
-  private predict(data: Uint8Array, dp: PdfDict | null): Uint8Array {
-    const pred = this.num(dp?.m.get("Predictor"), 1);
-    if (pred < 2) return data;
-    const colors = Math.max(1, this.num(dp?.m.get("Colors"), 1));
-    const bpc = Math.max(1, this.num(dp?.m.get("BitsPerComponent"), 8));
-    const columns = Math.max(1, this.num(dp?.m.get("Columns"), 1));
-    const bpp = Math.max(1, Math.ceil((colors * bpc) / 8));
-    const rowBytes = Math.ceil((colors * bpc * columns) / 8);
-    if (rowBytes > 1 << 26) return data;
-    if (pred === 2) {
-      if (bpc !== 8) return data;
-      const out = new Uint8Array(data);
-      for (let r = 0; r + rowBytes <= out.length; r += rowBytes) for (let i = bpp; i < rowBytes; i++) out[r + i] = (out[r + i] + out[r + i - bpp]) & 255;
-      return out;
-    }
-    const rows = Math.floor(data.length / (rowBytes + 1));
-    const out = new Uint8Array(rows * rowBytes);
-    for (let r = 0; r < rows; r++) {
-      const ft = data[r * (rowBytes + 1)];
-      const src = r * (rowBytes + 1) + 1;
-      const dst = r * rowBytes;
-      const prev = dst - rowBytes;
-      for (let i = 0; i < rowBytes; i++) {
-        const x = data[src + i];
-        const a = i >= bpp ? out[dst + i - bpp] : 0;
-        const bb = r > 0 ? out[prev + i] : 0;
-        const c = r > 0 && i >= bpp ? out[prev + i - bpp] : 0;
-        let v: number;
-        switch (ft) {
-          case 1: v = x + a; break;
-          case 2: v = x + bb; break;
-          case 3: v = x + ((a + bb) >> 1); break;
-          case 4: {
-            const p = a + bb - c;
-            const pa = Math.abs(p - a), pb = Math.abs(p - bb), pc = Math.abs(p - c);
-            v = x + (pa <= pb && pa <= pc ? a : pb <= pc ? bb : c);
-            break;
-          }
-          default: v = x;
-        }
-        out[dst + i] = v & 255;
-      }
-    }
-    return out;
+    return { data, rest: [], params: null };
   }
 
   /* ------------------------------ pages --------------------------------- */
@@ -555,109 +511,6 @@ function indexOfStr(b: Uint8Array, s: string, from: number): number {
 function lastIndexOfStr(b: Uint8Array, s: string, from: number): number {
   for (let i = b.length - s.length; i >= from; i--) if (matchAt(b, i, s)) return i;
   return -1;
-}
-
-function asciiHex(d: Uint8Array): Uint8Array {
-  const out: number[] = [];
-  let hi = -1;
-  for (const c of d) {
-    if (c === 62) break;
-    const v = c >= 48 && c <= 57 ? c - 48 : c >= 65 && c <= 70 ? c - 55 : c >= 97 && c <= 102 ? c - 87 : -1;
-    if (v < 0) continue;
-    if (hi < 0) hi = v;
-    else {
-      out.push(hi * 16 + v);
-      hi = -1;
-    }
-  }
-  if (hi >= 0) out.push(hi * 16);
-  return Uint8Array.from(out);
-}
-
-function ascii85(d: Uint8Array): Uint8Array {
-  const out: number[] = [];
-  const grp: number[] = [];
-  const flush = (n: number) => {
-    let v = 0;
-    for (let i = 0; i < 5; i++) v = v * 85 + (i < n ? grp[i] : 84);
-    for (let i = 0; i < n - 1; i++) out.push(Math.floor(v / 2 ** (24 - 8 * i)) & 255);
-  };
-  for (let i = 0; i < d.length; i++) {
-    const c = d[i];
-    if (c === 126) break;
-    if (isWs(c)) continue;
-    if (c === 122 && grp.length === 0) {
-      out.push(0, 0, 0, 0);
-      continue;
-    }
-    if (c < 33 || c > 117) continue;
-    grp.push(c - 33);
-    if (grp.length === 5) {
-      flush(5);
-      grp.length = 0;
-    }
-  }
-  if (grp.length > 1) flush(grp.length);
-  return Uint8Array.from(out);
-}
-
-function runLength(d: Uint8Array): Uint8Array {
-  const out: number[] = [];
-  let i = 0;
-  while (i < d.length) {
-    const l = d[i++];
-    if (l === 128) break;
-    if (l < 128) for (let k = 0; k <= l && i < d.length; k++) out.push(d[i++]);
-    else {
-      const v = d[i++];
-      for (let k = 0; k < 257 - l; k++) out.push(v);
-    }
-    if (out.length > MAX_STREAM_BYTES) break;
-  }
-  return Uint8Array.from(out);
-}
-
-function lzw(d: Uint8Array, early: number): Uint8Array {
-  const out: number[] = [];
-  let table: number[][] = [];
-  const reset = () => {
-    table = [];
-    for (let i = 0; i < 256; i++) table.push([i]);
-    table.push([], []);
-  };
-  reset();
-  let bits = 9;
-  let buf = 0;
-  let nb = 0;
-  let prev: number[] | null = null;
-  for (let i = 0; i < d.length; ) {
-    while (nb < bits && i < d.length) {
-      buf = (buf << 8) | d[i++];
-      nb += 8;
-    }
-    if (nb < bits) break;
-    const code = (buf >> (nb - bits)) & ((1 << bits) - 1);
-    nb -= bits;
-    buf &= (1 << nb) - 1;
-    if (code === 256) {
-      reset();
-      bits = 9;
-      prev = null;
-      continue;
-    }
-    if (code === 257) break;
-    let entry: number[];
-    if (code < table.length) entry = table[code];
-    else if (prev) entry = [...prev, prev[0]];
-    else break;
-    for (const x of entry) out.push(x);
-    if (prev) table.push([...prev, entry[0]]);
-    prev = entry;
-    const sz = table.length + early;
-    bits = sz >= 4096 ? 12 : sz >= 2048 ? 12 : sz >= 1024 ? 11 : sz >= 512 ? 10 : 9;
-    if (out.length > MAX_STREAM_BYTES) break;
-  }
-  return Uint8Array.from(out);
 }
 
 export { PdfStr, isDict };

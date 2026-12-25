@@ -11,10 +11,14 @@ import { inDrawOrder, layerRuns } from "../drawOrder";
  * ellipses as Béziers, splines as their Bézier pieces, circles as four. Units:
  * 1 pt = 25.4/72 mm; the drawing is translated so its lower-left corner sits
  * at (0,0) — `%%SketchorOrigin` records the offset in mm so a round trip
- * through Sketchor puts it back. Optional DOS binary header with a TIFF
+ * through Sketchor puts it back. Hatches come from the same `hatchArt` as SVG
+ * and PDF: pattern lines as strokes, gradients as `shfill`; pictures go in as
+ * they are (JPEG) or Flate-compressed. PostScript has no transparency, so it is
+ * blended toward white. Gradients and Flate need LanguageLevel 3, which the
+ * header then declares. Optional DOS binary header with a TIFF
  * preview ({@link entitiesToEpsFile}, off by default) for old DTP software.
  */
-import type { Entity, HatchEntity, PolylineEntity } from "../entities";
+import type { Entity, HatchEntity, ImageEntity, PolylineEntity } from "../entities";
 import { layerOf } from "../entities";
 import type { Point } from "../geometry";
 import { arcSweep, bulgeToArc } from "../geometry";
@@ -22,9 +26,12 @@ import { kindTessellate } from "../kinds/registry";
 import { builtinLinetype, effectiveLtscale } from "../linetypes";
 import { bezierPieces } from "../nurbs";
 import { ellipsePointAt, ellipseSweep, minorAxisOf } from "../ellipse";
-import { paintedPolygons } from "../hatch/loops";
+import { blendWithWhite, hatchArt } from "../hatch/render";
+import { embeddableImage, orientationMatrix } from "../image/codec";
+import { deflate } from "../image/deflate";
 import { boundsOf } from "../dxf";
 import { withLoadedFontLettering } from "../textOutline";
+import { channelsOf, filteredRows } from "./png";
 
 const PT_PER_MM = 72 / 25.4;
 const MAX_SEG = Math.PI / 4;
@@ -61,6 +68,31 @@ const hexRgb = (c: string | undefined): [number, number, number] | null => {
 };
 
 const psString = (s: string): string => "(" + s.replace(/[\\()]/g, (c) => "\\" + c).replace(/[^\x20-\x7e]/g, "?") + ")";
+
+/** ASCII85 in lines of 75 characters, with its `~>`. */
+export function encodeAscii85(b: Uint8Array): string {
+  const lines: string[] = [];
+  let line = "";
+  for (let i = 0; i < b.length; i += 4) {
+    const n = Math.min(4, b.length - i);
+    let v = b[i]! * 16777216 + (b[i + 1] ?? 0) * 65536 + (b[i + 2] ?? 0) * 256 + (b[i + 3] ?? 0);
+    if (v === 0 && n === 4) line += "z";
+    else {
+      let g = "";
+      for (let k = 0; k < 5; k++) {
+        g = String.fromCharCode(33 + (v % 85)) + g;
+        v = Math.floor(v / 85);
+      }
+      line += g.slice(0, n + 1);
+    }
+    if (line.length >= 75) {
+      lines.push(line);
+      line = "";
+    }
+  }
+  // A line that starts with "%" reads as a comment to naive tools.
+  return [...lines, line].map((l) => (l.startsWith("%") ? " " + l : l)).join("\n") + "~>";
+}
 
 /** Cubic Bézier pieces of an arc from angle `a0` sweeping `sweep` (signed). */
 function arcBeziers(c: Point, r: number, a0: number, sweep: number): [Point, Point, Point][] {
@@ -173,7 +205,7 @@ function subpathsOf(e: Entity): Sub[] | null {
 
 /** Drawing extent (mm) including text boxes and points, or null for nothing drawable. */
 function extent(entities: Entity[]): { minX: number; minY: number; maxX: number; maxY: number } | null {
-  const solid = entities.filter((e) => !(e.type === "line" && e.infinite) && e.type !== "image");
+  const solid = entities.filter((e) => !(e.type === "line" && e.infinite));
   const b = boundsOf(solid);
   return b ? { minX: b.minX, minY: b.minY, maxX: b.maxX, maxY: b.maxY } : null;
 }
@@ -200,6 +232,7 @@ export function entitiesToEps(entitiesIn: Entity[], opts: EpsExportOptions = {})
   P(`%%BoundingBox: 0 0 ${Math.ceil(W - 1e-9)} ${Math.ceil(H - 1e-9)}`);
   P(`%%HiResBoundingBox: 0 0 ${f6(W)} ${f6(H)}`);
   P(`%%SketchorOrigin: ${f6(ox)} ${f6(oy)} mm`);
+  const levelAt = out.length;
   P("%%LanguageLevel: 2");
   P("%%Pages: 1");
   P("%%EndComments");
@@ -210,6 +243,7 @@ export function entitiesToEps(entitiesIn: Entity[], opts: EpsExportOptions = {})
   P("%%Page: 1 1");
   P("0 setlinecap 0 setlinejoin 10 setmiterlimit");
 
+  let level = 2;
   const defLw = opts.defaultLineweight ?? 0.1;
   const setStroke = (e: Entity) => {
     const c = hexRgb((e as { color?: string }).color) ?? [0, 0, 0];
@@ -233,40 +267,119 @@ export function entitiesToEps(entitiesIn: Entity[], opts: EpsExportOptions = {})
     return t.join("\n");
   };
 
+  const setRgb = (color: string | undefined) => P(`${(hexRgb(color) ?? [0, 0, 0]).map(f6).join(" ")} rg`);
+  const ringPath = (rings: readonly (readonly Point[])[]) => {
+    P("newpath");
+    for (const ring of rings) {
+      ring.forEach((p, i) => P(`${X(p)} ${Y(p)} ${i === 0 ? "m" : "l"}`));
+      P("h");
+    }
+  };
+  const fillRings = (rings: readonly (readonly Point[])[], color: string) => {
+    setRgb(color);
+    ringPath(rings);
+    P("EF");
+  };
+  /** Strokes `segments` a few hundred at a time: old interpreters cap the points of one path. */
+  const strokeSegments = (seg: ArrayLike<number>) => {
+    for (let i = 0; i + 3 < seg.length; i += 4) {
+      if (i % 2000 === 0) P(i ? "S newpath" : "newpath");
+      P(`${X({ x: seg[i]!, y: seg[i + 1]! })} ${Y({ x: seg[i]!, y: seg[i + 1]! })} m ${X({ x: seg[i + 2]!, y: seg[i + 3]! })} ${Y({ x: seg[i + 2]!, y: seg[i + 3]! })} l`);
+    }
+    P("S");
+  };
+
+  const hatch = (h: HatchEntity) => {
+    const art = hatchArt(h);
+    if (!art) return;
+    const t = art.transparency;
+    const ink = h.color ?? "#000000";
+    P("gsave");
+    if (art.background) fillRings(art.rings, blendWithWhite(art.background, t));
+    const a = art.paint;
+    if (a.kind === "solid") fillRings(art.rings, blendWithWhite(a.color, t));
+    else if (a.kind === "gradient") {
+      const g = a.spec;
+      const rgb = (c: string) => `[${(hexRgb(blendWithWhite(c, t)) ?? [0, 0, 0]).map(f6).join(" ")}]`;
+      const stops = [...g.stops].sort((p, q) => p.t - q.t);
+      const parts = stops.slice(1).map((s, i) => `<< /FunctionType 2 /Domain [0 1] /C0 ${rgb(stops[i]!.color)} /C1 ${rgb(s.color)} /N 1 >>`);
+      const fn = `<< /FunctionType 3 /Domain [0 1] /Functions [${parts.join(" ")}] /Bounds [${stops.slice(1, -1).map((s) => f6(s.t)).join(" ")}] /Encode [${parts.map(() => "0 1").join(" ")}] >>`;
+      const pt = (x: number, y: number) => `${X({ x, y })} ${Y({ x, y })}`;
+      const coords = g.kind === "linear" ? `${pt(g.x1, g.y1)} ${pt(g.x2, g.y2)}` : `${pt(g.fx, g.fy)} 0 ${pt(g.cx, g.cy)} ${f6(g.r * PT_PER_MM)}`;
+      ringPath(art.rings);
+      P("eoclip newpath");
+      P(`<< /ShadingType ${g.kind === "linear" ? 2 : 3} /ColorSpace /DeviceRGB /Coords [${coords}] /Extend [true true]\n/Function ${fn} >> shfill`);
+      level = 3;
+    } else if (a.kind === "tint" && a.opacity > 0) fillRings(art.rings, blendWithWhite(ink, 1 - a.opacity * (1 - t)));
+    else {
+      setStroke({ ...h, color: blendWithWhite(ink, t), linetype: undefined });
+      if (a.kind === "lines") {
+        if (a.segments.length) strokeSegments(a.segments);
+        if (a.dots.length) {
+          P("1 setlinecap newpath");
+          for (let i = 0; i < a.dots.length; i += 2) P(`${X({ x: a.dots[i]!, y: a.dots[i + 1]! })} ${Y({ x: a.dots[i]!, y: a.dots[i + 1]! })} m 0 0 rlineto`);
+          P("S");
+        }
+      } else {
+        ringPath(art.rings);
+        P("S");
+      }
+    }
+    P("grestore");
+  };
+
+  const image = (e: ImageEntity) => {
+    const [c, s] = [Math.cos(e.rotation), Math.sin(e.rotation)];
+    const src = embeddableImage(e.dataUrl);
+    P("gsave");
+    P(`[${f6(e.width * c * PT_PER_MM)} ${f6(e.width * s * PT_PER_MM)} ${f6(-e.height * s * PT_PER_MM)} ${f6(e.height * c * PT_PER_MM)} ${X(e.insert)} ${Y(e.insert)}] concat`);
+    if (!src) {
+      // A format core cannot read: its frame, so the place is not silently empty.
+      P("0 0 0 rg 0 lw newpath 0 0 m 1 0 l 1 1 l 0 1 l h S grestore");
+      return;
+    }
+    let [w, h, n] = [0, 0, 3];
+    let filter = "";
+    let data: Uint8Array;
+    let decode = "";
+    if (src.kind === "jpeg") {
+      ({ width: w, height: h, components: n } = src.info);
+      if (src.info.orientation !== 1) P(`[${orientationMatrix(src.info.orientation).join(" ")}] concat`);
+      decode = Array.from({ length: n }, () => (n === 4 && src.info.adobe ? "1 0" : "0 1")).join(" ");
+      filter = "/DCTDecode filter";
+      data = src.bytes;
+    } else {
+      const im = src.image;
+      [w, h] = [im.width, im.height];
+      // No transparency in PostScript: on white paper.
+      const px = im.rgba.slice();
+      for (let i = 0; i < px.length; i += 4) {
+        const a = px[i + 3]! / 255;
+        for (let k = 0; k < 3; k++) px[i + k] = Math.round(px[i + k]! * a + 255 * (1 - a));
+        px[i + 3] = 255;
+      }
+      n = channelsOf(px);
+      decode = Array.from({ length: n }, () => "0 1").join(" ");
+      filter = `<< /Predictor 15 /Colors ${n} /Columns ${w} >> /FlateDecode filter`;
+      data = deflate(filteredRows(w, h, n, px));
+      level = 3;
+    }
+    P(`/${n === 1 ? "DeviceGray" : n === 4 ? "DeviceCMYK" : "DeviceRGB"} setcolorspace`);
+    P(`<< /ImageType 1 /Width ${w} /Height ${h} /BitsPerComponent 8 /Decode [${decode}] /ImageMatrix [${w} 0 0 ${-h} 0 ${h}]`);
+    P(`/DataSource currentfile /ASCII85Decode filter ${filter} >> image`);
+    P(encodeAscii85(data));
+    P("grestore");
+  };
+
   for (const { layer, entities: list } of layerRuns(entities)) {
     P(`%%Sketchor layer: ${layer.replace(/[\r\n]/g, " ")}`);
     for (const e of list) {
       if (e.type === "hatch") {
-        const h = e as HatchEntity;
-        if (h.paint.kind === "solid" || h.paint.kind === "gradient") {
-          const polys = paintedPolygons(h, 0.01);
-          const col = hexRgb(h.paint.kind === "solid" ? h.paint.color : h.paint.colors[0]) ?? [0, 0, 0];
-          if (polys.length) {
-            P("gsave");
-            P(`${f6(col[0])} ${f6(col[1])} ${f6(col[2])} rg`);
-            P("newpath");
-            for (const poly of polys) {
-              poly.forEach((p, i) => P(`${X(p)} ${Y(p)} ${i === 0 ? "m" : "l"}`));
-              P("h");
-            }
-            P("EF");
-            P("grestore");
-          }
-        } else {
-          // pattern hatch: its boundary as a stroke (the pattern lines are not written)
-          const polys = paintedPolygons(h, 0.01);
-          if (polys.length) {
-            P("gsave");
-            setStroke(h);
-            P("newpath");
-            for (const poly of polys) {
-              poly.forEach((p, i) => P(`${X(p)} ${Y(p)} ${i === 0 ? "m" : "l"}`));
-              P("h");
-            }
-            P("S");
-            P("grestore");
-          }
-        }
+        hatch(e);
+        continue;
+      }
+      if (e.type === "image") {
+        image(e);
         continue;
       }
       if (e.type === "text") {
@@ -287,7 +400,7 @@ export function entitiesToEps(entitiesIn: Entity[], opts: EpsExportOptions = {})
         P("grestore");
         continue;
       }
-      if (e.type === "image" || e.type === "insert") continue;
+      if (e.type === "insert") continue;
       const subs = subpathsOf(e);
       if (!subs || !subs.length) continue;
       const fill = (e as { fill?: string }).fill;
@@ -310,6 +423,7 @@ export function entitiesToEps(entitiesIn: Entity[], opts: EpsExportOptions = {})
   P("showpage");
   P("%%Trailer");
   P("%%EOF");
+  out[levelAt] = `%%LanguageLevel: ${level}`;
   return out.join("\n") + "\n";
 }
 
@@ -351,7 +465,7 @@ export function encodeTiffRgb(width: number, height: number, rgb: Uint8Array): U
 
 /** A small black-on-white outline rendering of the drawing, as TIFF bytes. */
 export function renderPreviewTiff(entities: Entity[], size = 256): Uint8Array {
-  const flat = entities.filter((e) => e.type !== "image" && !(e.type === "line" && e.infinite));
+  const flat = entities.filter((e) => !(e.type === "line" && e.infinite));
   const b = boundsOf(flat);
   const w0 = b ? Math.max(b.maxX - b.minX, 1e-9) : 1;
   const h0 = b ? Math.max(b.maxY - b.minY, 1e-9) : 1;

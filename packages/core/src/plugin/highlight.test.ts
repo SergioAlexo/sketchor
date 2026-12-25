@@ -16,6 +16,11 @@ describe("sanitizeHighlightMarks", () => {
     ]);
   });
 
+  it("keeps the three tones and drops any other", () => {
+    const tones = ["error", "warn", "info", "pink", 3].map((tone) => sanitizeHighlightMarks([{ at: { x: 0, y: 0 }, tone }])[0]!.tone);
+    expect(tones).toEqual(["error", "warn", "info", undefined, undefined]);
+  });
+
   it("treats anything but an array as 'clear'", () => {
     for (const v of [null, undefined, "x", 3, { at: { x: 0, y: 0 } }]) expect(sanitizeHighlightMarks(v)).toEqual([]);
   });
