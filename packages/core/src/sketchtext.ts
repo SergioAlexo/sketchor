@@ -1033,6 +1033,7 @@ export function diffToCommands(doc: SketchDocument, parsed: ParsedEntity[], para
           if (existing.oblique !== undefined) updated.oblique = existing.oblique;
           // D-05: extra leader lines of a multileader are not expressible in one code row.
           if (existing.branches) updated.branches = existing.branches;
+          if (existing.contentInsert) updated.contentInsert = existing.contentInsert;
         }
         if (existing.type === "viewport" && updated.type === "viewport") {
           // The code row has no word for the clip polygon, lock, frozen layers, overrides, annotation scale or style: keep them.

@@ -212,6 +212,15 @@ function corpus(): Drawing[] {
       entities: [{ id: id(), type: "image", ...base, name: "Logo", insert: P(10, 20), width: 80, height: 50, rotation: 0.3, dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" } as Entity],
     },
     {
+      name: "21-block-callouts",
+      what: "leader whose content is a block with an attribute (MULTILEADER, block content)",
+      entities: [
+        { id: id(), type: "dimension", ...base, kind: "leader", driving: false, defPoints: [P(0, 0), P(20, 20)], landing: 5, contentInsert: "tag1" } as unknown as Entity,
+        { ...ins("WHEEL", [35, 20], 0, { TAG: "7" }), id: "tag1", name: "Bubble" } as Entity,
+      ],
+      blocks: [wheel],
+    },
+    {
       name: "20-draw-order",
       what: "arranged entities in the model, on a sheet and in a block (SORTENTSTABLE)",
       entities: [line([0, 0], [50, 0], { drawOrder: 2 }), circle([20, 0], 10), hatch({ kind: "solid", color: "#ffaa00" }, { drawOrder: -1 }), ins("STACK", [80, 0])],

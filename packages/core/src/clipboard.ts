@@ -110,7 +110,7 @@ export function pasteCommands(payload: ClipboardPayload, offset: Point, into?: S
     const id = idMap.get(e.id)!;
     // A paste lands in the space being drawn in (the bus stamps it), not the space it was copied from.
     const { name: _dropped, space: _space, ...rest } = e as Entity & { space?: string };
-    const moved = translated(rewireDimension({ ...rest, id } as Entity, idMap), offset.x, offset.y);
+    const moved = translated(rewireReferences({ ...rest, id } as Entity, idMap), offset.x, offset.y);
     commands.push({ type: "add-entity", entity: moved });
     ids.push(id);
   }
@@ -126,16 +126,26 @@ export function pasteCommands(payload: ClipboardPayload, offset: Point, into?: S
   return { commands, ids };
 }
 
+/** `e` naming the copies of what it named: `idMap` holds the new id of every entity that came along. What did not come along is let go. */
+export function rewireReferences(e: Entity, idMap: ReadonlyMap<string, string>): Entity {
+  if (e.type !== "hatch" || !e.sources) return rewireDimension(e, idMap);
+  const { sources, associative: _was, ...rest } = e;
+  void _was;
+  const mapped = sources.map((id) => idMap.get(id));
+  return mapped.every((id): id is string => !!id) ? { ...e, sources: mapped } : rest;
+}
+
 /** A pasted dimension follows the copies of the geometry it was attached to, or — when that geometry was not copied — keeps its def points and detaches. */
-function rewireDimension(e: Entity, idMap: Map<string, string>): Entity {
+function rewireDimension(e: Entity, idMap: ReadonlyMap<string, string>): Entity {
   if ((e.type === "text" || e.type === "mtext") && hasObjectFields(e.text)) return { ...e, text: remapObjectFields(e.text, (id) => idMap.get(id)) };
   if (e.type !== "dimension") return e;
-  const { refs, target, targets, ...rest } = e;
+  const { refs, target, targets, contentInsert, ...rest } = e;
   const out = { ...rest } as typeof e;
   const mapped = (id: string) => idMap.get(id);
   // DR-02: a label copied with its shape reads the copy.
   if (out.textOverride?.includes("{{obj:")) out.textOverride = remapObjectFields(out.textOverride, mapped);
   if (refs && refs.every((r) => !r || mapped(r.entityId))) out.refs = refs.map((r) => (r ? { ...r, entityId: mapped(r.entityId)! } : r));
+  if (contentInsert && mapped(contentInsert)) out.contentInsert = mapped(contentInsert)!;
   if (target && mapped(target)) out.target = mapped(target)!;
   if (targets && mapped(targets[0]) && mapped(targets[1])) out.targets = [mapped(targets[0])!, mapped(targets[1])!];
   return out;

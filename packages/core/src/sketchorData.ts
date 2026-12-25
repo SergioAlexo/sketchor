@@ -56,6 +56,8 @@ export interface SketchorDocData {
   blocks?: Record<string, BlockExtras>;
   /** D-10: dimension fields DXF has no group for (associations, driving value, per-dimension overrides…), by entity id. */
   dims?: Record<string, Record<string, unknown>>;
+  /** D-05: the inserts written as the block content of a MULTILEADER, by the leader's id (mm). The record itself says where they sit now. */
+  callouts?: Record<string, Record<string, unknown>>;
   /** D-10: full `dimStyles` records (child styles, arrow kinds, colours…). */
   dimStyles?: TableRecord[];
   /** L-07: the exact `layouts` records (plot style, attributes, margins in paper units). */
@@ -71,7 +73,7 @@ export interface SketchorDocData {
   annotation?: { scale?: string; scales?: string[]; allVisible?: boolean };
   /** L-04: the sheet set's shared title-block attributes. */
   sheetSet?: Record<string, string>;
-  /** X-08: the boundary entities an associative hatch follows, by hatch id (the writer emits HATCH as non-associative). */
+  /** X-08: the boundary entities an associative hatch follows, by hatch id (only those whose HATCH record could not name them). */
   hatches?: Record<string, string[]>;
   /** The pictures (data URIs, each once) and which one every image shows, by entity id (`dxfImages.ts`). */
   pictures?: string[];

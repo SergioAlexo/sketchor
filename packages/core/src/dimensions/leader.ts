@@ -153,7 +153,7 @@ export function layoutLeader(e: DimensionEntity, st: DimStyle, k: number, pts: P
   const side = leaderSide(pts);
   const landing = e.landing !== undefined ? Math.max(0, e.landing) : 2 * size;
   let end = attach;
-  if (landing > 0 && (content || e.balloon)) {
+  if (landing > 0 && (content || e.balloon || e.contentInsert)) {
     end = { x: attach.x + side * landing, y: attach.y };
     lines.push([attach, end]);
   }

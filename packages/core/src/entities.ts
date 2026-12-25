@@ -665,6 +665,8 @@ export interface DimensionEntity extends AnnotativeFields, DrawOrdered {
    * height: `scale` (and so annotative scaling) multiplies it, the style's own scale does not.
    */
   textWidth?: number;
+  /** D-05: the insert that is this leader's content (a MULTILEADER with block content): an ordinary entity of its own, written back into the one record. */
+  contentInsert?: EntityId;
 }
 
 /**

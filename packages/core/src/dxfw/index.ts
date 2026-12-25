@@ -8,18 +8,20 @@ import { dimStyleFor, layoutOf } from "../dimensions/resolve";
 import { dimensionRecordText, hasDimensionRecord } from "../dimensions/dxfDim";
 import { dimStyleToDxf } from "../dimensions/dxfVars";
 import { toleranceRecordText } from "../dimensions/gdt";
-import { hasLeaderRecord, isPlainLeader, leaderDxfInfo, leaderRecordText, leaderTextPlacement, mleaderRecordText, type LeaderDxfInfo } from "../dimensions/dxfLeader";
+import { hasLeaderRecord, isPlainLeader, leaderDxfInfo, leaderRecordText, leaderTextPlacement, mleaderRecordText, type LeaderBlockContent, type LeaderDxfInfo } from "../dimensions/dxfLeader";
 import { arrowBlockName } from "../dimensions/dxfVars";
 import { leaderExtras, mleaderStyleObjects } from "../dimensions/dxfLeaderStyle";
 import { DIM_STYLE_PRESETS, DEFAULT_DIM_STYLE, dimStyleOf, dimStyleRecord } from "../dimensions/style";
 import { activeDimHost, styleOnlyHost } from "../dimensions/context";
 import { STANDARD_TEXT_STYLE, type TextStyle } from "../textStyle";
-import type { DimensionEntity, Entity, PolylineEntity, ViewportEntity } from "../entities";
+import type { DimensionEntity, Entity, InsertEntity, PolylineEntity, ViewportEntity } from "../entities";
 import type { LayoutRecord } from "../layouts/types";
 import { layoutObjectText, overallViewportText, paperBlockName, viewportEntityText, type LayoutWritePlan, type ViewportWriteInfo } from "./layouts";
 import { layerOf } from "../entities";
 import type { BlockDefinition } from "../blocks/types";
 import { MM_PER_INSUNIT, scaleBlockDefinition, scaleEntityKeepingInserts } from "../dxf";
+import { insertAttribRecords } from "../blocks/attributes";
+import { attributeToDxf } from "../blocks/evaluate";
 import { planDynamicExport } from "../blocks/dynamicExport";
 import { blockDefinitions2018, insertEntity2018, planBlockHandles, type BlockHandles } from "./blocks";
 import { boundsOf } from "../dxf";
@@ -351,6 +353,27 @@ function annotativeData(entities: readonly Entity[]): Pick<BlockExtras, "annotat
   return { ...(Object.keys(annotative).length ? { annotative } : {}), ...(Object.keys(annoOffsets).length ? { annoOffsets } : {}) };
 }
 
+/**
+ * D-05: leaders whose content is an insert beside them: both go into one MULTILEADER. An insert that is an array, or that a
+ * second leader claims too, stays an INSERT.
+ */
+function planCallouts(spaces: readonly (readonly Entity[])[], known: ReadonlySet<string>): { insertOf: Map<string, InsertEntity>; absorbed: Set<string> } {
+  const insertOf = new Map<string, InsertEntity>();
+  const absorbed = new Set<string>();
+  for (const list of spaces) {
+    const leaders = list.filter((e): e is DimensionEntity => e.type === "dimension" && !!e.contentInsert && hasLeaderRecord(e));
+    if (!leaders.length) continue;
+    const byId = new Map(list.map((e) => [e.id, e] as const));
+    for (const l of leaders) {
+      const ins = byId.get(l.contentInsert!);
+      if (ins?.type !== "insert" || absorbed.has(ins.id) || !known.has(ins.block) || (ins.array && (ins.array.cols > 1 || ins.array.rows > 1))) continue;
+      insertOf.set(l.id, ins);
+      absorbed.add(ins.id);
+    }
+  }
+  return { insertOf, absorbed };
+}
+
 const handleRef = (key: string): string => `\u0001${key}\u0001`;
 const HANDLE_REF = /\u0001([^\u0001]*)\u0001/g;
 
@@ -470,6 +493,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
     return out;
   };
   const entities = withDimensionRecords(entitiesIn, scale);
+  const callouts = planCallouts([entitiesIn, ...(options.layouts ?? []).map((l) => l.entities)], new Set((options.blocks ?? []).map((b) => b.name)));
   // L-07: paper is measured in plot units (inches for an inch or foot drawing, else mm) whatever the model is measured in,
   // so paper-space entities are scaled by `paperScale`, not `scale`. A paper insert's own scale makes up the difference,
   // because the block definition it names is written in file units; a paper dimension's DIMSCALE and DIMLFAC do the same
@@ -540,7 +564,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
   const drawnDims = [...entitiesIn, ...(options.layouts ?? []).flatMap((l) => l.entities)].filter((e): e is DimensionEntity => e.type === "dimension");
   const extrasOf = (style: string) => leaderExtras(options.dimStyles?.find((r) => r.name === style));
   // A one-line leader is a LEADER, except in a style only MULTILEADERs have (it was one in the file it came from).
-  const isMultiLeader = (e: DimensionEntity) => leaderInfo.has(e.id) && (!isPlainLeader(e) || !!extrasOf(leaderInfo.get(e.id)!.style)?.only);
+  const isMultiLeader = (e: DimensionEntity) => leaderInfo.has(e.id) && (!isPlainLeader(e) || callouts.insertOf.has(e.id) || !!extrasOf(leaderInfo.get(e.id)!.style)?.only);
   const mleaderStyles = new Map<string, string>();
   for (const name of [...drawnDims.filter(isMultiLeader).map((e) => leaderInfo.get(e.id)!.style), ...(options.dimStyles ?? []).filter((r) => leaderExtras(r)).map((r) => r.name)])
     if (!mleaderStyles.has(name)) mleaderStyles.set(name, next());
@@ -606,15 +630,32 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
       ...paperSheets.map((s, i) => [layoutPlans[i].record, s.entities] as const),
       ...blockDefs.map((d) => [plan.blocks.get(d.name)!.record, d.entities] as const),
     ],
-    (e) => e.type !== "insert" || defByName.has(e.block),
+    (e) => e.type !== "insert" || (defByName.has(e.block) && !callouts.absorbed.has(e.id)),
   );
   /** What each space and block holds, in file order, with its draw order. */
   const written = new Map<string, [handle: string, order: number][]>();
   const blockRecords = new Set([...plan.blocks.values()].map((b) => b.record));
+  const attdefHandles = new Map<string, string>();
+  /** The block content of a leader, from its insert as scaled for the space it is in. */
+  const placedInserts = callouts.absorbed.size ? new Map([...scaled, ...paperAll].flatMap((e) => (callouts.absorbed.has(e.id) && e.type === "insert" ? [[e.id, e] as const] : []))) : new Map<string, InsertEntity>();
+  const blockContent = (e: DimensionEntity): LeaderBlockContent | undefined => {
+    const source = callouts.insertOf.get(e.id);
+    const ins = source && placedInserts.get(source.id);
+    if (!ins) return undefined;
+    const name = dynExport.stateOf(ins)?.name ?? ins.block;
+    const def = defByName.get(name);
+    if (!def) return undefined;
+    return {
+      record: plan.blocks.get(name)!.record,
+      insert: ins,
+      attribs: insertAttribRecords(def, ins).map((a) => ({ handle: attdefHandles.get(`${name}|${a.tag}`)!, width: a.value.length * a.height, value: attributeToDxf(a.value) })),
+    };
+  };
   const write = (e: Entity, owner: string): string => {
-    const h = next();
     // Groups name drawing entities only; a block body's ids are its own and may repeat them.
     const inBlock = blockRecords.has(owner);
+    if (!inBlock && callouts.absorbed.has(e.id)) return ""; // the leader it belongs to carries it
+    const h = next();
     if (!inBlock) handleOf.set(e.id, h);
     const key = `${owner}|${e.id}`;
     scopedHandles.set(key, h);
@@ -660,7 +701,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
         text = `0\nLEADER\n` + entityHead(h, owner, e) + leaderRecordText(e, info, annotation) + overrideXdata(e, info.style) + entityXdataText(e) + textRecord;
       } else {
         const st = dimStyleFor(e, dimHost);
-        text = `0\nMULTILEADER\n` + entityHead(h, owner, e) + mleaderRecordText(e, info, mleaderStyles.get(info.style)!, blockHandle(arrowBlockName(st.leaderArrow || st.arrow)), fontHandle(st.textStyle)) + entityXdataText(e);
+        text = `0\nMULTILEADER\n` + entityHead(h, owner, e) + mleaderRecordText(e, info, mleaderStyles.get(info.style)!, blockHandle(arrowBlockName(st.leaderArrow || st.arrow)), fontHandle(st.textStyle), blockContent(e)) + entityXdataText(e);
       }
     } else if (e.type === "dimension") {
       const info = dimInfo.get(e.id);
@@ -683,7 +724,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
   }
   const dimStyleVars = styleRecords.filter((r) => !leaderOnly(r.name)).map((r) => ({ name: r.name, vars: dimStyleToDxf(dimStyleOf(r), scale) }));
   const writeForeign = (list: readonly { rec: ForeignRecord; factor: number }[], owner: string): string => list.map((f) => foreignEntityText(f.rec, next(), owner, f.factor, foreignBlock.get(f.rec))).join("");
-  const userBlocks = blockDefinitions2018(blockDefs, plan.blocks, next, write, (d, owner) => writeForeign(blockForeign.get(d.name) ?? [], owner));
+  const userBlocks = blockDefinitions2018(blockDefs, plan.blocks, next, write, (d, owner) => writeForeign(blockForeign.get(d.name) ?? [], owner), (block, tag, handle) => attdefHandles.set(`${block}|${tag}`, handle));
 
   // Infinite construction lines are drawing aids, not geometry: they stay out of the file (same rule as R12).
   const exported = scaled.filter((e) => !(e.type === "line" && e.infinite));
@@ -727,6 +768,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
   }
   const docData: SketchorDocData = { v: 1 };
   if (Object.keys(dimsData).length) docData.dims = dimsData;
+  if (callouts.insertOf.size) docData.callouts = Object.fromEntries([...callouts.insertOf].map(([id, ins]) => [id, { ...ins }]));
   if (styleRecords.length) docData.dimStyles = styleRecords.map((r) => ({ ...r }));
   if (groups.length) docData.groups = [...groups];
   if (options.constraints?.length) docData.constraints = [...options.constraints];

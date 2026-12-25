@@ -1,4 +1,5 @@
 import type { BlockDefinition } from "./blocks/types";
+import { rewireReferences } from "./clipboard";
 import type { Command } from "./commands";
 import type { Constraint } from "./constraints";
 import type { SketchDocument } from "./document";
@@ -40,7 +41,11 @@ export function importCommands(
   const commands: Command[] = [];
   if (!replace) {
     // Ids restored from SKETCHOR XDATA may already exist here: an add-import gets fresh ids, and the id-keyed extras are dropped.
-    entities = entities.map((e) => (doc.get(e.id) ? { ...e, id: newEntityId() } : e));
+    if (entities.some((e) => doc.get(e.id))) {
+      // What names another entity (a hatch's boundary, a dimension's geometry) must follow the new ids, not the drawing's own entities.
+      const idMap = new Map(entities.map((e) => [e.id, doc.get(e.id) ? newEntityId() : e.id] as const));
+      entities = entities.map((e) => rewireReferences({ ...e, id: idMap.get(e.id)! }, idMap));
+    }
     // D-12: a table's block name is made up on import (TABLE1...), so a clash is another table, not the same block again.
     const names = new Map<string, string>();
     const taken = new Set(blocks.map((b) => b.name));

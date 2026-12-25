@@ -31,7 +31,7 @@ import type { TableRecord } from "./tables";
 import { dimensionFromRecord } from "./dimensions/dxfDim";
 import { adoptLeaderStyle, leaderExtras, leaderStyleName, leaderStylesFromDxf } from "./dimensions/dxfLeaderStyle";
 import { arrowKindOf } from "./dimensions/dxfVars";
-import { leaderFromRecord, mleaderFromRecord } from "./dimensions/dxfLeader";
+import { leaderFromRecord, mleaderBlockFromRecord, mleaderFromRecord } from "./dimensions/dxfLeader";
 import { toleranceFromRecord } from "./dimensions/gdt";
 import { dimStyleFromDxf } from "./dimensions/dxfVars";
 import { tableBlock, tableBody, tableOf, type TableSpec } from "./blocks/table";
@@ -1058,6 +1058,9 @@ interface ConvertContext {
   dstyle?: Map<string, RawEntity["pairs"]>;
   /** D-05: the records of the MULTILEADERs read, by entity id. */
   mleaders?: Map<string, RawEntity>;
+  /** D-05: how a MULTILEADER names its block content (BLOCK_RECORD and ATTDEF handles), and what each leader's became (entity ids, by the leader's). */
+  calloutNames?: { blocks: ReadonlyMap<string, string>; attdefs: ReadonlyMap<string, string> };
+  callouts?: Map<string, string[]>;
   /** D-12: the drawing's TABLESTYLEs by handle, and the tables read so far (file units) by the block name each was given. */
   tableStyles?: Map<string, RawEntity>;
   tables?: Map<string, TableSpec>;
@@ -1095,6 +1098,7 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
     const layer = rawLayer === "0" && ctx.insertLayer ? ctx.insertLayer : rawLayer;
     const beforeCount = entities.length;
     let boundaryHandles: string[] | undefined;
+    let calloutParts: Entity[] | undefined;
     switch (raw.type) {
       case "ATTRIB": {
         // A loose attribute (or one met while exploding): its value becomes visible text.
@@ -1382,8 +1386,11 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
         const t = leaderText.get(ri);
         if (t) content = unescapeDxfText(t.type === "MTEXT" ? t.pairs.filter((p) => p.code === 3).map((p) => p.value).join("") + str(t, 1, "") : str(t, 1, ""));
         const d = raw.type === "LEADER" ? leaderFromRecord(raw, content, t?.type === "MTEXT" ? num(t, 41, 0) : 0) : mleaderFromRecord(raw);
-        if (d) entities.push({ id: newEntityId(), ...d, ...(layer && layer !== "0" ? { layer } : {}) } as Entity);
-        else {
+        if (d) {
+          calloutParts = raw.type === "MULTILEADER" ? leaderBlockParts(raw, rawLayer, ctx) : undefined;
+          const content = calloutParts?.length === 1 && calloutParts[0].type === "insert" ? { contentInsert: calloutParts[0].id } : {};
+          entities.push({ id: newEntityId(), ...d, ...content, ...(layer && layer !== "0" ? { layer } : {}) } as Entity);
+        } else {
           warnings.push(`unsupported entity: ${raw.type}`);
           if (ctx.depth === 0) ctx.foreign?.push(raw);
         }
@@ -1492,13 +1499,61 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
       if (linetypeScale !== undefined) entities[entities.length - 1].linetypeScale = linetypeScale;
       if (target.type === "dimension" && raw.pairs.some((p) => p.code === 1001 && p.value.trim().toUpperCase() === "ACAD")) ctx.dstyle?.set(target.id, raw.pairs);
       if (raw.type === "MULTILEADER" && target.type === "dimension") ctx.mleaders?.set(target.id, raw);
+      if (calloutParts?.length) ctx.callouts?.set(target.id, calloutParts.map((e) => e.id));
     }
+    if (calloutParts) entities.push(...calloutParts);
   }
 
   // Second pass for legacy POLYLINE/VERTEX sequences.
   stitchLegacyPolylines(raws, entities, ctx.insertLayer);
 
   return entities;
+}
+
+/**
+ * D-05: what a MULTILEADER with block content shows beside its lines: one insert with the attribute values, or, for an
+ * anonymous block (or when blocks are being expanded), the block's parts. Undefined when its content is no block.
+ */
+function leaderBlockParts(raw: RawEntity, layer: string, ctx: ConvertContext): Entity[] | undefined {
+  const content = ctx.calloutNames && mleaderBlockFromRecord(raw);
+  if (!content) return undefined;
+  const name = ctx.calloutNames!.blocks.get(content.block);
+  if (!name) {
+    ctx.warnings.push("a leader names a block the file does not have - it was opened without its content");
+    return undefined;
+  }
+  const pairs: Pair[] = [[8, layer], [2, name], [10, content.at.x], [20, content.at.y], [41, content.scale.x], [42, content.scale.y], [50, (content.rotation * 180) / Math.PI]].map(([code, value]) => ({ code: code as number, value: String(value) }));
+  const parts = convertRecords([{ type: "INSERT", pairs }], { ...ctx, usedIds: undefined, handleToId: undefined, foreign: undefined });
+  const [first] = parts;
+  if (parts.length === 1 && first.type === "insert") {
+    for (const a of content.attribs) {
+      const tag = ctx.calloutNames!.attdefs.get(a.handle);
+      if (tag) first.attributes[tag] = attributeFromDxf(unescapeDxfText(a.value));
+    }
+    if (content.color) first.color = content.color;
+  }
+  return parts;
+}
+
+/**
+ * The leaders of a Sketchor-written file get their content insert back under its own id and with what the record has no
+ * place for (name, layer, dynamic values...); where it sits and what it says stays as the record has it now.
+ */
+function restoreCallouts(list: Entity[], saved: SketchorDocData["callouts"], callouts: Map<string, string[]>): void {
+  if (!saved) return;
+  const used = new Set(list.map((e) => e.id));
+  for (const leader of list) {
+    const x = saved[leader.id] as Partial<InsertEntity> | undefined;
+    if (!x || leader.type !== "dimension" || !callouts.has(leader.id)) continue;
+    const i = list.findIndex((e) => e.id === leader.contentInsert);
+    const now = list[i];
+    if (now?.type !== "insert" || typeof x.id !== "string" || typeof x.block !== "string" || used.has(x.id)) continue;
+    const { space } = now as { space?: string };
+    list[i] = { ...now, ...x, id: x.id, type: "insert", block: x.block, insert: now.insert, scale: now.scale, rotation: now.rotation, attributes: now.attributes, ...(space ? { space } : {}) } as InsertEntity;
+    used.add(x.id);
+    leader.contentInsert = x.id;
+    callouts.set(leader.id, [x.id]);
+  }
 }
 
 /** H-09: an associative HATCH follows its boundary objects only when every one of them came through, as an entity beside it. */
@@ -1561,10 +1616,15 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
   const mleaders = new Map<string, RawEntity>();
   const tables = new Map<string, TableSpec>();
   const tableStyles = new Map(collectSectionRecords(allPairs, "OBJECTS").filter((r) => r.type === "TABLESTYLE").map((r) => [str(r, 5, "").toUpperCase(), r] as const));
-  const converted = convertRecords(raws, { tables, tableStyles, blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, foreign: foreignRaws, dynImport: dynPlan, dstyle, mleaders });
+  const recordNames = (type: string) => new Map(collectSectionRecords(allPairs, "TABLES").filter((x) => x.type === type).map((x) => [str(x, 5, "").toUpperCase(), str(x, 2, "")] as const));
+  const callouts = new Map<string, string[]>();
+  const calloutNames = allPairs.some((p) => p.code === 0 && p.value.trim() === "MULTILEADER")
+    ? { blocks: recordNames("BLOCK_RECORD"), attdefs: new Map([...blocks.values()].flatMap((b) => b.body.filter((x) => x.type === "ATTDEF").map((x) => [str(x, 5, "").toUpperCase(), str(x, 2, "")] as const))) }
+    : undefined;
+  const converted = convertRecords(raws, { tables, tableStyles, blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, foreign: foreignRaws, dynImport: dynPlan, dstyle, mleaders, calloutNames, callouts });
   linkHatchSources(converted, hatchSources, handleToId);
   const entities = scaleToMm(converted, insUnits);
-  const paper = importPaperSpace(allPairs, paperRaws, blocks, { tables, tableStyles, blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, dynImport: dynPlan, dstyle, mleaders }, insUnits, sheetInDrawingUnits(allPairs));
+  const paper = importPaperSpace(allPairs, paperRaws, blocks, { tables, tableStyles, blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, dynImport: dynPlan, dstyle, mleaders, calloutNames, callouts }, insUnits, sheetInDrawingUnits(allPairs));
   linkHatchSources(paper.entities, hatchSources, handleToId);
   /** X-09: what the anonymous block an unmodelled record names draws, in mm. */
   const foreignBody = (raw: RawEntity, units: number): ForeignRecord["body"] => {
@@ -1576,7 +1636,7 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     const good = drawn.filter((e) => saneNumbers(e));
     return good.length > 0 ? { basePoint: { x: def.base.x * u, y: def.base.y * u }, entities: good } : undefined;
   };
-  const blockDefs = keep ? buildBlockDefinitions(blocks, { tables, tableStyles, blocks, warnings, depth: 0, stack: new Set(), keep, handleToId: bodyHandles, sortents, dynImport: dynPlan }, insUnits, allPairs, foreignBody) : [];
+  const blockDefs = keep ? buildBlockDefinitions(blocks, { tables, tableStyles, blocks, warnings, depth: 0, stack: new Set(), keep, handleToId: bodyHandles, sortents, dynImport: dynPlan, calloutNames }, insUnits, allPairs, foreignBody) : [];
   for (const [name, spec] of tables) blockDefs.push(tableBlock(name, scaleTable(spec, MM_PER_INSUNIT[insUnits] || 1)));
   if (dynPlan) {
     for (const [name, spec] of dynPlan.specs(bodyHandles)) {
@@ -1585,7 +1645,19 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     }
     warnings.push(...dynPlan.warnings);
   }
-  const sketchor = readObjects(allPairs, handleToId, warnings, new Set(entities.map((e) => e.id)));
+  const objects = collectSectionRecords(allPairs, "OBJECTS");
+  const objectNames = dictionaryNames(objects);
+  const saved = readSketchorData(objects, objectNames, warnings);
+  // Before the groups and dimensions are matched up by id.
+  restoreCallouts(entities, saved?.callouts, callouts);
+  restoreCallouts(paper.entities, saved?.callouts, callouts);
+  const sketchor = { data: saved, groups: readGroups(objects, objectNames, saved, handleToId, new Set([...entities, ...paper.entities].map((e) => e.id))) };
+  // D-05: a leader and its block, one object in the program that wrote them, stay together.
+  const grouped = new Set(sketchor.groups.flatMap((g) => g.members));
+  for (const [leader, parts] of callouts) {
+    if (saved?.dims?.[leader] || [leader, ...parts].some((id) => grouped.has(id))) continue;
+    sketchor.groups.push({ id: newGroupId(), name: "Callout", members: [leader, ...parts] });
+  }
   if (sketchor.data?.blocks) {
     for (const d of blockDefs) {
       const x = sketchor.data.blocks[d.name];
@@ -1607,6 +1679,7 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
 
   // D-10: a Sketchor-written file restores each dimension's exact fields (associations, driving value, overrides) and the full style records.
   if (sketchor.data?.dims) {
+    const present = new Set([...entities, ...paper.entities].map((e) => e.id));
     for (const e of [...entities, ...paper.entities]) {
       const x = e.type === "dimension" ? sketchor.data.dims[e.id] : undefined;
       if (!x) continue;
@@ -1621,7 +1694,12 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
         delete e.style;
       }
       if (e.type === "dimension" && !("angle" in x)) delete e.angle;
+      const content = e.type === "dimension" ? e.contentInsert : undefined;
       Object.assign(e, x);
+      if (e.type === "dimension") {
+        if (content) e.contentInsert = content;
+        else if (e.contentInsert && !present.has(e.contentInsert)) delete e.contentInsert;
+      }
     }
   }
   const dimStyles = collectDimStyles(allPairs, MM_PER_INSUNIT[insUnits] || 1);
@@ -1994,20 +2072,18 @@ function sheetInDrawingUnits(pairs: Pair[]): boolean {
   return !!data?.layouts && data.paperUnits !== "plot";
 }
 
-function readObjects(
-  pairs: Pair[],
+function readGroups(
+  objs: readonly RawEntity[],
+  nameOf: ReadonlyMap<string, string>,
+  data: SketchorDocData | null,
   handleToId: Map<string, string>,
-  warnings: string[],
   entityIds: Set<string>,
-): { data: SketchorDocData | null; groups: Group[] } {
-  const objs = collectSectionRecords(pairs, "OBJECTS");
-  const nameOf = dictionaryNames(objs);
-  const data = readSketchorData(objs, nameOf, warnings);
+): Group[] {
   if (data?.groups) {
     const groups = data.groups
       .map((g) => ({ ...g, members: g.members.filter((m) => entityIds.has(m) || data!.groups!.some((o) => o.id === m)) }))
       .filter((g) => g.members.length > 0);
-    return { data, groups };
+    return groups;
   }
   const groups: Group[] = [];
   for (const r of objs) {
@@ -2017,7 +2093,7 @@ function readObjects(
     if (unique.length < 2) continue;
     groups.push({ id: newGroupId(), name: nameOf.get(str(r, 5, "").toUpperCase()) || str(r, 300, "") || "Group", members: unique });
   }
-  return { data, groups };
+  return groups;
 }
 
 /** Named (non-`*`) BLOCKs → definitions in mm: ATTDEFs become attribute defs, nested INSERTs stay inserts, self-nesting is cut with a warning. */
