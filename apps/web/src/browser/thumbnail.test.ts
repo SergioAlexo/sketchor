@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath, URL as NodeURL } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
-import { drawingThumbnail, epsThumbnail, fileThumbnail, fileToDrawing } from "./thumbnail";
+import { drawingThumbnail, epsThumbnail, fileThumbnail, fileToDrawing, isDrawingFile } from "./thumbnail";
 
 /**
  * Why: file-browser cards draw through core render2d (E-01) when there is a
@@ -37,6 +37,15 @@ describe("file-browser thumbnails", () => {
     expect(svg.startsWith("<svg")).toBe(true);
     expect(svg).toContain('fill="#101010"');
     expect(svg).toContain('stroke="#eeeeee"');
+  });
+
+  it("lists drawings by their ending, in any case, and nothing that only contains one", () => {
+    expect(["a.dxf", "B.SVG", "x.y.dxf"].map(isDrawingFile)).toEqual([true, true, true]);
+    expect(["a.dxf.bak", "dxf", "a.txt", ""].map(isDrawingFile)).toEqual([false, false, false, false]);
+  });
+
+  it("draws an empty frame for a DXF that is empty, cut short or not one at all", () => {
+    for (const text of ["", parity.slice(0, 200), "hello", "0\nSECTION\n2\nENTITIES"]) expect(fileThumbnail("a.dxf", text, 32, colors)).toContain("<svg");
   });
 
   it("draws an empty frame for a file it can't read", () => {
