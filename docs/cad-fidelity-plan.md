@@ -8,6 +8,9 @@ Written 2026-09-28 against `main` @ `8bafb82` (v0.28.0). Intended to be executed
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-24 | F-06, F-07 | Rhino curves and points can be picked, measured and projected; SubD objects show as a refined control net marked approximate (tested with a fake module only, no real Rhino export). View to 2D can place the views on a sheet with title block and scale. |
+| 2026-12-24 | E-05, E-09 | Layers of a floating drawing sit at slightly different depths (off under reduced motion). oEmbed also takes DXF, SVG, EPS, AI and PDF links. WordPress `[sketchor]` shortcode in `packages/embed/wordpress/` - never run in WordPress yet. |
+| 2026-12-24 | S-08, site | Worker-pool tests; a crashed worker no longer makes that file unopenable until reload. `apps/site` checked: `npm ci`, bundle and build pass. |
 | 2026-12-24 | F-01, F-02 | EPS export writes pattern-hatch lines, gradients (real shadings) and pictures. EPS import turns text in embedded Type 1, Type 42 and CFF fonts into outlines (else it stays TEXT) and keeps pictures compressed. Not opened in an outside viewer or tried on real files. |
 | 2026-12-24 | F-08 | PDF import reads pictures (JPEG and Flate), tiling patterns (hatch or average colour) and text without a Unicode map (as outlines). JPX, CCITT and JBIG2 pictures are skipped with a warning. |
 | 2026-12-24 | L-06, SV-03 | Pictures in PDF output (in colour even with a monochrome plot style; WebP and GIF print as an empty frame). SVG pictures are placed as a browser shows them. |
