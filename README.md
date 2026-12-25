@@ -531,8 +531,11 @@ detailed plans, with what is done and what is still open, are
 [`docs/cad-fidelity-plan.md`](docs/cad-fidelity-plan.md),
 [`docs/sketching-tools-roadmap.md`](docs/sketching-tools-roadmap.md) and
 [`docs/peer-research-roadmap.md`](docs/peer-research-roadmap.md). One larger
-thing is not started: **rendering scale-up** — swap the Canvas2D renderer for
-WebGPU behind the same `render()` interface once drawings get large.
+thing is still open: **rendering scale-up**. The bulk strokes of big drawings can
+be drawn with WebGPU behind the same `render()` interface ("GPU drawing
+(experimental)" in the update menu, off by default). Open: turning it on by
+default, hatches and text on the GPU, and faster buffer rebuilds while editing
+very big drawings.
 
 ## Contributing
 

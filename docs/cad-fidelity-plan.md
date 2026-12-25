@@ -8,6 +8,8 @@ Written 2026-09-28 against `main` @ `8bafb82` (v0.28.0). Intended to be executed
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-24 | Rendering scale-up (README roadmap item 2) | Canvas2D strokes are batched in draw order from a display list cached per revision, and an opt-in WebGPU layer ("GPU drawing (experimental)", off by default, falls back to the canvas) draws the bulk strokes. 1920x1080, Intel Iris Xe, headless Edge, busy machine, fitted view: 10k entities 159 -> 134 ms canvas, 4 ms GPU; 50k 715 -> 282, 5; 200k 1909 -> 1128, 14. When the colour changes on every entity the canvas is no faster when fitted. With the GPU on, each edit rebuilds its buffers (about 0.5 s at 200k). `apps/web/bench-render.html` repeats it. |
+| 2026-12-24 | H-10 (dots) | 15,000 or more hatch dots are drawn as one image: AR-SAND 2x2 m about 70 -> 15 ms. |
 | 2026-12-24 | D-03 | A dimension's differences from its style are listed in Properties; each can be reset, or all saved to the style (which changes every dimension using it). Checked in a browser. |
 | 2026-12-24 | C-05 | The isometric circle modes already existed; the top plane was checked in a browser. |
 | 2026-12-24 | F-06, F-07 | Rhino curves and points can be picked, measured and projected; SubD objects show as a refined control net marked approximate (tested with a fake module only, no real Rhino export). View to 2D can place the views on a sheet with title block and scale. |

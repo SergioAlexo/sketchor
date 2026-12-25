@@ -126,6 +126,7 @@ import { factorFromMm, formatArea, formatLength } from "../units";
 import { CONSTRAINT_GLYPH_OFFSET, CONSTRAINT_GLYPH_SIZE, render } from "./renderer";
 import { CONSTRAINT_GLYPHS } from "../constraints/ConstraintPanel";
 import { setImageDecodeCallback } from "./imageCache";
+import { startGpuDrawing, useGpuDrawing } from "./gpu/gpuDrawing";
 import { installHatchOffload } from "./hatchOffload";
 import { findSnap, snapMovingSelection, snapRotation, SNAP_PX, type Snap } from "./snapping";
 import { acquireLine, acquirePoint, parallelTrack, trackAlignment, trackingAngles, type TrackLine } from "./objectTracking";
@@ -887,7 +888,13 @@ export function Viewport() {
     // H-02: a hatch fill generated in the worker repaints when it lands.
     installHatchOffload();
     const offHatch = onHatchFillReady(requestRedraw);
+    // The experimental GPU layer: repaint when it is ready, and again on the canvas if it is lost.
+    startGpuDrawing();
+    const offGpu = useGpuDrawing.subscribe((now, before) => {
+      if (now.layer !== before.layer) requestRedraw();
+    });
     return () => {
+      offGpu();
       setImageDecodeCallback(null);
       offHatch();
     };
