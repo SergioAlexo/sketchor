@@ -8,7 +8,7 @@ import { CommandBus } from "../commands";
 import { SketchDocument } from "../document";
 import { dxfBoundsFor } from "./autoscaleTestSupport";
 import type { DimensionEntity, Entity } from "../entities";
-import { autoscaleBlocker, autoscaleCommands } from "./autoscale";
+import { autoscaleBlocker, autoscaleCommands, autoscaleFactor } from "./autoscale";
 
 const line = (id: string, ax: number, ay: number, bx: number, by: number): Entity => ({ id, type: "line", a: { x: ax, y: ay }, b: { x: bx, y: by } });
 const lengthDim = (id: string, lineId: string, a: [number, number], b: [number, number], driving = false): DimensionEntity => ({
@@ -40,6 +40,17 @@ describe("autoscale", () => {
     bus.undo();
     expect(dxfBoundsFor(doc)).toMatchObject({ minX: 0, maxX: 100, minY: 0, maxY: 50 });
     expect(doc.get("w")).toMatchObject({ driving: false });
+  });
+
+  it("says beforehand by how much, exactly when it would scale", () => {
+    const { doc, bus } = rectangle();
+    expect(autoscaleFactor(doc, "w", 250)).toBeCloseTo(2.5, 9);
+    for (const v of [100, 0, -5, NaN]) expect([autoscaleFactor(doc, "w", v), autoscaleCommands(doc, "w", v)]).toEqual([null, null]);
+    bus.execute(autoscaleCommands(doc, "w", 250)!);
+    // Now it drives; retyping it still scales, until another size exists.
+    expect(autoscaleFactor(doc, "w", 125)).toBeCloseTo(0.5, 9);
+    bus.execute({ type: "add-entity", entity: { ...lengthDim("h", "right", [100, 0], [100, 50], true), value: 125 } as Entity });
+    expect(autoscaleFactor(doc, "w", 125)).toBeNull();
   });
 
   it("does not apply with a second length dimension, a fix, or on an angle", () => {

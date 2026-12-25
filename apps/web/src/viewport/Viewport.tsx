@@ -1,6 +1,7 @@
 import { getSimplifyTolerance, parseSimplifyTolerance, setSimplifyTolerance } from "../simplifySettings";
 import { settingsFromHatch } from "../tools/hatchTool";
 import { runDimEdit } from "../tools/dimEditCommands";
+import { relieveSelection } from "../tools/CornerRelief";
 import { t, useLocale } from "../i18n";
 import { coreText } from "../i18n/coreText";
 import { setPendingTable } from "../tools/tableTool";
@@ -43,6 +44,7 @@ import {
   drawOrderOf,
   currentTextStyleFields,
   autoscaleCommands,
+  autoscaleFactor,
   fromAnnotated,
   getBlock,
   paramChoices,
@@ -141,7 +143,8 @@ import { track } from "../metrics/metrics";
 import { CommandBar, type CommandEcho } from "../tools/CommandBar";
 import { QuickEditBox } from "../tools/QuickEditBox";
 import { DimValueBox } from "../tools/DimValueBox";
-import type { GripMenuTarget } from "../tools";
+import type { GripEditTarget, GripMenuTarget } from "../tools";
+import { EndGripMenu, GripEditBox } from "../tools/EndGripMenu";
 import { parseLength, parseSize } from "../tools/typedInput";
 import { useTheme } from "../theme/themeStore";
 import { useMTextUi } from "../mtext/mtextUi";
@@ -364,6 +367,7 @@ export function Viewport() {
     gripMenuRef.current = m;
     setGripMenuState(m);
   };
+  const [gripEdit, setGripEdit] = useState<GripEditTarget | null>(null);
   // T-08: the box that retypes the length/radius of what a draw tool just committed.
   const [quickEdit, setQuickEditState] = useState<{ id: EntityId; screen: Point } | null>(null);
   const quickEditRef = useRef<{ id: EntityId; screen: Point } | null>(null);
@@ -624,9 +628,12 @@ export function Viewport() {
     return null;
   };
 
+  /** SK-01: whether the first size typed into this drawing scales all of it. */
+  const scalesWholeSketch = (): boolean => useApp.getState().drawingMode === "sketch" && doc.settings.autoscale !== false;
+
   const finishDimEdit = (dim: DimensionEntity, value: number, expression: string | undefined, driving: boolean) => {
     // SK-01: in Sketch mode the first real size scales the whole sketch in proportion (`autoscale off` turns it off).
-    const scaled = driving && useApp.getState().drawingMode === "sketch" && doc.settings.autoscale !== false ? autoscaleCommands(doc, dim.id, value, expression) : null;
+    const scaled = driving && scalesWholeSketch() ? autoscaleCommands(doc, dim.id, value, expression) : null;
     bus.execute(scaled ?? { type: "update-entity", entity: withDimValue(dim, value, expression, (id) => doc.get(id), driving) });
     setDimEdit(null);
     redraw();
@@ -660,6 +667,7 @@ export function Viewport() {
       select: {
         view: () => viewRef.current,
         setGripMenu: (m) => setGripMenu(m),
+        setGripEdit: (edit) => setGripEdit(edit),
         glyphAt: (screen) => glyphAt(screen),
         cyclingHit: (world, screen) => cyclingHit(viewRef.current, world, screen),
         gripPreview: (entity, grip, target) => gripPreviewFor(entity, grip, target),
@@ -1822,6 +1830,9 @@ export function Viewport() {
         app.setSelection(commands.filter((c) => c.type === "add-entity").map((c) => (c as { entity: Entity }).entity.id));
         return t("cmd.simplified", { tolerance });
       }
+      case "dogbone":
+      case "tbone":
+        return relieveSelection(id === "tbone" ? "t-bone" : "dogbone", argument);
       case "group":
         groupSelection();
         return t("cmd.grouped");
@@ -2242,12 +2253,24 @@ export function Viewport() {
                   redraw();
                 }}
               >
-                {gripMenuLabel(action)}
+                {coreText(gripMenuLabel(action))}
               </button>
             ))}
           </div>
         );
       })()}
+      {gripMenu && (
+        <EndGripMenu
+          target={gripMenu}
+          at={worldToScreen(viewRef.current, gripMenu.point)}
+          ctx={toolCtx}
+          onClose={() => {
+            setGripMenu(null);
+            redraw();
+          }}
+        />
+      )}
+      {gripEdit && <GripEditBox key={`${gripEdit.entityId}:${gripEdit.index}:${gripEdit.action}`} edit={gripEdit} at={worldToScreen(viewRef.current, gripEdit.point)} ctx={toolCtx} />}
       {quickEdit && (() => {
         const ent = doc.get(quickEdit.id);
         const target = ent ? quickEditTarget(ent) : null;
@@ -2271,7 +2294,14 @@ export function Viewport() {
         const v = dimEditValue(dim, lookup);
         const initial = dim.expression ?? (angle ? String(Math.round(((v * 180) / Math.PI) * 1e6) / 1e6) : formatLength(v, useApp.getState().displayUnit));
         const why = cannotDrive(dim, lookup);
-        const hint = why ? coreText(why) : (dim.driving ? t("dimvalue.driving") : t("dimvalue.reference"));
+        const unit = useApp.getState().displayUnit;
+        const hint = (text: string) => {
+          if (why) return coreText(why);
+          const typedValue = text !== initial && scalesWholeSketch() && parseDimValue(text, dimValueKind(dim), paramEnv(doc.records(PARAMS_TABLE)), 1 / factorFromMm(unit));
+          const factor = typedValue && typedValue.ok ? autoscaleFactor(doc, dim.id, typedValue.value) : null;
+          if (factor !== null) return t("dimvalue.scalesAll", { factor: Number(factor.toPrecision(4)) });
+          return dim.driving ? t("dimvalue.driving") : t("dimvalue.reference");
+        };
         return (
           <DimValueBox
             key={dimEdit.id}

@@ -651,6 +651,13 @@ exports only `solveSketch` so the engine stays replaceable.
 instead of their own, so no solver code elsewhere knows about them; `rigidCarry.ts` (bus middleware, before the
 solve) carries members a command left behind when another was moved or turned.
 
+**Rounded corners** (SK-15): a `radius` constraint on a *polyline* holds all its arc legs at that radius and tangent
+to their neighbours (`roundedCorners.ts`, rows in `residuals.ts`); bulges never change in a solve.
+
+**Patterns on variables** (T-46): `ArrayRecord.expressions` keeps the text of a count/spacing/sweep
+(`patternExpressions.ts`); the bus re-spaces the array inside `put-param`/`delete-param` (`followPatternParams`).
+Anything the bus *adds* there needs a repeatable id, because redo runs it again.
+
 **Creating them** (T-41) is selection-driven, as in Onshape: select the
 geometry, then press the constraint. `constraintBuilder.ts` (pure, tested)
 decides what applies — `constraintOptions(selection)` for which buttons

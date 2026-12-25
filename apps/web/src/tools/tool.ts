@@ -1,4 +1,4 @@
-import type { BoxSelectMode, ClosedRegion, Command, Entity, EntityId, Grip, Point, SketchDocument, TextEntity } from "@sketchor/core";
+import type { BoxSelectMode, ClosedRegion, Command, EndGripAction, Entity, EntityId, Grip, Point, SketchDocument, TextEntity } from "@sketchor/core";
 import type { ToolId } from "../state/store";
 import type { DisplayUnit } from "../units";
 import type { Snap } from "../viewport/snapping";
@@ -65,18 +65,25 @@ export interface SelectHost {
   cyclingHit(world: Point, screen: Point): EntityId | null;
   /** What dragging a grip to `target` would commit (the solver moves tied geometry on a constrained sketch). */
   gripPreview(entity: Entity, grip: Grip, target: Point): Entity[];
-  /** T-27: shows (or with null hides) the hover menu of a polyline vertex grip. */
+  /** T-27: shows (or with null hides) a grip's hover menu. */
   setGripMenu(menu: GripMenuTarget | null): void;
+  /** T-27: shows (or hides) the value box of an end grip action that is waiting for a point. */
+  setGripEdit(edit: GripEditTarget | null): void;
   /** Runs a command without the drawing tools' auto-constraint inference (moving is not drawing). */
   executeRaw(command: Command): void;
 }
 
-/** The grip a menu is open on: a polyline vertex (T-27) or a dynamic block's drop-down handle (B-22). */
+/** The grip a menu is open on: a polyline vertex or a line / arc end (T-27), or a dynamic block's drop-down handle (B-22). */
 export interface GripMenuTarget {
   entityId: EntityId;
   /** The grip's own index: a vertex, or a block parameter handle. */
   index: number;
   point: Point;
+}
+
+/** An end grip's menu action in progress. */
+export interface GripEditTarget extends GripMenuTarget {
+  action: EndGripAction;
 }
 
 /** A raw pointer event as the gesture hooks see it. */

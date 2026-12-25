@@ -35,7 +35,7 @@ import {
 } from "@sketchor/core";
 import { hiddenLayerSet, shownEntity } from "../state/store";
 import { associativeOn } from "./autoConstrain";
-import { parseLength } from "./typedInput";
+import { parseLength, parseLengthChange } from "./typedInput";
 import type { Pick, Tool, ToolContext } from "./tool";
 import { t } from "../i18n";
 
@@ -776,17 +776,9 @@ export class LengthenTool implements Tool {
     this.message = null;
   }
   typed(ctx: ToolContext, text: string): boolean {
-    const t = text.trim();
-    if (t.endsWith("%")) {
-      const v = Number(t.slice(0, -1));
-      if (!Number.isFinite(v) || v <= 0) return false;
-      this.mode = { kind: "percent", value: v };
-      return true;
-    }
-    const signed = t.startsWith("+") || t.startsWith("-");
-    const v = parseLength(signed ? t.slice(1) : t, ctx.displayUnit());
-    if (v === null || v <= 0) return false;
-    this.mode = signed ? { kind: "delta", value: t.startsWith("-") ? -v : v } : { kind: "total", value: v };
+    const mode = parseLengthChange(text, ctx.displayUnit());
+    if (!mode) return false;
+    this.mode = mode;
     this.message = null;
     return true;
   }
