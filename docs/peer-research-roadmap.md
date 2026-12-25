@@ -43,6 +43,7 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-24 | **UX-01** done | English, Ukrainian and Spanish (`apps/web/src/i18n`): follows the system language, changed in the theme menu, no reload. Two tests guard it: every message exists in all three, and no new hard-coded English. Translations are machine-made and unreviewed. Still English: the Properties panel (being edited), the pallet and truck planners, default file names, and some core messages that contain values. |
 | 2026-12-24 | **SK-10** done | The earlier probe looked at triangles only; tangent joints were the real failure. Tangency at a shared point is now a statement about directions there (`solver/tangentJoints.ts`): slot edits drop from about 60 iterations to about 9, flips from 86 to 7 in 600 trials. |
 | 2026-12-24 | **SK-11** done | A solve that stops short, or whose edit was large enough to land elsewhere, is redone by shrinking every residual in 16 steps; contradictory sketches are recognised by their flat error and do not walk (the cost that sank the first attempt). `signal`, `maxParameters` and a 250 ms drag budget (`tools/dragSolve.ts`). With SK-10: 9,069 random edits, failures 1,046 to 10, flips 127 to 4 (`flips.test.ts`). |
 | 2026-12-24 | **DR-04** done | Pure TS, no wasm rebuild needed. See F-07 in `cad-fidelity-plan.md`. |
@@ -169,7 +170,7 @@ Sizes as in the other plans: **S** ≤ 2 days · **M** ≤ 1 week · **L** 1–3
 | **QA-02** | Reference corpus with analytic expected values — ✅ 2026-12-22 | P2 | S | SolidCraft |
 | **QA-03** | Seeded fuzzing of geometry ops and command sequences — ✅ 2026-12-22 | P2 | M | SolidCraft |
 | **QA-04** | Opt-in profiler with Chrome trace export — ✅ 2026-12-22 | P3 | S | SolidCraft |
-| **UX-01** | Localisation | P2 | L | SolidCraft, FreeCAD |
+| **UX-01** | Localisation — ✅ 2026-12-24 | P2 | L | SolidCraft, FreeCAD |
 
 ---
 
