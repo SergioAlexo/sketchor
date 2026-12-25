@@ -1986,7 +1986,7 @@
   "props.position": "Posición",
   "props.style": "Estilo",
   "props.stylesTitle": "Añadir y editar estilos de texto (comando: style)",
-  "props.manage": "Gestionar...",
+  "props.manage": "Estilos…",
   "props.align": "Alineación",
   "props.align.left": "izquierda",
   "props.align.center": "centro",

@@ -2111,7 +2111,7 @@
   "props.position": "Положення",
   "props.style": "Стиль",
   "props.stylesTitle": "Додати й змінити стилі тексту (команда: style)",
-  "props.manage": "Керувати...",
+  "props.manage": "Стилі…",
   "props.align": "Вирівнювання",
   "props.align.left": "ліворуч",
   "props.align.center": "по центру",
