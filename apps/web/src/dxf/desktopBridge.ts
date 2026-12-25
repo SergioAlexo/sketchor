@@ -4,6 +4,7 @@ import { importEpsFromReader, tauriReader } from "../io/epsImport";
 import { decodeDxfBytes } from "@sketchor/core";
 import { bindDxfVersion, bindSavePath, openModelBytes } from "../io/drawingFile";
 import { installThemeFile } from "../theme/installThemeFile";
+import { openThemeLink } from "../theme/openThemeLink";
 import { t } from "../i18n";
 
 /**
@@ -18,6 +19,7 @@ import { t } from "../i18n";
  *  - `open-model` → open a 3D model (STEP, STL, 3MF, 3DM, …) in a 3D viewer
  *    tab; the exact bytes are the model cache key — see model3d/
  *  - `open-theme` → offer to install a theme file (TH-05); never opens a tab
+ *  - `open-theme-link` → a clicked `sketchor://theme?…` link (payload.link); asks first
  *
  * `open-dwg`/`open-model` carry only `payload.path`: the bytes are fetched
  * separately via `read_file_bytes`, which arrives as raw bytes over IPC
@@ -35,7 +37,7 @@ interface TauriGlobal {
   event: {
     listen: (
       event: string,
-      handler: (e: { payload: { name: string; text?: string; base64?: string; dir?: string; path?: string } }) => void,
+      handler: (e: { payload: { name: string; text?: string; base64?: string; dir?: string; path?: string; link?: string } }) => void,
     ) => Promise<() => void>;
   };
 }
@@ -124,6 +126,10 @@ export function initDesktopFileOpen(): void {
   tauri.event.listen("open-theme", ({ payload }) => {
     if (!payload) return;
     payloadBytes(tauri, payload).then((bytes) => bytes && installThemeFile(new File([bytes], payload.name)));
+  });
+
+  tauri.event.listen("open-theme-link", ({ payload }) => {
+    if (payload?.link) void openThemeLink(payload.link);
   });
 
   tauri.event.listen("open-dwg", ({ payload }) => {

@@ -3,6 +3,13 @@
   "build": {
     "beforeBuildCommand": "powershell -NoProfile -ExecutionPolicy Bypass -File ../../native/build-shell-extensions.ps1 && npm run build"
   },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["sketchor"]
+      }
+    }
+  },
   "bundle": {
     "targets": ["nsis"],
     "resources": [
