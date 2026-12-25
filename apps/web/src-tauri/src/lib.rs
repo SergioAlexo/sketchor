@@ -545,9 +545,7 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    mod save_file;
-
-use base64::Engine;
+    use base64::Engine;
 
     /// The sidecar cache is what Explorer's thumbnail handler reads; a key that
     /// isn't exactly the file hash, or a path that escapes the cache folder,

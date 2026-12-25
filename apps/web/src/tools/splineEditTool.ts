@@ -73,6 +73,11 @@ export class SplineEditTool implements Tool {
     ctx.execute(update(next));
   }
 
+  /** `polyline` is also a tool and `cv` no command at all; with a spline selected here both are this tool's words. */
+  claims(ctx: ToolContext, line: string): boolean {
+    return /^(rebuild|cv|polyline)(\s|$)/i.test(line.trim()) && selectedSplines(ctx).length > 0;
+  }
+
   typed(ctx: ToolContext, text: string): boolean {
     const [word, arg] = text.trim().toLowerCase().split(/\s+/);
     const splines = selectedSplines(ctx);

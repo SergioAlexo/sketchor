@@ -1723,6 +1723,13 @@ export function Viewport() {
 
   /** Runs one command-line entry and returns what to echo back. */
   const runCommand = (line: string): void => {
+    const active = getTool(useApp.getState().tool);
+    if (active?.claims?.(toolCtx, line) && active.typed?.(toolCtx, line.trim())) {
+      setCommandEcho((prev) => [...prev, { text: line, kind: "in" as const }].slice(-8));
+      syncPrompt();
+      redraw();
+      return;
+    }
     const parsed = parseCommand(line);
     // Counted like a button or a shortcut would be: the action it resolved
     // to, never the line — that can hold coordinates the user typed.
