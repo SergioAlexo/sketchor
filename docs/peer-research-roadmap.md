@@ -43,6 +43,9 @@ dimension`) and tick them off in the progress log.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-24 | **AI-01** (README roadmap item 1) | Assistant panel in the app (`core/src/assistant`, `apps/web/src/assistant`): Claude API with the user's own key; tools work on a scratch copy and end in one dashed proposal; Accept is one undo step and is refused when the drawing changed underneath. Checked in a browser against a mocked API only; no real API call has been made. |
+| 2026-12-24 | **UX-01** last part | The Properties panel, the pallet and truck planners and core messages with values are in Ukrainian and Spanish; plugin panels follow the app's language. Printed sheets and reports stay in English. Mesh-import notes, sketch-code errors and `.pat` / theme-file warnings are still English. |
+| 2026-12-24 | **T-45** follow-up | Custom properties another program adds to a DXF written by Sketchor are kept. |
 | 2026-12-24 | **SK-14** follow-up | The formulas of a curve can be edited after drawing (Properties, "Formulas"): it is redrawn where it stands, turned and scaled the same way. A hand-edited curve is refused. |
 | 2026-12-24 | **UX-01** done | English, Ukrainian and Spanish (`apps/web/src/i18n`): follows the system language, changed in the theme menu, no reload. Two tests guard it: every message exists in all three, and no new hard-coded English. Translations are machine-made and unreviewed. Still English: the Properties panel (being edited), the pallet and truck planners, default file names, and some core messages that contain values. |
 | 2026-12-24 | **SK-10** done | The earlier probe looked at triangles only; tangent joints were the real failure. Tangency at a shared point is now a statement about directions there (`solver/tangentJoints.ts`): slot edits drop from about 60 iterations to about 9, flips from 86 to 7 in 600 trials. |
