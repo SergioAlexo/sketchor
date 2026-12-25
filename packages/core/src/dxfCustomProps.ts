@@ -61,3 +61,22 @@ export function readCustomProperties(pairs: readonly { code: number; value: stri
   }
   return out;
 }
+
+/**
+ * The sheet-set attributes of a file Sketchor wrote and another program may have edited since: the exact `stored` ones,
+ * with what the HEADER now says where it differs, plus the properties added there. Properties that only publish a
+ * parameter are left to the `params` table. A property missing from the HEADER keeps its stored value, because
+ * programs that do not know these variables drop them all.
+ */
+export function mergeCustomProperties(stored: Readonly<Record<string, string>>, header: Readonly<Record<string, string>>, params: readonly TableRecord[]): Record<string, string> {
+  const out: Record<string, string> = { ...stored };
+  const keyOf = new Map(Object.keys(stored).map((k) => [clean(k).toUpperCase(), k] as const));
+  const published = new Set(params.map((p) => clean(p.name).toUpperCase()));
+  for (const [tag, value] of Object.entries(header)) {
+    const key = keyOf.get(tag.toUpperCase());
+    if (key !== undefined) {
+      if (clean(String(stored[key])) !== value) out[key] = value;
+    } else if (!published.has(tag.toUpperCase())) out[tag] = value;
+  }
+  return out;
+}

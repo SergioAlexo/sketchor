@@ -7,7 +7,7 @@ import { newLayout, normalizeLayout, paperKeyFor, spaceOf, type LayoutRecord } f
 import type { AttributeDef, BlockDefinition } from "./blocks/types";
 import { blockWouldCycle, insertMatrix } from "./blocks/evaluate";
 import { invertAffine } from "./blocks/refedit";
-import { readCustomProperties } from "./dxfCustomProps";
+import { mergeCustomProperties, readCustomProperties } from "./dxfCustomProps";
 import { BUILTIN_LINETYPES, type LinetypeRecord } from "./linetypes";
 import type { LayerRecord } from "./tables";
 import { imageCorners, newEntityId, polylineSegments, textCorners, transformed } from "./entities";
@@ -351,9 +351,9 @@ function scaleKept(e: Entity, k: number): Entity {
   };
 }
 
-/** T-45 / L-04: another CAD's drawing custom properties become sheet-set attributes (what its title-block fields read). */
-function foreignSheetSet(pairs: Pair[]): { sheetSet?: Record<string, string> } {
-  const props = readCustomProperties(pairs);
+/** T-45 / L-04: another CAD's drawing custom properties become sheet-set attributes (what its title-block fields read); in our own file they update the stored ones. */
+function sheetSetOf(pairs: Pair[], data: SketchorDocData | null): { sheetSet?: Record<string, string> } {
+  const props = mergeCustomProperties(data?.sheetSet ?? {}, readCustomProperties(pairs), data?.params ?? []);
   return Object.keys(props).length > 0 ? { sheetSet: props } : {};
 }
 
@@ -1736,7 +1736,7 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     layouts: paper.layouts,
     // Each sheet has its own order.
     paperEntities: [...new Set(sanePaper.map((e) => spaceOf(e)))].flatMap((sheet) => sortByDrawOrderTable(sanePaper.filter((e) => spaceOf(e) === sheet), handleToId, sortents)),
-    ...(sketchor.data?.sheetSet ? { sheetSet: sketchor.data.sheetSet } : !sketchor.data ? foreignSheetSet(allPairs) : {}),
+    ...sheetSetOf(allPairs, sketchor.data),
     ...(sketchor.data?.annotation ? { annotation: sketchor.data.annotation } : {}),
   };
 }
