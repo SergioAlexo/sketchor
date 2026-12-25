@@ -70,6 +70,8 @@ export const ES: NestStrings = {
     tickOffcuts: "marque «{option}» en la pestaña Chapas para usarlos",
     cutRows: "{n} filas de corte", edit: "Editar", editing: "Editando", inches: "pulgadas", barLoad: "Carga de barra (min)", deleteAgain: "Pulse otra vez para eliminar",
     status: { thickness: "espesor", kerf: "sangría", web: "separación", margin: "margen", clamp: "pinzas", bedW: "ancho de mesa", bedH: "largo de mesa", parts: "piezas", sheet: "chapa" },
+    playCut: "Ver corte", playTip: "Ver cómo se corta esta chapa, con el reloj de la máquina", playTitle: "Reproducción del corte", play: "Reproducir", pause: "Pausa", close: "Cerrar", playSeek: "Posición en el programa", playSpeed: "Velocidad de reproducción",
+    playStep: { load: "Cargando la chapa", rapid: "Desplazamiento", pierce: "Perforación", cut: "Corte" }, playContour: "corte {n} de {n2}",
     skippedFiles: "{n} archivo(s) omitido(s): suelte dibujos DXF o DWG.", selected: "{n} forma(s) seleccionada(s)", selectedOpen: "{n} forma(s) seleccionada(s), {n2} abierta(s)",
   },
   msg: {

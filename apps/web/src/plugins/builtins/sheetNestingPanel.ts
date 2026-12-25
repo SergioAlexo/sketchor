@@ -1,5 +1,6 @@
 import { pickerAccept } from "../../android/androidBridge";
 import { PANEL_MESSAGES_JS } from "./panelTranslate";
+import { TOOLPATH_PLAYER_JS } from "./toolpathPlayer";
 import { NEST_LANGUAGE_NAMES, NEST_LOCALES, scriptJson } from "./nestI18n";
 
 /**
@@ -24,7 +25,7 @@ export const SHEET_NESTING_PANEL_HTML = String.raw`<!doctype html>
       .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; }
       .fld { display: block; margin-bottom: 6px; }
       .fld > span.t { display: block; opacity: .7; font-size: 11px; }
-      input, select { width: 100%; margin-top: 2px; padding: 4px 5px; background: var(--sk-bg,#1e1f22); color: inherit; border: 1px solid var(--sk-border,#3a3d42); border-radius: 4px; font: inherit; }
+      input, select, textarea { width: 100%; margin-top: 2px; padding: 4px 5px; background: var(--sk-bg,#1e1f22); color: inherit; border: 1px solid var(--sk-border,#3a3d42); border-radius: 4px; font: inherit; }
       input[type=checkbox] { width: auto; margin: 0 4px 0 0; }
       input.st-ok { border-color: #4f9d69; }
       input.st-missing { border-color: #e0912f; background: rgba(224,145,47,.12); }
@@ -127,6 +128,41 @@ ${PANEL_MESSAGES_JS}      function setLang(pick) {
       setLang("");
       function langRow() {
         return "<div class='credit'><label>" + S.language + " <select data-id='language' data-lang='1' style='width:auto'>" + optionsHtml(Object.assign({ "": S.languageAuto }, LANG_NAMES), langPick, [""].concat(Object.keys(LANG_NAMES))) + "</select></label></div>";
+      }
+${TOOLPATH_PLAYER_JS}
+      // N-43: the playback's own element, moved into each new render so its picture and position survive.
+      let TP = null; // { el, player }
+      function closePlayer() { if (TP) { TP.player.close(); TP = null; } }
+      const cssVar = (name, or) => (getComputedStyle(document.documentElement).getPropertyValue(name) || "").trim() || or;
+      function openPlayer(m) {
+        closePlayer();
+        const reduced = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+        const el = document.createElement("div");
+        el.className = "card";
+        el.innerHTML = "<div class='row'><h4 style='flex:1;margin:0'>" + esc(S.playTitle) + " &middot; " + esc(tm(m.label)) + "</h4><button class='icon' data-act='tp-close' aria-label='" + esc(S.close) + "' title='" + esc(S.close) + "'>&#10005;</button></div>" +
+          "<canvas width='680' height='" + Math.round(Math.min(680, Math.max(220, 680 * tpPrepare(m).box.h / m.box.w))) + "' style='width:100%;display:block;margin:4px 0' role='img' aria-label='" + esc(S.playTitle) + "'></canvas>" +
+          "<div class='row tight'><button class='sm' data-act='tp-play'></button><input type='range' data-tp='seek' min='0' max='1000' step='1' style='flex:1;margin:0;padding:0' aria-label='" + esc(S.playSeek) + "'><select data-tp='rate' style='width:auto;margin:0' aria-label='" + esc(S.playSpeed) + "'>" + [1, 2, 5, 10, 50, 200].map((n) => "<option value='" + n + "'>" + n + "&times;</option>").join("") + "</select></div>" +
+          "<div class='row pdim' style='margin-top:3px'><span data-tp='clock' style='flex:1'></span><span data-tp='what'></span></div>";
+        const q = (s) => el.querySelector(s);
+        const btn = q("[data-act=tp-play]"), seek = q("[data-tp=seek]"), rate = q("[data-tp=rate]"), clock = q("[data-tp=clock]"), what = q("[data-tp=what]");
+        // Quick enough to watch in about half a minute, never slower than real time.
+        const fit = (m.total - m.start) / 30;
+        rate.value = String([1, 2, 5, 10, 50, 200].find((n) => n >= fit) || 200);
+        TP = { el, player: toolpathPlayer({
+          canvas: q("canvas"), reduced, play: m,
+          colors: { sheet: cssVar("--sk-text-dim", "#9aa0a6"), todo: "rgba(140,146,156,.75)", cut: "#3fb950", rapid: "#f85149", head: cssVar("--sk-text", "#dfe1e5") },
+          onTick: (s) => {
+            const label = s.playing ? S.pause : S.play;
+            if (btn.textContent !== label) btn.textContent = label;
+            seek.value = String(s.total > 0 ? Math.round((s.t / s.total) * 1000) : 0);
+            seek.setAttribute("aria-valuetext", tpClock(s.t));
+            clock.textContent = tpClock(s.t) + " / " + tpClock(s.total);
+            what.textContent = S.playStep[s.kind] ? S.playStep[s.kind] + (s.kind === "load" ? "" : " - " + tf(S.playContour, { n: s.contour + 1, n2: m.contours })) : "";
+          },
+        }) };
+        TP.player.rate(Number(rate.value));
+        seek.addEventListener("input", () => TP && TP.player.seek((Number(seek.value) / 1000) * m.total));
+        rate.addEventListener("change", () => TP && TP.player.rate(Number(rate.value)));
       }
       const ROT_KEYS = ["none", "flip", "r90", "r45", "r30", "r15", "r10", "free"];
 
@@ -368,7 +404,7 @@ ${PANEL_MESSAGES_JS}      function setLang(pick) {
         h += "<h4 style='margin-top:8px'>" + S.sheets + "</h4>" + R.cards.map((c) =>
           "<div class='scard'><div><b>" + esc(tm(c.title)) + "</b>" + (c.count > 1 ? "<span class='qtyb' title='" + esc(tf(S.identicalTip, { n: c.count })) + "'>" + S.cutTimes + " &times;" + c.count + "</span>" : "") + (c.group ? " <span class='muted'>" + esc(c.group) + "</span>" : "") + "<div class='pdim'>" + esc(c.size) + " &middot; " + esc(tf(S.partCount, { n: c.parts })) + " &middot; " + Math.round(c.utilisation * 100) + "%</div></div>" +
           "<button class='ghost sm' data-act='dxf' data-i='" + c.index + "'>" + T.dxf + "</button></div>").join("");
-        h += "<div class='row' style='margin-top:8px'><button class='ghost sm' data-act='dxf-all'>" + T.allZip + "</button><select id='gsheet' style='width:auto;margin:0'>" + R.sheetLabels.map((l, i) => "<option value='" + i + "'>" + esc(tm(l)) + "</option>").join("") + "</select><button class='ghost sm' data-act='toolpath' title='" + esc(T.toolpathTip) + "'>" + T.toolpath + "</button><button class='ghost sm' data-act='gcode'>" + T.gcode + "</button><button class='ghost sm' data-act='print'>" + S.printReport + "</button></div>" + reportCard();
+        h += "<div class='row' style='margin-top:8px'><button class='ghost sm' data-act='dxf-all'>" + T.allZip + "</button><select id='gsheet' style='width:auto;margin:0'>" + R.sheetLabels.map((l, i) => "<option value='" + i + "'>" + esc(tm(l)) + "</option>").join("") + "</select><button class='ghost sm' data-act='toolpath' title='" + esc(T.toolpathTip) + "'>" + T.toolpath + "</button><button class='ghost sm' data-act='tp-open' title='" + esc(S.playTip) + "'>" + S.playCut + "</button><button class='ghost sm' data-act='gcode'>" + T.gcode + "</button><button class='ghost sm' data-act='print'>" + S.printReport + "</button></div><div id='tp-slot'></div>" + reportCard();
         return h + "</div>";
       }
 
@@ -686,6 +722,8 @@ ${PANEL_MESSAGES_JS}      function setLang(pick) {
         else if (tab === "machines") $("app").innerHTML = tabsBar() + machinesView() + langRow();
         else if (tab === "offcuts") $("app").innerHTML = tabsBar() + offcutsView() + langRow();
         else $("app").innerHTML = tabsBar() + modeBar + jobCard() + cuttingCard() + body + actionsCard() + resultCard() + "<div class='credit'>" + T.credit + "</div>" + langRow();
+        const slot = $("tp-slot");
+        if (slot && TP) slot.appendChild(TP.el);
         const cut = document.querySelector("[data-cutting]");
         if (cut) cut.addEventListener("toggle", () => { cuttingOpen = cut.open; });
         if (focusState) {
@@ -822,6 +860,9 @@ ${PANEL_MESSAGES_JS}      function setLang(pick) {
         else if (a === "dxf-all") post({ type: "export-dxf", sheetIndex: -1 });
         else if (a === "gcode") post({ type: "export-gcode", sheetIndex: Number($("gsheet").value) });
         else if (a === "toolpath") post({ type: "preview-toolpath", sheetIndex: Number($("gsheet").value) });
+        else if (a === "tp-open") post({ type: "play-toolpath", sheetIndex: Number($("gsheet").value) });
+        else if (a === "tp-play") { if (TP) TP.player.toggle(); }
+        else if (a === "tp-close") { closePlayer(); render(); }
         else if (a === "post-edit") { const p = V.postSpec || {}; postDraft = { id: p.id, name: p.name, on: p.on, off: p.off, end: p.end, dwellUnit: p.dwellUnit, comments: p.comments, header: (p.header || []).join("\n") }; render(); }
         else if (a === "post-cancel") { postDraft = null; render(); }
         else if (a === "post-save" && postDraft) post({ type: "post-save", spec: Object.assign({}, postDraft, { header: String(postDraft.header || "").split("\n") }) });
@@ -897,10 +938,11 @@ ${PANEL_MESSAGES_JS}      function setLang(pick) {
         if (m.type === "tube-result") { tubeRes = m.result; render(); return; }
         if (m.type === "status") { if (V) { V.status = m.status; V.partsProblem = m.partsProblem; V.canCalculate = m.canCalculate && !V.running; render(); } return; }
         if (m.type === "nest-progress") { progress = m; const el = document.querySelector(".msg.ok"); if (el && V && V.running) el.textContent = progressText(); return; }
-        if (m.type === "result") { R = m; M = null; message = null; render(); return; }
+        if (m.type === "toolpath-play") { openPlayer(m); render(); return; }
+        if (m.type === "result") { closePlayer(); R = m; M = null; message = null; render(); return; }
         if (m.type === "manual") { M = m; if (R && tab === "sheets") render(); return; }
         if (m.type === "print-folder") { printFolder = m.folder; if (R) render(); return; }
-        if (m.type === "cleared") { R = null; M = null; message = null; render(); return; }
+        if (m.type === "cleared") { closePlayer(); R = null; M = null; message = null; render(); return; }
         if (m.type === "post-saved") { postDraft = null; message = null; render(); return; }
         if (m.type === "error") { message = m.message; render(); return; }
         if (m.type === "selection-hint") { const el = $("sel-hint"); if (el) el.textContent = m.count ? tf(m.openCount ? S.selectedOpen : S.selected, { n: m.count, n2: m.openCount }) : ""; return; }

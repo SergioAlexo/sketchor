@@ -80,35 +80,55 @@ function contourSize(loop: Curve[]): number {
   return Number.isFinite(minX) ? Math.max(maxX - minX, maxY - minY) : 0;
 }
 
-export function machineTimeSec(features: CutFeature[], m: MachineMotion): MachineTimeBreakdown {
+/** One thing the machine does, in program order: a beam-off travel, a pierce (dwell and head lift, standing at `at`), or one curve cut. */
+export type MachineMove =
+  | { kind: "rapid"; feature: number; sec: number; from: Point; to: Point }
+  | { kind: "pierce"; feature: number; sec: number; at: Point }
+  | { kind: "cut"; feature: number; sec: number; curve: Curve };
+
+/**
+ * `onMove` hears every move the total is added up from, so whatever plays the
+ * program back (N-43) can only show the time this function gives.
+ */
+export function machineTimeSec(features: CutFeature[], m: MachineMotion, onMove?: (move: MachineMove) => void): MachineTimeBreakdown {
   const out: MachineTimeBreakdown = { totalSec: 0, cutSec: 0, rapidSec: 0, pierceSec: 0, liftSec: 0, cutLength: 0, rapidLength: 0, pierces: 0 };
   const feed = Math.max(0, m.feedMmPerMin) / 60;
   const rapid = Math.max(0, m.rapidMmPerMin) / 60;
   const cosCorner = Math.cos(((m.cornerAngleDeg ?? 20) * Math.PI) / 180);
   let cursor = m.home ?? { x: 0, y: 0 };
+  let feature = 0;
 
   const rapidTo = (to: Point) => {
     const len = dist(cursor, to);
     if (len > EPS) {
       out.rapidLength += len;
-      out.rapidSec += strokeTime(len, rapid, m.rapidAccel);
+      const sec = strokeTime(len, rapid, m.rapidAccel);
+      out.rapidSec += sec;
+      onMove?.({ kind: "rapid", feature, sec, from: cursor, to });
     }
     cursor = to;
   };
   const pierce = () => {
+    const dwell = Math.max(0, m.pierceSec), lift = Math.max(0, m.headLiftSec);
     out.pierces += 1;
-    out.pierceSec += Math.max(0, m.pierceSec);
-    out.liftSec += Math.max(0, m.headLiftSec);
+    out.pierceSec += dwell;
+    out.liftSec += lift;
+    onMove?.({ kind: "pierce", feature, sec: dwell + lift, at: cursor });
   };
   /** Cuts a chain of curves at `v` mm/s, stopping at sharp corners. */
   const cutChain = (curves: Curve[], v: number) => {
     let strokeLen = 0, strokeFlat = 0, strokeTop = 0;
+    let stroke: { curve: Curve; flat: number }[] = [];
     const flush = () => {
       if (strokeLen > EPS) {
         // Cruise time at each curve's own limit, plus one accel/decel ramp at the stroke's top speed (or the short-stroke time if that is longer).
         const ramp = m.cutAccel > 0 ? strokeTop / m.cutAccel : 0;
-        out.cutSec += Math.max(strokeFlat + ramp, m.cutAccel > 0 ? 2 * Math.sqrt(strokeLen / m.cutAccel) : 0);
+        const sec = Math.max(strokeFlat + ramp, m.cutAccel > 0 ? 2 * Math.sqrt(strokeLen / m.cutAccel) : 0);
+        out.cutSec += sec;
+        // The ramps are spread over the stroke's curves: right at both ends of the stroke, a little early or late in between.
+        for (const c of stroke) onMove?.({ kind: "cut", feature, sec: (sec * c.flat) / strokeFlat, curve: c.curve });
       }
+      stroke = [];
       strokeLen = 0; strokeFlat = 0; strokeTop = 0;
     };
     curves.forEach((c, i) => {
@@ -123,13 +143,15 @@ export function machineTimeSec(features: CutFeature[], m: MachineMotion): Machin
       if (!(vc > 0)) return;
       strokeLen += len;
       strokeFlat += len / vc;
+      stroke.push({ curve: c, flat: len / vc });
       strokeTop = Math.max(strokeTop, vc);
       out.cutLength += len;
     });
     flush();
   };
 
-  for (const f of features) {
+  features.forEach((f, index) => {
+    feature = index;
     rapidTo(f.pierce);
     pierce();
     const size = contourSize(f.loop);
@@ -146,19 +168,21 @@ export function machineTimeSec(features: CutFeature[], m: MachineMotion): Machin
         pierce();
         cutChain(run, v);
       } else {
-        cutChain(f.leadInArc ? run : [...leadCurve, ...run], v);
         if (f.leadInArc && leadIn > EPS) {
-          // A tangent arc lead-in: about a quarter circle of radius ~ the lead-in chord / sqrt(2).
-          const r = leadIn / Math.SQRT2;
-          const len = (Math.PI / 2) * r;
+          const { center, ccw } = f.leadInArc;
+          const curve: Curve = { kind: "arc", center, radius: dist(center, f.pierce), startAngle: Math.atan2(f.pierce.y - center.y, f.pierce.x - center.x), endAngle: Math.atan2(f.leadIn.y - center.y, f.leadIn.x - center.x), ccw };
+          const len = curveLength(curve);
           out.cutLength += len;
-          const va = m.cutAccel > 0 ? Math.min(v, Math.sqrt(m.cutAccel * r)) : v;
-          out.cutSec += va > 0 ? len / va : 0;
+          const va = m.cutAccel > 0 ? Math.min(v, Math.sqrt(m.cutAccel * curve.radius)) : v;
+          const sec = va > 0 ? len / va : 0;
+          out.cutSec += sec;
+          onMove?.({ kind: "cut", feature, sec, curve });
         }
+        cutChain(f.leadInArc ? run : [...leadCurve, ...run], v);
       }
       cursor = curveEnd(run[run.length - 1]!);
     });
-  }
+  });
   if (features.length > 0) rapidTo(m.home ?? { x: 0, y: 0 });
   out.totalSec = out.cutSec + out.rapidSec + out.pierceSec + out.liftSec;
   return out;

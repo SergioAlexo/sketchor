@@ -86,6 +86,8 @@ export const EN = {
     tickOffcuts: "tick {option} on the Sheets tab to use them",
     cutRows: "{n} cut rows", edit: "Edit", editing: "Editing", inches: "inches", barLoad: "Bar load (min)", deleteAgain: "Click again to delete",
     status: { thickness: "thickness", kerf: "kerf", web: "web", margin: "margin", clamp: "clamp", bedW: "bed width", bedH: "bed height", parts: "parts", sheet: "sheet" },
+    playCut: "Play cut", playTip: "Watch this sheet being cut, with the machine's clock", playTitle: "Cutting playback", play: "Play", pause: "Pause", close: "Close", playSeek: "Position in the program", playSpeed: "Playback speed",
+    playStep: { load: "Loading the sheet", rapid: "Moving", pierce: "Piercing", cut: "Cutting" }, playContour: "cut {n} of {n2}",
     skippedFiles: "{n} file(s) skipped - drop DXF or DWG drawings.", selected: "{n} shape(s) selected", selectedOpen: "{n} shape(s) selected, {n2} open",
   },
   msg: {

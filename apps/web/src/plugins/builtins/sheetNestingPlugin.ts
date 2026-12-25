@@ -112,7 +112,7 @@ import {
   type StockRow,
   type TrueNestSheet,
 } from "@sketchor/plugin-nest";
-import { BUILTIN_POSTS, DEFAULT_POST_ID, buildCutPlan, builtinPost, isCustomPostId, parseCustomPosts, postProfileFromSpec, removeCustomPost, resolvePost, cutTimeSec, machineTimeSec, toolpathPreview, toolpathPreviewScale, upsertCustomPost, writeGcode, type GcodePlacement, type PostProfileSpec } from "@sketchor/plugin-gcode";
+import { BUILTIN_POSTS, DEFAULT_POST_ID, buildCutPlan, builtinPost, isCustomPostId, parseCustomPosts, postProfileFromSpec, removeCustomPost, resolvePost, machineTimeSec, toolpathPlayback, type MachineMotion, toolpathPreview, toolpathPreviewScale, upsertCustomPost, writeGcode, type GcodePlacement, type PostProfileSpec } from "@sketchor/plugin-gcode";
 
 /** N-53: tab width used when a job asks for tabs but never set one. */
 const DEFAULT_TAB_WIDTH_MM = 3;
@@ -751,6 +751,14 @@ const plugin: PluginModule = {
       if (prof && m) return { feedRateMmPerMin: m.feedMmPerMin, pierceTimeSec: m.pierceSec, rapidMmPerMin: profileMotionMm(prof).rapidMmPerMin || FALLBACK_RAPID_MM_PER_MIN, source: "profile" };
       return resolveCutSpeeds(job.machine, job.params, cutTableRowFor(row, CUT_TABLE));
     };
+    /** How the machine moves at these speeds: the machine file's own values, or plain length / feed when there is none. */
+    const motionOf = (speeds: CutSpeeds): { motion: MachineMotion; loadSec: number } => {
+      const base = { feedMmPerMin: speeds.feedRateMmPerMin, rapidMmPerMin: speeds.rapidMmPerMin, pierceSec: speeds.pierceTimeSec };
+      const prof = speeds.source === "profile" ? activeProfile() : null;
+      if (!prof) return { motion: { ...base, cutAccel: 0, rapidAccel: 0, headLiftSec: 0 }, loadSec: 0 };
+      const mo = profileMotionMm(prof);
+      return { motion: { ...base, cutAccel: mo.cutAccel, rapidAccel: mo.rapidAccel, headLiftSec: mo.headLiftSec, cornerAngleDeg: mo.cornerAngleDeg, smallHoleMm: mo.smallHoleMm, smallHoleFeedPct: mo.smallHoleFeedPct }, loadSec: mo.sheetLoadSec };
+    };
     /**
      * One sheet's machine time. With a machine file: acceleration, corner
      * stops, small-hole feed, head lift and the sheet load/unload time
@@ -759,11 +767,8 @@ const plugin: PluginModule = {
     const sheetTimeSec = (placements: LastNestPlacement[], i: number, row: StockRow | undefined): number | null => {
       const speeds = speedsForStock(row);
       if (!speeds) return null;
-      const features = sheetCutPlan(placements, i).features;
-      const prof = speeds.source === "profile" ? activeProfile() : null;
-      if (!prof) return cutTimeSec(toolpathPreview(features).stats, speeds);
-      const mo = profileMotionMm(prof);
-      return machineTimeSec(features, { feedMmPerMin: speeds.feedRateMmPerMin, rapidMmPerMin: speeds.rapidMmPerMin, pierceSec: speeds.pierceTimeSec, cutAccel: mo.cutAccel, rapidAccel: mo.rapidAccel, headLiftSec: mo.headLiftSec, cornerAngleDeg: mo.cornerAngleDeg, smallHoleMm: mo.smallHoleMm, smallHoleFeedPct: mo.smallHoleFeedPct }).totalSec + mo.sheetLoadSec;
+      const { motion, loadSec } = motionOf(speeds);
+      return machineTimeSec(sheetCutPlan(placements, i).features, motion).totalSec + loadSec;
     };
 
     /** The built-in estimate for the job as set up now, shown greyed in the blank speed fields so the user sees what "blank" means. */
@@ -1607,6 +1612,31 @@ const plugin: PluginModule = {
       notify(`${label}: ${stats.contours} cut${stats.contours === 1 ? "" : "s"}, ${stats.pierces} pierce${stats.pierces === 1 ? "" : "s"} - ${fmt(stats.cutLength)} cut, ${fmt(stats.rapidLength)} of rapids.`);
     };
 
+    /** N-43: the same cut plan and the same clock as the sheet's cutting time, for the panel to play back. */
+    const playToolpath = async (msg: Record<string, unknown>) => {
+      const ln = await currentNest();
+      if (!ln) return fail("Nothing to preview - nest some parts first.");
+      const sheetIndex = typeof msg.sheetIndex === "number" ? msg.sheetIndex : 0;
+      const sheet = ln.sheets[sheetIndex];
+      if (!sheet) return fail("That sheet no longer exists - nest again.");
+      const speeds = speedsForStock(lastStock[sheet.stockIndex] as StockRow | undefined);
+      if (!speeds) return fail("No feed rate - pick a machine file or enter the feed to get a cutting time.");
+      const plan = sheetCutPlan(ln.placements, sheetIndex);
+      const { motion, loadSec } = motionOf(speeds);
+      const p = toolpathPlayback(plan.features, motion, { loadSec, tolerance: Math.max(sheet.width, sheet.height) / 20000 });
+      const r2 = (v: number) => Math.round(v * 100) / 100;
+      await sketchor.ui.postMessage({
+        type: "toolpath-play",
+        label: ln.sheetLabels[sheetIndex],
+        w: sheet.width,
+        h: sheet.height,
+        contours: p.contours,
+        total: p.totalSec,
+        start: loadSec,
+        steps: p.steps.map((s) => [s.kind, s.feature, s.sec, s.points.flatMap((q) => [r2(q.x), r2(q.y)])]),
+      });
+    };
+
     const exportGcode = async (msg: Record<string, unknown>) => {
       const ln = await currentNest();
       if (!ln) return fail("Nothing to export - nest some parts first.");
@@ -2021,6 +2051,7 @@ const plugin: PluginModule = {
 
       if (type === "export-dxf") return void (await exportDxf(msg));
       if (type === "export-gcode") return void (await exportGcode(msg));
+      if (type === "play-toolpath") return void (await playToolpath(msg));
       if (type === "preview-toolpath") return void (await previewToolpath(msg));
       if (type === "post-save") {
         // N-42: the panel's profile editor. A built-in is saved as a custom copy; the user's own is replaced.

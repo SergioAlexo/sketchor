@@ -183,4 +183,24 @@ describe("the running panel", () => {
     }
     expect(out[1]).toEqual(out[0]);
   });
+
+  it("N-43: Play cut shows the playback, its clock ends on the sheet's cutting time, and it survives a re-render", async () => {
+    const p = await start(["en"]);
+    await nestPlates(p);
+    await p.click("[data-act=tp-open]");
+    const clock = () => p.$("[data-tp=clock]").textContent as string;
+    const [, m, s] = /^0:00 \/ (\d+):(\d\d)$/.exec(clock())!;
+    const quoted = /<b>(\d+) s<\/b><span>Cut time/.exec(p.html());
+    expect(quoted, "the time tile reads whole seconds for a plate this small").not.toBeNull();
+    expect(Math.abs(Number(m) * 60 + Number(s) - Number(quoted![1]))).toBeLessThanOrEqual(1);
+    const seek = p.$("[data-tp=seek]");
+    seek.value = "1000";
+    seek.dispatchEvent(new (seek.ownerDocument.defaultView.Event)("input", { bubbles: true }));
+    const end = clock();
+    expect(end).toBe(`${m}:${s} / ${m}:${s}`);
+    await p.pick("[data-lang]", "en");
+    expect(clock()).toBe(end);
+    await p.click("[data-act=tp-close]");
+    expect(p.$("[data-tp=clock]")).toBeNull();
+  });
 });
