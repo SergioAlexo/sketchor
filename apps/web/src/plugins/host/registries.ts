@@ -98,8 +98,28 @@ export function listImporters(): IoContribution[] {
 
 // --- invocation ---
 
+let starting: Promise<unknown> | null = null;
+
+/** The plugins the app is starting: until they have, a command nobody has registered yet is late, not missing. */
+export function whileStarting(plugins: Promise<unknown>): void {
+  const mine = plugins.catch(() => undefined).then(() => {
+    if (starting === mine) starting = null;
+  });
+  starting = mine;
+}
+
+/** Resolves once `id` is registered or the plugins have finished starting. */
+async function commandOrStarted(id: string): Promise<void> {
+  if (!starting || commands.has(id)) return;
+  let stop = (): void => undefined;
+  await Promise.race([starting, new Promise<void>((done) => (stop = onRegistriesChange(() => commands.has(id) && done())))]);
+  stop();
+}
+
 /** Runs a contributed command. Its own API calls are capability-gated inside the sandbox. */
 export async function runCommand(id: string, input?: unknown): Promise<void> {
+  // The toolbar's nesting and truck buttons are there before their plugins are: a click in the first second waits.
+  await commandOrStarted(id);
   const reg = commands.get(id);
   if (!reg) throw new Error(`No such command "${id}"`);
   await reg.host.invoke("command", id, input);
