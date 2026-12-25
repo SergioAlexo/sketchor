@@ -145,7 +145,7 @@ A plugin is a signed bundle: `manifest.json` + entry JS + optional UI assets.
 | `read-document` | access to the read-model of the document |
 | `write-document` | whether the host accepts `Command` intents from this plugin |
 | `network` | a host-mediated `fetch` (the worker has none by default) |
-| `storage` | a namespaced key/value store |
+| `storage` | a key/value store of its own, unreachable from other plugins (`host/pluginStorage.ts`) |
 | `filesystem` | desktop only; backed by Tauri `read_drawing_file` / `write_drawing_file` |
 
 The user grants permissions on install and can revoke them. The host checks the
