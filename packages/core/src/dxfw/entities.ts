@@ -10,7 +10,7 @@ import { n, pair } from "./write";
 import { effectiveLtscale } from "../linetypes";
 import { entityXdataText } from "../sketchorData";
 import { imageLabelId } from "../dxfImages";
-import { hatchDxfPairs, type OutPair } from "../hatch/hatchDxf";
+import { hatchBackgroundXdata, hatchDxfPairs, type OutPair } from "../hatch/hatchDxf";
 
 const RAD_TO_DEG = 180 / Math.PI;
 
@@ -249,12 +249,13 @@ export function imageEntity2018(e: ImageEntity, handle: string, owner: string, n
   return box + label;
 }
 
-export function hatchEntity2018(e: HatchEntity, handle: string, owner: string): string {
-  const { head, body } = hatchDxfPairs(e);
+/** `sources`: per loop, the handles of the objects an associative hatch follows (H-09). */
+export function hatchEntity2018(e: HatchEntity, handle: string, owner: string, sources?: readonly (readonly string[])[]): string {
+  const { head, body } = hatchDxfPairs(e, sources);
   const fmt = ([code, v, kind]: OutPair): string => `${code}\n${kind === "f" ? n(v as number) : kind === "i" ? String(Math.round(v as number)) : v}\n`;
   // A solid fill takes the entity colour in DXF, so the paint colour travels there.
   const headOwner: HatchEntity = e.paint.kind === "solid" ? { ...e, color: e.paint.color } : e;
-  return `0\nHATCH\n` + entityHead(handle, owner, headOwner) + head.map(fmt).join("") + `100\nAcDbHatch\n` + body.map(fmt).join("") + entityXdataText(e);
+  return `0\nHATCH\n` + entityHead(handle, owner, headOwner) + head.map(fmt).join("") + `100\nAcDbHatch\n` + body.map(fmt).join("") + hatchBackgroundXdata(e) + entityXdataText(e);
 }
 
 /**

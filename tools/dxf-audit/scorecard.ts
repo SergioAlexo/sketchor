@@ -142,11 +142,17 @@ function corpus(): Drawing[] {
     },
     {
       name: "06-hatches",
-      what: "solid, pattern, gradient hatches",
+      what: "solid, pattern, gradient hatches; an associative one with a background",
       entities: [
         hatch({ kind: "solid", color: "#ffaa00" }),
         { ...hatch({ kind: "pattern", name: "ANSI31", scale: 1, angle: 0 }), loops: [rectLoop(50, 0, 40, 30)] } as Entity,
         { ...hatch({ kind: "gradient", name: "LINEAR", colors: ["#ff0000", "#0000ff"], angle: 0 }), loops: [rectLoop(100, 0, 40, 30)] } as Entity,
+        { id: "hs1", type: "circle", ...base, center: P(20, 80), radius: 15 } as Entity,
+        { id: "hs2", ...square(15, 75, 10), ...base } as Entity,
+        {
+          ...hatch({ kind: "pattern", name: "ANSI31", scale: 1, angle: 0 }, { associative: true, sources: ["hs1", "hs2"], backgroundColor: "#ffeecc" }),
+          loops: [{ edges: [{ type: "arc", center: P(20, 80), radius: 15, startAngle: 0, endAngle: Math.PI * 2, ccw: true }] }, rectLoop(15, 75, 10, 10)],
+        } as Entity,
       ],
     },
     {
@@ -210,7 +216,7 @@ function corpus(): Drawing[] {
 
 const sig = (e: Entity): string => {
   const x = e as unknown as Record<string, unknown>;
-  return [e.type, x.name ?? "", x.layer ?? "0", e.type === "hatch" ? "" : (x.color ?? ""), x.linetype ?? "", x.lineweight ?? "", x.construction ? "c" : "", e.type !== "hatch" ? (x.fill ?? "") : ""].join("|");
+  return [e.type, x.name ?? "", x.layer ?? "0", e.type === "hatch" ? "" : (x.color ?? ""), x.linetype ?? "", x.lineweight ?? "", x.construction ? "c" : "", e.type !== "hatch" ? (x.fill ?? "") : `${x.backgroundColor ?? ""} ${[...((x.sources as string[]) ?? [])].sort().join("+")}`].join("|");
 };
 
 function auditAll(files: string[]): Map<string, { errors: string[]; fixes: string[] }> {

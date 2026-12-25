@@ -1092,6 +1092,7 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
     const rawLayer = str(raw, 8, "0") || "0";
     const layer = rawLayer === "0" && ctx.insertLayer ? ctx.insertLayer : rawLayer;
     const beforeCount = entities.length;
+    let boundaryHandles: string[] | undefined;
     switch (raw.type) {
       case "ATTRIB": {
         // A loose attribute (or one met while exploding): its value becomes visible text.
@@ -1207,8 +1208,9 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
           paint,
           style: parsed.style,
           ...(parsed.transparency !== undefined ? { transparency: parsed.transparency } : {}),
+          ...(parsed.backgroundColor ? { backgroundColor: parsed.backgroundColor } : {}),
         });
-        if (parsed.associative && ctx.hatchSources) ctx.hatchSources.set(id, parsed.sourceHandles);
+        if (parsed.associative) boundaryHandles = parsed.sourceHandles;
         break;
       }
       case "MTEXT": {
@@ -1477,6 +1479,7 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
       }
       // After the id is settled: hatch sources, groups and the draw-order table look entities up by handle.
       if (handle && ctx.handleToId && ctx.depth === 0) ctx.handleToId.set(handle.toUpperCase(), target.id);
+      if (boundaryHandles) ctx.hatchSources?.set(target.id, boundaryHandles);
       const color = rawColor(raw);
       if (color) entities[entities.length - 1].color = color;
       const linetype = rawLinetype(raw);
@@ -1494,6 +1497,20 @@ function convertRecords(raws: RawEntity[], ctx: ConvertContext): Entity[] {
   stitchLegacyPolylines(raws, entities, ctx.insertLayer);
 
   return entities;
+}
+
+/** H-09: an associative HATCH follows its boundary objects only when every one of them came through, as an entity beside it. */
+function linkHatchSources(list: readonly Entity[], hatchSources: ReadonlyMap<string, string[]>, handleToId: ReadonlyMap<string, string>): void {
+  let present: Set<string> | null = null;
+  for (const e of list) {
+    const handles = e.type === "hatch" ? hatchSources.get(e.id) : undefined;
+    if (!handles?.length || e.type !== "hatch") continue;
+    present ??= new Set(list.map((x) => x.id));
+    const ids = handles.map((h) => handleToId.get(h.toUpperCase()));
+    if (!ids.every((x): x is string => !!x && present!.has(x))) continue;
+    e.associative = true;
+    e.sources = ids;
+  }
 }
 
 export function parseDxf(text: string, options: DxfParseOptions = {}): DxfParseResult {
@@ -1541,18 +1558,10 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
   const tables = new Map<string, TableSpec>();
   const tableStyles = new Map(collectSectionRecords(allPairs, "OBJECTS").filter((r) => r.type === "TABLESTYLE").map((r) => [str(r, 5, "").toUpperCase(), r] as const));
   const converted = convertRecords(raws, { tables, tableStyles, blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, foreign: foreignRaws, dynImport: dynPlan, dstyle, mleaders });
-  // H-09: an associative HATCH follows its boundary objects only when every one of them came through as an entity.
-  for (const e of converted) {
-    const handles = e.type === "hatch" ? hatchSources.get(e.id) : undefined;
-    if (!handles || e.type !== "hatch") continue;
-    const ids = handles.map((h) => handleToId.get(h.toUpperCase()));
-    if (ids.length > 0 && ids.every((x): x is string => !!x)) {
-      e.associative = true;
-      e.sources = ids;
-    }
-  }
+  linkHatchSources(converted, hatchSources, handleToId);
   const entities = scaleToMm(converted, insUnits);
   const paper = importPaperSpace(allPairs, paperRaws, blocks, { tables, tableStyles, blocks, warnings, depth: 0, stack: new Set(), keep, hatchSources, handleToId, usedIds, dynImport: dynPlan, dstyle, mleaders }, insUnits, sheetInDrawingUnits(allPairs));
+  linkHatchSources(paper.entities, hatchSources, handleToId);
   /** X-09: what the anonymous block an unmodelled record names draws, in mm. */
   const foreignBody = (raw: RawEntity, units: number): ForeignRecord["body"] => {
     const name = str(raw, 2, "");
@@ -1655,8 +1664,8 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
   }
   // X-08: an associative hatch gets its boundary back when every boundary entity is still in the file.
   if (sketchor.data?.hatches) {
-    const present = new Set(entities.map((e) => e.id));
-    for (const e of entities) {
+    const present = new Set([...entities, ...paper.entities].map((e) => e.id));
+    for (const e of [...entities, ...paper.entities]) {
       const sources = e.type === "hatch" ? sketchor.data.hatches[e.id] : undefined;
       if (e.type === "hatch" && Array.isArray(sources) && sources.length && sources.every((s) => present.has(s))) {
         e.associative = true;
@@ -2035,8 +2044,10 @@ function buildBlockDefinitions(blocks: Map<string, BlockDef>, ctx: ConvertContex
       .filter((a) => a.tag !== "");
     const body = raw.body.filter((r) => r.type !== "ATTDEF");
     const unknown: RawEntity[] = [];
+    const hatchSources = new Map<string, string[]>();
     // Ids inside a definition are local to it; its constraints, dynamic actions and annotative flags name them.
-    const entities = convertRecords(body, { ...ctx, stack: new Set([name]), depth: 0, foreign: unknown, usedIds: new Set() }).map((e) => (k === 1 ? e : scaleImported(e, k)));
+    const entities = convertRecords(body, { ...ctx, stack: new Set([name]), depth: 0, foreign: unknown, usedIds: new Set(), hatchSources }).map((e) => (k === 1 ? e : scaleImported(e, k)));
+    if (ctx.handleToId) linkHatchSources(entities, hatchSources, ctx.handleToId);
     const foreign = keepForeign(unknown, pairs, insUnits, bodyOf);
     defs.set(name, {
       name,
