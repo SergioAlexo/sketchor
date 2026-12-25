@@ -71,12 +71,15 @@ export interface ModelDrawing {
 }
 
 /** The parts that are not hidden, as the pure projection wants them. Cylinder seams are left out, as on screen. */
-function shownGeometry(model: Model3D, hidden: ReadonlySet<number>): { mesh: ProjectMesh; edges: ProjectableEdge[] } {
+function shownGeometry(model: Model3D, hidden: ReadonlySet<number>): { mesh: ProjectMesh; edges: ProjectableEdge[]; points: Float32Array } {
   const t = model.edgeTable;
   const edges: ProjectableEdge[] = [];
   for (let i = 0; i < t.length.length; i++) {
     if (!hidden.has(t.part[i]) && !t.seam?.[i]) edges.push(...edgeChains(model, i));
   }
+  // F-06: free curves are edges like any other (they are in the edge table); free points go beside them.
+  const f = model.free;
+  const points = f ? model.nodes.xyz.subarray(f.nodeStart * 3, (f.nodeStart + f.pointCount) * 3) : new Float32Array(0);
   let indices: ArrayLike<number> = model.indices;
   let faceOfTriangle: ArrayLike<number> = model.faceOfTriangle;
   if (hidden.size > 0) {
@@ -91,18 +94,18 @@ function shownGeometry(model: Model3D, hidden: ReadonlySet<number>): { mesh: Pro
     indices = keep;
     faceOfTriangle = faces;
   }
-  return { mesh: { positions: model.positions, indices, normals: model.normals, faceOfTriangle, facePlanar: model.faces.planar }, edges };
+  return { mesh: { positions: model.positions, indices, normals: model.normals, faceOfTriangle, facePlanar: model.faces.planar }, edges, points };
 }
 
 /** F-07 / DR-04: the model (minus hidden parts) as a drawing, seen and unseen lines apart. */
 export function drawModel(model: Model3D, hidden: ReadonlySet<number>, req: ViewRequest): ModelDrawing | { error: string } {
-  const { mesh, edges } = shownGeometry(model, hidden);
+  const { mesh, edges, points } = shownGeometry(model, hidden);
   const nothing = { error: "Nothing to project - every part is hidden or the model is empty." };
   if (req.kind === "three") {
-    const r = threeViews(mesh, edges, { angle: req.angle });
+    const r = threeViews(mesh, edges, { angle: req.angle, points });
     return r ? { visible: r.visible, hidden: r.hidden, name: `${model.name} - 3 views` } : nothing;
   }
-  const r = projectView(mesh, edges, req.dir, { up: req.up, layer: VISIBLE_LAYER, hiddenLayer: HIDDEN_LAYER });
+  const r = projectView(mesh, edges, req.dir, { up: req.up, layer: VISIBLE_LAYER, hiddenLayer: HIDDEN_LAYER, points });
   if (!r) return { error: "That view direction is degenerate." };
   if (r.entities.length === 0) return nothing;
   return { visible: r.entities, hidden: r.hidden, name: `${model.name} - ${req.label} view` };

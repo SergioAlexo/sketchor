@@ -109,4 +109,22 @@ describe("drawModel", () => {
     expect(r.visible).toHaveLength(9);
     expect(r.hidden.map((e) => e.layer)).toEqual(["HIDDEN", "HIDDEN", "HIDDEN"]);
   });
+
+  it("free curves and points are projected too, dashed where the solid covers them (F-06)", () => {
+    const circle = Array.from({ length: 33 }, (_, i) => [40 + 10 * Math.cos((i * Math.PI) / 16), 15 + 10 * Math.sin((i * Math.PI) / 16), 20]);
+    const m = buildModel(
+      { success: true, meshes: [box(80, 30, 5)], curves: [Float32Array.from(circle.flat()), Float32Array.from([10, 10, -9, 60, 10, -9])], points: Float32Array.from([5, 5, 30, 6, 6, -30]) } as never,
+      "f.3dm",
+      "h",
+      "3dm",
+    );
+    const r = drawModel(m, new Set(), top);
+    if ("error" in r) throw new Error(r.error);
+    const c = r.visible.find((e) => e.type === "circle");
+    expect(c?.type === "circle" && c.radius).toBeCloseTo(10, 3);
+    expect(r.hidden.map((e) => e.type).sort()).toEqual(["line", "point"]);
+    expect(r.visible.filter((e) => e.type === "point").map((e) => e.type === "point" && [Math.round(e.p.x), Math.round(e.p.y), e.layer])).toEqual([[5, 5, "VISIBLE"]]);
+    const three = drawModel(m, new Set(), { kind: "three", angle: "first" });
+    expect("error" in three ? 0 : [...three.visible, ...three.hidden].filter((e) => e.type === "point").length).toBe(6);
+  });
 });

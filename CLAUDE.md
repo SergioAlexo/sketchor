@@ -503,8 +503,10 @@ Mesh files carry no unit (mm assumed; glTF is metres, 3MF has a `unit`).
 lazy-imported in the worker; wasm via `?url`): Brep faces use Rhino's stored
 render meshes (one `brep_faces` range per face; a Brep saved without render
 meshes is skipped with a warning because rhino3dm has no mesher), meshes and
-extrusions go through `segmentMesh`, units scale to mm. Curves/points/blocks/
-SubD are counted and not drawn.
+extrusions go through `segmentMesh`, units scale to mm. Curves and
+points are *free geometry* (`Model3D.free`): they sit at the end of `edges`/`edgeTable`/`nodes` with part `NO_PART`, so
+measuring, highlighting, `reorientModel`, `scaleModel` and View to 2D treat them as ordinary edges - code that
+indexes `model.parts[...]` with `partOf()` must check for `NO_PART`. A SubD is its refined control net (approximate).
 
 **2D from 3D (F-07).** `packages/core/src/projection/outline.ts` is the pure
 part: `planeBasis` (right-handed, `u x v = n`), `projectEdge` (lines, exact

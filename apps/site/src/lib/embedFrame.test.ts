@@ -6,7 +6,9 @@
  * means a pasted link never becomes a preview.
  */
 import { describe, expect, it } from "vitest";
-import { attrsForPastedUrl, frameAttrs, frameUrl, oembedFor, SITE } from "./embedFrame";
+import { readFileSync } from "node:fs";
+import { DRAWING_FORMATS, PREVIEW_FORMATS } from "../../../../packages/embed/src/load";
+import { attrsForPastedUrl, FRAME_PARAMS, frameAttrs, frameUrl, oembedFor, SITE } from "./embedFrame";
 
 describe("frameAttrs", () => {
   it("needs an http(s) src and resolves site-relative ones", () => {
@@ -78,6 +80,19 @@ describe("pasted URLs", () => {
     expect(attrsForPastedUrl(`${SITE}/`)).toBeNull();
     expect(attrsForPastedUrl("not a url")).toBeNull();
     expect(attrsForPastedUrl("ftp://c/a.stl")).toBeNull();
+  });
+});
+
+describe("formats and the WordPress shortcode", () => {
+  it("a pasted link to anything the embed draws becomes a preview", () => {
+    for (const ext of [...PREVIEW_FORMATS, ...DRAWING_FORMATS]) expect(attrsForPastedUrl(`https://c/part.${ext}`)).toEqual({ src: `https://c/part.${ext}` });
+    expect(attrsForPastedUrl("https://c/part.step")).toBeNull();
+  });
+  it("the shortcode passes on exactly the attributes the iframe endpoint takes", () => {
+    const php = readFileSync(new URL("../../../../packages/embed/wordpress/sketchor-view.php", import.meta.url), "utf8");
+    const table = php.slice(php.indexOf("function sketchor_view_attributes"), php.indexOf("function sketchor_view_url"));
+    const names = [...table.matchAll(/^\t\t'([a-z-]+)'\s*=>/gm)].map((m) => m[1]);
+    expect(["src", ...names].sort()).toEqual([...FRAME_PARAMS].sort());
   });
 });
 

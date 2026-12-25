@@ -12,9 +12,12 @@ import type { OcctMesh, OcctResult } from "./types";
  *   rhino3dm has no mesher - and is counted in the warnings.
  * - **Meshes** and **extrusions** go through `segmentMesh` (dihedral faces).
  * - Units are scaled to millimetres from the file's model unit system.
- * - Curves and points are drawn as wireframe (`OcctResult.wires`): a curve
- *   sampled along its domain (straight spans exactly), a point as a small
- *   3D cross. SubD, blocks and annotations are not shown (counted).
+ * - Curves and points become free edges and vertices (`OcctResult.curves` /
+ *   `points`), pickable like a solid's: a curve sampled along its domain,
+ *   polycurves and polylines taken apart into their pieces.
+ * - A **SubD** is shown as its control net refined towards the smooth surface
+ *   (`subdMesh`); a note says the shape is approximate.
+ * - Annotations are not shown (counted).
  *
  * The rhino3dm module is passed in so this stays testable under Node and the
  * 2.5 MB wasm is only fetched when a .3dm is opened.
@@ -94,32 +97,65 @@ function appendMesh(acc: Acc, mesh: any, k: number, reversed: boolean): number {
 /** Samples per span of a curved curve (a straight one needs only its ends). */
 const SAMPLES_PER_SPAN = 16;
 const MAX_CURVE_SAMPLES = 2048;
+/** A polyline with more points than this is a contour or a scan line, not a profile: it stays one curve. */
+const MAX_POLYLINE_EDGES = 256;
 
-/** A curve as line segments (xyz pairs, scaled by `k`) appended to `out`; returns false when it can't be read. */
-function appendCurve(out: number[], g: any, k: number): boolean {
-  let dom: number[];
+/** openNURBS marks an unset coordinate with a finite 1.2e308, so "finite" is not enough. */
+const usable = (p: number[] | undefined): p is number[] => !!p && p.length >= 3 && p.every((v) => Math.abs(v) < 1e12);
+
+/**
+ * A curve as xyz polylines scaled by `k`, one per edge a CAD user would name: the pieces of a polycurve and the
+ * sides of a polyline come apart, so an arc in a profile keeps its radius. Returns false when it can't be read.
+ */
+function appendCurve(out: Float32Array[], g: any, k: number, depth = 0): boolean {
+  const add = (pts: number[][]): boolean => {
+    if (pts.length > 1) out.push(Float32Array.from(pts.flatMap((p) => [p[0] * k, p[1] * k, p[2] * k])));
+    return pts.length > 1;
+  };
   try {
-    dom = g.domain as number[];
+    if (g.segmentCount > 0 && g.segmentCurve && depth < 8) {
+      let any = false;
+      for (let i = 0; i < g.segmentCount; i++) {
+        const piece = g.segmentCurve(i);
+        any = (!!piece && appendCurve(out, piece, k, depth + 1)) || any;
+        piece?.delete?.();
+      }
+      return any;
+    }
+    if (g.pointCount > 1 && g.point) {
+      const pts = Array.from({ length: g.pointCount as number }, (_, i) => g.point(i) as number[]).filter(usable);
+      if (pts.length > MAX_POLYLINE_EDGES) return add(pts);
+      for (let i = 0; i + 1 < pts.length; i++) add([pts[i], pts[i + 1]]);
+      return pts.length > 1;
+    }
+    const dom = g.domain as number[];
+    if (!dom || !Number.isFinite(dom[0]) || !Number.isFinite(dom[1]) || dom[1] <= dom[0]) return false;
+    const spans = Math.max(1, Number(g.spanCount) || 1);
+    const n = g.isLinear?.(1e-9) === true ? 1 : Math.min(MAX_CURVE_SAMPLES, spans * SAMPLES_PER_SPAN);
+    return add(Array.from({ length: n + 1 }, (_, i) => g.pointAt(dom[0] + ((dom[1] - dom[0]) * i) / n) as number[]).filter(usable));
   } catch {
     return false;
   }
-  if (!dom || !Number.isFinite(dom[0]) || !Number.isFinite(dom[1]) || dom[1] <= dom[0]) return false;
-  let linear = false;
-  try {
-    linear = g.isLinear?.(1e-9) === true;
-  } catch {
-    /* treat as curved */
-  }
-  const spans = Math.max(1, Number(g.spanCount) || 1);
-  const n = linear ? 1 : Math.min(MAX_CURVE_SAMPLES, spans * SAMPLES_PER_SPAN);
-  let prev: number[] | null = null;
-  for (let i = 0; i <= n; i++) {
-    const p = g.pointAt(dom[0] + ((dom[1] - dom[0]) * i) / n) as number[];
-    if (!p || !p.every(Number.isFinite)) continue;
-    if (prev) out.push(prev[0] * k, prev[1] * k, prev[2] * k, p[0] * k, p[1] * k, p[2] * k);
-    prev = p;
-  }
-  return true;
+}
+
+/** How far a SubD is refined: each level quadruples the faces and leaves about a quarter of the gap to the smooth surface. */
+const SUBD_LEVELS = 3;
+const SUBD_MAX_FACES = 60_000;
+
+/**
+ * A SubD as a mesh, or null. rhino3dm cannot evaluate the limit surface, but it can hand out the control net and
+ * refine it (Catmull-Clark), and the refined net closes in on that surface. A net that will not refine is not
+ * shown: the bare cage of a rounded part is a different, larger shape.
+ */
+function subdMesh(rh: Rhino, g: any): any {
+  const net = () => rh.Mesh?.createFromSubDControlNet?.(g, false) ?? null;
+  const cage = net();
+  const faces = (cage?.faces().count as number) ?? 0;
+  cage?.delete?.();
+  if (!(faces > 0)) return null;
+  let levels = SUBD_LEVELS;
+  while (levels > 1 && faces * 4 ** levels > SUBD_MAX_FACES) levels--;
+  return g.subdivide(levels) ? net() : null;
 }
 
 export interface RhinoImport {
@@ -135,15 +171,16 @@ export function rhinoToOcct(rh: Rhino, bytes: Uint8Array, fileName: string): Rhi
   const meshes: OcctMesh[] = [];
   const skipped = new Map<string, number>();
   let noRender = 0;
-  const wires: number[] = [];
-  const points: number[] = []; // xyz (mm); crosses are sized once the model's extent is known
+  let subds = 0;
+  const curves: Float32Array[] = [];
+  const points: number[] = []; // xyz, mm
   try {
     const k = mmPerUnit(rh, file);
     const objs = file.objects();
     const count = objs.count as number;
     const anyType = rh.MeshType.Any;
     const instanceType = rh.ObjectType.InstanceReference?.value;
-    /** F-06: one object's geometry (already in world coordinates for an instance's member). Returns nothing; fills meshes / wires / points. */
+    /** F-06: one object's geometry (already in world coordinates for an instance's member). Returns nothing; fills meshes / curves / points. */
     const emit = (g: any, name: string, depth: number): void => {
       const type = (g.objectType?.value ?? g.objectType) as number;
       if (instanceType !== undefined && type === instanceType) {
@@ -199,17 +236,25 @@ export function rhinoToOcct(rh: Rhino, bytes: Uint8Array, fileName: string): Rhi
         return;
       }
       if (type === rh.ObjectType.Curve?.value) {
-        if (!appendCurve(wires, g, k)) skipped.set("Curve", (skipped.get("Curve") ?? 0) + 1);
+        if (!appendCurve(curves, g, k)) skipped.set("Curve", (skipped.get("Curve") ?? 0) + 1);
         return;
       }
       if (type === rh.ObjectType.Point?.value) {
         const p = g.location as number[];
-        if (p && p.every(Number.isFinite)) points.push(p[0] * k, p[1] * k, p[2] * k);
+        if (usable(p)) points.push(p[0] * k, p[1] * k, p[2] * k);
         return;
       }
       let mesh: any = null;
       if (type === rh.ObjectType.Mesh.value) mesh = g;
       else if (type === rh.ObjectType.Extrusion.value) mesh = g.getMesh(anyType);
+      else if (rh.ObjectType.SubD && type === rh.ObjectType.SubD.value) {
+        try {
+          mesh = subdMesh(rh, g);
+        } catch {
+          // Counted below, like anything else that can't be drawn.
+        }
+        if (mesh) subds += 1;
+      }
       if (mesh) {
         if (appendMesh(acc, mesh, k, false) > 0) {
           meshes.push(
@@ -237,30 +282,13 @@ export function rhinoToOcct(rh: Rhino, bytes: Uint8Array, fileName: string): Rhi
     file.delete?.();
   }
   if (noRender > 0) warnings.push(`${noRender} object(s) have no render mesh saved (re-save from Rhino with render meshes) and were skipped`);
-  for (const [label, n] of skipped) warnings.push(`${n} ${label} object(s) not shown (3dm SubD and annotations are not drawn yet; a block instance whose definition is missing is skipped)`);
-  if (points.length) {
-    // A point is a 3D cross 1 % of the model's extent across (curves and points only: 1 % of theirs).
-    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-    const grow = (arr: ArrayLike<number>) => {
-      for (let i = 0; i + 2 < arr.length; i += 3)
-        for (let a = 0; a < 3; a++) {
-          lo[a] = Math.min(lo[a], arr[i + a]);
-          hi[a] = Math.max(hi[a], arr[i + a]);
-        }
-    };
-    grow(wires);
-    grow(points);
-    for (const m of meshes) grow((m.attributes?.position?.array ?? []) as ArrayLike<number>);
-    const r = Math.max(Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) * 0.005, 0.5);
-    for (let i = 0; i < points.length; i += 3) {
-      const [x, y, z] = [points[i], points[i + 1], points[i + 2]];
-      wires.push(x - r, y, z, x + r, y, z, x, y - r, z, x, y + r, z, x, y, z - r, x, y, z + r);
-    }
-  }
+  for (const [label, n] of skipped) warnings.push(`${n} ${label} object(s) not shown (annotations are not drawn; a SubD that cannot be meshed and a block instance whose definition is missing are skipped)`);
+  if (subds > 0) warnings.push(`${subds} SubD object(s) shown as a refined control net: measurements on them are approximate`);
   const result: OcctResult = {
     success: true,
     meshes,
-    ...(wires.length ? { wires: Float32Array.from(wires) } : {}),
+    ...(curves.length ? { curves } : {}),
+    ...(points.length ? { points: Float32Array.from(points) } : {}),
     root:
       meshes.length > 1
         ? { name: fileName, children: meshes.map((m, i) => ({ name: m.name, meshes: [i] })) }

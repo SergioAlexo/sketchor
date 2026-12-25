@@ -3,7 +3,8 @@ import { createPortal } from "react-dom";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { DocSession } from "../state/store";
-import { STANDARD_VIEWS, viewCommand } from "@sketchor/core";
+import { paperSpec, STANDARD_VIEWS, viewCommand, viewSheetCommand } from "@sketchor/core";
+import { setActiveLayout } from "../layouts/layoutState";
 import { bus, openNamedTab, useApp } from "../state/store";
 import { matchesBinding } from "../keybindings";
 import { formatArea, formatLength, formatMass, formatVolume } from "../units";
@@ -16,6 +17,7 @@ import {
   HOVER_COLOR,
   SELECT_COLOR,
   STAGE_BACKGROUND,
+  wireColor,
   toBox3,
   type ModelObjects,
   type ViewPreset,
@@ -29,10 +31,11 @@ import { measureSelection, partOf, refLabel, type MeasureSegment, type SelRef } 
 import { ViewCube, type ViewCubeHandle } from "./ViewCube";
 import { anglesOf, directionOf, type Vec } from "./viewCubeMath";
 import { faceOutlineBlocker, outlineOfFace, type ViewRequest } from "./faceTo2d";
-import { drawModelAsync, loadViewPrefs, saveViewPrefs, type ViewPrefs } from "./viewTo2d";
+import { drawModelAsync, loadViewPrefs, saveViewPrefs, VIEW_SHEETS, type ViewPrefs } from "./viewTo2d";
 import { decimateParts, exportBytes, exportFileName, exportProblems, modelToMeshParts, repairParts, type MeshExportFormat, type MeshExportUnit } from "./exportMesh";
 import { saveBytesAs } from "../io/saveBytes";
 import { pickEdge, pickVertex, type Projector } from "./picking";
+import { NO_PART } from "./topology";
 import { useOpenLoads } from "./stepImport";
 import type { Model3D } from "./types";
 import { reorientModel, saveUpAxis, savedUpAxis, type UpAxis } from "./upAxis";
@@ -482,6 +485,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
     if (!s) return;
     s.renderer.setClearColor(STAGE_BACKGROUND, 1);
     (s.objects.edges.material as THREE.LineBasicMaterial).color.setHex(EDGE_COLOR);
+    (s.objects.wires?.material as THREE.LineBasicMaterial | undefined)?.color.setHex(wireColor());
     (s.selLines.material as THREE.LineBasicMaterial).color.setHex(highlightSelect());
     (s.selPoints.material as THREE.PointsMaterial).color.setHex(highlightSelect());
     (s.hoverLines.material as THREE.LineBasicMaterial).color.setHex(highlightHover());
@@ -632,7 +636,8 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
     const tolPx = touch ? 14 : 7;
     // Only the part the ray actually hit competes for edges and vertices;
     // with nothing hit, the few parts the ray passes near do.
-    const parts = pr.hit ? [pr.hit.part] : pr.candidates.slice(0, 8).map((c) => c.part);
+    // Free curves and points (F-06) are always in reach: they belong to no part a ray could hit.
+    const parts = [...(pr.hit ? [pr.hit.part] : pr.candidates.slice(0, 8).map((c) => c.part)), NO_PART];
     const opts = {
       tolPx,
       maxDepth: pr.hit ? pr.hit.dist + pr.worldPerPixel(pr.hit.dist) * (tolPx + 2) : Infinity,
@@ -893,7 +898,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
           break;
         case "h": {
           const last = selection[selection.length - 1];
-          if (last) hidePart(partOf(model, last));
+          if (last && partOf(model, last) !== NO_PART) hidePart(partOf(model, last));
           break;
         }
         case "H":
@@ -902,7 +907,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
         case "i":
         case "I": {
           // Isolate what is selected; with nothing selected, show everything.
-          const parts = [...new Set(selection.map((r) => partOf(model, r)))];
+          const parts = partsOf(model, selection);
           if (parts.length > 0) isolateParts(parts);
           else showAllParts();
           break;
@@ -936,7 +941,8 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
   const size = useMemo(() => sizeOf(model.bounds), [model, displayUnit]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const shown = hover ?? selection[selection.length - 1] ?? null;
-  const statusPart = shown ? partOf(model, shown) : null;
+  const shownPart = shown ? partOf(model, shown) : NO_PART;
+  const statusPart = shownPart === NO_PART ? null : shownPart;
   const measurement = useMemo(
     () =>
       measureSelection(model, selection, {
@@ -1061,7 +1067,11 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
       return;
     }
     openNamedTab(r.name);
-    bus.execute(viewCommand(r, { hidden: viewPrefs.hiddenLines }));
+    if (viewPrefs.sheet) {
+      const made = viewSheetCommand(r, { hidden: viewPrefs.hiddenLines, paper: paperSpec(viewPrefs.sheet, "landscape"), title: r.name });
+      bus.execute(made.command);
+      if (made.layout) setActiveLayout(made.layout);
+    } else bus.execute(viewCommand(r, { hidden: viewPrefs.hiddenLines }));
     useApp.getState().syncLayersFromDoc();
     useApp.getState().requestFit();
   };
@@ -1130,18 +1140,17 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
           label={t("model.isolate")}
           icon={ICONS.isolate}
           active={hidden.size > 0 && hidden.size === model.parts.length - visiblePartCount}
-          disabled={selection.length === 0}
-          onClick={() => isolateParts([...new Set(selection.map((r) => partOf(model, r)))])}
+          disabled={partsOf(model, selection).length === 0}
+          onClick={() => isolateParts(partsOf(model, selection))}
           testId="model-isolate"
         />
         <ToolButton
           title={t("model.hideTitle")}
           label={t("common.hide")}
           icon={ICONS.hide}
-          disabled={selection.length === 0}
+          disabled={!lastRef || partOf(model, lastRef) === NO_PART}
           onClick={() => {
-            const last = selection[selection.length - 1];
-            if (last) hidePart(partOf(model, last));
+            if (lastRef) hidePart(partOf(model, lastRef));
           }}
           testId="model-hide"
         />
@@ -1179,6 +1188,15 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
                 <select value={viewPrefs.angle} onChange={(e) => changeViewPrefs({ angle: e.target.value === "third" ? "third" : "first" })} data-testid="model-view-angle">
                   <option value="first">{t("model.firstAngle")}</option>
                   <option value="third">{t("model.thirdAngle")}</option>
+                </select>
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 8px", fontSize: 12 }} title={t("model.viewSheetTitle")}>
+                {t("model.viewSheet")}
+                <select value={viewPrefs.sheet} onChange={(e) => changeViewPrefs({ sheet: e.target.value })} data-testid="model-view-sheet">
+                  <option value="">{t("model.viewSheetNone")}</option>
+                  {VIEW_SHEETS.map((s) => (
+                    <option key={s}>{s}</option>
+                  ))}
                 </select>
               </label>
             </div>
@@ -1393,6 +1411,9 @@ const ICONS = {
     </svg>
   ),
 };
+
+/** The parts a selection touches; free curves and points (F-06) belong to none, so they can't be hidden or isolated. */
+const partsOf = (model: Model3D, refs: readonly SelRef[]): number[] => [...new Set(refs.map((r) => partOf(model, r)))].filter((p) => p !== NO_PART);
 
 function visibleBounds(model: Model3D, hidden: Set<number>) {
   const parts = model.parts.filter((_, i) => !hidden.has(i));

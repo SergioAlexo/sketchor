@@ -1,5 +1,5 @@
 import type { Entity } from "../entities";
-import { translated } from "../entities";
+import { newEntityId, translated } from "../entities";
 import { boundsOf } from "../dxf";
 import type { Point } from "../geometry";
 import { Linework } from "./linework";
@@ -49,6 +49,8 @@ export interface ViewOptions {
   hiddenLayer?: string;
   /** Add contour lines of curved faces (default true). */
   silhouettes?: boolean;
+  /** Free points of the model (xyz triplets), drawn as POINT entities. */
+  points?: ArrayLike<number>;
   /** Leave the entities at their model coordinates instead of moving the view's lower left corner to 0,0. */
   keepOrigin?: boolean;
 }
@@ -143,6 +145,11 @@ export function projectView(mesh: ProjectMesh, edges: ProjectableEdge[], dir: V3
     if (k >= 6) raw.push({ e, p: k === p.length ? p : p.slice(0, k) });
   };
   for (const e of edges) take(e);
+  const dots = new Float64Array(Math.floor((opts.points?.length ?? 0) / 3) * 3);
+  for (let i = 0; i < dots.length; i += 3) {
+    project(opts.points!, i, dots, i);
+    grow(dots, i);
+  }
   if (!Number.isFinite(lo[0])) return none;
   // Coordinates come from 32-bit floats, and the topology welds points a millionth of a part apart.
   const eps = largest * 2.4e-7 + Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) * 1e-6 + 1e-12;
@@ -188,6 +195,13 @@ export function projectView(mesh: ProjectMesh, edges: ProjectableEdge[], dir: V3
   }
 
   const { visible, hidden } = work.result(opts.layer, opts.hiddenLayer);
+  for (let i = 0; i < dots.length; i += 3) {
+    const [x, y, d] = [dots[i], dots[i + 1], dots[i + 2]];
+    if (!Number.isFinite(x + y + d)) continue;
+    const behind = occluder.hidden(x, y, d, x, y, d).length > 0;
+    const layer = behind ? opts.hiddenLayer : opts.layer;
+    (behind ? hidden : visible).push({ id: newEntityId(), type: "point", ...(layer ? { layer } : {}), p: { x, y } });
+  }
   const b = opts.keepOrigin ? null : boundsOf([...visible, ...hidden]);
   const home = (e: Entity) => (b ? translated(e, -b.minX, -b.minY) : e);
   return { entities: visible.map(home), hidden: hidden.map(home), basis };

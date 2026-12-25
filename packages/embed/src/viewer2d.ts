@@ -8,7 +8,7 @@
  * and a lean toward the pointer; `motion="draw"` first draws every line along
  * its length, in the drawing's own order. While floating, the drawing is a bitmap
  * redrawn under a transform each frame, so a big file costs one render, not
- * one per frame. Full view draws the vectors live and adds pan (drag), zoom
+ * one per frame (one bitmap per depth when its layers part: `parallaxPlanes`). Full view draws the vectors live and adds pan (drag), zoom
  * (wheel, at the cursor), fit (double-click), point-to-point measuring with
  * object snap (click, click) and layer toggles (E-06).
  *
@@ -43,7 +43,7 @@ import {
 } from "../../core/src/render2d/index";
 import { buildSnapIndex, FIRST_POINT_PROMPT, measurePoints, nearestSnap, type Snap, type SnapIndex } from "./measure2d";
 import { atRest, spring, stepSpring, type Spring } from "./motion";
-import { floatPose, tiltTransform, traceProgress, traceWindow } from "./motion2d";
+import { floatPose, parallaxPlanes, planeShift, tiltTransform, traceProgress, traceWindow } from "./motion2d";
 import type { Drawing2D } from "./parse2d";
 import type { Measurement } from "./three/measure";
 
@@ -103,6 +103,8 @@ export class Stage2D {
   private userView: View | null = null;
   /** The fitted drawing as a bitmap at device resolution; null = redraw it. */
   private bitmap: HTMLCanvasElement | null = null;
+  /** The same by depth, back to front, for the parallax; one entry when the drawing has only one depth. */
+  private planes: HTMLCanvasElement[] | null = null;
   /** Full view: the drawing as last rendered, so moving the pointer only repaints the measure overlay. */
   private live: { canvas: HTMLCanvasElement; view: View } | null = null;
   /** "draw": what the pen has to do, and the lines it has finished as a bitmap. */
@@ -117,6 +119,8 @@ export class Stage2D {
   private lastClick: { t: number; x: number; y: number; before: Point[] } | null = null;
 
   private intensity: Spring = spring(0, 36);
+  /** How much of the parallax is on: it eases in once "draw" has finished, which paints everything at one depth. */
+  private parallax: Spring = spring(0, 12);
   private tiltX: Spring = spring(0, 30);
   private tiltY: Spring = spring(0, 30);
   private playing = false;
@@ -236,6 +240,7 @@ export class Stage2D {
 
   reset(): void {
     this.intensity.x = this.intensity.v = 0;
+    this.parallax.x = this.parallax.v = 0;
     this.drawT = null;
     this.fit();
   }
@@ -359,6 +364,7 @@ export class Stage2D {
   /** Forget every rendered bitmap (colours, layers, size or an image changed). */
   private invalidate(): void {
     this.bitmap = null;
+    this.planes = null;
     this.live = null;
     this.trace = null;
   }
@@ -461,6 +467,22 @@ export class Stage2D {
     return (this.bitmap ??= this.renderBitmap(this.fitted));
   }
 
+  /** E-05: the fitted drawing split into depths by layer. A sheet stays whole: its paper, border and windows are one thing. */
+  private depthBitmaps(): HTMLCanvasElement[] {
+    if (this.planes) return this.planes;
+    const covers = (e: Entity) => !!e.fill || e.type === "hatch" || e.type === "image" || e.type === "insert" || e.type === "mtext";
+    const pass = this.passes[0];
+    const depth = this.layout === null && pass ? parallaxPlanes(pass.entities.filter((e) => !this.hidden.has(layerOf(e))).map((e) => ({ layer: layerOf(e), opaque: covers(e) }))) : new Map<string, number>();
+    const count = Math.max(0, ...depth.values()) + 1;
+    if (count === 1) return (this.planes = [this.fittedBitmap()]);
+    return (this.planes = Array.from({ length: count }, (_, i) => {
+      const { canvas, ctx } = this.blankCanvas();
+      const entities = pass.entities.filter((e) => depth.get(layerOf(e)) === i);
+      this.inDrawing(() => drawPasses(ctx, [{ ...pass, entities }], this.fitted, this.drawOptions()));
+      return canvas;
+    }));
+  }
+
   private liveBitmap(): HTMLCanvasElement {
     const v = this.currentView();
     const l = this.live;
@@ -505,7 +527,13 @@ export class Stage2D {
     if (this.drawT !== null) this.paintTrace(ctx, place);
     else {
       place(1);
-      ctx.drawImage(this.fittedBitmap(), 0, 0);
+      const amount = k * Math.max(0, this.parallax.x);
+      const planes = amount > 1e-3 ? this.depthBitmaps() : [this.fittedBitmap()];
+      const side = Math.min(this.canvas.width, this.canvas.height);
+      planes.forEach((plane, i) => {
+        const s = planeShift(i, planes.length, pose, { x: this.tiltX.x, y: this.tiltY.x }, amount);
+        ctx.drawImage(plane, s.x * side, s.y * side);
+      });
     }
     this.canvas.style.transform = k > 1e-3 ? tiltTransform(this.tiltX.x * k, this.tiltY.x * k) : "";
   }
@@ -628,7 +656,9 @@ export class Stage2D {
     this.raf = 0;
     const dt = Math.min((now - this.last) / 1000, 0.1);
     this.last = now;
+    this.parallax.target = this.playing && this.drawT === null && !this.opts.reducedMotion ? 1 : 0;
     stepSpring(this.intensity, dt);
+    stepSpring(this.parallax, dt);
     stepSpring(this.tiltX, dt);
     stepSpring(this.tiltY, dt);
     const k = Math.max(0, this.intensity.x);
