@@ -6,6 +6,8 @@ import { parseLin, resetAttributePositions } from "@sketchor/core";
 import { changeEquation, curveText, paramEnv, PARAMS_TABLE } from "@sketchor/core";
 import { GRADIENT_NAMES, blockTree, editableAttributes, isMirroredInsert, withAttributeValues, withInsertArray, withInsertScale, explodeHatchCommands, recreateBoundaryCommands, drawOrderCommands, sameVariantIds, entityArea, entityLength, arcPointAt, arcSweep, bulgeToArc, BUILTIN_LINETYPES, dist, ellipseSweep, nurbsDomain, nurbsPointAt, findClosedRegions, isFullEllipse, layerOf, polylineLength, addSplinePoint, polylineToSpline, rebuildSpline, refitSpline, removeSplinePoint, splineToControlPoints, splineToPolyline, relieveCorners, type ReliefStyle } from "@sketchor/core";
 import { TableCells } from "./TableCells";
+import { DimOverrides } from "../dimstyles/DimOverrides";
+import { CornerRelief } from "../tools/CornerRelief";
 import { canBeAnnotative, isAnnotative, scaleOffsetOf, withAnnotative, withScaleAdded, withScaleOffset, withScaleOffsetsReset, withScaleRemoved } from "@sketchor/core";
 import { cannotDrive, dimEditValue, dimValueKind, drivingCheck, withDriving, type DimensionEntity } from "@sketchor/core";
 import { dimStyleFor, FCF_MODIFIERS, fcfToggleTolerance, fcfWithSymbol, GDT_SYMBOLS, gdtSymbolSvgPath, parseFcf, toleranceWithTextHeight } from "@sketchor/core";
@@ -187,6 +189,8 @@ export function PropertiesPanel({ onClose }: { onClose: () => void }) {
             </div>
           )}
           {entities.length === 1 && entities[0].type === "dimension" && <DimensionDriving key={entities[0].id} dim={entities[0]} unit={unit} />}
+          <DimOverrides />
+          <CornerRelief />
           {entities.length === 1 && <Geometry entity={entities[0]} unit={unit} />}
         </div>
       )}
