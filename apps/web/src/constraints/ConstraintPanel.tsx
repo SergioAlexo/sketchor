@@ -15,6 +15,7 @@ import { factorFromMm, formatLength } from "../units";
 import { ValidateSketch } from "./ValidateSketch";
 import { constraintHint, constraintLabel } from "./constraintText";
 import { t } from "../i18n";
+import { coreText } from "../i18n/coreText";
 
 /**
  * T-45: a distance / radius / angle constraint's value, editable in place. Takes numbers (display unit / degrees),
@@ -42,7 +43,7 @@ function ConstraintValueField({ c, unitToMm }: { c: Constraint; unitToMm: number
       value={draft}
       spellCheck={false}
       data-testid={`constraint-value-${c.id}`}
-      title={error ?? (constraintValueKind(c) === "angle" ? t("constraints.angleValue") : t("constraints.lengthValue"))}
+      title={(error && coreText(error)) ?? (constraintValueKind(c) === "angle" ? t("constraints.angleValue") : t("constraints.lengthValue"))}
       style={{ width: 72, ...(error ? { borderColor: "var(--danger, #e5484d)" } : {}) }}
       onClick={(e) => e.stopPropagation()}
       onChange={(e) => setDraft(e.target.value)}

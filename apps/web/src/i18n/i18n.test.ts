@@ -67,8 +67,8 @@ describe("catalogues", () => {
   it("en.json has no message the code no longer uses", () => {
     const literal = new Set(used.flatMap((u) => u.literal));
     const patterns = used.flatMap((u) => u.patterns);
-    // `core.*` is looked up by its English text; the next test accounts for those.
-    expect(ids.filter((id) => !id.startsWith("core.") && !literal.has(id) && !patterns.some((p) => p.test(id)))).toEqual([]);
+    // `core.*` is looked up by its English text; the next test accounts for those, and coreText.test.ts for `corev.*`.
+    expect(ids.filter((id) => !/^corev?\./.test(id) && !literal.has(id) && !patterns.some((p) => p.test(id)))).toEqual([]);
   });
 
   it("every core.* message is text the core (or a constant here) really produces, under the id made from it", () => {

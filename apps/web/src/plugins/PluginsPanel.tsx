@@ -14,6 +14,7 @@ import {
   type RegistryListing,
 } from "./host/registry";
 import { t } from "../i18n";
+import { coreText } from "../i18n/coreText";
 
 /**
  * The plugins manager: installed third-party plugins, the permissions each was
@@ -207,7 +208,7 @@ export function PluginsPanel({ onClose }: { onClose: () => void }) {
             return (
               <div key={row.manifest.id} className="plugin-row" data-testid={`plugin-${row.manifest.id}`}>
                 <div className="plugin-row-head">
-                  <strong>{row.manifest.name}</strong>
+                  <strong>{coreText(row.manifest.name)}</strong>
                   <span className="plugin-row-ver">v{row.manifest.version}</span>
                   <span
                     className={`plugin-origin origin-${row.origin}`}
