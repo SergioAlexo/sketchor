@@ -33,7 +33,7 @@ import { adoptLeaderStyle, leaderExtras, leaderStyleName, leaderStylesFromDxf } 
 import { arrowKindOf } from "./dimensions/dxfVars";
 import { leaderFromRecord, mleaderBlockFromRecord, mleaderFromRecord } from "./dimensions/dxfLeader";
 import { toleranceFromRecord } from "./dimensions/gdt";
-import { dimStyleFromDxf } from "./dimensions/dxfVars";
+import { LEADER_ARROW, arrowOnlyBlocks, dimStyleFromDxf, handlesToNames } from "./dimensions/dxfVars";
 import { tableBlock, tableBody, tableOf, type TableSpec } from "./blocks/table";
 import { scaleTable, tableFromDxf } from "./blocks/dxfTable";
 import { layoutDimension } from "./dimensions/layout";
@@ -795,7 +795,7 @@ const mleaderStyleHandle = (raw: RawEntity): string => mleaderHandle(raw, 340);
 const mleaderArrowHandle = (raw: RawEntity): string => mleaderHandle(raw, 342);
 
 /** D-10: the DIMSTYLE table as `dimStyles` records, lengths in mm (`k` mm per file unit). A bare default Standard carries no information. */
-function collectDimStyles(pairs: Pair[], k: number): TableRecord[] {
+function collectDimStyles(pairs: Pair[], k: number, nameOf: (code: number, handle: string) => string | undefined): TableRecord[] {
   const out: TableRecord[] = [];
   const records = collectSectionRecords(pairs, "TABLES");
   const ours = records.some((r) => r.type === "APPID" && str(r, 2, "") === "SKETCHOR");
@@ -805,7 +805,7 @@ function collectDimStyles(pairs: Pair[], k: number): TableRecord[] {
     if (!name) continue;
     // Our writer leaves a style the drawing has no record of without variables; that is no statement about units, as it is in another program's file.
     const bare = ours && r.pairs.every((p) => [2, 70, 100, 105, 330].includes(p.code));
-    out.push(bare ? { name } : dimStyleFromDxf(name, r.pairs, k));
+    out.push(bare ? { name } : dimStyleFromDxf(name, handlesToNames(r.pairs, nameOf), k));
   }
   return out;
 }
@@ -1707,7 +1707,13 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
       }
     }
   }
-  const dimStyles = collectDimStyles(allPairs, MM_PER_INSUNIT[insUnits] || 1);
+  const styleTables = collectSectionRecords(allPairs, "TABLES");
+  const namesOf = (type: string) => new Map(styleTables.filter((r) => r.type === type).map((r) => [str(r, 5, "").toUpperCase(), str(r, 2, "")] as const));
+  const blockRecords = namesOf("BLOCK_RECORD");
+  const fontNames = namesOf("STYLE");
+  /** What a dimension variable points at by handle: DIMTXSTY a text style, the others an arrow block. */
+  const dimVarName = (code: number, handle: string) => (code === 340 ? fontNames : blockRecords).get(handle);
+  const dimStyles = collectDimStyles(allPairs, MM_PER_INSUNIT[insUnits] || 1, dimVarName);
   for (const exact of sketchor.data?.dimStyles ?? []) {
     const i = dimStyles.findIndex((r) => r.name === exact.name);
     if (i >= 0) dimStyles[i] = exact;
@@ -1715,12 +1721,8 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
   }
   // D-10: another program's per-dimension overrides, and sizes in the units of the space they sit in. A Sketchor record for the dimension is the exact truth and wins.
   const foreignDims = [...entities, ...paper.entities].filter((e): e is DimensionEntity => e.type === "dimension" && !sketchor.data?.dims?.[e.id]);
-  const styleTables = collectSectionRecords(allPairs, "TABLES");
-  const namesOf = (type: string) => new Map(styleTables.filter((r) => r.type === type).map((r) => [str(r, 5, "").toUpperCase(), str(r, 2, "")] as const));
-  const blockRecords = namesOf("BLOCK_RECORD");
   // D-05: MLEADERSTYLEs as style records: those a MULTILEADER uses, and any other the author made. A Sketchor-written file's
   // own (made from a style that is here already) add nothing.
-  const fontNames = namesOf("STYLE");
   const leaderStyles = leaderStylesFromDxf(collectSectionRecords(allPairs, "OBJECTS"), MM_PER_INSUNIT[insUnits] || 1, (h) => blockRecords.get(h), (h) => fontNames.get(h));
   const leaderStyleUsed = new Map<string, string>();
   for (const e of foreignDims) {
@@ -1735,10 +1737,19 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
   }
   for (const e of foreignDims) {
     const raw = dstyle.get(e.id);
-    const over = raw ? readDstyleXdata(raw, (h) => blockRecords.get(h)) : [];
+    const over = raw ? readDstyleXdata(raw, dimVarName) : [];
     const base = dimStyles.find((r) => r.name === (e.style || "Standard"));
     applyForeignDimStyle(e, base, over, MM_PER_INSUNIT[insUnits] || 1, paper.dimUnits.get(e.id));
     const ml = mleaders.get(e.id);
+    if (e.kind === "leader" && !ml) {
+      // DIMLDRBLK heads leaders only, while a style's leader arrow here is on radial dimensions too: it stays with the leader.
+      const style = styleTables.find((r) => r.type === "DIMSTYLE" && str(r, 2, "") === (e.style || "Standard"));
+      const head = [...over, ...handlesToNames(style?.pairs ?? [], dimVarName)].find((p) => p.code === LEADER_ARROW);
+      // Left out it is the closed filled arrow; R12 (no subclass markers) had no such variable.
+      const kind = head ? arrowKindOf(head.value) : style?.pairs.some((p) => p.code === 100) ? "closed" : undefined;
+      const st = dimStyleOf(base, e.overrides);
+      if (kind && kind !== (st.leaderArrow || (st.arrowBlock ? "" : st.arrow))) e.overrides = { ...e.overrides, leaderArrow: kind };
+    }
     if (!ml || !e.style || !leaderExtras(base)) continue;
     // The record states every value it is drawn with; only those that differ from the style are the leader's own.
     const st = dimStyleOf(base);
@@ -1749,6 +1760,7 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     if (Object.keys(own).length > 0) e.overrides = own;
     else delete e.overrides;
   }
+  settleArrowBlocks(blockDefs, dimStyles, [...entities, ...paper.entities], MM_PER_INSUNIT[insUnits] || 1, !!sketchor.data);
   // X-08: an associative hatch gets its boundary back when every boundary entity is still in the file.
   if (sketchor.data?.hatches) {
     const present = new Set([...entities, ...paper.entities].map((e) => e.id));
@@ -1825,6 +1837,25 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     ...colorNamesOf(allPairs),
     ...(sketchor.data?.annotation ? { annotation: sketchor.data.annotation } : {}),
   };
+}
+
+/**
+ * D-03: the blocks dimension arrows are drawn from. AutoCAD's standard ones are arrow kinds here, not blocks of the
+ * drawing (unless something places one); a block of the drawing's own is measured in arrow sizes, not in file units
+ * (`k` mm), so it gets its numbers back - and one that is also placed as an insert, which has a size in mm, is no arrow (in a file of ours, `own`, the style says so itself).
+ */
+function settleArrowBlocks(blocks: BlockDefinition[], styles: TableRecord[], entities: readonly Entity[], k: number, own: boolean): void {
+  const all = [...entities, ...blocks.flatMap((b) => b.entities)];
+  const placed = new Set(all.flatMap((e) => (e.type === "insert" ? [e.block] : [])));
+  for (let i = blocks.length - 1; i >= 0; i--) if (blocks[i].name.startsWith("_") && arrowKindOf(blocks[i].name) && !placed.has(blocks[i].name)) blocks.splice(i, 1);
+  if (k === 1) return;
+  const dims = all.filter((e): e is DimensionEntity => e.type === "dimension");
+  const holders = [...styles, ...styles.flatMap((r) => Object.values((r.children as object | undefined) ?? {})), ...dims.map((e) => e.overrides)] as ({ arrowBlock?: string } | undefined)[];
+  const heads = arrowOnlyBlocks(holders.flatMap((h) => h?.arrowBlock || []), blocks, entities);
+  blocks.forEach((b, i) => {
+    if (heads.has(b.name)) blocks[i] = scaleBlockDefinition(b, 1 / k);
+  });
+  if (!own) for (const h of holders) if (h?.arrowBlock && !heads.has(h.arrowBlock)) delete h.arrowBlock;
 }
 
 /** X-04: a solid hatch without a colour of its own shows its layer's (the fill keeps its colour in its paint). */

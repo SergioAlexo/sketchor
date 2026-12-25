@@ -81,11 +81,23 @@ export function blockReferrers(doc: SketchDocument, name: string): { inserts: En
   return { inserts, blocks };
 }
 
-/** Refuses while the block is referenced, unless `purge`, which also deletes the instances (and nested instances inside other definitions). */
+/** Blocks drawn as a dimension arrow head (D-03): named by a dimension style, one of its children, or one dimension. */
+export function arrowBlocks(doc: SketchDocument): Set<string> {
+  const out = new Set<string>();
+  const add = (st: unknown) => {
+    const name = (st as { arrowBlock?: unknown } | undefined)?.arrowBlock;
+    if (typeof name === "string" && name) out.add(name);
+  };
+  for (const r of doc.records("dimStyles")) for (const st of [r, ...Object.values((r.children as object | undefined) ?? {})]) add(st);
+  for (const e of [...doc.all(), ...doc.records("blocks").flatMap((b) => (b as BlockDefinition).entities ?? [])]) if (e.type === "dimension") add(e.overrides);
+  return out;
+}
+
+/** Refuses while the block is referenced, unless `purge`, which also deletes the instances (and nested instances inside other definitions). An arrow head that loses its block goes back to the style's own kind. */
 export function planDeleteBlock(doc: SketchDocument, c: DeleteBlock): Command[] | null {
   if (!doc.hasRecord("blocks", c.name)) return null;
   const { inserts, blocks } = blockReferrers(doc, c.name);
-  if ((inserts.length > 0 || blocks.length > 0) && !c.purge) return null;
+  if ((inserts.length > 0 || blocks.length > 0 || arrowBlocks(doc).has(c.name)) && !c.purge) return null;
   const out: Command[] = [];
   if (inserts.length > 0) out.push({ type: "delete-entities", ids: inserts });
   for (const b of blocks) {
@@ -153,6 +165,10 @@ export function planExplode(doc: SketchDocument, id: EntityId): Command[] | null
 /** Names of blocks no insert in the drawing (transitively) shows — what a purge may remove. */
 export function unusedBlocks(doc: SketchDocument): string[] {
   const used = referencedBlocks(doc, doc.all());
+  for (const name of arrowBlocks(doc)) {
+    used.add(name);
+    for (const nested of referencedBlocks(doc, getBlock(doc, name)?.entities ?? [])) used.add(nested);
+  }
   return doc.records("blocks").map((r) => r.name).filter((n) => !used.has(n));
 }
 
@@ -160,8 +176,10 @@ export function unusedBlocks(doc: SketchDocument): string[] {
 registerEntityRefRewriter("blocks", (entity, from, to) => (entity.type === "insert" && entity.block === from ? { ...entity, block: to } : null));
 registerRecordRefRewriter("blocks", "blocks", (record, from, to) => {
   const def = record as BlockDefinition;
-  if (!Array.isArray(def.entities) || !def.entities.some((e) => e.type === "insert" && e.block === from)) return null;
-  return { ...def, entities: def.entities.map((e) => (e.type === "insert" && e.block === from ? { ...e, block: to } : e)) };
+  const next = (e: Entity): Entity =>
+    e.type === "insert" && e.block === from ? { ...e, block: to } : e.type === "dimension" && e.overrides?.arrowBlock === from ? { ...e, overrides: { ...e.overrides, arrowBlock: to } } : e;
+  if (!Array.isArray(def.entities) || def.entities.every((e) => next(e) === e)) return null;
+  return { ...def, entities: def.entities.map(next) };
 });
 
 /** The first of BLOCK1, BLOCK2, ... (or `<base>N`) not already a block name. */

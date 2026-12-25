@@ -32,6 +32,7 @@ import {
   dimEditValue,
   dimValueKind,
   drivingCheck,
+  dimTextAt,
   layoutOf,
   onHatchFillReady,
   explodeTextCommands,
@@ -604,7 +605,7 @@ export function Viewport() {
 
   /** D-02b: opens the value editor on a dimension, beside its text. */
   const openDimEdit = (dim: DimensionEntity) => {
-    const at = layoutOf(dim).text?.at ?? dim.defPoints[dim.defPoints.length - 1];
+    const at = dimTextAt(layoutOf(dim)) ?? dim.defPoints[dim.defPoints.length - 1];
     if (at) setDimEdit({ id: dim.id, screen: worldToScreen(viewRef.current, at) });
   };
 

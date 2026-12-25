@@ -9,6 +9,7 @@ import type { Constraint } from "./constraints";
 import { constraintValueCommand, constraintValueKind, constraintValueText, withConstraintValue } from "./constraintValue";
 import { SketchDocument } from "./document";
 import type { LineEntity } from "./entities";
+import { paramEnv } from "./expr";
 import "./kinds/builtin";
 
 const dist: Constraint = { id: "c1", type: "distance", a: { entityId: "l", point: "a" }, b: { entityId: "l", point: "b" }, value: 10 } as Constraint;
@@ -37,6 +38,25 @@ describe("constraint value editing", () => {
     expect(withConstraintValue(dist, "nope + 1", env)).toHaveProperty("error");
     expect(withConstraintValue(dist, "-3", env)).toHaveProperty("error");
     expect(withConstraintValue(dist, "", env)).toHaveProperty("error");
+  });
+
+  it("turns a held text to a typed direction, half a turn and negative ones included, and follows a variable", () => {
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    bus.execute({ type: "put-param", name: "tilt", expression: "45deg" });
+    bus.execute({ type: "add-entity", entity: { id: "t", type: "text", at: { x: 0, y: 0 }, text: "A", height: 3, rotation: 0 } });
+    bus.execute({ type: "add-constraint", constraint: { id: "r", type: "rotation", entityId: "t", value: 0 } });
+    const turn = (text: string) => {
+      const r = constraintValueCommand(doc.getConstraint("r")!, text, paramEnv(doc.records("params")));
+      if ("error" in r) throw new Error(r.error);
+      bus.execute(r.command);
+      const deg = ((doc.get("t") as { rotation: number }).rotation * 180) / Math.PI;
+      return (Math.round((deg + 720) * 1e6) / 1e6) % 360;
+    };
+    expect([turn("30"), turn("180"), turn("-90"), turn("0"), turn("tilt * 2")]).toEqual([30, 180, 270, 0, 90]);
+    bus.execute({ type: "put-param", name: "tilt", expression: "10deg" });
+    expect(Math.cos((doc.get("t") as { rotation: number }).rotation - Math.PI / 9)).toBeCloseTo(1, 12); // any whole turns apart
+    expect(withConstraintValue(doc.getConstraint("r")!, "nope")).toHaveProperty("error");
   });
 
   it("is one undo step that moves the geometry and comes back", () => {

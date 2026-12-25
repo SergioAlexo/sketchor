@@ -12,6 +12,7 @@ import { CopyTool, MirrorTool, MoveTool, RotateTool, ScaleTool } from "./modifyT
 import { DimTool } from "./dimTools";
 import { LeaderAddTool, LeaderTool } from "./leaderTool";
 import { ArrayPathTool } from "./arrayPathTool";
+import { DatumTool } from "./datumTool";
 import { ToleranceTool } from "./toleranceTool";
 import { WeldTool } from "./weldTool";
 import { CurveTool } from "./curveTool";
@@ -81,6 +82,7 @@ const TOOLS: Partial<Record<ToolId, Tool>> = {
   balloon: new LeaderTool("balloon"),
   leaderadd: new LeaderAddTool(),
   tolerance: new ToleranceTool(),
+  datum: new DatumTool(),
   weld: new WeldTool(),
   eqcurve: new CurveTool(),
   viewport: new ViewportTool(),

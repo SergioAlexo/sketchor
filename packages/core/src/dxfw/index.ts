@@ -5,13 +5,14 @@ import { sortentsText } from "../dxfDrawOrder";
 import { usedClassesText } from "./classes";
 import { explodeDimension, explodeDimensions } from "../dimensions/explode";
 import { dimStyleFor, layoutOf } from "../dimensions/resolve";
+import { dimTextAt } from "../dimensions/layout";
 import { dimensionRecordText, hasDimensionRecord } from "../dimensions/dxfDim";
 import { dimStyleToDxf } from "../dimensions/dxfVars";
 import { toleranceRecordText } from "../dimensions/gdt";
 import { hasLeaderRecord, isPlainLeader, leaderDxfInfo, leaderRecordText, leaderTextPlacement, mleaderRecordText, type LeaderBlockContent, type LeaderDxfInfo } from "../dimensions/dxfLeader";
-import { arrowBlockName } from "../dimensions/dxfVars";
+import { TEXT_STYLE, arrowBlockNames, arrowOnlyBlocks, leaderArrowBlock, namesToHandles, standardArrowBlock } from "../dimensions/dxfVars";
 import { leaderExtras, mleaderStyleObjects } from "../dimensions/dxfLeaderStyle";
-import { DIM_STYLE_PRESETS, DEFAULT_DIM_STYLE, dimStyleOf, dimStyleRecord } from "../dimensions/style";
+import { DIM_STYLE_PRESETS, DEFAULT_DIM_STYLE, dimStyleOf, dimStyleRecord, type DimStyle } from "../dimensions/style";
 import { activeDimHost, styleOnlyHost } from "../dimensions/context";
 import { STANDARD_TEXT_STYLE, type TextStyle } from "../textStyle";
 import type { DimensionEntity, Entity, InsertEntity, PolylineEntity, ViewportEntity } from "../entities";
@@ -483,7 +484,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
         const block = `*D${dimBlocks.length + 1}`;
         dimBlocks.push({ unit, def: { name: block, basePoint: { x: 0, y: 0 }, entities: explodeDimension(e, dimHost), attributeDefs: [], explodable: true, scaleUniformly: false } });
         const lengthy = e.kind !== "angular2l" && e.kind !== "angular3p";
-        const at = layout.text ? layout.text.at : e.defPoints[e.defPoints.length - 1];
+        const at = dimTextAt(layout) ?? e.defPoints[e.defPoints.length - 1];
         dimInfo.set(e.id, { block, style: e.style || "Standard", textAt: { x: at.x * unit, y: at.y * unit }, measure: layout.measure * (lengthy ? unit : 1) });
       } else {
         out.push(...explodeDimensions([e]));
@@ -527,8 +528,20 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
   const allForeign = [...foreign, ...paperForeign.flat(), ...[...blockForeign.values()].flat()].map((f) => f.rec);
   const blockHost = styleOnlyHost(dimHost);
   const inUnits = (d: BlockDefinition, unit: number) => (unit !== 1 ? scaleBlockDefinition(d, unit) : d);
+  /** The style a dimension is written against, for the variables its overrides change. */
+  const baseStyle = (name: string): TableRecord | undefined => {
+    const preset = DIM_STYLE_PRESETS.find((p) => p.name === name);
+    return options.dimStyles?.find((r) => r.name === name) ?? (preset ? dimStyleRecord(preset) : undefined);
+  };
+  // D-03: arrow heads are blocks named by the DIMSTYLEs and overrides, one unit long whatever the file's unit is.
+  const drawnDims = [...entitiesIn, ...(options.layouts ?? []).flatMap((l) => l.entities)].filter((e): e is DimensionEntity => e.type === "dimension");
+  const arrowsUsed = new Set([...(options.dimStyles ?? []).map((r) => dimStyleOf(r)), ...drawnDims.map((e) => dimStyleOf(baseStyle(e.style ?? ""), e.overrides))].flatMap((st) => [...arrowBlockNames(st), ...(st.arrowBlock ? arrowBlockNames({ ...st, arrowBlock: "" }) : [])]));
+  const headsOnly = arrowOnlyBlocks(arrowsUsed, options.blocks ?? [], [...entitiesIn, ...(options.layouts ?? []).flatMap((l) => l.entities)]);
+  /** A style without an arrow block the file cannot give at its true size; the head falls back to the style's kind. */
+  const drawable = (st: DimStyle): DimStyle => (st.arrowBlock && !(scale === 1 ? options.blocks?.some((b) => b.name === st.arrowBlock) : headsOnly.has(st.arrowBlock)) ? { ...st, arrowBlock: "" } : st);
   const blockDefs = [
-    ...[...(options.blocks ?? []), ...dynExport.blocks].map((d) => inUnits(d.entities.some((e) => e.type === "dimension") ? { ...d, entities: explodeDimensions(d.entities, blockHost) } : d, scale)),
+    ...[...arrowsUsed].flatMap((name) => (options.blocks?.some((b) => b.name.toUpperCase() === name.toUpperCase()) ? [] : standardArrowBlock(name) ?? [])),
+    ...[...(options.blocks ?? []), ...dynExport.blocks].map((d) => inUnits(d.entities.some((e) => e.type === "dimension") ? { ...d, entities: explodeDimensions(d.entities, blockHost) } : d, headsOnly.has(d.name) ? 1 : scale)),
     ...dimBlocks.map((d) => inUnits(d.def, d.unit)),
   ];
   const defByName = new Map(blockDefs.map((d) => [d.name, d]));
@@ -563,7 +576,6 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
   }));
   const handleOf = new Map<string, string>();
   // D-05: the MLEADERSTYLEs: one for every style a MULTILEADER uses, and the leader styles the drawing keeps.
-  const drawnDims = [...entitiesIn, ...(options.layouts ?? []).flatMap((l) => l.entities)].filter((e): e is DimensionEntity => e.type === "dimension");
   const extrasOf = (style: string) => leaderExtras(options.dimStyles?.find((r) => r.name === style));
   // A one-line leader is a LEADER, except in a style only MULTILEADERs have (it was one in the file it came from).
   const isMultiLeader = (e: DimensionEntity) => leaderInfo.has(e.id) && (!isPlainLeader(e) || callouts.insertOf.has(e.id) || !!extrasOf(leaderInfo.get(e.id)!.style)?.only);
@@ -573,6 +585,8 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
   const blockHandles = new Map([...plan.blocks].map(([name, b]) => [name.toUpperCase(), b.record] as const));
   const blockHandle = (name: string) => blockHandles.get(name.toUpperCase());
   const fontHandle = (name: string) => (name === "Standard" || options.textStyles?.some((s) => s.name === name) ? textStyleHandle(plan, name) : undefined);
+  /** The record an arrow block or text style named by a DIMSTYLE has. */
+  const nameHandle = (code: number, name: string) => (code === TEXT_STYLE ? fontHandle(name) : blockHandle(name));
   const mleaderDict = mleaderStyles.size > 0 ? next() : "";
   const groups = options.groups ?? [];
   const byId = new Map(groups.map((g) => [g.id, g]));
@@ -604,24 +618,20 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
       id++;
     }
   }
-  /** The style a dimension is written against, for the variables its overrides change. */
-  const baseStyle = (name: string): TableRecord | undefined => {
-    const preset = DIM_STYLE_PRESETS.find((p) => p.name === name);
-    return options.dimStyles?.find((r) => r.name === name) ?? (preset ? dimStyleRecord(preset) : undefined);
-  };
   /**
    * The `ACAD` style-override XDATA of a dimension. Its DIMSTYLE is in the model's file units, so on a sheet measured in other
    * units DIMSCALE brings the sizes over, and DIMLFAC / DIMALTF keep the printed number; the dimension's own `scale` joins DIMSCALE.
    */
   const overrideXdata = (e: DimensionEntity, styleName: string): string => {
     const base = baseStyle(styleName);
+    const own = e.overrides?.arrowBlock ? { ...e.overrides, arrowBlock: drawable(dimStyleOf(base, e.overrides)).arrowBlock } : e.overrides;
     const place = dimPlace.get(e.id) ?? { unit: scale, scale: 1 };
     const k = place.unit / scale;
     const sized = k * place.scale;
-    if (Math.abs(k - 1) < 1e-12 && Math.abs(sized - 1) < 1e-12) return dstyleXdata(base, e.overrides, scale);
+    if (Math.abs(k - 1) < 1e-12 && Math.abs(sized - 1) < 1e-12) return dstyleXdata(base, own, scale, nameHandle);
     const st = dimStyleOf(base, e.overrides);
     const measures = Math.abs(k - 1) >= 1e-12 && dimInfo.has(e.id);
-    return dstyleXdata(base, { ...e.overrides, scale: st.scale * sized, ...(measures ? { lengthFactor: st.lengthFactor / k, altFactor: st.altFactor / k } : {}) }, scale);
+    return dstyleXdata(base, { ...own, scale: st.scale * sized, ...(measures ? { lengthFactor: st.lengthFactor / k, altFactor: st.altFactor / k } : {}) }, scale, nameHandle);
   };
   // H-09: an associative hatch and its boundary objects name each other. Either may be written first, so a reference is a
   // placeholder until every handle is known. Ids inside a block body are local to it: `owner` is part of the key.
@@ -703,7 +713,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
         text = `0\nLEADER\n` + entityHead(h, owner, e) + leaderRecordText(e, info, annotation) + overrideXdata(e, info.style) + entityXdataText(e) + textRecord;
       } else {
         const st = dimStyleFor(e, dimHost);
-        text = `0\nMULTILEADER\n` + entityHead(h, owner, e) + mleaderRecordText(e, info, mleaderStyles.get(info.style)!, blockHandle(arrowBlockName(st.leaderArrow || st.arrow)), fontHandle(st.textStyle), blockContent(e)) + entityXdataText(e);
+        text = `0\nMULTILEADER\n` + entityHead(h, owner, e) + mleaderRecordText(e, info, mleaderStyles.get(info.style)!, blockHandle(leaderArrowBlock(drawable(st))), fontHandle(st.textStyle), blockContent(e)) + entityXdataText(e);
       }
     } else if (e.type === "dimension") {
       const info = dimInfo.get(e.id);
@@ -724,7 +734,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
     const preset = DIM_STYLE_PRESETS.find((p) => p.name === info.style);
     styleRecords.push(preset ? dimStyleRecord(preset) : { ...dimStyleRecord(DEFAULT_DIM_STYLE), name: info.style });
   }
-  const dimStyleVars = styleRecords.filter((r) => !leaderOnly(r.name)).map((r) => ({ name: r.name, vars: dimStyleToDxf(dimStyleOf(r), scale) }));
+  const dimStyleVars = styleRecords.filter((r) => !leaderOnly(r.name)).map((r) => ({ name: r.name, vars: namesToHandles(dimStyleToDxf(drawable(dimStyleOf(r)), scale), nameHandle) }));
   const writeForeign = (list: readonly { rec: ForeignRecord; factor: number }[], owner: string): string => list.map((f) => foreignEntityText(f.rec, next(), owner, f.factor, foreignBlock.get(f.rec))).join("");
   const userBlocks = blockDefinitions2018(blockDefs, plan.blocks, next, write, (d, owner) => writeForeign(blockForeign.get(d.name) ?? [], owner), (block, tag, handle) => attdefHandles.set(`${block}|${tag}`, handle));
 

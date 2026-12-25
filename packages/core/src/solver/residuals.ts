@@ -14,7 +14,6 @@ import {
   length,
   mul,
   scale,
-  sinNum,
   sub,
   variable,
   vsub,
@@ -322,8 +321,10 @@ export function rowsFor(model: SketchModel, c: Constraint): Row[] {
     }
     case "rotation": {
       const r = rotationOf(model, c.entityId);
-      // sin of the misalignment: zero at the target (and its half-turn twin, so the branch nearest the current angle wins), in radians near it.
-      return r ? [row(sinNum(sub(r, konst(c.value))))] : [];
+      if (!r) return [];
+      // The misalignment in radians, less whole turns (a constant): a typed 180 has to turn the text over, not count as already there.
+      const turns = Math.round((r.v - c.value) / (Math.PI * 2));
+      return [row(sub(r, konst(c.value + turns * Math.PI * 2)))];
     }
     case "fix":
       // Handled by freezing the entity's parameters (see model.ts), which

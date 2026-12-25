@@ -322,8 +322,8 @@ export function refreshExpressions(
     if (r.ok && r.value !== e.value) outE.push({ ...e, value: r.value });
   }
   for (const c of constraints) {
-    if ((c.type !== "distance" && c.type !== "radius" && c.type !== "angle") || !c.expression) continue;
-    const r = evaluateValue(c.expression, env, c.type === "angle" ? "angle" : "length");
+    if ((c.type !== "distance" && c.type !== "radius" && c.type !== "angle" && c.type !== "rotation") || !c.expression) continue;
+    const r = evaluateValue(c.expression, env, c.type === "angle" || c.type === "rotation" ? "angle" : "length");
     if (r.ok && r.value !== c.value) outC.push({ ...c, value: r.value });
   }
   return { entities: outE, constraints: outC };

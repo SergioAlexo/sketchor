@@ -6,6 +6,9 @@ import { arcPointAt } from "../geometry";
 import { activeDimHost, type DimHost } from "./context";
 import { layoutDimension, type DimCircle, type DimGeometry, type DimLayout } from "./layout";
 import { dimStyleOf, type DimStyle } from "./style";
+import type { ArrowShape, DrawnDimStyle } from "./arrows";
+import { textStyleOf } from "../textStyle";
+import type { TableRecord } from "../tables";
 
 /**
  * Turns a dimension's stored data plus the (optional) document into the plain
@@ -47,10 +50,36 @@ export function dimStyleFor(e: DimensionEntity, host?: Pick<DimHost, "getRecord"
   return dimStyleOf(rec, e.overrides, e.kind);
 }
 
+let arrowBlockSource: (host: Pick<DimHost, "getRecord">, record: TableRecord) => ArrowShape | null = () => null;
+
+/** Registered by `arrowBlock.ts`, which needs block code this module must not import. */
+export function setArrowBlockSource(fn: typeof arrowBlockSource): void {
+  arrowBlockSource = fn;
+}
+
+/** `st` with the drawing's text style and arrow block looked up. A text style of fixed height sets the height, as DIMTXSTY does. */
+export function drawnDimStyle(st: DimStyle, host?: Pick<DimHost, "getRecord"> | null): DrawnDimStyle {
+  if (!host) return st;
+  const text = st.textStyle ? host.getRecord("textStyles", st.textStyle) : undefined;
+  const block = st.arrowBlock ? host.getRecord("blocks", st.arrowBlock) : undefined;
+  const head = block && arrowBlockSource(host, block);
+  if (!text && !head) return st;
+  const look = textStyleOf(text);
+  return { ...st, ...(text ? { textAspect: look.widthFactor } : {}), ...(look.height > 0 ? { textHeight: look.height } : {}), ...(head ? { arrowHead: head } : {}) };
+}
+
+/** Lays `e` out in style `st`, looked up in `host`. */
+export function layoutInStyle(e: DimensionEntity, st: DimStyle, geo: DimGeometry, host?: Pick<DimHost, "getRecord"> | null): DimLayout {
+  const drawn = drawnDimStyle(st, host);
+  const out = layoutDimension(e, drawn, geo);
+  if (out.text && drawn.textAspect !== undefined) out.textStyle = st.textStyle;
+  return out;
+}
+
 /** Layout of `e` against a host (default: the active document). */
 export function layoutOf(e: DimensionEntity, host: DimHost | null = activeDimHost()): DimLayout {
   const lookup = host ? (id: string) => host.get(id) : undefined;
-  return layoutDimension(host ? withObjectFields(e, host) : e, dimStyleFor(e, host), resolveGeometry(e, lookup));
+  return layoutInStyle(host ? withObjectFields(e, host) : e, dimStyleFor(e, host), resolveGeometry(e, lookup), host);
 }
 
 /** The measured value of `e` right now (mm or radians); NaN if its geometry is degenerate. */
