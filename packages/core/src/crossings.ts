@@ -1,6 +1,7 @@
 import type { EntityId, LineEntity } from "./entities";
 import type { Point } from "./geometry";
 import type { SketchDocument } from "./document";
+import { spaceOf } from "./layouts/types";
 
 /**
  * Finds lines that cross each other mid-span — two edges that intersect at a
@@ -36,12 +37,13 @@ function segmentIntersection(a1: Point, a2: Point, b1: Point, b2: Point): Point 
 }
 
 export function scanForCrossings(doc: SketchDocument): CrossingIssue[] {
-  const lines = doc.all().filter((e): e is LineEntity => e.type === "line");
+  const lines = doc.all().filter((e): e is LineEntity => e.type === "line" && !e.infinite);
   const issues: CrossingIssue[] = [];
   for (let i = 0; i < lines.length; i++) {
     for (let j = i + 1; j < lines.length; j++) {
       const a = lines[i];
       const b = lines[j];
+      if (spaceOf(a) !== spaceOf(b)) continue; // a sheet and the model only share coordinates
       const hit = segmentIntersection(a.a, a.b, b.a, b.b);
       if (hit) issues.push({ id: `crossing:${a.id}:${b.id}`, entityIds: [a.id, b.id], location: hit });
     }

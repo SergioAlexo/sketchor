@@ -201,6 +201,11 @@ are deliberately identical in both themes. `Viewport.tsx`'s and
 `ModelViewport.tsx`'s redraw effects both depend on the resolved theme so a
 switch repaints immediately.
 
+**`sketchor://theme?theme=<id | https URL>`** (TH-05) is the desktop twin of `/app?theme=`. The scheme is declared only in
+`tauri.windows.conf.json` (`plugins.deep-link`): the bundler writes and removes the registry keys, there is no deep-link
+plugin, and the link arrives in argv (`launch_request` in `lib.rs`, also for a second launch). A command line that holds a
+link never opens a file. `theme/themeLink.ts` holds the rules: the user confirms before the switch, the download and the install.
+
 ## Linetypes, lineweight and construction (Z-04)
 
 `dashed: boolean` is gone — split into `linetype?: string` (a name into

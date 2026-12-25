@@ -629,13 +629,13 @@ export function rescanDuplicates(): void {
 export function fixOneDuplicate(issueId: string): void {
   const issue = useApp.getState().duplicateIssues.find((i) => i.id === issueId);
   if (!issue) return;
-  runCommands(fixDuplicate(issue));
+  runCommands(fixDuplicate(doc, issue));
   rescanDuplicates();
 }
 
 /** Fixes every current finding as one undoable step, then re-scans. */
 export function fixAllDuplicatesAction(): void {
-  runCommands(fixAllDuplicates(useApp.getState().duplicateIssues));
+  runCommands(fixAllDuplicates(doc, useApp.getState().duplicateIssues));
   rescanDuplicates();
 }
 
