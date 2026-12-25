@@ -1,14 +1,17 @@
-import type { CircleEntity, EntityId, LineEntity, PointEntity } from "./entities";
+import type { CircleEntity, Entity, EntityId, LineEntity, PointEntity } from "./entities";
 import { dist, type Point } from "./geometry";
 import type { SketchDocument } from "./document";
 import type { Command } from "./commands";
+import { spaceOf } from "./layouts/types";
 
 /**
  * Finds redundant geometry: circles or points stacked on top of each other
  * (the "hole on hole" case — two nearly-identical circles at the same spot,
  * often from an accidental double-paste), and lines that duplicate or
  * partially overlap another line along the same infinite line. Each finding
- * keeps the first entity and offers to delete the rest.
+ * keeps the first entity and offers to delete the rest; a kept line grows to
+ * cover the lines it replaces, so a partial overlap loses no geometry. Model
+ * space and each sheet are looked at separately: they only share coordinates.
  */
 
 export interface DuplicateOptions {
@@ -21,7 +24,7 @@ export const DEFAULT_DUPLICATE_OPTIONS: DuplicateOptions = { tolerance: 0.5 };
 export interface DuplicateIssue {
   id: string;
   kind: "duplicate-circle" | "duplicate-point" | "overlapping-lines";
-  /** Every entity in the redundant group; fixing keeps entityIds[0] and deletes the rest. */
+  /** Every entity in the redundant group; fixing keeps entityIds[0] (see {@link fixDuplicate}) and deletes the rest. */
   entityIds: EntityId[];
   location: Point;
 }
@@ -75,7 +78,7 @@ function scanDuplicateCircles(circles: CircleEntity[], tol: number): DuplicateIs
   const groups = groupsFromPairs(circles.map((c) => c.id), (a, b) => {
     const ca = byId.get(a)!;
     const cb = byId.get(b)!;
-    return dist(ca.center, cb.center) <= tol && Math.abs(ca.radius - cb.radius) <= tol;
+    return spaceOf(ca) === spaceOf(cb) && dist(ca.center, cb.center) <= tol && Math.abs(ca.radius - cb.radius) <= tol;
   });
   return groups.map((ids, i) => ({
     id: `dup-circle:${i}:${ids[0]}`,
@@ -87,7 +90,11 @@ function scanDuplicateCircles(circles: CircleEntity[], tol: number): DuplicateIs
 
 function scanDuplicatePoints(points: PointEntity[], tol: number): DuplicateIssue[] {
   const byId = new Map(points.map((p) => [p.id, p]));
-  const groups = groupsFromPairs(points.map((p) => p.id), (a, b) => dist(byId.get(a)!.p, byId.get(b)!.p) <= tol);
+  const groups = groupsFromPairs(points.map((p) => p.id), (a, b) => {
+    const pa = byId.get(a)!;
+    const pb = byId.get(b)!;
+    return spaceOf(pa) === spaceOf(pb) && dist(pa.p, pb.p) <= tol;
+  });
   return groups.map((ids, i) => ({
     id: `dup-point:${i}:${ids[0]}`,
     kind: "duplicate-point" as const,
@@ -98,6 +105,7 @@ function scanDuplicatePoints(points: PointEntity[], tol: number): DuplicateIssue
 
 /** True if `line2` runs along the same infinite line as `line1` and their spans overlap by more than `tol`. */
 function linesOverlap(line1: LineEntity, line2: LineEntity, tol: number): boolean {
+  if (spaceOf(line1) !== spaceOf(line2)) return false;
   const dx = line1.b.x - line1.a.x;
   const dy = line1.b.y - line1.a.y;
   const len1 = Math.hypot(dx, dy);
@@ -131,7 +139,7 @@ export function scanForDuplicates(doc: SketchDocument, opts: DuplicateOptions = 
   const all = doc.all();
   const circles = all.filter((e): e is CircleEntity => e.type === "circle");
   const points = all.filter((e): e is PointEntity => e.type === "point");
-  const lines = all.filter((e): e is LineEntity => e.type === "line");
+  const lines = all.filter((e): e is LineEntity => e.type === "line" && !e.infinite);
   return [
     ...scanDuplicateCircles(circles, opts.tolerance),
     ...scanDuplicatePoints(points, opts.tolerance),
@@ -150,13 +158,33 @@ export function duplicateIssueLabel(issue: DuplicateIssue): string {
   }
 }
 
-/** Deletes every entity in the group except the first, keeping one copy. */
-export function fixDuplicate(issue: DuplicateIssue): Command[] {
-  const [, ...redundant] = issue.entityIds;
-  return redundant.length ? [{ type: "delete-entities", ids: redundant }] : [];
+/** `keep` lengthened along itself to cover `others`, or null when it already does. */
+function coveringLine(keep: LineEntity, others: LineEntity[]): LineEntity | null {
+  const len = dist(keep.a, keep.b);
+  if (len < 1e-9) return null;
+  const ux = (keep.b.x - keep.a.x) / len;
+  const uy = (keep.b.y - keep.a.y) / len;
+  const along = others.flatMap((l) => [l.a, l.b]).map((p) => (p.x - keep.a.x) * ux + (p.y - keep.a.y) * uy);
+  const from = Math.min(0, ...along);
+  const to = Math.max(len, ...along);
+  if (from > -1e-9 && to < len + 1e-9) return null;
+  const at = (t: number): Point => ({ x: keep.a.x + ux * t, y: keep.a.y + uy * t });
+  return { ...keep, a: from < 0 ? at(from) : keep.a, b: to > len ? at(to) : keep.b };
+}
+
+/** Deletes every entity in the group except the first; a line that is kept first grows to cover the ones it replaces. */
+export function fixDuplicate(doc: SketchDocument, issue: DuplicateIssue): Command[] {
+  const [kept, ...redundant] = issue.entityIds;
+  if (redundant.length === 0) return [];
+  const commands: Command[] = [{ type: "delete-entities", ids: redundant }];
+  const isLine = (e: Entity | undefined): e is LineEntity => e?.type === "line";
+  const keep = doc.get(kept);
+  const longer = issue.kind === "overlapping-lines" && isLine(keep) ? coveringLine(keep, redundant.map((id) => doc.get(id)).filter(isLine)) : null;
+  if (longer) commands.push({ type: "update-entity", entity: longer });
+  return commands;
 }
 
 /** Commands to fix every finding, meant to be wrapped in one `batch` command for a single-step undo. */
-export function fixAllDuplicates(issues: DuplicateIssue[]): Command[] {
-  return issues.flatMap(fixDuplicate);
+export function fixAllDuplicates(doc: SketchDocument, issues: DuplicateIssue[]): Command[] {
+  return issues.flatMap((issue) => fixDuplicate(doc, issue));
 }

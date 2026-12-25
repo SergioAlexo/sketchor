@@ -76,7 +76,7 @@ describe("gripPointRef", () => {
     expect(gripPointRef(c, { point: c.center, kind: "center", index: 0 })).toEqual({ entityId: "c", point: "center" });
   });
 
-  it("only names a polyline's ends, which is all a PointRef can hold today", () => {
+  it("names a polyline's ends and, by number, the vertices between them, so any corner can drag what is tied to it", () => {
     const pl: Entity = {
       id: "p",
       type: "polyline",
@@ -89,6 +89,6 @@ describe("gripPointRef", () => {
     };
     expect(gripPointRef(pl, { point: pl.points[0], kind: "vertex", index: 0 })).toEqual({ entityId: "p", point: "a" });
     expect(gripPointRef(pl, { point: pl.points[2], kind: "vertex", index: 2 })).toEqual({ entityId: "p", point: "b" });
-    expect(gripPointRef(pl, { point: pl.points[1], kind: "vertex", index: 1 })).toBeNull();
+    expect(gripPointRef(pl, { point: pl.points[1], kind: "vertex", index: 1 })).toEqual({ entityId: "p", point: "vertex", index: 1 });
   });
 });

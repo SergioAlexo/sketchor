@@ -1,4 +1,4 @@
-import type { Entity } from "../entities";
+import { ownColor, type Entity } from "../entities";
 import { layoutOf } from "../dimensions/resolve";
 import type { Point } from "../geometry";
 import { insertContents } from "../kinds/insert";
@@ -73,7 +73,7 @@ export function drawEntityTraced(
     return;
   }
   if (e.type === "insert") {
-    const plain = color === (e.color ?? env.ink);
+    const plain = color === (ownColor(e) ?? env.ink);
     for (const part of insertContents(e)) drawEntityTraced(ctx, view, part, plain ? (part.color ?? color) : color, lineWidth, env, f, part.linetype ?? linetypeName, ltscale);
     return;
   }

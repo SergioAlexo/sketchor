@@ -8,7 +8,7 @@
  * PDF, but only through the OS dialog, where the user picks the folder every
  * time — which is exactly what an autosave folder exists to avoid. A PDF
  * library would be tens of thousands of lines for the subset used here: paths,
- * solid fills, and the base-14 Helvetica.
+ * solid fills, gradients, pictures and the base-14 Helvetica.
  *
  * Coordinates: PDF's own origin is bottom-left with Y up. Everything on this
  * class takes **page coordinates in points, Y down from the top-left**, because
@@ -18,6 +18,10 @@
  * Text is Helvetica / Helvetica-Bold, WinAnsi — the two base-14 fonts every
  * reader has built in, so nothing is embedded and the file stays small.
  */
+
+import { channelsOf, filteredRows } from "./eps/png";
+import { embeddableImage, orientationMatrix, type EmbeddableImage } from "./image/codec";
+import { deflate } from "./image/deflate";
 
 /** US Letter, portrait, in points (1/72"). */
 export const PDF_LETTER = { width: 612, height: 792 } as const;
@@ -131,6 +135,32 @@ function literal(text: string): string {
   return "(" + out + ")";
 }
 
+const latin1 = (b: Uint8Array): string => {
+  let s = "";
+  for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192));
+  return s;
+};
+
+/** An image XObject: its dictionary entries and data, with its transparency (`mask`) as a second one. */
+function imageXObject(src: EmbeddableImage): { dict: string; data: string; mask?: { dict: string; data: string } } {
+  const space = (n: number) => `/ColorSpace /${n === 1 ? "DeviceGray" : n === 4 ? "DeviceCMYK" : "DeviceRGB"} /BitsPerComponent 8`;
+  if (src.kind === "jpeg") {
+    const { width, height, components, adobe } = src.info;
+    // Adobe's CMYK JPEGs hold inverted ink.
+    return { dict: `/Width ${width} /Height ${height} ${space(components)} /Filter /DCTDecode${components === 4 && adobe ? " /Decode [1 0 1 0 1 0 1 0]" : ""}`, data: latin1(src.bytes) };
+  }
+  const { width, height, rgba } = src.image;
+  const packed = (n: 1 | 3, px: Uint8Array) => ({
+    dict: `/Width ${width} /Height ${height} ${space(n)} /Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors ${n} /Columns ${width} >>`,
+    data: latin1(deflate(filteredRows(width, height, n, px))),
+  });
+  const n = channelsOf(rgba);
+  if (n !== 4) return packed(n, rgba);
+  const alpha = new Uint8Array(rgba.length);
+  for (let i = 0; i < rgba.length; i += 4) alpha[i] = rgba[i + 3]!;
+  return { ...packed(3, rgba), mask: packed(1, alpha) };
+}
+
 /** The four-bezier approximation of a circle; 0.5523 is the classic magic constant. */
 const KAPPA = 0.5522847498;
 
@@ -149,6 +179,8 @@ export class PdfBuilder {
   private current: string[] = [];
   /** Gradient dictionaries (`/Sh1 << … >>`), shared by every page's resources. */
   private readonly shadings: string[] = [];
+  /** Pictures by their data URI, so one shown many times is stored once; null = unreadable. */
+  private readonly images = new Map<string, { name: string; turn: string; object: ReturnType<typeof imageXObject> } | null>();
 
   constructor(size: PdfPageSize = PDF_LETTER) {
     this.curSize = { width: size.width, height: size.height };
@@ -292,6 +324,24 @@ export class PdfBuilder {
     this.current.push(`q\n${d} W* n\n/${name} sh\nQ`);
   }
 
+  /**
+   * A picture (PNG or JPEG data URI) with its bottom left, bottom right and top left corners at the given page points.
+   * False, and nothing drawn, for a format this writer cannot read.
+   */
+  image(dataUrl: string, bottomLeft: PdfPoint, bottomRight: PdfPoint, topLeft: PdfPoint): boolean {
+    let im = this.images.get(dataUrl);
+    if (im === undefined) {
+      const src = embeddableImage(dataUrl);
+      const o = src?.kind === "jpeg" ? src.info.orientation : 1;
+      im = src && { name: `Im${this.images.size + 1}`, turn: o === 1 ? "" : `${orientationMatrix(o).join(" ")} cm `, object: imageXObject(src) };
+      this.images.set(dataUrl, im);
+    }
+    if (!im) return false;
+    const m = [bottomRight.x - bottomLeft.x, bottomLeft.y - bottomRight.y, topLeft.x - bottomLeft.x, bottomLeft.y - topLeft.y, bottomLeft.x, this.ty(bottomLeft.y)];
+    this.current.push(`q\n${m.map(num).join(" ")} cm ${im.turn}/${im.name} Do\nQ`);
+    return true;
+  }
+
   private ringPath(rings: readonly (readonly PdfPoint[])[]): string {
     const parts: string[] = [];
     for (const ring of rings) {
@@ -331,7 +381,19 @@ export class PdfBuilder {
     const sizes = [...this.pageSizes, this.curSize];
     // Object numbering: 1 Catalog, 2 Pages, 3 Helvetica, 4 Helvetica-Bold,
     // then a Page + Contents pair per page.
+    // The pictures follow, each after its transparency.
     const objects: string[] = [];
+    const streams: string[] = [];
+    const named: string[] = [];
+    for (const im of this.images.values()) {
+      if (!im) continue;
+      const add = (o: { dict: string; data: string }, extra = "") => {
+        streams.push(`<< /Type /XObject /Subtype /Image ${o.dict}${extra} /Length ${o.data.length} >>\nstream\n${o.data}\nendstream`);
+        return 4 + pages.length * 2 + streams.length;
+      };
+      const mask = im.object.mask && add(im.object.mask);
+      named.push(`/${im.name} ${add(im.object, mask ? ` /SMask ${mask} 0 R` : "")} 0 R`);
+    }
     const kids = pages.map((_, i) => `${5 + i * 2} 0 R`).join(" ");
     objects.push(`<< /Type /Catalog /Pages 2 0 R >>`);
     objects.push(`<< /Type /Pages /Count ${pages.length} /Kids [${kids}] >>`);
@@ -340,12 +402,15 @@ export class PdfBuilder {
     pages.forEach((content, i) => {
       objects.push(
         `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(sizes[i].width)} ${num(sizes[i].height)}] ` +
-          `/Resources << /Font << /F1 3 0 R /F2 4 0 R >>${this.shadings.length > 0 ? ` /Shading << ${this.shadings.join(" ")} >>` : ""} >> /Contents ${6 + i * 2} 0 R >>`,
+          `/Resources << /Font << /F1 3 0 R /F2 4 0 R >>${this.shadings.length > 0 ? ` /Shading << ${this.shadings.join(" ")} >>` : ""}${named.length > 0 ? ` /XObject << ${named.join(" ")} >>` : ""} >> /Contents ${6 + i * 2} 0 R >>`,
       );
       objects.push(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
     });
 
-    let out = "%PDF-1.4\n";
+    objects.push(...streams);
+
+    // Pictures are binary data: the comment of high bytes tells transfer programs so.
+    let out = `%PDF-1.4\n${streams.length > 0 ? "%\xe2\xe3\xcf\xd3\n" : ""}`;
     const offsets: number[] = [];
     objects.forEach((body, i) => {
       offsets.push(out.length);

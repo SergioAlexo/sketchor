@@ -1,29 +1,34 @@
 import { customPropertiesHeader, documentCustomProperties } from "../dxfCustomProps";
 import { foreignClassText, foreignEntityText, foreignFactor, foreignObjectsText, type ForeignObjects, type ForeignRecord } from "../foreign";
-import { inDrawOrder } from "../drawOrder";
+import { drawOrderOf, inDrawOrder } from "../drawOrder";
+import { sortentsText } from "../dxfDrawOrder";
+import { usedClassesText } from "./classes";
 import { explodeDimension, explodeDimensions } from "../dimensions/explode";
 import { dimStyleFor, layoutOf } from "../dimensions/resolve";
 import { dimensionRecordText, hasDimensionRecord } from "../dimensions/dxfDim";
 import { dimStyleToDxf } from "../dimensions/dxfVars";
 import { toleranceRecordText } from "../dimensions/gdt";
-import { hasLeaderRecord, isPlainLeader, leaderDxfInfo, leaderRecordText, leaderTextPlacement, mleaderRecordText, type LeaderDxfInfo } from "../dimensions/dxfLeader";
+import { hasLeaderRecord, isPlainLeader, leaderDxfInfo, leaderRecordText, leaderTextPlacement, mleaderRecordText, type LeaderBlockContent, type LeaderDxfInfo } from "../dimensions/dxfLeader";
 import { arrowBlockName } from "../dimensions/dxfVars";
 import { leaderExtras, mleaderStyleObjects } from "../dimensions/dxfLeaderStyle";
 import { DIM_STYLE_PRESETS, DEFAULT_DIM_STYLE, dimStyleOf, dimStyleRecord } from "../dimensions/style";
 import { activeDimHost, styleOnlyHost } from "../dimensions/context";
 import { STANDARD_TEXT_STYLE, type TextStyle } from "../textStyle";
-import type { DimensionEntity, Entity, PolylineEntity, ViewportEntity } from "../entities";
+import type { DimensionEntity, Entity, InsertEntity, PolylineEntity, ViewportEntity } from "../entities";
 import type { LayoutRecord } from "../layouts/types";
 import { layoutObjectText, overallViewportText, paperBlockName, viewportEntityText, type LayoutWritePlan, type ViewportWriteInfo } from "./layouts";
-import { layerOf } from "../entities";
+import { BYBLOCK, layerOf } from "../entities";
 import type { BlockDefinition } from "../blocks/types";
 import { MM_PER_INSUNIT, scaleBlockDefinition, scaleEntityKeepingInserts } from "../dxf";
+import { insertAttribRecords } from "../blocks/attributes";
+import { attributeToDxf } from "../blocks/evaluate";
 import { planDynamicExport } from "../blocks/dynamicExport";
 import { blockDefinitions2018, insertEntity2018, planBlockHandles, type BlockHandles } from "./blocks";
 import { boundsOf } from "../dxf";
 import { BUILTIN_LINETYPES, CONTINUOUS, builtinLinetype } from "../linetypes";
 import { HandleAllocator } from "./handles";
-import { entityDxf2018, entityHead, mtextEntity2018 } from "./entities";
+import { colorBookGroup, withColorNames, entityDxf2018, entityHead, hatchEntity2018, mtextEntity2018 } from "./entities";
+import { HATCH_BACKGROUND_APP, sourceLoops } from "../hatch/hatchDxf";
 import { entityXdataText } from "../sketchorData";
 import { imageRefs } from "../dxfImages";
 import { dstyleXdata } from "../dimensions/dxfOverrides";
@@ -69,6 +74,7 @@ const STANDARD_HANDLES = [
   "standardStyle",
   "acadAppid",
   "sketchorAppid",
+  "hatchAppid",
   "standardDimstyle",
   "modelSpaceBlockRecord",
   "paperSpaceBlockRecord",
@@ -176,14 +182,16 @@ function layerEntry(h: string, owner: string, name: string, rec?: LayerRecord): 
   return (
     symbolRecordHead("LAYER", h, owner, "AcDbLayerTableRecord") +
     `2\n${name}\n70\n${flags}\n62\n${rec && rec.visible === false ? -aci : aci}\n` +
-    (rgb ? `420\n${(rgb[0] << 16) | (rgb[1] << 8) | rgb[2]}\n` : "") +
+    (rgb ? `420\n${(rgb[0] << 16) | (rgb[1] << 8) | rgb[2]}\n` + colorBookGroup(rec!.color!) : "") +
     `6\n${rec?.linetype ?? "Continuous"}\n` +
     (rec?.lineweight !== undefined && rec.lineweight >= 0 ? `370\n${Math.round(rec.lineweight * 100)}\n` : "")
   );
 }
 
-function blockRecordEntry(h: string, owner: string, name: string): string {
-  return symbolRecordHead("BLOCK_RECORD", h, owner, "AcDbBlockTableRecord") + `2\n${name}\n`;
+/** `xdict`: the record's extension dictionary, when something (H-08's draw order) hangs from it. */
+function blockRecordEntry(h: string, owner: string, name: string, xdict?: string): string {
+  const head = symbolRecordHead("BLOCK_RECORD", h, owner, "AcDbBlockTableRecord");
+  return (xdict ? head.replace(`5\n${h}\n`, `5\n${h}\n102\n{ACAD_XDICTIONARY\n360\n${xdict}\n102\n}\n`) : head) + `2\n${name}\n`;
 }
 
 function header(insUnits: number, bounds: { minX: number; minY: number; maxX: number; maxY: number }, seed: string, dimStyle = "Standard", extra = ""): string {
@@ -204,7 +212,8 @@ function header(insUnits: number, bounds: { minX: number; minY: number; maxX: nu
   );
 }
 
-function tablesSection(plan: Plan, layers: string[], blockDefs: readonly BlockDefinition[], textStyles: readonly TextStyle[] = [], dimStyles: readonly { name: string; vars: [number, number | string][] }[] = [], layoutPlans: readonly LayoutWritePlan[] = [], scale = 1, layerRecords?: readonly LayerRecord[]): string {
+function tablesSection(plan: Plan, layers: string[], blockDefs: readonly BlockDefinition[], textStyles: readonly TextStyle[] = [], dimStyles: readonly { name: string; vars: [number, number | string][] }[] = [], layoutPlans: readonly LayoutWritePlan[] = [], scale = 1, layerRecords?: readonly LayerRecord[], xdicts: ReadonlyMap<string, string> = new Map()): string {
+  const blockRecord = (h: string, name: string) => blockRecordEntry(h, plan.h.blockRecordTable, name, xdicts.get(h));
   const { h, layerHandles, linetypeHandles } = plan;
   const layerEntries = layers.map((name) => layerEntry(layerHandles.get(name)!, h.layerTable, name, layerRecords?.find((r) => r.name === name)));
   const ltypeEntries = [...linetypeHandles].map(([name, handle]) => ltypeEntry(handle, h.ltypeTable, name, scale));
@@ -222,16 +231,17 @@ function tablesSection(plan: Plan, layers: string[], blockDefs: readonly BlockDe
     table("APPID", h.appidTable, [
       appidEntry(h.acadAppid, h.appidTable, "ACAD"),
       appidEntry(h.sketchorAppid, h.appidTable, "SKETCHOR"),
+      appidEntry(h.hatchAppid, h.appidTable, HATCH_BACKGROUND_APP),
     ]) +
     table("DIMSTYLE", h.dimstyleTable, [
       dimstyleEntry(h.standardDimstyle, h.dimstyleTable, "Standard", dimStyles.find((d) => d.name === "Standard")?.vars),
       ...dimStyles.filter((d) => d.name !== "Standard").map((d) => dimstyleEntry(plan.alloc.alloc(), h.dimstyleTable, d.name, d.vars)),
     ], `100\nAcDbDimStyleTable\n71\n${dimStyles.length}\n`) +
     table("BLOCK_RECORD", h.blockRecordTable, [
-      blockRecordEntry(h.modelSpaceBlockRecord, h.blockRecordTable, "*Model_Space"),
-      blockRecordEntry(h.paperSpaceBlockRecord, h.blockRecordTable, "*Paper_Space"),
-      ...layoutPlans.filter((l) => l.index > 0).map((l) => blockRecordEntry(l.record, h.blockRecordTable, l.blockName)),
-      ...blockDefs.map((d) => blockRecordEntry(plan.blocks.get(d.name)!.record, h.blockRecordTable, d.name)),
+      blockRecord(h.modelSpaceBlockRecord, "*Model_Space"),
+      blockRecord(h.paperSpaceBlockRecord, "*Paper_Space"),
+      ...layoutPlans.filter((l) => l.index > 0).map((l) => blockRecord(l.record, l.blockName)),
+      ...blockDefs.map((d) => blockRecord(plan.blocks.get(d.name)!.record, d.name)),
     ]) +
     `0\nENDSEC\n`
   );
@@ -288,7 +298,7 @@ function groupObjects(plan: Plan, groups: readonly Group[], flat: (g: Group) => 
   return { dict, objects };
 }
 
-function objectsSection(plan: Plan, groupsPart: { dict: string; objects: string }, data: SketchorDocData | null, mleader: { dict: string; text: string } | null = null, layoutPlans: readonly LayoutWritePlan[] = [], inchUnits = false, foreignObjects: readonly ForeignObjects[] = []): string {
+function objectsSection(plan: Plan, groupsPart: { dict: string; objects: string }, data: SketchorDocData | null, mleader: { dict: string; text: string } | null = null, layoutPlans: readonly LayoutWritePlan[] = [], inchUnits = false, foreignObjects: readonly ForeignObjects[] = [], more = ""): string {
   const { h } = plan;
   const taken = new Set(["ACAD_GROUP", "ACAD_LAYOUT", "ACAD_MLEADERSTYLE", SKETCHOR_DICT_KEY]);
   const kept = foreignObjects
@@ -324,6 +334,7 @@ function objectsSection(plan: Plan, groupsPart: { dict: string; objects: string 
       : layoutObject(h.layout1Layout, h.layoutDict, "Layout1", h.paperSpaceBlockRecord, 1)) +
     groupsPart.objects +
     (mleader?.text ?? "") +
+    more +
     xrecord +
     kept.map((k) => k.text).join("") +
     `0\nENDSEC\n`
@@ -340,6 +351,60 @@ function annotativeData(entities: readonly Entity[]): Pick<BlockExtras, "annotat
     if (e.annoOffsets && Object.keys(e.annoOffsets).length) annoOffsets[e.id] = { ...e.annoOffsets };
   }
   return { ...(Object.keys(annotative).length ? { annotative } : {}), ...(Object.keys(annoOffsets).length ? { annoOffsets } : {}) };
+}
+
+/**
+ * D-05: leaders whose content is an insert beside them: both go into one MULTILEADER. An insert that is an array, or that a
+ * second leader claims too, stays an INSERT.
+ */
+function planCallouts(spaces: readonly (readonly Entity[])[], known: ReadonlySet<string>): { insertOf: Map<string, InsertEntity>; absorbed: Set<string> } {
+  const insertOf = new Map<string, InsertEntity>();
+  const absorbed = new Set<string>();
+  for (const list of spaces) {
+    const leaders = list.filter((e): e is DimensionEntity => e.type === "dimension" && !!e.contentInsert && hasLeaderRecord(e));
+    if (!leaders.length) continue;
+    const byId = new Map(list.map((e) => [e.id, e] as const));
+    for (const l of leaders) {
+      const ins = byId.get(l.contentInsert!);
+      if (ins?.type !== "insert" || absorbed.has(ins.id) || !known.has(ins.block) || (ins.array && (ins.array.cols > 1 || ins.array.rows > 1))) continue;
+      insertOf.set(l.id, ins);
+      absorbed.add(ins.id);
+    }
+  }
+  return { insertOf, absorbed };
+}
+
+const handleRef = (key: string): string => `\u0001${key}\u0001`;
+const HANDLE_REF = /\u0001([^\u0001]*)\u0001/g;
+
+/** Entity types that are one record which can bound a hatch. */
+const BOUNDARY_TYPES = new Set<Entity["type"]>(["line", "circle", "arc", "ellipse", "spline", "polyline", "insert"]);
+
+/**
+ * H-09: the associative hatches whose boundary objects are all written next to them, as handle placeholders:
+ * `sources` = per hatch and loop, its objects (group 330); `reactors` = per object, the hatches to tell when it changes.
+ */
+function planHatchTies(spaces: readonly (readonly [owner: string, list: readonly Entity[]])[], drawn: (e: Entity) => boolean): { sources: Map<string, string[][]>; reactors: Map<string, string[]> } {
+  const sources = new Map<string, string[][]>();
+  const reactors = new Map<string, string[]>();
+  for (const [owner, list] of spaces) {
+    if (!list.some((e) => e.type === "hatch" && e.associative)) continue;
+    const byId = new Map(list.map((e) => [e.id, e] as const));
+    for (const h of list) {
+      if (h.type !== "hatch" || !h.associative || h.boundaryLost || !h.sources?.length) continue;
+      const found = [...new Set(h.sources)].map((id) => byId.get(id));
+      if (!found.every((s): s is Entity => !!s && BOUNDARY_TYPES.has(s.type) && !(s.type === "line" && s.infinite) && drawn(s))) continue;
+      const perLoop: string[][] = h.loops.map(() => []);
+      const loopOf = sourceLoops(h, found);
+      found.forEach((s, i) => {
+        const key = `${owner}|${s.id}`;
+        perLoop[loopOf[i]].push(handleRef(key));
+        reactors.set(key, [...(reactors.get(key) ?? []), handleRef(`${owner}|${h.id}`)]);
+      });
+      sources.set(`${owner}|${h.id}`, perLoop);
+    }
+  }
+  return { sources, reactors };
 }
 
 export interface DxfWriteOptions2018 {
@@ -369,6 +434,8 @@ export interface DxfWriteOptions2018 {
    * Each becomes a LAYOUT object, a `*Paper_Space` block and VIEWPORT entities; `entitiesIn` stays model space.
    */
   layouts?: readonly { layout: LayoutRecord; entities: readonly Entity[] }[];
+  /** X-04: colour-book names by colour (`settings.colorNames`), written as group 430 on whatever has that colour. */
+  colorNames?: Readonly<Record<string, string>>;
   /** L-04: the sheet set's shared attributes (`settings.sheetSet`), carried in the SKETCHOR record. */
   sheetSet?: Record<string, string>;
   /** D-08: the drawing's annotation scale settings, carried in the SKETCHOR record (the entity flags are read off the entities). */
@@ -382,7 +449,7 @@ export interface DxfWriteOptions2018 {
  * modern use and CAM shops reading it don't want the extra data anyway.
  */
 export function entitiesToDxf2018(entitiesIn: Entity[], options: DxfWriteOptions2018 = {}): string {
-  return span("dxf.write", () => entitiesToDxf2018Timed(entitiesIn, options));
+  return span("dxf.write", () => withColorNames(options.colorNames, () => entitiesToDxf2018Timed(entitiesIn, options)));
 }
 
 function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions2018 = {}): string {
@@ -428,6 +495,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
     return out;
   };
   const entities = withDimensionRecords(entitiesIn, scale);
+  const callouts = planCallouts([entitiesIn, ...(options.layouts ?? []).map((l) => l.entities)], new Set((options.blocks ?? []).map((b) => b.name)));
   // L-07: paper is measured in plot units (inches for an inch or foot drawing, else mm) whatever the model is measured in,
   // so paper-space entities are scaled by `paperScale`, not `scale`. A paper insert's own scale makes up the difference,
   // because the block definition it names is written in file units; a paper dimension's DIMSCALE and DIMLFAC do the same
@@ -478,7 +546,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
   const foreignObjects = (options.foreign ?? []).flatMap((f) => (f.objects ? [f.objects] : []));
   const layers = [...new Set([...everyEntity.map((e) => layerOf(e)), ...allForeign.map((f) => f.layer)])];
   if (layers.length === 0) layers.push("0");
-  const linetypes = [...new Set([...everyEntity.map((e) => e.linetype), ...(options.layerRecords ?? []).filter((r) => layers.includes(r.name)).map((r) => r.linetype)].filter((l): l is string => !!l))];
+  const linetypes = [...new Set([...everyEntity.map((e) => e.linetype), ...(options.layerRecords ?? []).filter((r) => layers.includes(r.name)).map((r) => r.linetype)].filter((l): l is string => !!l && l !== BYBLOCK))];
   const bounds = boundsOf(scaled.filter((e) => !(e.type === "line" && e.infinite))) ?? { minX: 0, minY: 0, maxX: 0, maxY: 0 };
 
   const plan = buildPlan(layers, linetypes, blockDefs);
@@ -498,7 +566,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
   const drawnDims = [...entitiesIn, ...(options.layouts ?? []).flatMap((l) => l.entities)].filter((e): e is DimensionEntity => e.type === "dimension");
   const extrasOf = (style: string) => leaderExtras(options.dimStyles?.find((r) => r.name === style));
   // A one-line leader is a LEADER, except in a style only MULTILEADERs have (it was one in the file it came from).
-  const isMultiLeader = (e: DimensionEntity) => leaderInfo.has(e.id) && (!isPlainLeader(e) || !!extrasOf(leaderInfo.get(e.id)!.style)?.only);
+  const isMultiLeader = (e: DimensionEntity) => leaderInfo.has(e.id) && (!isPlainLeader(e) || callouts.insertOf.has(e.id) || !!extrasOf(leaderInfo.get(e.id)!.style)?.only);
   const mleaderStyles = new Map<string, string>();
   for (const name of [...drawnDims.filter(isMultiLeader).map((e) => leaderInfo.get(e.id)!.style), ...(options.dimStyles ?? []).filter((r) => leaderExtras(r)).map((r) => r.name)])
     if (!mleaderStyles.has(name)) mleaderStyles.set(name, next());
@@ -555,11 +623,51 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
     const measures = Math.abs(k - 1) >= 1e-12 && dimInfo.has(e.id);
     return dstyleXdata(base, { ...e.overrides, scale: st.scale * sized, ...(measures ? { lengthFactor: st.lengthFactor / k, altFactor: st.altFactor / k } : {}) }, scale);
   };
+  // H-09: an associative hatch and its boundary objects name each other. Either may be written first, so a reference is a
+  // placeholder until every handle is known. Ids inside a block body are local to it: `owner` is part of the key.
+  const scopedHandles = new Map<string, string>();
+  const hatchTies = planHatchTies(
+    [
+      [plan.h.modelSpaceBlockRecord, scaled],
+      ...paperSheets.map((s, i) => [layoutPlans[i].record, s.entities] as const),
+      ...blockDefs.map((d) => [plan.blocks.get(d.name)!.record, d.entities] as const),
+    ],
+    (e) => e.type !== "insert" || (defByName.has(e.block) && !callouts.absorbed.has(e.id)),
+  );
+  /** What each space and block holds, in file order, with its draw order. */
+  const written = new Map<string, [handle: string, order: number][]>();
+  const blockRecords = new Set([...plan.blocks.values()].map((b) => b.record));
+  const attdefHandles = new Map<string, string>();
+  /** The block content of a leader, from its insert as scaled for the space it is in. */
+  const placedInserts = callouts.absorbed.size ? new Map([...scaled, ...paperAll].flatMap((e) => (callouts.absorbed.has(e.id) && e.type === "insert" ? [[e.id, e] as const] : []))) : new Map<string, InsertEntity>();
+  const blockContent = (e: DimensionEntity): LeaderBlockContent | undefined => {
+    const source = callouts.insertOf.get(e.id);
+    const ins = source && placedInserts.get(source.id);
+    if (!ins) return undefined;
+    const name = dynExport.stateOf(ins)?.name ?? ins.block;
+    const def = defByName.get(name);
+    if (!def) return undefined;
+    return {
+      record: plan.blocks.get(name)!.record,
+      insert: ins,
+      attribs: insertAttribRecords(def, ins).map((a) => ({ handle: attdefHandles.get(`${name}|${a.tag}`)!, width: a.value.length * a.height, value: attributeToDxf(a.value) })),
+    };
+  };
   const write = (e: Entity, owner: string): string => {
+    // Groups name drawing entities only; a block body's ids are its own and may repeat them.
+    const inBlock = blockRecords.has(owner);
+    if (!inBlock && callouts.absorbed.has(e.id)) return ""; // the leader it belongs to carries it
     const h = next();
-    handleOf.set(e.id, h);
+    if (!inBlock) handleOf.set(e.id, h);
+    const key = `${owner}|${e.id}`;
+    scopedHandles.set(key, h);
+    const drawn = written.get(owner);
+    if (drawn) drawn.push([h, drawOrderOf(e)]);
+    else written.set(owner, [[h, drawOrderOf(e)]]);
     let text: string;
-    if (e.type === "insert") {
+    if (e.type === "hatch") {
+      text = hatchEntity2018(e, h, owner, hatchTies.sources.get(key), options.layerRecords?.find((r) => r.name === layerOf(e))?.color);
+    } else if (e.type === "insert") {
       const def = defByName.get(e.block);
       const dyn = dynExport.stateOf(e);
       const uDef = dyn ? defByName.get(dyn.name) : undefined;
@@ -595,7 +703,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
         text = `0\nLEADER\n` + entityHead(h, owner, e) + leaderRecordText(e, info, annotation) + overrideXdata(e, info.style) + entityXdataText(e) + textRecord;
       } else {
         const st = dimStyleFor(e, dimHost);
-        text = `0\nMULTILEADER\n` + entityHead(h, owner, e) + mleaderRecordText(e, info, mleaderStyles.get(info.style)!, blockHandle(arrowBlockName(st.leaderArrow || st.arrow)), fontHandle(st.textStyle)) + entityXdataText(e);
+        text = `0\nMULTILEADER\n` + entityHead(h, owner, e) + mleaderRecordText(e, info, mleaderStyles.get(info.style)!, blockHandle(arrowBlockName(st.leaderArrow || st.arrow)), fontHandle(st.textStyle), blockContent(e)) + entityXdataText(e);
       }
     } else if (e.type === "dimension") {
       const info = dimInfo.get(e.id);
@@ -603,8 +711,8 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
     } else {
       text = entityDxf2018(e, h, owner, next);
     }
-    const reactors = reactorsOf.get(e.id);
-    return reactors && text ? text.replace(`5\n${h}\n`, `5\n${h}\n102\n{ACAD_REACTORS\n${reactors.map((r) => `330\n${r}\n`).join("")}102\n}\n`) : text;
+    const reactors = [...((inBlock ? undefined : reactorsOf.get(e.id)) ?? []), ...(hatchTies.reactors.get(key) ?? [])];
+    return reactors.length && text ? text.replace(`5\n${h}\n`, `5\n${h}\n102\n{ACAD_REACTORS\n${reactors.map((r) => `330\n${r}\n`).join("")}102\n}\n`) : text;
   };
   // D-10: DIMSTYLE records — every record of the table, plus any style a dimension names that the table lacks (a built-in preset's values, else the defaults).
   // A style that exists for leaders only is an MLEADERSTYLE, not a DIMSTYLE, unless something else came to use it.
@@ -618,7 +726,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
   }
   const dimStyleVars = styleRecords.filter((r) => !leaderOnly(r.name)).map((r) => ({ name: r.name, vars: dimStyleToDxf(dimStyleOf(r), scale) }));
   const writeForeign = (list: readonly { rec: ForeignRecord; factor: number }[], owner: string): string => list.map((f) => foreignEntityText(f.rec, next(), owner, f.factor, foreignBlock.get(f.rec))).join("");
-  const userBlocks = blockDefinitions2018(blockDefs, plan.blocks, next, write, (d, owner) => writeForeign(blockForeign.get(d.name) ?? [], owner));
+  const userBlocks = blockDefinitions2018(blockDefs, plan.blocks, next, write, (d, owner) => writeForeign(blockForeign.get(d.name) ?? [], owner), (block, tag, handle) => attdefHandles.set(`${block}|${tag}`, handle));
 
   // Infinite construction lines are drawing aids, not geometry: they stay out of the file (same rule as R12).
   const exported = scaled.filter((e) => !(e.type === "line" && e.infinite));
@@ -631,7 +739,8 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
     if (index === 0) body = body.split("100\nAcDbEntity\n").join("100\nAcDbEntity\n67\n1\n");
     return body;
   });
-  const entitiesTextAll = entitiesText + (layoutBodies[0] ?? "");
+  const resolve = (text: string): string => (hatchTies.sources.size > 0 ? text.replace(HANDLE_REF, (_, key: string) => scopedHandles.get(key) ?? "0") : text);
+  const entitiesTextAll = resolve(entitiesText + (layoutBodies[0] ?? ""));
 
   const groupsPart = groupObjects(plan, groups, (g) => flat(g.id), handleOf, groupHandles);
   const blockExtras: Record<string, BlockExtras> = {};
@@ -661,6 +770,7 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
   }
   const docData: SketchorDocData = { v: 1 };
   if (Object.keys(dimsData).length) docData.dims = dimsData;
+  if (callouts.insertOf.size) docData.callouts = Object.fromEntries([...callouts.insertOf].map(([id, ins]) => [id, { ...ins }]));
   if (styleRecords.length) docData.dimStyles = styleRecords.map((r) => ({ ...r }));
   if (groups.length) docData.groups = [...groups];
   if (options.constraints?.length) docData.constraints = [...options.constraints];
@@ -689,7 +799,9 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
   }
   if (options.sheetSet && Object.keys(options.sheetSet).length) docData.sheetSet = { ...options.sheetSet };
   const hatches: Record<string, string[]> = {};
-  for (const e of entities) if (e.type === "hatch" && e.associative && e.sources?.length) hatches[e.id] = [...e.sources];
+  // Only what the HATCH record itself could not say: a file another program changed must not get a dropped association back.
+  for (const [owner, list] of [[plan.h.modelSpaceBlockRecord, scaled], ...paperSheets.map((s, i) => [layoutPlans[i].record, s.entities] as const)] as const)
+    for (const e of list) if (e.type === "hatch" && e.associative && e.sources?.length && !hatchTies.sources.has(`${owner}|${e.id}`)) hatches[e.id] = [...e.sources];
   if (Object.keys(hatches).length) docData.hatches = hatches;
   const images = imageRefs([...entitiesIn, ...(options.layouts ?? []).flatMap((l) => l.entities)], pictures);
   if (Object.keys(images).length) docData.images = images;
@@ -710,15 +822,24 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
         ),
       }
     : null;
-  const objects = objectsSection(plan, groupsPart, Object.keys(docData).length > 1 ? docData : null, mleader, layoutPlans, paperInch, foreignObjects);
+  // H-08: a space or block somebody arranged (any draw order but the default) gets a SORTENTSTABLE.
+  const xdicts = new Map<string, string>();
+  let sortents = "";
+  for (const [owner, list] of written) {
+    if (!list.some(([, order]) => order !== 0)) continue;
+    const dict = next();
+    xdicts.set(owner, dict);
+    sortents += sortentsText(dict, next(), owner, list.map(([h]) => h));
+  }
+  const objects = objectsSection(plan, groupsPart, Object.keys(docData).length > 1 ? docData : null, mleader, layoutPlans, paperInch, foreignObjects, sortents);
 
   // Tables allocate handles for their extra records, so build them before $HANDSEED is read.
-  const tablesText = tablesSection(plan, layers, blockDefs, options.textStyles, dimStyleVars, layoutPlans, scale, options.layerRecords);
+  const tablesText = tablesSection(plan, layers, blockDefs, options.textStyles, dimStyleVars, layoutPlans, scale, options.layerRecords, xdicts);
   return (
     header(insUnits, bounds, plan.alloc.seed(), options.currentDimStyle || "Standard", customPropertiesHeader(documentCustomProperties(options.params, options.sheetSet))) +
-    `0\nSECTION\n2\nCLASSES\n${[...new Map(allForeign.filter((f) => f.cls).map((f) => [f.type.toUpperCase(), f] as const)).values()].map(foreignClassText).join("")}0\nENDSEC\n` +
+    `0\nSECTION\n2\nCLASSES\n${[...new Map(allForeign.filter((f) => f.cls).map((f) => [f.type.toUpperCase(), f] as const)).values()].map(foreignClassText).join("")}${usedClassesText([tablesText, objects, entitiesTextAll, userBlocks, ...layoutBodies], new Set(allForeign.filter((f) => f.cls).map((f) => f.type.toUpperCase())))}0\nENDSEC\n` +
     tablesText +
-    blocksSection(plan, userBlocks, layoutPlans, layoutBodies) +
+    blocksSection(plan, resolve(userBlocks), layoutPlans, layoutBodies.map(resolve)) +
     `0\nSECTION\n2\nENTITIES\n${entitiesTextAll}0\nENDSEC\n` +
     objects +
     `0\nEOF\n`

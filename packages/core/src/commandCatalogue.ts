@@ -207,6 +207,21 @@ function badEntity(value: Record<string, unknown>, path: string): string | null 
   return null;
 }
 
+const BLOCK_FIELDS: Record<string, Schema> = { basePoint: point, entities: { type: "array", items: entity }, attributeDefs: { type: "array", items: obj } };
+
+/** A block body the evaluator reads without checking: one that lacks a list stops every instance, and the canvas, from drawing. */
+function badBlock(value: Record<string, unknown>, path: string, whole: boolean): string | null {
+  for (const [name, schema] of Object.entries(BLOCK_FIELDS)) {
+    if (value[name] === undefined && !(name in value)) {
+      if (whole) return `${path}.${name} is required`;
+      continue;
+    }
+    const bad = mismatch(value[name], schema, `${path}.${name}`);
+    if (bad) return bad;
+  }
+  return null;
+}
+
 /** Why `value` is not a runnable command (naming the field), or null. Checks shape, not whether the ids exist. */
 export function validateCommand(value: unknown, path = "command"): string | null {
   if (!isObject(value)) return `${path} must be an object`;
@@ -219,6 +234,15 @@ export function validateCommand(value: unknown, path = "command"): string | null
       return `${path}.${name} is required`;
     }
     const bad = mismatch(value[name], schema, `${path}.${name}`);
+    if (bad) return bad;
+  }
+  if (type === "put-table-record") {
+    const record = value.record as Record<string, unknown>;
+    const bad = mismatch(record.name, str, `${path}.record.name`) ?? (value.table === "blocks" ? badBlock(record, `${path}.record`, true) : null);
+    if (bad) return bad;
+  }
+  if (type === "update-block") {
+    const bad = badBlock(value.changes as Record<string, unknown>, `${path}.changes`, false);
     if (bad) return bad;
   }
   if (type === "batch") {

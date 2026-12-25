@@ -80,6 +80,8 @@ export interface DocSettings {
   annotationScales?: string[];
   /** AutoCAD ANNOALLVISIBLE: show annotative objects that do not support the view's scale. Absent = shown in model space, hidden in viewports. */
   annoAllVisible?: boolean;
+  /** X-04: colour-book names ("BOOK$COLOUR", DXF group 430) by the colour they stand for (`#rrggbb`, lower case). */
+  colorNames?: Record<string, string>;
   [key: string]: unknown;
 }
 

@@ -165,10 +165,35 @@
         el.dispatchEvent(new PointerEvent("pointermove", { clientX: r.right - 2, clientY: r.top + 2, bubbles: true }));
         await new Promise((res) => setTimeout(res, 700));
         const t = el.shadowRoot.querySelector("canvas").style.transform;
-        if (!matchMedia("(prefers-reduced-motion: reduce)").matches) assert(/rotateY\((?!0\.000)/.test(t), `canvas transform "${t}"`);
+        if (!matchMedia("(prefers-reduced-motion: reduce)").matches) assert(/rotateY\((?!-?0(\.0+)?deg)/.test(t), `canvas transform "${t}"`);
         const pause = nextEvent(el, "pause"); el.pause(); await pause;
         assert(el.getAttribute("data-state") === "paused", "not paused");
         return t;
+      });
+
+      await check("a floating drawing's layers part by a little, and lie exactly together again at rest", async () => {
+        const el = view({ cache: "off" });
+        await loadInto(el, dxfLayers(), "p.dxf");
+        el.scrollIntoView();
+        await new Promise((res) => setTimeout(res, 300));
+        const c = el.shadowRoot.querySelector("canvas");
+        const pixels = () => c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+        const still = pixels();
+        el.play();
+        const r = el.getBoundingClientRect();
+        el.dispatchEvent(new PointerEvent("pointermove", { clientX: r.right - 2, clientY: r.top + r.height / 2, bubbles: true }));
+        await new Promise((res) => setTimeout(res, 2000));
+        const planes = el.stage.planes?.length ?? 0;
+        if (matchMedia("(prefers-reduced-motion: reduce)").matches) assert(planes === 0, "reduced motion should not part the layers");
+        else assert(planes === 2, `depths: ${planes}`);
+        el.reset();
+        el.pause();
+        await new Promise((res) => setTimeout(res, 1500));
+        const after = pixels();
+        let off = 0;
+        for (let i = 0; i < still.length; i++) if (Math.abs(still[i] - after[i]) > 8) off++;
+        assert(off < still.length * 0.001, `${off} of ${still.length} values differ at rest`);
+        return `${planes} depths`;
       });
 
       await check("motion=draw puts the drawing on screen, then floats", async () => {

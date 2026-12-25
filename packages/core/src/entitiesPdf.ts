@@ -4,7 +4,7 @@ import { inDrawOrder } from "./drawOrder";
 import { blendWithWhite, hatchArt } from "./hatch/render";
 import { isFullEllipse } from "./ellipse";
 import type { ArcEntity, Entity, PolylineEntity } from "./entities";
-import { polylineSegments } from "./entities";
+import { ownColor, polylineSegments } from "./entities";
 import type { Point } from "./geometry";
 import { arcPointAt, arcSweep, bulgeToArc } from "./geometry";
 import { boundsOf } from "./dxf";
@@ -67,7 +67,7 @@ export function drawEntitiesToPdf(
 ): PdfDrawResult {
   const entities = withLoadedFontLettering(explodeDimensions(inDrawOrder(entitiesIn as Entity[])), opts.textStyles);
   const stroke = opts.strokeColor ?? "#111111";
-  const drawable = entities.filter((e) => !(e.type === "line" && e.infinite) && e.type !== "image");
+  const drawable = entities.filter((e) => !(e.type === "line" && e.infinite));
   const fixed = opts.fixed;
   const b = fixed ? null : boundsOf(drawable as Entity[]);
   if (!fixed && !b) return { scale: 1 };
@@ -92,7 +92,7 @@ export function drawEntitiesToPdf(
     const linePattern = "linetype" in e && e.linetype ? builtinLinetype(e.linetype).pattern : [];
     const k = effectiveLtscale(1, e);
     const dash = linePattern.length > 0 ? linePattern.map((v) => Math.max(Math.abs(v) * k * scale, 0.1)) : undefined;
-    return { stroke: e.color ?? stroke, fill, width: opts.widthOf?.(e) ?? width, dash };
+    return { stroke: ownColor(e) ?? stroke, fill, width: opts.widthOf?.(e) ?? width, dash };
   };
 
   /** An arc as a run of short chords — the same tessellation the SVG export uses. */
@@ -137,9 +137,15 @@ export function drawEntitiesToPdf(
       // The baseline start is `at` shifted by the vertical alignment (cap height ~0.7 em) along the text's own up axis.
       const lift = e.valign === "middle" ? -0.35 * e.height : e.valign === "top" ? -0.7 * e.height : 0;
       const p = at({ x: e.at.x - Math.sin(e.rotation) * lift, y: e.at.y + Math.cos(e.rotation) * lift });
-      pdf.text(p.x, p.y, shownText(e.text), { size: e.height * scale, color: e.color ?? stroke, align: e.halign ?? "left", ...(e.rotation ? { rotation: e.rotation } : {}) });
+      pdf.text(p.x, p.y, shownText(e.text), { size: e.height * scale, color: ownColor(e) ?? stroke, align: e.halign ?? "left", ...(e.rotation ? { rotation: e.rotation } : {}) });
     } else if (e.type === "polyline") {
       pdf.polyline(polylinePoints(e), paint, e.closed);
+    } else if (e.type === "image") {
+      const [c, s] = [Math.cos(e.rotation), Math.sin(e.rotation)];
+      const corner = (x: number, y: number) => at({ x: e.insert.x + x * c - y * s, y: e.insert.y + x * s + y * c });
+      const [p, q, r] = [corner(0, 0), corner(e.width, 0), corner(0, e.height)];
+      // A format the writer cannot read (WebP, GIF) leaves its frame, so the place is not silently empty.
+      if (!pdf.image(e.dataUrl, p, q, r)) pdf.polyline([p, q, corner(e.width, e.height), r], { stroke, width: 0.25 }, true);
     } else if (e.type === "hatch") {
       // H-09: PDF here has no transparency, so a transparent hatch is blended toward the white paper instead.
       const art = hatchArt(e);
@@ -162,10 +168,10 @@ export function drawEntitiesToPdf(
           pdf.shade(rings, { kind: "radial", cx: c.x, cy: c.y, r: s.r * scale, fx: f.x, fy: f.y, stops });
         }
       } else if (a.kind === "tint") {
-        if (a.opacity > 0) pdf.rings(rings, { fill: blendWithWhite(e.color ?? stroke, 1 - a.opacity * (1 - t)) });
+        if (a.opacity > 0) pdf.rings(rings, { fill: blendWithWhite(ownColor(e) ?? stroke, 1 - a.opacity * (1 - t)) });
         else pdf.rings(rings, { stroke: paint.stroke, width: paint.width });
       } else {
-        const col = blendWithWhite(e.color ?? stroke, t);
+        const col = blendWithWhite(ownColor(e) ?? stroke, t);
         const flat: number[] = [];
         for (let i = 0; i < a.segments.length; i += 2) {
           const q = at({ x: a.segments[i], y: a.segments[i + 1] });

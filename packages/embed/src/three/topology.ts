@@ -31,6 +31,9 @@ export const EDGE_CURVE = 3;
 /** `EdgeTable.faceA/faceB` when an edge has no second face (a sheet boundary). */
 export const NO_FACE = 0xffffffff;
 
+/** `EdgeTable.part` / `VertexTable.part` of a free curve or point, which belongs to no solid (F-06). */
+export const NO_PART = 0xffffffff;
+
 /* ----------------------------- per-mesh build ----------------------------- */
 
 /**
@@ -323,6 +326,18 @@ export function circleThrough(a: Vec3, b: Vec3, c: Vec3): { center: Vec3; radius
   const offset = scale(add(term1, term2), 1 / (2 * n2));
   const center = add(a, offset);
   return { center, radius: norm(offset), normal: scale(n, 1 / Math.sqrt(n2)) };
+}
+
+/** Length of a fitted chain: exact on a circle or an arc, else the sum of its chords. */
+export function chainLength(pts: Vec3[], fit: { kind: number; center: Vec3; radius: number }): number {
+  let sum = 0;
+  let swept = 0;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const chord = distance(pts[i], pts[i + 1]);
+    sum += chord;
+    if (fit.radius > 0) swept += 2 * Math.asin(Math.min(1, chord / (2 * fit.radius)));
+  }
+  return fit.kind === EDGE_CIRCLE || fit.kind === EDGE_ARC ? swept * fit.radius : sum;
 }
 
 function chainSpan(pts: Vec3[]): number {

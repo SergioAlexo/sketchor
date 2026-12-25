@@ -1,3 +1,4 @@
+import { NO_PART } from "./topology";
 import type { Model3D, Vec3 } from "./types";
 
 /**
@@ -33,12 +34,22 @@ export interface PickOptions {
   maxDepth: number;
 }
 
+/** Where `part` keeps its vertices and segments; `NO_PART` = the free curves and points (F-06). */
+function rangesOf(model: Model3D, part: number): { nodeStart: number; nodeEnd: number; segStart: number; segEnd: number } | null {
+  if (part === NO_PART) {
+    const f = model.free;
+    return f ? { nodeStart: f.nodeStart, nodeEnd: model.nodes.part.length, segStart: f.segStart, segEnd: model.edgeOfSegment.length } : null;
+  }
+  const p = model.parts[part];
+  return p ? { nodeStart: p.nodeStart, nodeEnd: p.nodeStart + p.nodeCount, segStart: p.edgeStart, segEnd: p.edgeStart + p.edgeCount } : null;
+}
+
 /** Nearest vertex of `part` to `cursor`, or null when none is within the aperture. */
 export function pickVertex(model: Model3D, part: number, cursor: { x: number; y: number }, project: Projector, opts: PickOptions): number | null {
-  const p = model.parts[part];
+  const p = rangesOf(model, part);
   if (!p) return null;
   let best: { index: number; d: number } | null = null;
-  for (let i = p.nodeStart; i < p.nodeStart + p.nodeCount; i++) {
+  for (let i = p.nodeStart; i < p.nodeEnd; i++) {
     const s = project([model.nodes.xyz[i * 3], model.nodes.xyz[i * 3 + 1], model.nodes.xyz[i * 3 + 2]]);
     if (!s.visible || s.depth > opts.maxDepth) continue;
     const d = Math.hypot(s.x - cursor.x, s.y - cursor.y);
@@ -49,11 +60,11 @@ export function pickVertex(model: Model3D, part: number, cursor: { x: number; y:
 
 /** Nearest edge of `part` to `cursor` (measured to its projected segments), or null. */
 export function pickEdge(model: Model3D, part: number, cursor: { x: number; y: number }, project: Projector, opts: PickOptions): number | null {
-  const p = model.parts[part];
+  const p = rangesOf(model, part);
   if (!p) return null;
   let best: { index: number; d: number } | null = null;
-  const end = (p.edgeStart + p.edgeCount) * 6;
-  for (let o = p.edgeStart * 6; o < end; o += 6) {
+  const end = p.segEnd * 6;
+  for (let o = p.segStart * 6; o < end; o += 6) {
     // A seam isn't drawn, so it isn't there to click.
     if (model.edgeTable.seam[model.edgeOfSegment[o / 6]]) continue;
     const a = project([model.edges[o], model.edges[o + 1], model.edges[o + 2]]);
@@ -64,9 +75,20 @@ export function pickEdge(model: Model3D, part: number, cursor: { x: number; y: n
     if (cursor.x < Math.min(a.x, b.x) - opts.tolPx || cursor.x > Math.max(a.x, b.x) + opts.tolPx) continue;
     if (cursor.y < Math.min(a.y, b.y) - opts.tolPx || cursor.y > Math.max(a.y, b.y) + opts.tolPx) continue;
     const d = pointToSegment2d(cursor, a, b);
-    if (d <= opts.tolPx && (!best || d < best.d)) best = { index: model.edgeOfSegment[o / 6], d };
+    if (d > opts.tolPx || (best && d >= best.d)) continue;
+    // A free line can run from in front of a solid to behind it: what counts is the depth under the cursor.
+    if (part === NO_PART && depthAt(cursor, a, b) > opts.maxDepth) continue;
+    best = { index: model.edgeOfSegment[o / 6], d };
   }
   return best?.index ?? null;
+}
+
+/** Depth of the segment at the point of it nearest `p` on screen (perspective: 1/depth runs evenly there). */
+function depthAt(p: { x: number; y: number }, a: ScreenPoint, b: ScreenPoint): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const t = Math.min(1, Math.max(0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+  return 1 / ((1 - t) / a.depth + t / b.depth);
 }
 
 export function pointToSegment2d(p: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }): number {

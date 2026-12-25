@@ -22,6 +22,8 @@ export type AppCommandId =
   | "join"
   | "explode"
   | "simplify"
+  | "dogbone"
+  | "tbone"
   | "group"
   | "ungroup"
   | "fit"
@@ -37,6 +39,7 @@ export type AppCommandId =
   | "attEdit"
   | "attExport"
   | "dimStyles"
+  | "assistant"
   | "textStyles"
   | "autoscale"
   | "autoConstrain"
@@ -224,6 +227,8 @@ export const APP_ALIASES: Record<string, AppCommandId> = {
   x: "explode",
   explode: "explode",
   simplify: "simplify",
+  dogbone: "dogbone",
+  tbone: "tbone",
   g: "group",
   group: "group",
   ung: "ungroup",
@@ -250,6 +255,8 @@ export const APP_ALIASES: Record<string, AppCommandId> = {
   autoscale: "autoscale",
   style: "textStyles",
   textstyle: "textStyles",
+  assistant: "assistant",
+  ai: "assistant",
   dimstyle: "dimStyles",
   ddim: "dimStyles",
   dimstyles: "dimStyles",

@@ -1,4 +1,4 @@
-import { entityPoints, textWidth, translated, type Entity } from "@sketchor/core";
+import { entityPoints, kindBounds, textWidth, translated, type Entity } from "@sketchor/core";
 import type { LastNestPlacement } from "./nestReport";
 
 /**
@@ -21,7 +21,10 @@ import type { LastNestPlacement } from "./nestReport";
  *    web gap (orange);
  *  - how many of each part are on sheets now - a drawing that stands for
  *    five identical sheets counts five - against how many were ordered, so a
- *    deleted part shows up as "one more to nest".
+ *    deleted part shows up as "one more to nest";
+ *  - what the drawing has that the nest does not know: a part whose shape was
+ *    edited is measured again, and a shape drawn or pasted onto a sheet is
+ *    flagged, because the report and the exports list only the nest's parts.
  *
  * Nothing here writes to the drawing: the flags are host highlight marks,
  * which never enter the undo history.
@@ -59,7 +62,7 @@ export interface ManualInstance {
   home: number;
 }
 
-export type ManualIssueKind = "overlap" | "off-sheet" | "margin" | "clamp" | "gap" | "reshaped";
+export type ManualIssueKind = "overlap" | "off-sheet" | "margin" | "clamp" | "gap" | "reshaped" | "extra";
 
 export interface ManualIssue {
   instanceId: string;
@@ -81,12 +84,16 @@ export interface PartCount {
 export interface ManualReadResult {
   /** False when no sheet of this layout is in the drawing - another tab is active, or the layout was deleted. */
   found: boolean;
-  /** True when anything differs from the nest as calculated (a part moved, turned, deleted, or taken out of the tray). */
+  /** True when anything differs from the nest as calculated (a part moved, turned, reshaped, deleted, or taken out of the tray). */
   changed: boolean;
   /** Parts that moved, turned, changed sheet or left the tray. */
   moved: number;
   /** Parts no longer on the canvas. */
   deleted: number;
+  /** Parts whose own shape was edited (a hole made larger, a corner pulled). */
+  reshaped: number;
+  /** Shapes on the sheets that no part of the nest owns: they are not cut. */
+  extra: number;
   /** Every placement on every sheet, as the canvas has them now (identical sheets expanded). */
   placements: LastNestPlacement[];
   issues: ManualIssue[];
@@ -95,6 +102,15 @@ export interface ManualReadResult {
   perSheet: { sheet: number; parts: number }[];
   /** Instances in the tray (not on any sheet), by id. */
   inTray: string[];
+}
+
+/** A part measured from its entities as they are now. */
+export interface MeasuredPart {
+  outer: Pt[];
+  holes: Pt[][];
+  area: number;
+  cutLength: number;
+  pierceCount: number;
 }
 
 const EPS = 1e-6;
@@ -122,6 +138,18 @@ function anchors(e: Entity): Pt[] {
   if (e.type === "circle") return [e.center];
   if (e.type === "arc") return [e.center, ...entityPoints(e)];
   return entityPoints(e);
+}
+
+/** Whether two versions of one entity differ in what a move cannot change (radii, bulges, number of points). */
+function resized(a: Entity, b: Entity): boolean {
+  if (a.type !== b.type) return true;
+  if ((a.type === "circle" || a.type === "arc") && Math.abs(a.radius - (b as typeof a).radius) > 1e-3) return true;
+  if (a.type === "polyline") {
+    const q = b as typeof a;
+    // A flipped part has its bulges negated.
+    if (a.points.length !== q.points.length || a.points.some((_, i) => Math.abs(Math.abs(a.bulges?.[i] ?? 0) - Math.abs(q.bulges?.[i] ?? 0)) > 1e-4)) return true;
+  }
+  return anchors(a).length !== anchors(b).length;
 }
 
 /** Least-squares rigid fit (rotation, optional mirror, translation) of `src` onto `dst`, matched by index. */
@@ -294,17 +322,21 @@ const ISSUE_TEXT: Record<ManualIssueKind, string> = {
   clamp: "on the clamp strip",
   gap: "closer than the web gap",
   reshaped: "shape was edited",
+  extra: "added by hand - will not be cut",
 };
 
 /**
  * Reads the layout back from the drawing. `ordered` is how many of each part
- * the job asks for (by part id), for the to-nest / extra counts.
+ * the job asks for (by part id), for the to-nest / extra counts. `drawn` holds
+ * every id this nest put on the canvas; without it nothing is called extra.
+ * `measure` works out a reshaped part from its entities (null = its outline no
+ * longer closes).
  */
 export function readManualNest(
   instances: readonly ManualInstance[],
   sheets: readonly ManualSheet[],
   doc: ReadonlyMap<string, Entity>,
-  opts: { gap: number; ordered: ReadonlyMap<string, { name: string; qty: number }> },
+  opts: { gap: number; ordered: ReadonlyMap<string, { name: string; qty: number }>; drawn?: ReadonlySet<string>; measure?: (entities: Entity[]) => MeasuredPart | null },
 ): ManualReadResult {
   const origins = new Map<number, Pt>();
   for (const s of sheets) {
@@ -315,7 +347,7 @@ export function readManualNest(
   }
   const found = origins.size > 0;
   const issues: ManualIssue[] = [];
-  let moved = 0, deleted = 0;
+  let moved = 0, deleted = 0, reshaped = 0, extra = 0;
 
   interface Now {
     inst: ManualInstance;
@@ -326,6 +358,7 @@ export function readManualNest(
     fit: Rigid;
     /** Moved, turned or flipped by hand, or taken to another sheet / the tray. */
     moved: boolean;
+    measured: MeasuredPart | null;
   }
   const now: Now[] = [];
   for (const inst of instances) {
@@ -346,8 +379,13 @@ export function readManualNest(
     });
     const fit = fitRigid(src, dst);
     const shift = (p: Pt) => applyRigid(fit, { x: p.x + inst.drawnAt.x, y: p.y + inst.drawnAt.y });
-    const outer = inst.outer.map(shift);
-    const canvas: Shape = { outer, holes: inst.holes.map((h) => h.map(shift)), box: bboxOf(outer) };
+    let outer = inst.outer.map(shift);
+    let holes = inst.holes.map((h) => h.map(shift));
+    const size = bboxOf(outer);
+    const edited = drawn.some((e, i) => resized(e, cur[i]!)) || fit.residual > Math.max(0.05, Math.max(1, size.maxX - size.minX, size.maxY - size.minY) * 1e-4);
+    const measured = edited ? (opts.measure?.(cur) ?? null) : null;
+    if (measured) ({ outer, holes } = measured);
+    const canvas: Shape = { outer, holes, box: bboxOf(outer) };
     // The sheet the part's box overlaps most; none = the tray.
     let best: ManualSheet | null = null, bestArea = 0;
     for (const s of sheets) {
@@ -360,12 +398,12 @@ export function readManualNest(
         best = s;
       }
     }
-    const n: Now = { inst, sheet: best, canvas, entities: { outer: outerE as Entity[], holes: holeE as Entity[] }, fit, moved: false };
+    const n: Now = { inst, sheet: best, canvas, entities: { outer: outerE as Entity[], holes: holeE as Entity[] }, fit, moved: false, measured };
     n.moved = best === null ? inst.home !== -1 : best.sheet !== inst.home || !sameSpot(n, origins.get(best.sheet)!);
     if (n.moved) moved++;
     now.push(n);
-    const scale = Math.max(1, n.canvas.box.maxX - n.canvas.box.minX, n.canvas.box.maxY - n.canvas.box.minY);
-    if (fit.residual > Math.max(0.05, scale * 1e-4)) {
+    if (edited) {
+      reshaped++;
       issues.push({ instanceId: inst.id, kind: "reshaped", tone: "warn", outline: outer, at: { x: canvas.box.minX, y: canvas.box.maxY }, label: `#${inst.placement.number} ${ISSUE_TEXT.reshaped}` });
     }
   }
@@ -406,8 +444,23 @@ export function readManualNest(
       }
     }
   }
+  if (opts.drawn) {
+    for (const e of doc.values()) {
+      if (opts.drawn.has(e.id) || e.type === "text" || e.type === "mtext" || e.type === "dimension" || e.type === "point" || e.type === "image" || ("construction" in e && e.construction)) continue;
+      const b = kindBounds(e);
+      if (!b) continue;
+      const on = sheets.some((s) => {
+        const o = origins.get(s.sheet);
+        return !!o && rectsOverlap({ x: o.x, y: o.y, w: s.width, h: s.height }, b);
+      });
+      if (!on) continue;
+      extra++;
+      const outline = [{ x: b.minX, y: b.minY }, { x: b.maxX, y: b.minY }, { x: b.maxX, y: b.maxY }, { x: b.minX, y: b.maxY }];
+      issues.push({ instanceId: `+${e.id}`, kind: "extra", tone: "warn", outline, at: { x: b.minX, y: b.maxY }, label: ISSUE_TEXT.extra });
+    }
+  }
   // An overlap outranks the softer flags on the same part: keep one mark per part, the worst.
-  const rank: Record<ManualIssueKind, number> = { overlap: 0, "off-sheet": 1, clamp: 2, margin: 3, gap: 4, reshaped: 5 };
+  const rank: Record<ManualIssueKind, number> = { overlap: 0, "off-sheet": 1, clamp: 2, margin: 3, gap: 4, reshaped: 5, extra: 6 };
   const worst = new Map<string, ManualIssue>();
   for (const i of issues) {
     const cur = worst.get(i.instanceId);
@@ -448,6 +501,7 @@ export function readManualNest(
           label: { at: { x: cx - textWidth(String(p.number), h) / 2, y: cy - h / 2 }, height: h },
           rotationDeg,
           mirrored,
+          ...(n.measured ? { area: n.measured.area, cut: { cutLength: n.measured.cutLength, pierceCount: n.measured.pierceCount } } : {}),
         });
       });
       placedByPart.set(p.partId, (placedByPart.get(p.partId) ?? 0) + s.indices.length);
@@ -458,9 +512,11 @@ export function readManualNest(
   const counts: PartCount[] = [...opts.ordered].map(([partId, o]) => ({ partId, name: o.name, ordered: o.qty, placed: placedByPart.get(partId) ?? 0 }));
   return {
     found,
-    changed: moved > 0 || deleted > 0,
+    changed: moved > 0 || deleted > 0 || reshaped > 0,
     moved,
     deleted,
+    reshaped,
+    extra,
     placements,
     issues: [...worst.values()],
     counts,
@@ -507,7 +563,7 @@ export function issueMarks(issues: readonly ManualIssue[]): { at: Pt; label: str
 }
 
 /** Keeps an outline under the host's per-mark point cap. */
-function simplifyOutline(pts: readonly Pt[], max = 1500): Pt[] {
+export function simplifyOutline(pts: readonly Pt[], max = 1500): Pt[] {
   if (pts.length <= max) return [...pts];
   const step = pts.length / max;
   const out: Pt[] = [];

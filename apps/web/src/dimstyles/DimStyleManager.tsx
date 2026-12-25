@@ -23,6 +23,7 @@ import {
   type TableRecord,
 } from "@sketchor/core";
 import { bus, doc, useApp } from "../state/store";
+import { DimOverrides } from "./DimOverrides";
 import { useDimStyleUi } from "./dimStyleUi";
 import { useEscape } from "../useEscape";
 import { t } from "../i18n";
@@ -264,6 +265,7 @@ export function DimStyleManager() {
           </div>
           <div className="dimstyle-main">
             <Preview style={effective} />
+            <DimOverrides />
             <div className="dimstyle-scope">
               <span className="shortcuts-desc">{t("dimstyles.edit")}</span>
               {families().map((f) => (

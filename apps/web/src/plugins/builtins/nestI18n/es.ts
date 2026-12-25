@@ -122,7 +122,7 @@ export const ES: NestStrings = {
     fromList: "{size} (de la lista)",
     added: "añadido: {name}",
     sheetOne: "Chapa {n}", sheetRange: "Chapas {list}", sheetOf: "Chapa {n}/{n2} – {rest}",
-    overlaps: "#{n} se solapa con #{n2}", offSheet: "#{n} fuera de la chapa", inMargin: "#{n} en el margen del borde", onClamp: "#{n} en la franja de pinzas", inGap: "#{n} más cerca que la separación", reshaped: "#{n} tiene la forma modificada",
+    overlaps: "#{n} se solapa con #{n2}", offSheet: "#{n} fuera de la chapa", inMargin: "#{n} en el margen del borde", onClamp: "#{n} en la franja de pinzas", inGap: "#{n} más cerca que la separación", reshaped: "#{n} tiene la forma modificada", extraShape: "añadido a mano: no se cortará",
     turnedEnd: "extremos invertidos", turnedUp: "boca abajo", turnedBoth: "extremos invertidos, boca abajo",
     matSs: "Inoxidable", matCs: "Acero al carbono", matPlastic: "Plástico", matPlywood: "Contrachapado", matStone: "Piedra", matQuartz: "Cuarzo",
     barsToGet: "Barras necesarias", piecesK: "Piezas", stockLength: "Longitud de barras", yield: "Rendimiento", drop: "Sobrante (desperdicio)", stockCost: "Coste de barras", sawTime: "Tiempo de sierra", cuts: "Cortes", stockWeight: "Peso de barras", cutPerEnd: "Corte por extremo", cutTime: "Tiempo de corte", beamOn: "Haz encendido", handling: "Manipulación",

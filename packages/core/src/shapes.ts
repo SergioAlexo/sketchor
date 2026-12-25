@@ -223,14 +223,10 @@ export function roundedRect(corners: Point[], radius: number): { points: Point[]
       bulges.push(bulge);
     }
   };
+  // Starts on a straight side, so the outline's own direction is the rectangle's.
   for (let i = 0; i < 4; i++) {
-    const corner = corners[i];
-    add(toward(corner, corners[(i + 3) % 4]), quarter);
-    add(toward(corner, corners[(i + 1) % 4]), 0);
-  }
-  if (dist(points[0], points[points.length - 1]) < 1e-9) {
-    points.pop();
-    bulges.pop();
+    add(toward(corners[i], corners[(i + 1) % 4]), 0);
+    add(toward(corners[(i + 1) % 4], corners[i]), quarter);
   }
   return { points, bulges };
 }

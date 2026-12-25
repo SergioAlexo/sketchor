@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import rhino3dm from "rhino3dm";
 import { buildModel } from "./buildModel";
 import { rhinoToOcct } from "./rhino3dm";
+import { EDGE_ARC, EDGE_CIRCLE, EDGE_CURVE, EDGE_LINE } from "./topology";
 
 /**
  * Real rhino3dm (the same wasm the worker loads) writes a .3dm and the
@@ -61,11 +62,11 @@ describe("rhinoToOcct", () => {
     f.objects().addCircle(new r.Circle(3), null);
     const { result, warnings } = rhinoToOcct(r, f.toByteArray(), "x.3dm");
     expect(result.meshes).toHaveLength(0);
-    expect(result.wires!.length).toBeGreaterThan(0); // the circle is drawn now (F-06)
+    expect(result.curves).toHaveLength(1); // the circle is drawn now (F-06)
     expect(warnings.length).toBeGreaterThan(0);
   });
 
-  it("draws curves and points as wireframe at true size (F-06)", async () => {
+  it("curves and points come in at true size, each measurable as what it is (F-06)", async () => {
     const r = await rh();
     const f = new r.File3dm();
     f.settings().modelUnitSystem = r.UnitSystem.Centimeters;
@@ -74,19 +75,77 @@ describe("rhinoToOcct", () => {
     f.objects().addPoint([0, 0, 5]);
     const { result, warnings } = rhinoToOcct(r, f.toByteArray(), "w.3dm");
     expect(warnings).toEqual([]);
-    expect(result.meshes).toHaveLength(0);
-    const w = result.wires!;
-    expect(w.length % 6).toBe(0);
-    // Line: one segment, exact; circle: sampled; point: a three-segment cross.
-    expect(Array.from(w.subarray(0, 6))).toEqual([0, 0, 0, 100, 0, 0]);
-    expect(w.length / 6).toBeGreaterThan(1 + 16 + 3 - 1);
-    const model = buildModel(result, "w.3dm", "h", "3dm");
-    expect(model.parts).toHaveLength(0);
-    expect(model.wires).toBe(w);
-    expect(model.bounds.max[0]).toBeCloseTo(100, 4); // cm -> mm
-    expect(model.bounds.max[2]).toBeGreaterThan(50); // the point's cross reaches above z = 5 cm
-    const radius = Math.max(...Array.from(w).filter((_, i) => i % 3 === 1));
-    expect(radius).toBeGreaterThanOrEqual(29.9); // the 3 cm circle
+    const m = buildModel(result, "w.3dm", "h", "3dm");
+    expect(m.parts).toHaveLength(0);
+    expect(m.bounds.max[0]).toBeCloseTo(100, 4); // cm -> mm
+    expect(m.bounds.max[2]).toBeCloseTo(50, 4);
+    expect(Array.from(m.edgeTable.kind)).toEqual([EDGE_LINE, EDGE_CIRCLE]);
+    expect(m.edgeTable.length[0]).toBeCloseTo(100, 4);
+    expect(m.edgeTable.radius[1]).toBeCloseTo(30, 3);
+    expect(m.edgeTable.length[1]).toBeCloseTo(2 * Math.PI * 30, 2); // the circle's length, not its chords'
+    expect(m.free).toMatchObject({ edgeStart: 0, nodeStart: 0, pointCount: 1 });
+    expect(Array.from(m.nodes.xyz.subarray(0, 3))).toEqual([0, 0, 50]);
+  });
+
+  it("takes a profile apart into its lines and arcs; a dense polyline stays one curve", async () => {
+    const r = await rh();
+    const f = new r.File3dm();
+    const pc = new r.PolyCurve();
+    pc.appendSegment(new r.LineCurve([15, 0, 0], [5, 0, 0]));
+    pc.appendArc(new r.Arc(new r.Circle(5), Math.PI / 2));
+    pc.appendSegment(new r.LineCurve([0, 5, 0], [0, 20, 0]));
+    f.objects().addCurve(pc, null);
+    const rect = new r.Polyline(5);
+    for (const [x, y] of [[0, 0], [40, 0], [40, 30], [0, 30], [0, 0]]) rect.add(x, y, 9);
+    f.objects().addPolyline(rect, null);
+    const scan = new r.Polyline(400);
+    for (let i = 0; i < 400; i++) scan.add(i, Math.sin(i), 0);
+    f.objects().addPolyline(scan, null);
+    const { result } = rhinoToOcct(r, f.toByteArray(), "p.3dm");
+    const m = buildModel(result, "p.3dm", "h", "3dm");
+    const L = EDGE_LINE;
+    expect(Array.from(m.edgeTable.kind)).toEqual([L, EDGE_ARC, L, L, L, L, L, EDGE_CURVE]);
+    expect(m.edgeTable.radius[1]).toBeCloseTo(5, 4);
+    expect(m.edgeTable.length[1]).toBeCloseTo((5 * Math.PI) / 2, 4);
+    expect(Array.from(m.edgeTable.length.subarray(3, 7))).toEqual([40, 30, 40, 30]);
+    expect(m.edgeTable.segCount[7]).toBe(399);
+  });
+
+  it("shows a SubD as its refined control net and says it is approximate; one that will not refine is counted (fake module: rhino3dm cannot author a SubD)", () => {
+    const val = (value: number) => ({ value });
+    const run = (refines: boolean) => {
+      let level = 0;
+      const subd = {
+        objectType: val(262144),
+        subdivide: (n: number) => {
+          if (refines) level = n;
+          return refines;
+        },
+      };
+      const net = () => ({
+        vertices: () => ({ count: 4, get: (i: number) => [[0, 0, level], [10, 0, level], [10, 10, level], [0, 10, level]][i] }),
+        faces: () => ({ count: 1, get: () => [0, 1, 2, 3] }),
+      });
+      const fake = {
+        File3dm: {
+          fromByteArray: () => ({
+            settings: () => ({ modelUnitSystem: val(2) }),
+            objects: () => ({ count: 1, get: () => ({ geometry: () => subd, attributes: () => ({ name: "S", visible: true }) }) }),
+          }),
+        },
+        Mesh: { createFromSubDControlNet: net },
+        MeshType: { Any: val(4) },
+        ObjectType: { Brep: val(16), Mesh: val(32), Extrusion: val(1073741824), SubD: val(262144) },
+        UnitSystem: { Millimeters: val(2) },
+      };
+      return rhinoToOcct(fake, new Uint8Array(1), "s.3dm");
+    };
+    const ok = run(true);
+    expect(buildModel(ok.result, "s.3dm", "h", "3dm").bounds.max[2]).toBe(3); // the net was taken after refining
+    expect(ok.warnings.join()).toMatch(/SubD.*approximate/);
+    const bad = run(false);
+    expect(bad.result.meshes).toHaveLength(0);
+    expect(bad.warnings).toHaveLength(1);
   });
 
   it("an empty file gives an empty result, and garbage bytes never hang", async () => {

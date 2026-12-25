@@ -36,6 +36,16 @@ Named parameters are `param name = expression` lines
 (`sketchParams.ts`; code with no `param` line leaves them alone);
 `constraint`/`dim` keywords are still reserved.
 
+## Assistant (`packages/core/src/assistant/`, `apps/web/src/assistant/`)
+
+The model's tools (`tools.ts`) act on a scratch copy; the outcome is one `Proposal` (`proposal.ts`), always rebuilt by
+replaying *all* its commands as one batch, so preview and Accept solve alike. `acceptProposal` replays it on the current
+document and refuses unless the diff equals the previewed one. A scratch `CommandBus` claims the active block/dim/linetype
+slots: wrap such work in `withActiveDocument`. No tool may reach outside the document, and a `dataUrl` from the model is
+refused (the canvas would fetch it). Wire history is append-only (the API binds thinking blocks to it); a turn that does not
+finish is rolled back whole (`turn.ts`, `conversations.ts`). The API key lives only in `apiKey.ts` (closure, optionally
+localStorage): never put it in a store, IndexedDB (plugin workers share the origin), an error or metrics.
+
 ## Entity kinds (`packages/core/src/kinds/`)
 
 Every entity `type` is one registered `EntityKind` (Z-01). Generic code — bounds,
@@ -74,6 +84,16 @@ D-06: GD&T feature control frames are `DimensionEntity` kind `tolerance` (`defPo
 Every entity may carry `drawOrder` (absent = 0, lower paints first, ties in document order). Anything new that
 paints or writes a list of entities must sort it with `inDrawOrder` (or group with `layerRuns` when it groups by
 layer), and anything picking at a point should prefer the higher one.
+
+## Drawing big drawings fast (`packages/core/src/render2d/`)
+
+`displayListOf(doc, space, anno)` (order, colours, linetypes, bounds, a block instance's plain parts) is rebuilt only when `doc.revision` changes; a
+new thing that affects how an entity looks must bump the revision or be read per frame. `StrokeBatcher` shares one path between
+entities that look alike without changing what paints over what (`PaintGrid`); anything that is not a plain stroke goes through
+`other(bounds, draw)`. The opt-in "GPU drawing (experimental)" (`apps/web/src/viewport/gpu/`, off by default, switch in the update popover)
+draws `strokeBuffers.ts` data with WebGPU in stages between which the canvas draws its entities; the layer is copied into the one 2D
+canvas, so `render()` stays the interface, and any failure falls back to the canvas. `STROKE_WORDS`/flags are mirrored in `strokes.wgsl.ts`.
+Change how strokes look in both. Measure with `apps/web/bench-render.html` (never `getImageData` the measured canvas: Chromium moves it to the CPU).
 
 ## MTEXT (`packages/core/src/mtext/`, plan D-04)
 
@@ -184,6 +204,16 @@ records land in the `foreign` table and are re-emitted by the AC1032 writer
 (only when the output unit equals the source's). Binary DXF is converted to
 ASCII text in `dxfBinary.ts` before parsing.
 
+**Handles that point at other records.** `dxfw/index.ts` writes `handleRef(...)` placeholders where a record names one
+that has no handle yet (hatch 330 sources, SORTENTSTABLE rows) and `resolve` fills them last; `dxfw/golden.test.ts` fails
+on a duplicate handle or a pointer to nothing. Any new entity field holding another entity's id must join
+`rewireReferences` (`clipboard.ts`), or a copy stays tied to the original. A leader's `contentInsert` is the insert it
+shows: both are written as one MULTILEADER with block content and read back as two entities. Colour `BYBLOCK` is legal
+only inside a block definition: draw with `ownColor`/`resolveColor`, never `e.color` alone. Colour-book names (group 430)
+are `settings.colorNames`, keyed by hex. `ViewportEntity.twist` is kept for the file and warned about, never drawn.
+Tables stay a block (no ACAD_TABLE is written): ezdxf's auditor accepts even a nonsense record, so nothing here can vouch
+for one.
+
 ## Theming
 
 `packages/core/src/theme.ts`'s `ThemeTokens` (`ui`/`canvas`/`model3d`/`code`)
@@ -200,6 +230,11 @@ is baked into its mesh at import time and isn't re-themed — `model3d` tokens
 are deliberately identical in both themes. `Viewport.tsx`'s and
 `ModelViewport.tsx`'s redraw effects both depend on the resolved theme so a
 switch repaints immediately.
+
+**`sketchor://theme?theme=<id | https URL>`** (TH-05) is the desktop twin of `/app?theme=`. The scheme is declared only in
+`tauri.windows.conf.json` (`plugins.deep-link`): the bundler writes and removes the registry keys, there is no deep-link
+plugin, and the link arrives in argv (`launch_request` in `lib.rs`, also for a second launch). A command line that holds a
+link never opens a file. `theme/themeLink.ts` holds the rules: the user confirms before the switch, the download and the install.
 
 ## Linetypes, lineweight and construction (Z-04)
 
@@ -286,7 +321,9 @@ preview becomes an image entity; PDF-based `.ai` → a message, no crash).
 `apps/web/src/io/epsImport.ts` reads files in **ranges** (`RangeReader`; Rust
 `read_file_range`) — never `arrayBuffer()` a whole EPS: Photoshop ones reach
 260 MB. Real customer files are never copied into the repo; tests use inline
-synthetic fixtures (`eps.test.ts`). `export.ts` writes EPS (`entitiesToEps`, and `entitiesToEpsFile` with an optional DOS header + TIFF preview): geometry is translated to the lower-left corner and `%%SketchorOrigin x y mm` carries the offset so the importer restores absolute positions — `export.test.ts` pins the 0.001 mm round trip; keep it green when touching either side.
+synthetic fixtures (`eps.test.ts`). `export.ts` writes EPS (`entitiesToEps`, and `entitiesToEpsFile` with an optional DOS header + TIFF preview): geometry is translated to the lower-left corner and `%%SketchorOrigin x y mm` carries the offset so the importer restores absolute positions — `export.test.ts` pins the 0.001 mm round trip; keep it green when touching either side. It also writes hatch lines, gradients (`shfill`) and pictures.
+
+**Pictures and embedded fonts (shared by EPS and PDF).** `packages/core/src/image/` decodes and re-encodes raster data (JPEG bytes pass through, everything else becomes a compressed PNG; `place.ts` turns a matrix into an image entity) under one pixel budget per file. `type1.ts`, `cff.ts` and `ttf.ts` read embedded fonts; `eps/glyphs.ts` turns glyph outlines into entities. EPS text in an embedded font becomes outlines, else stays TEXT; PDF text becomes outlines *only* when it has no Unicode mapping. Font and PDF fixtures are built by `testFonts.ts` and `pdf/testPdf.ts` - never commit a real font.
 
 ## PDF import (`packages/core/src/pdf/`, plan F-08)
 
@@ -298,15 +335,16 @@ hybrid `/XRefStm`, object streams, filters Flate/LZW/ASCIIHex/ASCII85/RunLength
 with PNG/TIFF predictors, page tree with inheritance, and a **linear rebuild
 scan** when the xref is wrong or missing), `inflate.ts` (own *synchronous*
 DEFLATE, output-capped — `DecompressionStream` is async-only), `font.ts`
-(ToUnicode CMaps, `/Differences`, `/Widths`/`/W` advances; no glyph outlines),
+(ToUnicode CMaps, `/Differences`, `/Widths`/`/W` advances; `GlyphDrawer` = outlines as a fallback),
 `interp.ts` (content-stream interpreter). Painting goes through `eps/paint.ts`
 exactly like the EPS importer (polyline / exact cubic spline / circle / solid
 hatch; B = one entity carrying fill + stroke; black stays automatic). Form
 XObjects recurse (depth + cycle guard); optional-content groups (`/OC … BDC`,
 `/OCProperties /OFF`) name the layer and hidden ones are skipped; text becomes
-one TEXT entity per `Tj`/`TJ` (composite fonts without ToUnicode are skipped
-with a warning). Not imported (counted in `warnings`): raster images,
-shadings, pattern fills, clip *effects* (cropping clips are reported only).
+one TEXT entity per `Tj`/`TJ` (composite fonts without ToUnicode fall back
+to glyph outlines when the font is embedded, else a warning). Pictures become image
+entities; tiling patterns become the nearest hatch line families (`tiling.ts`) or an
+average colour. Not imported (counted in `warnings`): JPX/CCITT/JBIG2 pictures.
 Encrypted files return `error` ("password-protected…") — never decrypted. It
 never throws: failures come back as `result.error` (also in `warnings`).
 Hostile input terminates: op budget (20 M), entity cap, q-depth 256, Form depth
@@ -475,8 +513,10 @@ Mesh files carry no unit (mm assumed; glTF is metres, 3MF has a `unit`).
 lazy-imported in the worker; wasm via `?url`): Brep faces use Rhino's stored
 render meshes (one `brep_faces` range per face; a Brep saved without render
 meshes is skipped with a warning because rhino3dm has no mesher), meshes and
-extrusions go through `segmentMesh`, units scale to mm. Curves/points/blocks/
-SubD are counted and not drawn.
+extrusions go through `segmentMesh`, units scale to mm. Curves and
+points are *free geometry* (`Model3D.free`): they sit at the end of `edges`/`edgeTable`/`nodes` with part `NO_PART`, so
+measuring, highlighting, `reorientModel`, `scaleModel` and View to 2D treat them as ordinary edges - code that
+indexes `model.parts[...]` with `partOf()` must check for `NO_PART`. A SubD is its refined control net (approximate).
 
 **2D from 3D (F-07).** `packages/core/src/projection/outline.ts` is the pure
 part: `planeBasis` (right-handed, `u x v = n`), `projectEdge` (lines, exact
@@ -529,7 +569,7 @@ Chromium only (`showDirectoryPicker`); the controls are simply absent
 where the API isn't there, and printing behaves as before.
 
 **The PDF is written here, not by the OS dialog** (`packages/core/src/pdf.ts`,
-`entitiesPdf.ts`): a hand-rolled PDF 1.4 writer — paths, solid fills and the
+`entitiesPdf.ts`): a hand-rolled PDF 1.4 writer — paths, solid fills, JPEG/PNG pictures (`PdfBuilder.image`) and the
 base-14 Helvetica, no dependency — because `window.print()` can only reach a
 PDF through the dialog, where the user picks the folder every time, which is
 the whole thing autosave exists to avoid. `PdfBuilder` takes page points with
@@ -552,6 +592,14 @@ lettering is light (`DEFAULT_ANNOTATION_COLOR`) because the workspace is
 dark, and the panel lets the user change it — as it does each drop's colour,
 which defaults to the Okabe–Ito set (distinct for colour-blind readers and
 in grayscale).
+
+**Sheet Nesting reads its layout tab back.** `readManualNest` (`plugins/builtins/nestManual.ts`) compares the layout
+tab with the nest on every edit; report, sheet DXFs, G-code and toolpaths all go through `currentNest()`, never the raw
+`lastNest`. The plugin has one highlight set (`showMarks`): flags on the layout tab, job parts (tone `info`) elsewhere.
+
+## Interface languages (`apps/web/src/i18n/`, plan UX-01)
+
+UI text is `t("id")` with the same ids in `locales/{en,uk,es}.json`; `hardcoded.test.ts` fails on English typed into a component. `@sketchor/core` and the plugins always write English, and only the screen translates it: `coreText(english)` looks up `core.*` (fixed text) and `corev.*` (patterns with values, `{Name}` = itself translated), so rewording a core message means rewording its entry (`coreText.test.ts` finds the forgotten ones). Never parse, compare or store a translated string. Plugin panels get the app's language as `window.sketchorLocale` + a `sketchorlocale` event (`plugins/host/panelLocale.ts`); the planners' and Sheet Nesting's tables (`plugins/builtins/plannerI18n/`, `nestI18n/`) use the shared matcher `panelTranslate.ts`. Drawings, reports, PDFs and file names stay English.
 
 ## Tools (`apps/web/src/tools/`)
 
@@ -612,6 +660,13 @@ exports only `solveSketch` so the engine stays replaceable.
 **Rigid groups** (SK-08): a `rigid` constraint gives its members three shared unknowns (`model.ts` `RigidGroup`)
 instead of their own, so no solver code elsewhere knows about them; `rigidCarry.ts` (bus middleware, before the
 solve) carries members a command left behind when another was moved or turned.
+
+**Rounded corners** (SK-15): a `radius` constraint on a *polyline* holds all its arc legs at that radius and tangent
+to their neighbours (`roundedCorners.ts`, rows in `residuals.ts`); bulges never change in a solve.
+
+**Patterns on variables** (T-46): `ArrayRecord.expressions` keeps the text of a count/spacing/sweep
+(`patternExpressions.ts`); the bus re-spaces the array inside `put-param`/`delete-param` (`followPatternParams`).
+Anything the bus *adds* there needs a repeatable id, because redo runs it again.
 
 **Creating them** (T-41) is selection-driven, as in Onshape: select the
 geometry, then press the constraint. `constraintBuilder.ts` (pure, tested)

@@ -13,6 +13,7 @@ import { previewGenerator, registerContributions, runGenerator, unregisterContri
 import { removePluginUi } from "./host/uiManager";
 import { satisfiesHostApi } from "./host/engine";
 import { listInstalled } from "./host/pluginStore";
+import { migratePluginStorage } from "./host/pluginStorage";
 import { BUILTIN_MANIFESTS } from "./builtins/manifests";
 
 /**
@@ -53,6 +54,9 @@ export async function loadPlugin(opts: LoadOptions): Promise<void> {
       `Plugin "${manifest.id}" needs Sketchor plugin API ${engine}, but this host provides ${HOST_API_VERSION}`,
     );
   }
+
+  // Before any plugin code runs; does nothing after the first time.
+  migratePluginStorage([...BUILTIN_MANIFESTS, ...listInstalled().map((p) => p.manifest)].map((m) => m.id));
 
   stopPlugin(manifest.id);
   const granted: GrantedCapabilities = new Set(opts.permissions ?? manifest.permissions ?? []);

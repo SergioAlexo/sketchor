@@ -29,7 +29,7 @@ Units are millimetres, Y points up, angles are radians.
 The drawing changes only through commands (see list_commands) or sketch code (get_code / apply_code).
 Sketch code has one entity per line, for example:
   line L1 from (0, 0) to (100, 0)
-  circle C1 center (50, 25) radius 10
+  circle C1 at (50, 25) r 10
 Read get_code first: apply_code replaces the drawing's entities with what the code says, so keep the lines you want.
 To constrain, add the entities, then add-constraint naming their ids (inspect lists them); the solver moves the geometry.
 A constraint looks like {"id": "k1", "type": "horizontal", "entityId": "..."}.`;

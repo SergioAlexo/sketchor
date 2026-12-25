@@ -1,28 +1,22 @@
 # Testing plan
 
-A survey of what Sketchor's test suite covers today, what it doesn't, and the
-test cases worth writing — ordered by how much a regression there would cost.
+What Sketchor's test suite covers, what it doesn't, and why each part is worth
+testing, ordered by how much a regression there would cost.
 
 ## Where things stand
 
-`npm test` runs vitest over `packages/**/*.test.ts` and `apps/web/src/**/*.test.ts`
-(`vitest.config.mts` aliases `@sketchor/core` and `@sketchor/plugin-sdk` to their
-TypeScript sources, so tests exercise the same code the app builds).
+`npm test` runs vitest over `packages/**/*.test.ts`, `apps/web/src/**/*.test.ts`
+and `apps/site/src/**/*.test.ts` (`vitest.config.mts` aliases `@sketchor/core`,
+`@sketchor/plugin-sdk` and `@sketchor/embed/three` to their TypeScript sources,
+so tests exercise the same code the app builds). The environment is `node`; a
+file that needs `DOMParser`, `localStorage` or a window opts into jsdom with a
+`// @vitest-environment jsdom` docblock. The Rust crates under `native/` and the
+Tauri shell have their own `cargo test`.
 
-Coverage is lopsided. Everything tested up to now is plugin-marketplace or
-plugin-package code — manifest, signing, capabilityGuard, engine, pluginStore,
-G-code parse, truck nesting — plus `pattern.ts`. The architectural core
-(`SketchDocument`, `CommandBus`, `entities`, `sketchtext`, DXF/SVG import and
-export, and every analysis module) had **zero** tests, and that is ~4,000 lines of
-pure, framework-free, node-testable TypeScript.
-
-Tiers 1–3 run on the plain `node` environment with one exception: `parseSvgText`
-uses the browser's `DOMParser`, so `svg.test.ts` opts into jsdom with a
-`// @vitest-environment jsdom` docblock (jsdom is a root devDependency; nothing
-else in the suite needs it).
-
-**Status:** Tiers 1 and 2 are implemented — `commands`, `document`, `entities`,
-`sketchtext`, `dxf`, `dxfExport`, `svg`. Tiers 3–5 are still open.
+**Status (2026-12-24):** Tiers 1 to 5 are implemented. What is still untested is
+listed under "Still open" at the end. This document explains the older core
+modules; newer features (blocks, hatching, dimensions, layouts, EPS, PDF, 3D)
+keep their reasons in the docblock of their own test files.
 
 ### Defects these tests found
 
@@ -37,6 +31,19 @@ else in the suite needs it).
   included) write an explicit line back to the start *and* a `Z`, so the
   importer's single trailing-point trim left one behind, giving the shape a
   zero-length closing segment. It now drops every trailing duplicate (Tier 2).
+- **"Fix all" in Heal undid its own work.** Every fix was worked out on the
+  original drawing, so a line with a gap at both ends kept only the last one,
+  two T-junctions on one line left it in the drawing twice, and collinear lines
+  lying on top of each other were "joined" into nothing. Joined and split lines
+  also lost their colour and linetype. Each fix now starts from what the
+  earlier ones left (Tier 3).
+- **"Remove duplicates" cut off partial overlaps.** Of two lines sharing a
+  stretch, one was deleted whole. The kept line now grows to cover both (Tier 3).
+- **Heal, duplicates and crossings compared sheets with the model** and took
+  endless construction lines for edges (Tier 3).
+- **One absurd coordinate blanked a DXF thumbnail** (`1e999` or `inf` in a single
+  line), and a drawing without width or height sat in the corner (Tier 5).
+- **`themeTarget` threw** on a theme address whose file name is not valid UTF-8.
 
 ---
 
@@ -219,91 +226,59 @@ round-trip tests assert against that bound rather than a fixed epsilon.
 
 ---
 
-## Tier 3 — Analysis and geometry (medium-high, cheapest to write)
+## Tier 3 — Analysis and geometry — DONE
 
-### `geometry.test.ts`
-`closestPointOnSegment` on a zero-length segment; `distToSegment` past both ends;
-`shortestTurn`/`reduceToHalfTurn` at their inclusive boundaries (+/-pi, +/-pi/2);
-`arcSweep` with equal start and end (a full turn, matching DXF); `angleInSweep`
-epsilon behaviour; `bulgeToArc` for zero/tiny/negative bulge and coincident
-points (null); `arcExtentPoints` picking up only the quadrants actually swept.
+All in `packages/core/src`.
 
-### `heal.test.ts` (high — mutating fixes, real geometry risk)
-- `scanForIssues`: a near-coincident cluster of three or more endpoints; a
-  dangling end; a T-junction against a segment interior; `crossLayer` off
-  suppressing cross-layer pairs and on allowing them.
-- `linearEps` / `angularEpsDeg` just inside vs just outside tolerance.
-- `fixMerge` snaps endpoints to `issue.location`; a line collapsing to zero
-  length becomes a delete; the `seen` guard when both ends of one line land in
-  the same cluster.
-- `fixJoin` replaces two collinear lines with one spanning the far ends, keeping
-  `name`/`layer`; falls back to merge when the cluster isn't exactly two entities.
-- `fixTJunction` splits the target into two lines meeting at `projected`.
-- **Idempotence: `fixAllIssues` applied as a batch leaves `scanForIssues` empty**,
-  and a second pass doesn't oscillate. The highest-value test in this file.
-- Undo of a heal `batch` restores the document exactly (ties back to Tier 1).
-
-### `duplicates.test.ts`
-Stacked circles inside/outside tolerance; differing radii not merged; collinear
-overlapping lines detected but collinear-disjoint ones not; transitive clustering
-(A~B, B~C gives one group); `fixDuplicate` keeps `entityIds[0]`; label pluralisation.
-
-### `crossings.test.ts`
-An X crossing is reported; a shared-endpoint corner is not (the eps guard);
-parallel and collinear-overlapping lines give null; a T-touch exactly at an
-endpoint is excluded; issue ids are stable.
-
-### `regions.test.ts`
-A circle and a closed polyline are each their own region; four lines chained
-endpoint-to-endpoint form a loop and an open chain does not; a vertex shared by
-three or more edges excludes those edges (the documented limitation);
-bulge/arc segments tessellate; `pointInPolygon` on edges and vertices;
-`regionContainingPoint` returns the innermost (smallest-area) hit.
-
-### `boxSelect.test.ts`
-`window` requires full containment and `crossing` accepts a touch, for all five
-entity types; a circle whose ring crosses the box but whose centre is outside;
-degenerate/empty bounds never qualify.
-
-### `connectivity.test.ts`
-A closed rectangle yields no free-endpoint ids; opening one corner flags the two
-lines; the tolerance boundary.
-
-### `font.test.ts`
-`textToStrokes` honours `height` scaling, advance width, and rotation about the
-insertion point; lowercase is upper-cased; unknown glyphs are skipped without
-throwing; the empty string gives no strokes.
-
-### `groups.test.ts`
-`resolveSelection` returns the top-level group normally but the entity itself
-when that group is "entered"; an ungrouped entity returns itself;
-`wholeGroupSelected` returns an id only for an exact whole-group selection.
+- **`geometry.test.ts`**: zero-length segments and points past both ends; the
+  inclusive end of `shortestTurn`/`reduceToHalfTurn`; equal arc angles as a full
+  turn; `angleInSweep` across zero in both directions; `bulgeToArc` ends, sweep
+  and side for either sign; only the quadrants an arc passes in
+  `arcExtentPoints`.
+- **`heal.test.ts`**: what the scan reports and where its tolerances end, one
+  fix at a time, then the properties that matter: a rectangle with a gap at
+  every corner closes completely, several T-junctions split one line without
+  doubling it, repeated passes over random drawings run out of work without
+  eating the drawing, and one undo restores everything. Dangling ends have no
+  automatic fix, so they are what may remain after "Fix all". A known limit: an
+  open end closer than the tolerance to the next corner of its own chain is
+  pulled onto that corner.
+- **`duplicates.test.ts`**: what counts as a copy, transitive clusters, a partial
+  overlap kept in full, nothing left for a second pass, undo.
+- **`crossings.test.ts`**: a real crossing against corners, T-touches, parallel
+  and overlapping lines.
+- **`regions.test.ts`**: loops from lines in any order and direction, slots from
+  arcs and from bulges, the documented limit (a corner shared by three edges),
+  the innermost hit.
+- **`boxSelect.test.ts`**: window against crossing for each basic entity type,
+  including a circle whose centre is outside and one around the whole box.
+- **`connectivity.test.ts`, `font.test.ts`, `groups.test.ts`**: open ends and
+  their tolerance; text scale, advance and pivot; whole-group selection.
 
 ---
 
-## Tier 4 — Web app, pure helpers (medium; still node-testable)
+## Tier 4 — Web app, pure helpers — DONE
 
-- **`viewport/view.test.ts`** — `worldToScreen`/`screenToWorld` are exact inverses
-  (Y flip included); `zoomAt` keeps the world point under the cursor fixed and
-  clamps at 0.001/1000 without drifting the origin; `fitToBounds` centres,
-  respects padding, and survives a zero-size bounds; `gridStep` walks the
-  1/2/5x10^n ladder across decades and below scale 1.
-- **`units.test.ts`** — `formatLength`/`formatArea` for all five units (the area
-  factor is squared, easy to get wrong); 3-place rounding and `-0` to `0`;
-  `displayUnitToDxfCode` <-> `dxfCodeToDisplayUnit` round-trip; unmapped DXF
-  codes give null; `loadDisplayUnit` returns null when `localStorage` throws or
-  holds garbage.
-- **`viewport/snapping.test.ts`** — every `SnapKind` wins when it should
-  (endpoint over on-line, midpoint, centre, quadrant, intersection, origin, grid
-  fallback); `excludeIds` skips the entity being dragged; the snap radius scales
-  with `view.scale`; priority between two equidistant candidates.
-- **`plugins/host/registry|install|hostMethods`** — `withStatus` marks
-  installed/update-available; `installFromRegistry` rejects a bad signature or an
-  unknown key; `assertCommands` rejects non-command payloads (a sandbox
-  boundary — arguably high on security grounds); `dispatchCall` on an unknown
-  method; plugin storage keys are namespaced so one plugin can't read another's.
-- **`browser/thumbnail.test.ts`** — `isDrawingFile` extension matching; `fileToSvg`
-  dispatches by extension and doesn't throw on malformed content.
+- **`render2d/view.test.ts`** (core; `viewport/view.ts` re-exports it): the
+  transform and its inverse, zoom about the cursor also at the limits, fit,
+  the 1/2/5 grid ladder. `viewport/view.test.ts` keeps the wheel factor.
+- **`units.test.ts`**: every unit for length, area (factor squared) and volume,
+  DXF codes both ways, a damaged or blocked `localStorage`.
+- **`viewport/snapping.test.ts`**: every object snap, which one wins, the reach at
+  different zooms, and geometry being dragged.
+- **`plugins/host/registry.test.ts`**: the install gate end to end with real
+  Ed25519 signatures. Tampered, unsigned, wrongly signed, too new or unreadable
+  bundles never reach the prompt; nothing beyond the manifest is granted.
+- **`plugins/host/hostMethods.test.ts`, `assertCommands.test.ts`**: storage kept
+  apart per plugin, one undo step per apply, a bad command or a locked drawing
+  changes nothing, unknown methods are errors.
+- **`browser/thumbnail.test.ts`**: which files list, and an empty frame for a
+  damaged one.
+- **`theme/themeLink.test.ts`**: a `sketchor://theme` link asks for one theme over
+  https and does nothing, not even a request, before the user agrees.
+- **`state/*.test.ts`, `update/updateService.test.ts`**: the logic that was buried
+  in `store.ts` and `updateService.ts` (measurement text, straighten, layer
+  sets, import units, version comparison), since extracted into pure modules.
 - **`metrics/metrics.test.ts`, `metrics/actions.test.ts`** — DONE. Opt-out
   analytics, so the privacy guarantees are the tests: nothing sent after
   `setMetricsEnabled(false)` (queued events included) and the stored id is
@@ -326,29 +301,36 @@ when that group is "entered"; an ungrouped entity returns itself;
 
 ---
 
-## Tier 5 — Rust and CI (medium importance, cheap)
+## Tier 5 — Rust and CI — DONE
 
-- **`native/dxf-parse`** — the single source of truth for both the Windows
-  thumbnailer and the macOS Quick Look extension, with no `#[test]` anywhere,
-  and `samples/gasket.dxf` already sitting there as a fixture. Cases: `parse`
-  yields the expected Line/Circle counts; arcs and polylines flatten to
-  segments; `project` fits to box with ~10% padding, applies the Y-flip, and
-  survives a zero-extent drawing without dividing by zero; garbage input returns
-  an empty vec rather than panicking. This is the code that can't be debugged
-  interactively (see CLAUDE.md's Quick Look gotchas), so tests pay off fastest here.
-- **CI** — `.github/workflows/release.yml` never runs `npm test`. A `test.yml` on
-  push/PR running `npm test`, `cargo test -p dxf-parse` and `tsc --noEmit` is what
-  makes everything above load-bearing; untested-in-CI tests rot.
+- **`native/dxf-parse`**: draws every DXF icon in Explorer and Finder and can't be
+  debugged there. Line and circle counts of a real file, arcs as joined chords,
+  old and new polylines, the fit with its margin and Y flip, zero extent, and
+  every value of a file replaced by junk in turn.
+- **`native/step-wire`, `file-preview`, `svg-raster`**: each covers its format and
+  its malformed input. `dxf-thumbnailer` and `dxf-quicklook/ffi` test the path
+  from file to picture; the first builds only on Windows.
+- **`apps/web/src-tauri`**: which command line opens what, including what a
+  `sketchor:` link may never open; needs `shell-ext/dxf_thumbnailer.dll` staged
+  (`native/build-shell-extensions.ps1`) and an `apps/web/dist` folder to build.
+- **CI**: `.github/workflows/test.yml` runs on pull requests and pushes to `main`:
+  `npm run build` (typechecks core, web and cli with their tests), `npm test`,
+  and `cargo test` for the four crates without platform code. It raises the
+  default per-test time limit to 30 s because shared runners are slow.
+  `release.yml` and `android.yml` call the same file and build only if it passes,
+  so a version tag on a failing commit publishes nothing.
 
 ---
 
-## Deliberately deferred (needs new infrastructure)
+## Still open
 
-`state/store.ts` (906 lines), `io/drawingFile.ts`, `uiManager.ts`,
-`updateService.ts` and the `.tsx` components need jsdom plus
-`localStorage`/`fetch`/File System Access API mocks, and `store.ts` is a
-module-level singleton with a session proxy that is awkward to reset between
-tests. The pure logic that used to be buried there was extracted on 2026-12-24
-and is tested: `state/measurement.ts`, `straighten.ts`, `layerSets.ts`,
-`importUnits.ts`, plugin panel message attribution, and the version comparison
-used by the updater. What is left is glue.
+- **Not in CI**: the Tauri shell and `dxf-thumbnailer` (Windows), the Quick Look
+  extension (macOS, Swift), and the DXF audit (`npm run dxf:audit`, needs
+  Python and ezdxf).
+- **No component tests**: the `.tsx` files, `state/store.ts` itself (a
+  module-level singleton that is awkward to reset), `uiManager.ts` and most of
+  `io/drawingFile.ts`. When something in them deserves a test, move it into a
+  pure module first, as `state/` already did.
+- **Wall-clock limits** in a few performance tests (`hatch/perf`,
+  `projection/hiddenLines`, `mesh/decimate`) are generous, but they are the ones
+  to suspect if CI fails on an otherwise untouched branch.

@@ -1,5 +1,5 @@
 import type { SketchDocument } from "./document";
-import { DEFAULT_LAYER, layerOf } from "./entities";
+import { BYBLOCK, DEFAULT_LAYER, layerOf } from "./entities";
 import type { Entity } from "./entities";
 import type { LayerRecord } from "./tables";
 import { CONTINUOUS } from "./linetypes";
@@ -62,6 +62,7 @@ export function withByLayerStyle(doc: SketchDocument, entities: readonly Entity[
 
 /** X-04: an entity's effective colour - its own if set, else its layer's, else undefined (the renderer's automatic colour). */
 export function resolveColor(doc: SketchDocument, entity: Entity): string | undefined {
+  if (entity.color === BYBLOCK) return undefined;
   if (entity.color !== undefined) return entity.color;
   const layer = doc.getRecord("layers", layerOf(entity)) as LayerRecord | undefined;
   return typeof layer?.color === "string" && layer.color ? layer.color : undefined;

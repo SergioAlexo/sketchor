@@ -104,6 +104,7 @@ export async function readDrawing(name: string, bytes: Uint8Array): Promise<Draw
         layouts: r.layouts as never,
         paperEntities: r.paperEntities,
         ...(r.sheetSet ? { sheetSet: r.sheetSet } : {}),
+        ...(r.colorNames ? { colorNames: r.colorNames } : {}),
         ...(r.annotation ? { annotation: r.annotation } : {}),
       },
     ]);
@@ -194,6 +195,7 @@ export function writeDrawing(drawing: Drawing, format: Format): Uint8Array {
         layerRecords,
         layouts: layoutList(doc).map((layout) => ({ layout, entities: layoutEntities(doc, layout.name) })),
         sheetSet: sheetSetAttributes(doc),
+        ...(doc.settings.colorNames ? { colorNames: doc.settings.colorNames } : {}),
       }),
     );
   }

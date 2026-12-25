@@ -3,7 +3,7 @@ import type { HatchEntity } from "../entities";
 import type { Point } from "../geometry";
 import { hatchFill } from "./fillLines";
 import { gradientSpec, type Box, type GradientSpec } from "./gradient";
-import { hatchPolygons } from "./loops";
+import { paintedPolygons } from "./loops";
 
 /**
  * Format-neutral description of how to paint a hatch in a vector file
@@ -14,7 +14,7 @@ import { hatchPolygons } from "./loops";
  */
 
 export interface HatchArt {
-  /** Boundary rings in world coordinates (fill with even-odd). */
+  /** Rings of the painted area (island style applied) in world coordinates; fill with even-odd. */
   rings: Point[][];
   /** 0 = opaque .. 1 = invisible. */
   transparency: number;
@@ -47,7 +47,7 @@ function ringsBox(rings: Point[][]): Box | null {
 }
 
 export function hatchArt(h: HatchEntity, tol = 0.005): HatchArt | null {
-  const rings = hatchPolygons(h, tol);
+  const rings = paintedPolygons(h, tol);
   if (rings.length === 0) return null;
   const base = { rings, transparency: Math.min(1, Math.max(0, h.transparency ?? 0)), ...(h.backgroundColor ? { background: h.backgroundColor } : {}) };
   const p = h.paint;

@@ -116,14 +116,14 @@ import { BUILTIN_POSTS, DEFAULT_POST_ID, buildCutPlan, builtinPost, isCustomPost
 
 /** N-53: tab width used when a job asks for tabs but never set one. */
 const DEFAULT_TAB_WIDTH_MM = 3;
-import { entitiesToDxf, entityPoints, MM_PER_INSUNIT, parseDxf, scaleEntityKeepingInserts, textWidth, type Entity } from "@sketchor/core";
-import { add, type DisplayUnitInfo, type PickedFolder, type PluginModule } from "@sketchor/plugin-sdk";
+import { entitiesToDxf, entityPoints, MM_PER_INSUNIT, parseDxf, scaleEntityKeepingInserts, textWidth, type Entity, type HighlightMark } from "@sketchor/core";
+import { add, type Command, type DisplayUnitInfo, type PickedFolder, type PluginModule } from "@sketchor/plugin-sdk";
 import { displayUnitToDxfCode, factorFromMm } from "../../units";
 import { buildNestReportHtml, buildNestReportPdf, reportFileName, reportWithJob, type LastNest, type LastNestPlacement } from "./nestReport";
 import { SHEET_NESTING_PANEL_HTML } from "./sheetNestingPanel";
 import { parseNestLanguage } from "./nestI18n";
 import { barLayoutCommands, buildBarReportHtml, buildBarReportPdf } from "./barReport";
-import { issueMarks, readManualNest, trayPositions, type ManualInstance, type ManualReadResult, type ManualSheet } from "./nestManual";
+import { issueMarks, readManualNest, simplifyOutline, trayPositions, type MeasuredPart, type ManualInstance, type ManualReadResult, type ManualSheet } from "./nestManual";
 
 /**
  * "Sheet Nesting" (RN-30/31/32): the raster-first nesting panel, a separate
@@ -366,6 +366,26 @@ export function trayItem(rec: PartRec, id: string, number: number, at: Pt, order
   return { id, placement, outer, holes: rec.holes.map((h) => xformPts(h, t0)), drawnAt: { x: 0, y: 0 }, home: -1 };
 }
 
+/** The ids of the entities a layout adds. */
+const addedIds = (commands: readonly Command[]): Set<string> => new Set(commands.flatMap((c) => (c.type === "add-entity" ? [c.entity.id] : [])));
+
+/**
+ * NF-06: the job's parts that are on the drawing now, outlined with name and quantity, so the user sees what is already
+ * in the list and what is not. A part whose shapes were deleted, or no longer close, has no mark.
+ */
+export function jobPartMarks(parts: readonly { sourceIds: string[]; name: string; qty: number }[], entities: readonly Entity[], joinTolerance?: number): HighlightMark[] {
+  const present = new Set(entities.map((e) => e.id));
+  const owner = new Map<string, (typeof parts)[number]>();
+  for (const p of parts) if (p.sourceIds.every((id) => present.has(id))) for (const id of p.sourceIds) owner.set(id, p);
+  if (owner.size === 0) return [];
+  return extractPartsWithDiagnostics([...entities], new Set(owner.keys()), { joinTolerance }).parts.flatMap((x) => {
+    const p = owner.get(x.outerSourceIds[0] ?? "");
+    if (!p) return [];
+    const b = bounds(x.outer);
+    return [{ at: { x: b.minX, y: b.maxY }, label: `${p.name} \u00d7${p.qty}`, outline: simplifyOutline(x.outer), tone: "info" as const }];
+  });
+}
+
 const plugin: PluginModule = {
   async activate(sketchor) {
     let unit: DisplayUnitInfo = { unit: "mm", perMm: 1, label: "mm" };
@@ -448,6 +468,8 @@ const plugin: PluginModule = {
       trayTop: number;
       trayWidth: number;
       trayTitled: boolean;
+      /** Every entity this nest drew on the layout tab. */
+      drawn: Set<string>;
       labelHeight: number;
     } | null = null;
     let lastManual: ManualReadResult | null = null;
@@ -658,7 +680,13 @@ const plugin: PluginModule = {
         };
       });
 
-    const persistJob = () => void sketchor.storage.set(KEY_JOB, job).catch(() => undefined);
+    let markedParts: readonly JobPart[] = job.parts;
+    const persistJob = () => {
+      void sketchor.storage.set(KEY_JOB, job).catch(() => undefined);
+      if (markedParts === job.parts) return;
+      markedParts = job.parts;
+      void checkManual();
+    };
     const persistCustom = () => void sketchor.storage.set(KEY_CUSTOM, custom).catch(() => undefined);
     const persistFiles = () =>
       void sketchor.storage
@@ -946,9 +974,8 @@ const plugin: PluginModule = {
     });
     // NF-03b: mark where a selected outline fails to close (the host only shows them while this panel is open).
     const markOpenEnds = (openChains: OpenChainInfo[]) => {
-      // The host keeps one set of marks per plugin: on the nest layout tab those are the manual-nesting flags.
-      if (openChains.length === 0 && manualShown) return;
-      void sketchor.ui.highlight(openChainMarks(openChains, (mm) => fmtMm(mm, job.outputUnit))).catch(() => undefined);
+      openMarks = openChainMarks(openChains, (mm) => fmtMm(mm, job.outputUnit));
+      showMarks();
     };
     void sketchor.selection.onChange(async () => {
       const selection = await sketchor.selection.read();
@@ -1169,6 +1196,7 @@ const plugin: PluginModule = {
         trayTop: trayPlan.bottom - TRAY_GAP,
         trayWidth,
         trayTitled: tray.length > 0,
+        drawn: addedIds(layout),
         labelHeight: titleH,
       };
       lastManual = null;
@@ -1235,11 +1263,12 @@ const plugin: PluginModule = {
           ? runs.map((run, ri) => ({
               title: `${run.label} - sheet ${fmt(run.job.sheet.w * MM_PER_IN)} × ${fmt(run.job.sheet.h * MM_PER_IN)} - kerf ${fmtFine(jobParamsMm(run.job).kerf)}`,
               sheets: sheetLabels.filter((_, i) => (sheetRun[i] ?? 0) === ri),
+              sheetIndices: sheetLabels.flatMap((_, i) => ((sheetRun[i] ?? 0) === ri ? [i] : [])),
               parts: run.job.parts
                 .filter((jp) => jp.qty > 0 && run.recs.has(jp.key))
                 .map((jp) => {
                   const placedN = result.placed.filter((pl) => pl.partId === jp.key && (sheetRun[pl.sheet] ?? 0) === ri).length;
-                  return { name: run.recs.get(jp.key)!.name, ordered: jp.qty, placed: placedN, unplaced: Math.max(0, jp.qty - placedN) };
+                  return { key: jp.key, name: run.recs.get(jp.key)!.name, ordered: jp.qty, placed: placedN, unplaced: Math.max(0, jp.qty - placedN) };
                 }),
             }))
           : undefined,
@@ -1319,24 +1348,28 @@ const plugin: PluginModule = {
      * NF-08: the last nest with every part where it now is on the layout tab,
      * so the report, DXF, G-code and toolpath show and cut what the user sees
      * after dragging or rotating parts. Cutting times are worked out again for
-     * the moved parts. The active tab must be the nest layout; otherwise (or
-     * with nothing moved) this is the nest as calculated.
+     * the moved parts. From another tab the layout is taken as it was when
+     * last seen (every edit there is read as it happens).
      */
     const currentNest = async (): Promise<LastNest | null> => {
       const ln = lastNest;
       if (!ln || !manual) return ln;
       const model = await sketchor.document.read();
-      const r = readNow(model.entities);
-      if (!r.found) {
+      let r = readNow(model.entities);
+      if (!r.found && lastManual) {
+        r = lastManual;
+        if (r.changed) notify("The nest layout tab isn't the active tab - using the layout as it was last seen there.");
+      } else if (!r.found) {
         notify("The nest layout tab isn't the active tab - using the nest as calculated. Switch to it to include parts you moved there.");
         return ln;
       }
       const red = r.issues.filter((i) => i.tone === "error").length;
       if (red > 0) notify(`${red} part${red === 1 ? " is" : "s are"} flagged red on the layout (overlapping or off the sheet) - fix ${red === 1 ? "it" : "them"} before cutting.`, true);
+      if (r.extra > 0) notify(`${r.extra} shape${r.extra === 1 ? "" : "s"} added by hand on the sheets ${r.extra === 1 ? "is" : "are"} not in the nest - the report and the cutting files leave ${r.extra === 1 ? "it" : "them"} out. Add the part to the job and nest again, or use the tray.`, true);
       if (!r.changed) return ln;
-      notify(`Using the layout as edited on the canvas (${r.moved} moved${r.deleted ? `, ${r.deleted} removed` : ""}).`);
+      notify(`Using the layout as edited on the canvas (${r.moved} moved${r.deleted ? `, ${r.deleted} removed` : ""}${r.reshaped ? `, ${r.reshaped} reshaped` : ""}).`);
       const placements = r.placements;
-      const cutOf = (p: LastNestPlacement) => manual?.recs.get(p.partId);
+      const cutOf = (p: LastNestPlacement) => p.cut ?? manual?.recs.get(p.partId);
       const sheets = ln.metrics.sheets.map((m, i) => {
         const on = placements.filter((p) => p.sheet === i);
         const net = on.reduce((n, p) => n + p.area, 0);
@@ -1358,6 +1391,17 @@ const plugin: PluginModule = {
         ...ln,
         placements,
         countFromPlacements: true,
+        ...(ln.groupSections
+          ? {
+              groupSections: ln.groupSections.map((g) => ({
+                ...g,
+                parts: g.parts.map((part) => {
+                  const placedNow = placements.filter((p) => p.partId === part.key && g.sheetIndices?.includes(p.sheet)).length;
+                  return { ...part, placed: placedNow, unplaced: Math.max(0, part.ordered - placedNow) };
+                }),
+              })),
+            }
+          : {}),
         metrics: { ...ln.metrics, sheets, totalUtilisation: util, totalCuttingTimeSec: total },
         summary: ln.summary
           ? {
@@ -1380,7 +1424,15 @@ const plugin: PluginModule = {
     const readNow = (entities: readonly Entity[]): ManualReadResult => {
       const m = manual!;
       const doc = new Map(entities.map((e) => [e.id, e] as const));
-      return readManualNest(m.instances, m.sheets, doc, { gap: lastGap ?? jobParamsMm(job).spacing, ordered: m.ordered });
+      return readManualNest(m.instances, m.sheets, doc, { gap: lastGap ?? jobParamsMm(job).spacing, ordered: m.ordered, drawn: m.drawn, measure });
+    };
+
+    /** A part that was reshaped on the layout: its outline, area and cut length from the entities as they are. */
+    const measure = (entities: Entity[]): MeasuredPart | null => {
+      const { parts, openChains } = extractPartsWithDiagnostics(entities, new Set(entities.map((e) => e.id)), { joinTolerance: job.joinTolerance, singlePart: true });
+      const p = openChains.length === 0 ? mergeIntoOnePart(parts, "part") : null;
+      if (!p) return null;
+      return { outer: p.outer, holes: p.holes, area: p.netArea ?? Math.max(0, polygonArea(p.outer) - p.holes.reduce((s, h) => s + polygonArea(h), 0)), cutLength: p.cutLength, pierceCount: p.pierceCount };
     };
 
     /**
@@ -1390,16 +1442,31 @@ const plugin: PluginModule = {
      * is still to nest. The flags are host highlights - never undo steps.
      */
     let manualTimer: ReturnType<typeof setTimeout> | null = null;
-    let manualShown = false;
+    /**
+     * The host keeps one set of marks per plugin, on the tab that was active
+     * when they were set: on the nest layout tab these are the manual-nesting
+     * flags; on a drawing, the parts already in the job (NF-06) with the open
+     * ends of the selection on top.
+     */
+    let manualMarks: HighlightMark[] | null = null;
+    let openMarks: HighlightMark[] = [];
+    let jobMarks: HighlightMark[] = [];
+    const showMarks = () => void sketchor.ui.highlight(openMarks.length === 0 && manualMarks ? manualMarks : [...openMarks, ...jobMarks]).catch(() => undefined);
+    const markJobParts = async (entities?: readonly Entity[]) => {
+      const linked = job.mode === "groups" ? [] : job.parts.filter((p) => p.sourceIds.length > 0);
+      jobMarks = linked.length > 0 ? jobPartMarks(linked.map((p) => ({ sourceIds: p.sourceIds, qty: p.qty, name: p.name ?? fileRecFor(p.key)?.rec.name ?? "" })), entities ?? (await sketchor.document.read()).entities, job.joinTolerance) : [];
+      showMarks();
+    };
     const checkManual = async (entities?: readonly Entity[]) => {
-      if (!manual) return;
       const ents = entities ?? (await sketchor.document.read()).entities;
-      if (!manual) return;
-      const r = readNow(ents);
-      if (!r.found) return; // another tab: leave the marks with the layout tab
+      const r = manual && readNow(ents);
+      if (!r?.found) {
+        manualMarks = null;
+        return markJobParts(ents);
+      }
       lastManual = r;
-      manualShown = r.issues.length > 0;
-      void sketchor.ui.highlight(issueMarks(r.issues)).catch(() => undefined);
+      manualMarks = issueMarks(r.issues);
+      showMarks();
       post({ type: "manual", ...manualView(r) });
     };
     const manualView = (r: ManualReadResult) => ({
@@ -1416,11 +1483,19 @@ const plugin: PluginModule = {
       extra: r.counts.filter((c) => c.placed > c.ordered).map((c) => ({ name: c.name, n: c.placed - c.ordered })),
       sheets: r.perSheet.map((p) => ({ sheet: p.sheet + 1, parts: p.parts, qty: manual?.sheets.find((x) => x.sheet === p.sheet)?.indices.length ?? 1 })),
     });
+    let pending: readonly Entity[] | null = null;
+    const onLayout = (entities: readonly Entity[]) => !!manual && entities.some((e) => manual!.drawn.has(e.id));
     void sketchor.document.onChange((model) => {
-      if (!manual) return;
       if (manualTimer) clearTimeout(manualTimer);
+      // An edit made just before switching tabs is still waiting for its turn: read it now, or the report would miss it.
+      if (pending && onLayout(pending) && !onLayout(model.entities)) {
+        const r = readNow(pending);
+        if (r.found) lastManual = r;
+      }
+      pending = model.entities;
       manualTimer = setTimeout(() => {
         manualTimer = null;
+        pending = null;
         void checkManual(model.entities);
       }, 120);
     });
@@ -1463,6 +1538,7 @@ const plugin: PluginModule = {
       m.trayTitled = true;
       m.trayTop = plan.bottom - TRAY_GAP;
       m.instances.push(...items);
+      for (const id of addedIds(commands)) m.drawn.add(id);
       await sketchor.document.apply(commands);
       notify(`${n} × ${rec.name} added to the tray below the sheets - drag ${n === 1 ? "it" : "them"} onto a sheet.`);
     };
@@ -1564,6 +1640,7 @@ const plugin: PluginModule = {
 
       if (type === "ready") {
         await pushInit();
+        void checkManual();
         // NF-08: the autosave folder the Load Planner also uses.
         void sketchor.ui.printFolder().then((folder) => sketchor.ui.postMessage({ type: "print-folder", folder })).catch(() => undefined);
         return;

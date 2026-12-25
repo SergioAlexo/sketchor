@@ -1,4 +1,5 @@
 import type { Constraint, ConstraintId } from "../constraints";
+import { arcJoints, legTurn, polylineLegs } from "../roundedCorners";
 import { curveEval, footOf } from "./footCurves";
 import { jointResidual } from "./tangentJoints";
 import { centerOf, directionOf, pointOf, radiusOf, rotationOf, sweepOf, type SketchModel } from "./model";
@@ -104,6 +105,32 @@ function footTangent(model: SketchModel, c: Extract<Constraint, { type: "tangent
   return [row(pointToLine(ev.p, at, d)), row(sinBetween(ev.d, d))];
 }
 
+/** SK-15: a polyline's rounded corners - every arc leg has the radius, and turns smoothly into the legs beside it. */
+function cornerRows(model: SketchModel, id: string, radius: number): Num[] {
+  const e = model.entities.get(id);
+  if (e?.type !== "polyline") return [];
+  const chords = polylineLegs(e).map(([i, j]) => {
+    const from = pointOf(model, { entityId: id, point: "vertex", index: i });
+    const to = pointOf(model, { entityId: id, point: "vertex", index: j });
+    return from && to && vsub(to, from);
+  });
+  const rows: Num[] = [];
+  chords.forEach((c, i) => {
+    const turn = legTurn(e, i);
+    if (c && turn) rows.push(sub(length(c), konst(2 * radius * Math.abs(Math.sin(turn / 2)))));
+  });
+  for (const [a, b] of arcJoints(e)) {
+    const u = chords[a];
+    const v = chords[b];
+    if (!u || !v) continue;
+    // A leg leaves half its turn before its chord and arrives half its turn after it. An angle, not a sine: a side
+    // pushed inside out is then reported as a conflict instead of passing for parallel.
+    const diff = sub(atan2Num(cross(u, v), dot(u, v)), konst((legTurn(e, a) + legTurn(e, b)) / 2));
+    rows.push(sub(diff, konst(Math.round(diff.v / (Math.PI * 2)) * Math.PI * 2)));
+  }
+  return rows;
+}
+
 /**
  * The equations one constraint contributes, or `[]` when it references
  * geometry the solver can't move (a constraint on a text label, or on an
@@ -182,7 +209,7 @@ export function rowsFor(model: SketchModel, c: Constraint): Row[] {
     }
     case "radius": {
       const r = radiusOf(model, c.entityId);
-      return r ? [row(sub(r, konst(c.value)))] : [];
+      return r ? [row(sub(r, konst(c.value)))] : cornerRows(model, c.entityId, c.value).map(row);
     }
     case "equal": {
       const ra = radiusOf(model, c.a);

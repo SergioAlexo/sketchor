@@ -28,6 +28,10 @@ describe("themeTarget", () => {
     });
   });
 
+  it("doesn't throw on a file name that is not valid UTF-8", () => {
+    expect(themeTarget("?theme=" + encodeURIComponent("https://x.example/%E0%A4.json"), O)).toMatchObject({ kind: "url", name: "%E0%A4.json" });
+  });
+
   it("refuses everything else", () => {
     for (const bad of ["", "nope", "javascript:alert(1)//a.json", "//evil.example/a.json", "/\\evil.example/a.json", "ftp://x.example/a.json", "https://x.example/a.png"]) {
       expect(themeTarget("?theme=" + encodeURIComponent(bad), O)).toBeNull();

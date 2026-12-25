@@ -1,6 +1,6 @@
 name: android
 
-# Builds the Android APK. Run it by hand from the Actions tab, or push a version
+# Builds the Android APK once the tests pass. Run it by hand from the Actions tab, or push a version
 # tag to also attach the APK to that tag's GitHub Release.
 #
 # Optional secrets for a stable release signature (without them the APK is signed
@@ -16,7 +16,14 @@ on:
       - "v*"
 
 jobs:
+  # Nothing is built or published unless the tests pass on this commit.
+  tests:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/test.yml
+
   apk:
+    needs: tests
     permissions:
       contents: write
     runs-on: ubuntu-latest

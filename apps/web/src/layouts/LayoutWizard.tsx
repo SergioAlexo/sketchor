@@ -4,6 +4,7 @@ import { bus, doc, useApp } from "../state/store";
 import { setActiveLayout } from "./layoutState";
 import { installTemplatePack, loadContributedTemplates } from "./templateStore";
 import { t } from "../i18n";
+import { coreText } from "../i18n/coreText";
 
 /**
  * L-08: "Layout from model". Pick the paper, whether to add a border + title block, a scale (or fit) and what to
@@ -130,7 +131,7 @@ export function LayoutWizard({ onClose, fromTemplate = false }: { onClose: () =>
       </div>
       {plan?.warnings.map((w) => (
         <div key={w} className="fill-row" style={{ opacity: 0.8 }}>
-          {w}
+          {coreText(w)}
         </div>
       ))}
       <div className="fill-row">

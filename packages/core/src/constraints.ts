@@ -43,6 +43,7 @@ type ConstraintKind =
   | { id: ConstraintId; type: "equal"; a: EntityId; b: EntityId }
   /** `axis` set = only the x (or y) component of b − a is held, by magnitude (a horizontal / vertical dimension). */
   | { id: ConstraintId; type: "distance"; a: PointRef; b: PointRef; value: number; axis?: "x" | "y"; expression?: string }
+  /** Of a circle or arc; on a polyline, of all its arc legs, which also stay tangent to the legs beside them (SK-15). */
   | { id: ConstraintId; type: "radius"; entityId: EntityId; value: number; expression?: string }
   | { id: ConstraintId; type: "angle"; a: EntityId; b: EntityId; value: number; expression?: string }
   /** D-02b: the signed angle at `vertex` from `a` to `b` (a three-point angular dimension). */

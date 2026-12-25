@@ -37,17 +37,26 @@ function measure(doc: SketchDocument, dim: DimensionEntity): number {
   return measureOf(dim, { get: (id) => doc.get(id), getRecord: () => undefined, tablesRevision: 0 });
 }
 
-/**
- * The commands that give `dimId` the value `newValue` by scaling every entity of its space about the centre of the
- * drawing, then recording the value; one undo step. Null when the rule does not hold or nothing would change.
- */
-export function autoscaleCommands(doc: SketchDocument, dimId: string, newValue: number, expression?: string): Command | null {
+/** How much typing `newValue` into `dimId` would scale the whole sketch, or null when it would not (the value box says so while typing). */
+export function autoscaleFactor(doc: SketchDocument, dimId: string, newValue: number): number | null {
   const dim = doc.get(dimId);
   if (!dim || dim.type !== "dimension" || autoscaleBlocker(doc, dimId)) return null;
   const old = dim.driving && dim.value !== undefined ? dim.value : measure(doc, dim);
   if (!(old > 1e-9) || !(newValue > 1e-9) || !Number.isFinite(old) || !Number.isFinite(newValue)) return null;
   const factor = newValue / old;
   if (Math.abs(factor - 1) < 1e-12) return null;
+  const space = spaceOf(dim) ?? null;
+  return boundsOf(doc.all().filter((e) => e.type !== "dimension" && (spaceOf(e) ?? null) === space)) ? factor : null;
+}
+
+/**
+ * The commands that give `dimId` the value `newValue` by scaling every entity of its space about the centre of the
+ * drawing, then recording the value; one undo step. Null when the rule does not hold or nothing would change.
+ */
+export function autoscaleCommands(doc: SketchDocument, dimId: string, newValue: number, expression?: string): Command | null {
+  const dim = doc.get(dimId);
+  const factor = autoscaleFactor(doc, dimId, newValue);
+  if (!dim || dim.type !== "dimension" || factor === null) return null;
   const space = spaceOf(dim) ?? null;
   const inSpace = doc.all().filter((e) => (spaceOf(e) ?? null) === space);
   // Dimensions follow their geometry through their references; one with none (typed points) is scaled directly.

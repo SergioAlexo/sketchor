@@ -12,12 +12,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 const SRC = fileURLToPath(new URL("..", import.meta.url));
-const NOT_YET: string[] = [
-  "properties/PropertiesPanel.tsx",
-  // The bundled plugins bring their own panels, which are in English throughout.
-  "plugins/builtins/palletPlanningPlugin.ts",
-  "plugins/builtins/truckNestingPlugin.ts",
-];
+const NOT_YET: string[] = [];
 /** Names, units, syntax and samples: the same in every language. */
 const ALLOWED = new Set<string>([
   "Sketchor",

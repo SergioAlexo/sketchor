@@ -11,6 +11,12 @@ describe("satisfiesHostApi", () => {
   it("accepts a caret range over the current host API version", () => {
     expect(satisfiesHostApi(`^${HOST_API_VERSION}`)).toBe(true);
     expect(satisfiesHostApi("^0.13.0")).toBe(true);
+    expect(satisfiesHostApi("^0.13.1")).toBe(true);
+  });
+
+  it("rejects a range that needs a later patch than the host has", () => {
+    const [major, minor, patch] = HOST_API_VERSION.split(".").map(Number);
+    expect(satisfiesHostApi(`^${major}.${minor}.${patch! + 1}`)).toBe(false);
   });
 
   it("rejects a different major version", () => {

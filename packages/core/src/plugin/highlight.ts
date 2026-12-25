@@ -11,8 +11,8 @@ export interface HighlightMark {
    * {@link MAX_HIGHLIGHT_OUTLINE_POINTS} points; fewer than 3 valid points drops it.
    */
   outline?: Point[];
-  /** Colour of the mark: "error" (red, the default for an outline) or "warn" (orange). A plain point keeps the host's marker colour. */
-  tone?: "error" | "warn";
+  /** Colour of the mark: "error" (red, the default for an outline) or "warn" (orange) or "info" (green: nothing wrong, e.g. a part already taken; since host API 0.13.2, an older host drops it). A plain point keeps the host's marker colour. */
+  tone?: "error" | "warn" | "info";
 }
 
 export const MAX_HIGHLIGHT_MARKS = 500;
@@ -59,7 +59,7 @@ export function sanitizeHighlightMarks(value: unknown): HighlightMark[] {
       }
     }
     const tone = (m as { tone?: unknown }).tone;
-    if (tone === "error" || tone === "warn") mark.tone = tone;
+    if (tone === "error" || tone === "warn" || tone === "info") mark.tone = tone;
     out.push(mark);
   }
   return out;

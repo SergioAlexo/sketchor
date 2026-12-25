@@ -3,7 +3,9 @@
  * graphics state, colour, Form XObjects, optional-content layers and text
  * (as TEXT entities). Painting goes through the same `eps/paint.ts` the
  * PostScript importer uses, so a PDF and an EPS of the same artwork produce
- * the same entities.
+ * the same entities. Pictures go through `image/place.ts` (a JPEG as it is),
+ * tiling patterns through `tiling.ts`, and text without a Unicode mapping is
+ * drawn with the outlines of its embedded font.
  *
  * Geometry is carried in page points with Y up (the CTM already contains the
  * page-box origin shift and /Rotate); `tf` only scales to millimetres. Hostile
@@ -11,15 +13,19 @@
  * recursion / marked-content nesting are capped, operand stacks are capped, and
  * non-finite or absurd coordinates are rejected.
  */
-import type { Entity, HatchEntity, HatchLoop, TextEntity } from "../entities";
+import type { Entity, HatchEntity, HatchLoop, PatternFamily, TextEntity } from "../entities";
 import { newEntityId } from "../entities";
 import { nearestLinetype } from "../svgStyle";
 import { cmykToRgb, isBlackRgb, rgbToCss, type Rgb } from "../eps/color";
-import { loopsToFill, pureKind, subpathToEntities, subpathsToHatch, type PSeg, type SubPath } from "../eps/paint";
+import { loopsToFill, loopsToHatch, pureKind, subpathToEntities, subpathsToHatch, type PSeg, type SubPath } from "../eps/paint";
 import { Clipper, rectSubPath, type Clip } from "../eps/clip";
 import { averageColor, makeFunction, makeShading, placeShading, shadingLimits, shadingPaint, type DictView, type Shading } from "../eps/shading";
+import { GlyphRun, glyphPaths } from "../eps/glyphs";
+import { MAX_IMAGE_PIXELS } from "../image/codec";
+import { jpegRaster, placeRaster, samplesToImage, unitBox, withSoftMask, type Raster } from "../image/place";
 import type { PdfDoc, PageInfo } from "./doc";
-import { loadFont, type PdfFont } from "./font";
+import { loadFont, type GlyphDrawer, type PdfFont } from "./font";
+import { cellAverage, cellBackground, latticeFamilies } from "./tiling";
 import { Lexer, PdfCmd, PdfDict, PdfName, PdfRef, PdfStr, PdfStream, type PdfVal } from "./objects";
 
 const K = 25.4 / 72;
@@ -39,6 +45,17 @@ const mscale = (m: Mat): number => Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])
 const finiteMat = (m: number[]): boolean => m.length === 6 && m.every((v) => Number.isFinite(v) && Math.abs(v) < LIMIT);
 
 class Halt {}
+/** A pattern cell with more in it than a hatch could show. */
+class CellTooBig {}
+const MAX_CELL_ENTITIES = 1000;
+/** All pictures of a page together, as the text they become in the drawing. */
+const MAX_IMAGE_CHARS = 256 * 1024 * 1024;
+
+/** A tiling pattern, once worked out: hatch lines, or just a colour. */
+interface Tile {
+  color: Rgb;
+  lines?: { families: PatternFamily[]; background?: string; lineweight?: number };
+}
 
 interface ColorSpace {
   n: number;
@@ -47,7 +64,14 @@ interface ColorSpace {
   /** Work of one `toRgb` beyond a table lookup, charged to the op budget. */
   cost?: number;
   pattern?: boolean;
+  /** Samples are table indexes. */
+  indexed?: boolean;
+  /** Pattern: the space of the colour an uncoloured pattern is painted in. */
+  under?: ColorSpace;
 }
+
+/** Short keys of inline images. */
+const INLINE_KEYS: Record<string, string> = { W: "Width", H: "Height", BPC: "BitsPerComponent", CS: "ColorSpace", D: "Decode", DP: "DecodeParms", F: "Filter", IM: "ImageMask", I: "Interpolate" };
 
 const clamp01 = (v: number): number => (Number.isFinite(v) ? (v < 0 ? 0 : v > 1 ? 1 : v) : 0);
 const GRAY: ColorSpace = { n: 1, initial: [0, 0, 0], toRgb: (c) => [clamp01(c[0]), clamp01(c[0]), clamp01(c[0])] };
@@ -61,6 +85,8 @@ interface GState {
   stroke: Rgb;
   /** A shading pattern as the fill; `fill` is then its average colour. */
   fillShade: Shading | null;
+  /** A tiling pattern of plain lines as the fill; `fill` is then the lines' colour. */
+  fillTile: Tile | null;
   fillCS: ColorSpace;
   strokeCS: ColorSpace;
   lw: number;
@@ -121,6 +147,13 @@ export class PdfInterp {
   private fonts = new Map<PdfDict, PdfFont | null>();
   private csCache = new Map<string, ColorSpace>();
   private hiddenOcgs = new Set<number>();
+  private tiles = new Map<string, Tile | null>();
+  private dictIds = new Map<PdfDict, number>();
+  /** Set while a pattern cell is drawn. */
+  private inCell = false;
+  private rasters = new Map<string, { raster: Raster | null; urls: Map<string, string> }>();
+  private pixels = 0;
+  private imageChars = 0;
   private pageBox: [number, number, number, number];
   private tf = (x: number, y: number) => ({ x: x * K, y: y * K });
 
@@ -128,7 +161,7 @@ export class PdfInterp {
     this.res = page.resources;
     this.pageBox = box;
     this.baseCtm = base;
-    this.gs = { ctm: base, clip: null, fillShade: null, fill: [0, 0, 0], stroke: [0, 0, 0], fillCS: GRAY, strokeCS: GRAY, lw: 1, dash: [], font: null, fs: 0, tc: 0, tw: 0, th: 1, tl: 0, rise: 0, tr: 0 };
+    this.gs = { ctm: base, clip: null, fillShade: null, fillTile: null, fill: [0, 0, 0], stroke: [0, 0, 0], fillCS: GRAY, strokeCS: GRAY, lw: 1, dash: [], font: null, fs: 0, tc: 0, tw: 0, th: 1, tl: 0, rise: 0, tr: 0 };
     const root = doc.dict(doc.trailer.m.get("Root"));
     const ocp = doc.dict(root?.m.get("OCProperties"));
     const dcfg = doc.dict(ocp?.m.get("D"));
@@ -178,6 +211,7 @@ export class PdfInterp {
 
   private add(list: Entity[]): void {
     for (const e of list) {
+      if (this.inCell && this.out.length >= MAX_CELL_ENTITIES) throw new CellTooBig();
       if (this.out.length >= this.o.maxEntities) {
         this.truncated = true;
         throw new Halt();
@@ -209,7 +243,7 @@ export class PdfInterp {
         try {
           this.exec(v.c, args, depth);
         } catch (e) {
-          if (e instanceof Halt) throw e;
+          if (e instanceof Halt || e instanceof CellTooBig) throw e;
           this.bump("error");
         }
         args = [];
@@ -224,20 +258,114 @@ export class PdfInterp {
   }
 
   private inlineImage(lx: Lexer): void {
+    const d = new PdfDict();
     for (let guard = 0; guard < 4096; guard++) {
       const t = lx.next();
       if (t === undefined || (t instanceof PdfCmd && t.c === "ID")) break;
+      if (!(t instanceof PdfName)) continue;
+      const v = lx.next();
+      if (v === undefined || v instanceof PdfCmd) break;
+      d.m.set(INLINE_KEYS[t.n] ?? t.n, v);
     }
     const b = lx.b;
-    let p = lx.p + 1;
+    const start = Math.min(lx.end, lx.p + 1);
+    let p = start;
+    // Uncompressed samples may contain "EI" themselves: their length is known.
+    if (!d.m.has("Filter")) {
+      const w = this.doc.num(d.m.get("Width")), h = this.doc.num(d.m.get("Height"));
+      const bits = d.m.get("ImageMask") === true ? 1 : this.doc.num(d.m.get("BitsPerComponent"), 8);
+      const size = Math.ceil((w * bits * (d.m.get("ImageMask") === true ? 1 : this.colorSpace(d.m.get("ColorSpace")).n)) / 8) * h;
+      if (size > 0 && start + size <= lx.end) p += size;
+    }
+    let end = lx.end;
     for (; p < lx.end - 1; p++) {
-      if (b[p] === 69 && b[p + 1] === 73 && (p + 2 >= lx.end || b[p + 2] <= 32) && (p === 0 || b[p - 1] <= 32)) {
+      if (b[p] === 69 && b[p + 1] === 73 && (p + 2 >= lx.end || b[p + 2] <= 32) && (p === start || b[p - 1] <= 32 || b[p - 1] === 62)) {
+        end = p;
         p += 2;
         break;
       }
     }
     lx.p = Math.min(p, lx.end);
+    this.image(new PdfStream(d, start, end, b));
+  }
+
+  /* -------------------------------- images ------------------------------- */
+
+  private image(s: PdfStream): void {
+    if (this.inHidden()) return this.bump("hiddenLayerShapes");
+    // The unit square, first row on top.
+    const m = mmul([1, 0, 0, -1, 0, 1], this.gs.ctm);
+    if (this.clipper.hides(this.gs.clip, unitBox(m))) return;
+    if (this.inCell && this.out.length >= MAX_CELL_ENTITIES) throw new CellTooBig();
+    const stencil = this.doc.resolve(s.dict.m.get("ImageMask")) === true;
+    const key = `${this.idOf(s.dict)}|${stencil ? this.gs.fill.join() : ""}`;
+    let known = this.rasters.get(key);
+    if (!known) {
+      known = { raster: this.raster(s, stencil ? this.gs.fill : null), urls: new Map() };
+      // Decoded pictures are big; a page rarely comes back to one after several others.
+      if (this.rasters.size >= 6) this.rasters.delete(this.rasters.keys().next().value!);
+      this.rasters.set(key, known);
+    }
+    if (!known.raster) return;
+    const placed = placeRaster(known.raster, m, this.gs.clip, this.tf, this.layer(), known.urls);
+    if (!placed) return;
+    this.imageChars += placed.entity.dataUrl.length;
+    if (this.imageChars > MAX_IMAGE_CHARS) return this.bump("imagesSkipped");
+    if (placed.uncropped) this.bump("imagesUncropped");
+    this.add([placed.entity]);
     this.bump("images");
+  }
+
+  /** Decodes a picture; null (and a count for the warnings) when it cannot be. `paint` = it is a stencil in this colour. */
+  private raster(s: PdfStream, paint: Rgb | null, isMask = false): Raster | null {
+    const skip = (why: string) => {
+      this.bump(why);
+      return null;
+    };
+    const d = s.dict;
+    const width = this.doc.num(d.m.get("Width") ?? d.m.get("W")), height = this.doc.num(d.m.get("Height") ?? d.m.get("H"));
+    const { data, rest } = this.doc.partlyDecoded(s);
+    if (rest.length) {
+      const jpeg = rest[0] === "DCTDecode" && rest.length === 1 && !paint ? jpegRaster(data) : null;
+      if (!jpeg) return skip(`image:${rest[0]}`);
+      if (!isMask && (d.m.has("SMask") || this.doc.resolve(d.m.get("Mask")) instanceof PdfStream)) this.bump("imagesUnmasked");
+      return jpeg;
+    }
+    const bits = paint ? 1 : this.doc.num(d.m.get("BitsPerComponent") ?? d.m.get("BPC"), 8);
+    const cs = this.colorSpace(d.m.get("ColorSpace") ?? d.m.get("CS"));
+    const n = width * height;
+    if (!(n > 0) || n > MAX_IMAGE_PIXELS || cs.pattern) return skip("imagesSkipped");
+    this.pixels += n;
+    this.ops += (n >> 4) + Math.ceil((cs.cost ?? 0) * (cs.n === 1 ? 256 : n));
+    if (this.pixels > 1.5 * MAX_IMAGE_PIXELS || this.ops > this.o.maxOps) return skip("imagesSkipped");
+    const mask = this.doc.resolve(d.m.get("Mask"));
+    const image = samplesToImage({
+      width, height, bits, components: paint ? 1 : cs.n, data, decode: this.doc.nums(d.m.get("Decode") ?? d.m.get("D"), 64),
+      indexed: cs.indexed, toRgb: paint ? () => paint : (c) => cs.toRgb(c), stencil: !!paint, colorKey: Array.isArray(mask) && !isMask ? this.doc.nums(mask, 64) : null,
+    });
+    if (!image) return skip("imagesSkipped");
+    if (isMask || paint) return { kind: "pixels", image };
+    const soft = this.doc.resolve(d.m.get("SMask"));
+    if (soft instanceof PdfStream) {
+      const m = this.raster(soft, null, true);
+      if (m?.kind === "pixels") return { kind: "pixels", image: withSoftMask(image, m.image) };
+      this.bump("imagesUnmasked");
+    } else if (mask instanceof PdfStream) {
+      const m = this.raster(mask, [1, 1, 1], true);
+      if (m?.kind === "pixels") {
+        const px = m.image.rgba;
+        for (let i = 0; i < px.length; i += 4) px[i] = px[i + 3]!;
+        return { kind: "pixels", image: withSoftMask(image, m.image) };
+      }
+      this.bump("imagesUnmasked");
+    }
+    return { kind: "pixels", image };
+  }
+
+  private idOf(d: PdfDict): number {
+    let id = this.dictIds.get(d);
+    if (id === undefined) this.dictIds.set(d, (id = this.dictIds.size));
+    return id;
   }
 
   private n(args: PdfVal[], i: number): number {
@@ -360,16 +488,16 @@ export class PdfInterp {
         return this.paint(true, true, true, true);
 
       /* ------------------------------ colour ------------------------------ */
-      case "g": gs.fillShade = null; gs.fillCS = GRAY; gs.fill = GRAY.toRgb([this.n(a, 0)]); return;
+      case "g": gs.fillShade = gs.fillTile = null; gs.fillCS = GRAY; gs.fill = GRAY.toRgb([this.n(a, 0)]); return;
       case "G": gs.strokeCS = GRAY; gs.stroke = GRAY.toRgb([this.n(a, 0)]); return;
-      case "rg": gs.fillShade = null; gs.fillCS = RGB; gs.fill = RGB.toRgb([this.n(a, 0), this.n(a, 1), this.n(a, 2)]); return;
+      case "rg": gs.fillShade = gs.fillTile = null; gs.fillCS = RGB; gs.fill = RGB.toRgb([this.n(a, 0), this.n(a, 1), this.n(a, 2)]); return;
       case "RG": gs.strokeCS = RGB; gs.stroke = RGB.toRgb([this.n(a, 0), this.n(a, 1), this.n(a, 2)]); return;
-      case "k": gs.fillShade = null; gs.fillCS = CMYK; gs.fill = CMYK.toRgb([this.n(a, 0), this.n(a, 1), this.n(a, 2), this.n(a, 3)]); return;
+      case "k": gs.fillShade = gs.fillTile = null; gs.fillCS = CMYK; gs.fill = CMYK.toRgb([this.n(a, 0), this.n(a, 1), this.n(a, 2), this.n(a, 3)]); return;
       case "K": gs.strokeCS = CMYK; gs.stroke = CMYK.toRgb([this.n(a, 0), this.n(a, 1), this.n(a, 2), this.n(a, 3)]); return;
       case "cs": case "CS": {
         const cs = this.colorSpace(a[0]);
         if (op === "cs") {
-          gs.fillShade = null;
+          gs.fillShade = gs.fillTile = null;
           gs.fillCS = cs;
           gs.fill = cs.initial;
         } else {
@@ -384,10 +512,15 @@ export class PdfInterp {
         const named = a[a.length - 1];
         if (cs.pattern || named instanceof PdfName) {
           const shade = named instanceof PdfName ? this.patternShading(named.n) : null;
-          if (!stroke) gs.fillShade = shade;
-          if (!shade) this.bump("patterns");
-          else if (stroke) gs.stroke = averageColor(shade);
-          else gs.fill = averageColor(shade);
+          const tile = named instanceof PdfName && !shade ? this.tile(named.n, cs, a.slice(0, -1).map((x) => (typeof x === "number" ? x : 0)), depth) : null;
+          const color = shade ? averageColor(shade) : tile?.color;
+          if (!stroke) {
+            gs.fillShade = shade;
+            gs.fillTile = tile?.lines ? tile : null;
+          }
+          if (!color) this.bump("patterns");
+          else if (stroke) gs.stroke = color;
+          else gs.fill = color;
           return;
         }
         const comps = a.map((x) => (typeof x === "number" ? x : 0)).slice(0, 32);
@@ -397,7 +530,7 @@ export class PdfInterp {
         if (stroke) gs.stroke = rgb;
         else {
           gs.fill = rgb;
-          gs.fillShade = null;
+          gs.fillShade = gs.fillTile = null;
         }
         return;
       }
@@ -575,6 +708,19 @@ export class PdfInterp {
       if (loops) this.addShaded(shade, loops);
       return null;
     }
+    const tile = this.gs.fillTile?.lines;
+    if (tile) {
+      const loops = Array.isArray(left) ? left : subpathsToHatch(subs, this.tf, css)?.loops;
+      if (loops) {
+        const h: HatchEntity = { id: newEntityId(), type: "hatch", loops, paint: { kind: "pattern", name: "PDF", scale: 1, angle: 0, def: tile.families }, style: "normal" };
+        if (layer) h.layer = layer;
+        if (!plain) h.color = css;
+        if (tile.lineweight) h.lineweight = tile.lineweight;
+        if (tile.background) h.backgroundColor = tile.background;
+        this.add([h]);
+      }
+      return null;
+    }
     if (Array.isArray(left)) {
       this.add([loopsToFill(left, css, { ...(layer ? { layer } : {}), ...(plain ? {} : { color: css }) })]);
       return null;
@@ -633,6 +779,72 @@ export class PdfInterp {
     if (!d || this.doc.num(d.m.get("PatternType")) !== 2) return null;
     const m = this.doc.nums(d.m.get("Matrix"), 6);
     return this.shading(d.m.get("Shading"), m && finiteMat(m) ? mmul(m as Mat, this.baseCtm) : this.baseCtm);
+  }
+
+  /** A tiling pattern in the colour `comps` (used by uncoloured ones): its cell is drawn aside and turned into hatch lines or a colour. */
+  private tile(name: string, cs: ColorSpace, comps: number[], depth: number): Tile | null {
+    const s = this.doc.resolve(this.doc.dict(this.res?.m.get("Pattern") ?? null)?.m.get(name));
+    if (!(s instanceof PdfStream) || this.doc.num(s.dict.m.get("PatternType")) !== 1) return null;
+    const uncoloured = this.doc.num(s.dict.m.get("PaintType"), 1) === 2;
+    const under = cs.under ?? GRAY;
+    while (comps.length < under.n) comps.push(0);
+    const rgb: Rgb = uncoloured ? under.toRgb(comps) : [0, 0, 0];
+    const key = `${this.idOf(s.dict)}|${this.baseCtm.join()}|${rgb.join()}`;
+    let t = this.tiles.get(key);
+    if (t !== undefined) return t;
+    this.tiles.set(key, (t = this.drawTile(s, rgb, depth)));
+    if (t && !t.lines) this.bump("patternsAveraged");
+    return t;
+  }
+
+  private drawTile(s: PdfStream, rgb: Rgb, depth: number): Tile | null {
+    const bb = this.doc.nums(s.dict.m.get("BBox"), 4);
+    const xs = this.doc.num(s.dict.m.get("XStep")), ys = this.doc.num(s.dict.m.get("YStep"));
+    const own = this.doc.nums(s.dict.m.get("Matrix"), 6);
+    const data = this.doc.streamData(s);
+    const m = own && own.length === 6 && finiteMat(own) ? mmul(own as Mat, this.baseCtm) : this.baseCtm;
+    if (!bb || bb.length !== 4 || !xs || !ys || !data || !finiteMat(m) || depth >= this.o.maxDepth || this.activeForms.has(s)) return null;
+    const u = [xs * m[0] * K, xs * m[1] * K] as const;
+    const v = [ys * m[2] * K, ys * m[3] * K] as const;
+    const cell = Math.abs(u[0] * v[1] - u[1] * v[0]);
+    if (!(cell > 1e-9)) return null;
+    const { gs, res, path, cur, pendingClip, tm, tlm, baseCtm, out, marked, stack, inCell } = this;
+    this.out = [];
+    this.inCell = true;
+    this.marked = [];
+    this.stack = [];
+    this.path = [];
+    this.cur = null;
+    this.pendingClip = null;
+    this.gs = { ...gs, ctm: m, clip: null, fillShade: null, fillTile: null, fill: rgb, stroke: rgb, fillCS: GRAY, strokeCS: GRAY, lw: 1, dash: [], tr: 0 };
+    this.baseCtm = m;
+    this.res = this.doc.dict(s.dict.m.get("Resources")) ?? res;
+    this.activeForms.add(s);
+    let made: Entity[];
+    let whole = true;
+    try {
+      const p = [this.apply(bb[0], bb[1]), this.apply(bb[2], bb[1]), this.apply(bb[2], bb[3]), this.apply(bb[0], bb[3])];
+      if (p.every((q) => q)) this.gs.clip = this.clipper.add(null, [{ x0: p[0]!.x, y0: p[0]!.y, segs: p.slice(1).map((q) => ({ k: "L", x: q!.x, y: q!.y })), closed: true }], false);
+      this.run(data, depth + 1);
+    } catch (e) {
+      if (!(e instanceof CellTooBig)) throw e;
+      whole = false;
+    } finally {
+      made = this.out;
+      this.activeForms.delete(s);
+      Object.assign(this, { gs, res, path, cur, pendingClip, tm, tlm, baseCtm, out, marked, stack, inCell });
+    }
+    this.ops += made.length * 200;
+    const average = (): Tile => ({ color: cellAverage(made, cell) });
+    if (!whole) return average();
+    const { background, rest } = cellBackground(made, cell);
+    const color = rest[0] && "color" in rest[0] ? rest[0].color : undefined;
+    if (rest.some((e) => ("color" in e ? e.color : undefined) !== color || ("linetype" in e && e.linetype))) return average();
+    const families = latticeFamilies(rest, u, v);
+    if (!families) return average();
+    const lineweight = Math.max(0, ...rest.map((e) => ("lineweight" in e ? (e.lineweight ?? 0) : 0)));
+    const c = /^#(..)(..)(..)$/.exec(color ?? "#000000");
+    return { color: c ? [parseInt(c[1]!, 16) / 255, parseInt(c[2]!, 16) / 255, parseInt(c[3]!, 16) / 255] : [0, 0, 0], lines: { families, background, lineweight: lineweight || undefined } };
   }
 
   private shading(raw: PdfVal | undefined, toPage: Mat): Shading | null {
@@ -746,7 +958,7 @@ export class PdfInterp {
         const n = s instanceof PdfStream ? this.doc.num(s.dict.m.get("N"), 3) : 3;
         return n === 1 ? GRAY : n === 4 ? CMYK : RGB;
       }
-      case "Pattern": return PATTERN;
+      case "Pattern": return r.length > 1 ? { ...PATTERN, under: this.colorSpace(r[1], depth + 1) } : PATTERN;
       case "Indexed": case "I": {
         const base = this.colorSpace(r[1], depth + 1);
         const hival = Math.max(0, Math.min(255, this.doc.num(r[2])));
@@ -754,6 +966,7 @@ export class PdfInterp {
         const table = lk instanceof PdfStr ? lk.b : lk instanceof PdfStream ? (this.doc.streamData(lk) ?? new Uint8Array(0)) : new Uint8Array(0);
         return {
           n: 1,
+          indexed: true,
           initial: [0, 0, 0],
           toRgb: (c) => {
             const i = Math.max(0, Math.min(hival, Math.round(c[0] || 0)));
@@ -847,6 +1060,8 @@ export class PdfInterp {
     const size = gs.fs * Math.hypot(start[2], start[3]) * K;
     let text = "";
     let unreadable = false;
+    const drawn: { code: number; tm: Mat }[] = [];
+    const texts: string[] = [];
     for (const it of items) {
       if (typeof it === "number") {
         if (!Number.isFinite(it)) continue;
@@ -857,18 +1072,24 @@ export class PdfInterp {
         if (font && !font.readable) unreadable = true;
         for (const g of glyphs) {
           text += g.ch;
+          if (!g.ch) unreadable = true;
+          drawn.push({ code: g.code, tm: this.tm });
+          texts.push(g.ch);
           const tx = (g.w * gs.fs + gs.tc + (g.space ? gs.tw : 0)) * gs.th;
           this.tm = mmul([1, 0, 0, 1, tx, 0], this.tm);
         }
       }
     }
-    if (unreadable) {
-      this.bump("textNoUnicode");
-      return;
-    }
     // Letters added to the clip: their outlines are not known, so what is painted through them cannot be cropped.
     if (gs.tr >= 4) this.textClip = true;
     if (gs.tr === 3 || gs.tr === 7) return; // invisible / clip-only
+    if (unreadable) {
+      const drawer = font!.drawer();
+      // A code without a letter may be a stray control character: only a visible one makes the text outlines.
+      if (drawer && (!font!.readable || drawn.some((g, i) => !texts[i] && drawer.contours(g.code)?.length))) return this.drawLetters(drawn, drawer);
+      // Without a mapping for the whole font there is nothing to write; single unknown codes are left out as before.
+      if (!font!.readable) return this.bump("textNoUnicode");
+    }
     const clean = text.replace(/[\u0000-\u0008\u000b-\u001f]/g, "").replace(/\s+$/, "");
     const trimmed = clean.replace(/^\s+/, "");
     if (!trimmed || size < 1e-4 || !Number.isFinite(size) || this.inHidden()) return;
@@ -886,6 +1107,42 @@ export class PdfInterp {
     if (!plain) e.color = css;
     this.add([e]);
     this.bump("texts");
+  }
+
+  /** Text as the outlines of its letters: one solid hatch for a run of them. */
+  private drawLetters(drawn: { code: number; tm: Mat }[], font: GlyphDrawer): void {
+    if (this.inHidden()) return this.bump("hiddenLayerShapes");
+    const gs = this.gs;
+    const run = new GlyphRun((subs) => {
+      if (gs.tr === 1 || gs.tr === 5) return this.doStroke(subs, null);
+      const { css } = this.style(gs.fill);
+      const shade = gs.fillShade;
+      const left = this.clipper.fill(subs, shade ? this.limited(gs.clip, shade) : gs.clip, this.tf);
+      if (left === "none") return;
+      const layer = this.layer();
+      const h = Array.isArray(left) ? loopsToHatch(left, css, layer) : subpathsToHatch(subs, this.tf, css, layer);
+      if (!h) return;
+      if (shade) this.addShaded(shade, h.loops);
+      else this.add([h]);
+    });
+    const size: Mat = mmul(font.matrix as Mat, [gs.fs * gs.th, 0, 0, gs.fs, 0, gs.rise]);
+    let missing = 0;
+    for (const g of drawn) {
+      const contours = font.contours(g.code);
+      if (!contours) {
+        missing++;
+        continue;
+      }
+      this.ops += 20 + contours.reduce((n, c) => n + c.length, 0);
+      if (this.ops > this.o.maxOps) {
+        this.budgetHit = true;
+        throw new Halt();
+      }
+      const m = mmul(size, mmul(g.tm, gs.ctm));
+      if (finiteMat(m) && m.every((v) => Math.abs(v) < LIMIT)) run.add(glyphPaths(contours, m));
+    }
+    run.flush();
+    this.bump(missing === drawn.length ? "textNoUnicode" : "textOutlined");
   }
 
   private apply2(m: Mat, x: number, y: number): { x: number; y: number } | null {
@@ -921,7 +1178,14 @@ export class PdfInterp {
     if (!(s instanceof PdfStream)) return;
     const sub = this.doc.name(s.dict.m.get("Subtype"));
     if (sub === "Image") {
-      this.bump("images");
+      const oc = s.dict.m.get("OC");
+      const info = oc !== undefined ? this.ocInfo(oc, this.doc.dict(oc)) : { hidden: false };
+      this.marked.push(info);
+      try {
+        this.image(s);
+      } finally {
+        this.marked.pop();
+      }
       return;
     }
     if (sub !== "Form") return;

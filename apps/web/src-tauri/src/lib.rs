@@ -107,6 +107,56 @@ fn is_model_path(lower: &str) -> bool {
     MODEL_EXTS.iter().any(|e| lower.ends_with(*e))
 }
 
+/// Payload of `open-theme-link`: the link as it came, already past `theme_link`.
+#[cfg(desktop)]
+#[derive(serde::Serialize, Clone)]
+struct OpenLink {
+    link: String,
+}
+
+/// What a command line asks for: a double-clicked file, or a clicked link.
+#[cfg(desktop)]
+#[derive(Debug, PartialEq)]
+enum Launch {
+    File(String),
+    ThemeLink(String),
+}
+
+/// TH-05: the only thing a `sketchor:` link can ask for is a theme. The UI
+/// (theme/themeLink.ts) reads the rest of it and asks the user before doing anything.
+#[cfg(desktop)]
+fn theme_link(arg: &str) -> Option<String> {
+    let clean = arg.len() <= 2048 && arg.bytes().all(|b| b.is_ascii_graphic() && b != b'"' && b != b'\\');
+    let lower = arg.to_ascii_lowercase();
+    let theme = lower.starts_with("sketchor://theme?") || lower.starts_with("sketchor://theme/?");
+    (clean && theme).then(|| arg.to_string())
+}
+
+/// Any web page can offer a link, and one with a quote in it can add arguments of
+/// its own. So a command line with a link on it is that one link or nothing: it
+/// never opens a file (a network path would hand the page the user's login hash).
+#[cfg(desktop)]
+fn launch_request(args: &[String]) -> Option<Launch> {
+    let rest = args.get(1..).unwrap_or(&[]);
+    if rest.iter().any(|a| a.trim_start().to_ascii_lowercase().starts_with("sketchor:")) {
+        return match rest {
+            [only] => theme_link(only).map(Launch::ThemeLink),
+            _ => None,
+        };
+    }
+    first_drawing_arg(args).map(Launch::File)
+}
+
+#[cfg(desktop)]
+fn emit_launch(app: &AppHandle, launch: Launch) {
+    match launch {
+        Launch::File(path) => emit_file(app, &path),
+        Launch::ThemeLink(link) => {
+            let _ = app.emit("open-theme-link", OpenLink { link });
+        }
+    }
+}
+
 #[cfg(desktop)]
 fn first_drawing_arg(args: &[String]) -> Option<String> {
     args.iter().skip(1).find(|a| open_event(a).is_some()).cloned()
@@ -449,10 +499,12 @@ pub fn run() {
         // A second launch (e.g. double-clicking another .dxf) forwards its
         // argv to the already-running window instead of opening a new one.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            if let Some(path) = first_drawing_arg(&argv) {
-                emit_file(app, &path);
+            // The link of a clicked `sketchor://theme?...` arrives the same way.
+            if let Some(launch) = launch_request(&argv) {
+                emit_launch(app, launch);
             }
             if let Some(win) = app.get_webview_window("main") {
+                let _ = win.unminimize(); // a link's question would wait unseen
                 let _ = win.set_focus();
             }
         }));
@@ -473,13 +525,13 @@ pub fn run() {
         .setup(|_app| {
             // Android hands files over in MainActivity.kt instead of through argv.
             #[cfg(desktop)]
-            // Handle a file passed on the initial launch.
-            if let Some(path) = first_drawing_arg(&std::env::args().collect::<Vec<_>>()) {
+            // Handle a file or link passed on the initial launch.
+            if let Some(launch) = launch_request(&std::env::args().collect::<Vec<_>>()) {
                 let handle = _app.handle().clone();
                 // Give the webview a moment to register its event listener.
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_millis(700));
-                    emit_file(&handle, &path);
+                    emit_launch(&handle, launch);
                 });
             }
             Ok(())
@@ -593,6 +645,39 @@ mod tests {
         for file in ["settings.json", "a.zip", "sketchor-theme", "a.stl.exe"] {
             assert!(first_drawing_arg(&args(file)).is_none(), "{file}");
         }
+    }
+
+    /// A link comes from any web page the user visits: only the theme path may reach
+    /// the UI, and nothing smuggled in beside it may be opened as a file.
+    #[test]
+    #[cfg(desktop)]
+    fn a_link_can_only_ask_for_a_theme() {
+        let args = |rest: &[&str]| -> Vec<String> { std::iter::once("sketchor.exe").chain(rest.iter().copied()).map(String::from).collect() };
+        for link in ["sketchor://theme?theme=blueprint", "SKETCHOR://Theme/?theme=https%3A%2F%2Fx.example%2Fa.json"] {
+            assert_eq!(launch_request(&args(&[link])), Some(Launch::ThemeLink(link.into())));
+        }
+        let long = format!("sketchor://theme?theme={}", "a".repeat(2048));
+        for rest in [
+            &["sketchor://open?file=a.dxf"][..],
+            &["sketchor://theme"],
+            &["sketchor://themes?theme=dark"],
+            &["sketchor:theme?theme=dark"],
+            &["sketchor://theme.evil.example?theme=dark"],
+            &["sketchor://theme?theme=dark\n"],
+            &["sketchor://theme?theme=\u{202e}"],
+            &[&long],
+            // Would look like a file by its ending.
+            &["sketchor://x/a.dxf"],
+            &[" sketchor://x/a.sketchor-theme"],
+            // What a quote in the link turns into.
+            &["sketchor://theme?x", r"\\evil.example\share\a.dxf"],
+            &[r"\\evil.example\share\a.dxf", "sketchor://theme?theme=dark"],
+        ] {
+            assert_eq!(launch_request(&args(rest)), None, "{rest:?}");
+        }
+        assert_eq!(launch_request(&args(&["a.dxf"])), Some(Launch::File("a.dxf".into())));
+        assert_eq!(launch_request(&args(&[])), None);
+        assert_eq!(launch_request(&[]), None);
     }
 
     /// The .reg import is the only way the markers get created on a user's

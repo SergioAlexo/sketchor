@@ -15,6 +15,9 @@ why it never got ticked off here.
 
 | Date | Items | Notes |
 |---|---|---|
+| 2026-12-24 | **T-27** end grips | Line and arc end grips have a menu: Stretch, Lengthen (typed total, +5 or %) and Radius for arcs. |
+| 2026-12-24 | **T-46** expressions | Pattern counts, spacings and sweep accept expressions of variables and follow them (counts round down; a failing expression keeps the last value). Renaming a variable does not rewrite them. |
+| 2026-12-24 | C-06, SK-01, SK-15 | Spline takes a typed fit tolerance and `T` sets its end directions; the dimension value box says when Enter scales the whole sketch; a rounded rectangle drawn in Sketch mode keeps its radius and tangency. |
 | 2026-12-24 | **T-17** ellipses, splines | Chamfer works on ellipses and splines too, distances measured along the curve. Closed curves are not trimmed; a distance that would use up the piece is refused. Checked in a browser on an ellipse. Ellipses and splines are also drawn to a tenth of a pixel now; half a pixel showed as corners. |
 | 2026-12-24 | **T-35** panel, linked | The Pattern panel has "Along path" (pick the path, count or spacing, turn with the path, keep linked). A copy is no longer stacked on an original that already stands on the start of the path. Checked in a browser. |
 | 2026-12-24 | **T-08** quick edit | Also after a rectangle (width x height) and a polyline (last segment). Rectangle checked in a browser. |

@@ -170,8 +170,8 @@ apps/web/src-tauri  Tauri 2 shell -> same UI as a local desktop app
 The one rule that everything else hangs on: **the document is only ever
 mutated through serializable `Command` values** (`add-entity`,
 `delete-entities`, `move-entities`, ...). The `CommandBus` applies them,
-derives inverses for undo/redo, and notifies subscribers. Tools, the future
-constraint solver, and the future AI assistant are all just command
+derives inverses for undo/redo, and notifies subscribers. Tools, the
+constraint solver and the AI assistant are all just command
 producers — none of them get special access.
 
 Try it in the browser console: `window.sketchor.bus.execute({...})`.
@@ -215,6 +215,28 @@ constraint tangent L1 C1   # geometric relationship
 dim L1 length = width      # driven/driving dimension
 ```
 
+## Assistant
+
+The speech-bubble button (or `ai` on the command line, or the command palette)
+opens a chat with Claude about the drawing in the current tab: "draw a 40x20
+slot centered on the origin". It works on a copy. What it suggests is drawn
+dashed over the drawing - new, changed and removed parts each in their own
+colour - and nothing changes until you press **Accept**, which is one undo
+step. If the drawing changed meanwhile in a way that matters, the suggestion is
+dropped instead of applied.
+
+- It needs your own Anthropic API key, and usage is billed to that account. The
+  key is kept for the session only; "Remember on this device" stores it
+  **unencrypted** in the browser's or app's local storage, and "Forget key"
+  removes it. It is never saved with a drawing or sent anywhere but to
+  `api.anthropic.com`.
+- Nothing is sent until you press Send. Then your messages and what the
+  assistant reads of this drawing (geometry, text, names, layers, the selection)
+  go to Anthropic. Pictures and file names do not.
+- It has no access to files, the network or other tabs. Text inside a drawing is
+  treated as data, but a drawing from a stranger can still try to mislead it:
+  look at the preview before accepting.
+
 ## File formats
 
 Sketchor has no proprietary file format — everything is a standard interchange
@@ -247,7 +269,8 @@ elsewhere. Opening a file that's already open in a tab switches to that tab
 - **BREP / 3DM** - OpenCascade `.brep`/`.brp` (same wasm as STEP) and Rhino
   `.3dm` (rhino3dm, MIT - see `/NOTICE.md`). A 3dm shows its Breps through
   the render meshes Rhino saved (each Brep face stays one pickable face),
-  plus meshes and extrusions; curves, points, blocks and SubD are not drawn yet.
+  meshes, extrusions, block instances, curves and points (both can be picked and measured),
+  and SubD as an approximate mesh; annotations are not drawn.
 - **2D from 3D** - select a flat face in a model tab and press *To 2D*: its
   outline (lines, arcs, circles at true size, at the origin) opens in a new
   2D tab, ready to save as DXF for the laser.
@@ -507,14 +530,12 @@ the command line / MCP server for AI agents (`packages/cli`) are in. The
 detailed plans, with what is done and what is still open, are
 [`docs/cad-fidelity-plan.md`](docs/cad-fidelity-plan.md),
 [`docs/sketching-tools-roadmap.md`](docs/sketching-tools-roadmap.md) and
-[`docs/peer-research-roadmap.md`](docs/peer-research-roadmap.md). Two larger
-things are not started:
-
-1. **AI assistant in the app** — a chat panel backed by the Claude API whose
-   tools emit `Command[]` proposals ("draw a 40x20 slot centered on the
-   origin"). Proposals render as dashed previews; the user accepts or rejects.
-2. **Rendering scale-up** — swap the Canvas2D renderer for WebGPU behind the
-   same `render()` interface once drawings get large.
+[`docs/peer-research-roadmap.md`](docs/peer-research-roadmap.md). One larger
+thing is still open: **rendering scale-up**. The bulk strokes of big drawings can
+be drawn with WebGPU behind the same `render()` interface ("GPU drawing
+(experimental)" in the update menu, off by default). Open: turning it on by
+default, hatches and text on the GPU, and faster buffer rebuilds while editing
+very big drawings.
 
 ## Contributing
 

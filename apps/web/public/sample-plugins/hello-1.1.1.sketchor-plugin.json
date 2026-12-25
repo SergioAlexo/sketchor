@@ -1,0 +1,6 @@
+{
+  "manifest": "{\n  \"id\": \"com.example.hello\",\n  \"version\": \"1.1.1\",\n  \"name\": \"Hello Circle\",\n  \"description\": \"Adds a circle (v1.1 adds an adjustable radius via storage).\",\n  \"publisher\": \"Example Co.\",\n  \"engines\": { \"sketchor\": \"^0.13.0\" },\n  \"main\": \"plugin.js\",\n  \"contributes\": {\n    \"commands\": [{ \"id\": \"hello.circle\", \"title\": \"Hello: add a circle (v1.1)\" }]\n  },\n  \"permissions\": [\"read-document\", \"write-document\", \"storage\"]\n}\n",
+  "code": "export default {\n  activate(sketchor) {\n    sketchor.commands.register(\"hello.circle\", async () => {\n      const r = Number(await sketchor.storage.get(\"radius\")) || 20;\n      const id = \"hp\" + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);\n      sketchor.document.apply([\n        { type: \"add-entity\", entity: { id, type: \"circle\", center: { x: 0, y: 0 }, radius: r } },\n      ]);\n      sketchor.ui.notify(\"Hello Circle v1.1 added a circle r=\" + r);\n    });\n  },\n};\n",
+  "signature": "+S+Fv7Qp2wJtBT1lhWzrH724fyhAzcZbd2yymTsSRAPzy47PCc3wP4TGA6i3iQE76t1fizEUVSoKpR9cwJrGBg==",
+  "publicKey": "/l6fa6TjT1Wdcgt2yxZxT/BdSQace/6pixDQMuiEH0I="
+}

@@ -207,8 +207,12 @@ export function loopsToFill(loops: HatchLoop[], fill: string, st: EntityStyle): 
   if (lines.length >= 3 && lines.length === loops[0].edges.length) {
     return styled({ id: newEntityId(), type: "polyline", points: lines.map((e) => ({ ...e.a })), closed: true, fill } as PolylineEntity, st);
   }
-  const h: HatchEntity = { id: newEntityId(), type: "hatch", loops, paint: { kind: "solid", color: fill }, style: "normal" };
-  if (st.layer) h.layer = st.layer;
+  return loopsToHatch(loops, fill, st.layer);
+}
+
+export function loopsToHatch(loops: HatchLoop[], color: string, layer?: string): HatchEntity {
+  const h: HatchEntity = { id: newEntityId(), type: "hatch", loops, paint: { kind: "solid", color }, style: "normal" };
+  if (layer) h.layer = layer;
   return h;
 }
 

@@ -172,6 +172,29 @@ describe("findSnap object snaps", () => {
     expect(s.guideFrom).toEqual({ x: 100, y: 0 });
   });
 
+  it("prefers a feature point to the line it is on, the middle included, and falls back to the grid", () => {
+    const d = doc(line("l", 10, 10, 110, 10));
+    const at = (x: number, y: number) => findSnap(d, view, { x, y });
+    expect(at(12, 11)).toMatchObject({ kind: "endpoint", point: { x: 10, y: 10 } });
+    expect(at(62, 11)).toMatchObject({ kind: "midpoint", point: { x: 60, y: 10 } });
+    expect(at(35, 12)).toMatchObject({ kind: "on-line", point: { x: 35, y: 10 } });
+    expect(at(300, 400).kind).toBe("grid");
+    expect(at(1, 1)).toMatchObject({ kind: "origin", point: { x: 0, y: 0 } });
+  });
+
+  it("reaches the same distance on screen at every zoom", () => {
+    const d = doc(line("l", 10, 10, 110, 10));
+    const near = { x: 10, y: 14 };
+    expect(findSnap(d, view, near).kind).toBe("endpoint");
+    expect(findSnap(d, { ...view, scale: view.scale * 100 }, near).kind).not.toBe("endpoint");
+  });
+
+  it("never snaps to the geometry being dragged", () => {
+    const d = doc(line("moving", 10, 10, 110, 10), line("still", 10, 300, 110, 300));
+    expect(findSnap(d, view, { x: 11, y: 11 }, ["moving"]).kind).toBe("grid");
+    expect(findSnap(d, view, { x: 11, y: 301 }, ["moving"]).kind).toBe("endpoint");
+  });
+
   it("honours the per-kind switches", () => {
     const d = doc(line("l", 0, 0, 100, 0));
     const off = { ...ALL_SNAPS_ON, endpoint: false, extension: false, grid: false };

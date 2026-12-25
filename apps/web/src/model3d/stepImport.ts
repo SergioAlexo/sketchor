@@ -123,6 +123,7 @@ function spawn(): Slot {
     slot.job = null;
     retire(slot);
     if (job) {
+      settle(job);
       const raw = ev.message || "import worker crashed";
       job.reject(new Error(shownImportError(describeImportError(raw, job.name, job.bytes), job.name, job.bytes)));
     }
@@ -139,6 +140,12 @@ function retire(slot: Slot): void {
   slot.worker.terminate();
 }
 
+/** The job is over, however it ended: its progress goes, and the same file can be tried again. */
+function settle(job: Job): void {
+  useModelLoads.getState().remove(job.id);
+  inflight.delete(job.hash);
+}
+
 function onMessage(slot: Slot, msg: ParseResponse): void {
   const job = slot.job;
   if (!job || job.id !== msg.id) return;
@@ -147,8 +154,7 @@ function onMessage(slot: Slot, msg: ParseResponse): void {
     return;
   }
   slot.job = null;
-  useModelLoads.getState().remove(job.id);
-  inflight.delete(job.hash);
+  settle(job);
   if (msg.ok) job.resolve(msg.model);
   else job.reject(new Error(shownImportError(msg.error, job.name, job.bytes)));
   // Keep the worker warm briefly — the next thumbnail in a folder is
@@ -167,6 +173,24 @@ function bigOpenRunning(): boolean {
   return slots.some((s) => s.job?.priority === "open" && s.job.bytes > THUMBNAIL_MAX_BYTES);
 }
 
+/** Opens go to the front of the line, behind any other open already waiting. */
+function enqueue(job: Job): void {
+  const idx = job.priority === "open" ? queue.findIndex((j) => j.priority !== "open") : -1;
+  queue.splice(idx === -1 ? queue.length : idx, 0, job);
+}
+
+/** An open that shares a thumbnail's parse must not wait like one. */
+function promote(hash: string): void {
+  const running = slots.find((s) => s.job?.hash === hash)?.job;
+  if (running) running.priority = "open";
+  const i = queue.findIndex((j) => j.hash === hash && j.priority !== "open");
+  if (i < 0) return;
+  const [job] = queue.splice(i, 1);
+  job.priority = "open";
+  enqueue(job);
+  pump();
+}
+
 function pump(): void {
   while (queue.length > 0) {
     // While a huge file is opening, other workers' wasm heaps would compete
@@ -176,7 +200,7 @@ function pump(): void {
     if (!free) return;
     const job = queue.shift()!;
     if (job.cancelled) {
-      inflight.delete(job.hash);
+      settle(job);
       job.reject(new Error("cancelled"));
       continue;
     }
@@ -227,18 +251,13 @@ export function loadModel(
       loads.set(id, { phase: "reading" });
       const clear = () => loads.remove(id);
       existing.then(clear, clear);
+      if (priority === "open") promote(hash);
       return existing;
     }
     const promise = new Promise<Model3D>((resolve, reject) => {
       const job: Job = { id, name, hash, format, buffer, bytes, priority, resolve, reject, cancelled: false };
       loads.set(id, { phase: "queued" });
-      // Opens go to the front of the line, behind any other open already waiting.
-      if (priority === "open") {
-        const idx = queue.findIndex((j) => j.priority !== "open");
-        queue.splice(idx === -1 ? queue.length : idx, 0, job);
-      } else {
-        queue.push(job);
-      }
+      enqueue(job);
       pump();
     });
     inflight.set(hash, promise);

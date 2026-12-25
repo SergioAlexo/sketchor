@@ -1,7 +1,11 @@
-import type { Command } from "../commands";
+import { CommandBus, type Command } from "../commands";
+import { SketchDocument } from "../document";
 import type { Entity } from "../entities";
 import { translated } from "../entities";
 import { boundsOf, type Bounds } from "../dxf";
+import { planLayoutFromModel } from "../layouts/fromModel";
+import { planSheetSet } from "../layouts/titleBlock";
+import type { PaperSpec } from "../layouts/types";
 import type { LayerRecord } from "../tables";
 import type { ProjectableEdge, V3 } from "./outline";
 import { projectView, type ProjectMesh } from "./view";
@@ -44,12 +48,12 @@ export interface ThreeViews extends ViewSheet {
 export function threeViews(
   mesh: ProjectMesh,
   edges: ProjectableEdge[],
-  opts: { angle: ProjectionAngle; gap?: number },
+  opts: { angle: ProjectionAngle; gap?: number; points?: ArrayLike<number> },
 ): ThreeViews | null {
   const names = ["front", "top", "right"] as const;
   const seen = names.map((name) => {
     const { dir, up } = STANDARD_VIEWS[name];
-    const r = projectView(mesh, edges, [...dir], { up: [...up], layer: VISIBLE_LAYER, hiddenLayer: HIDDEN_LAYER, keepOrigin: true })!;
+    const r = projectView(mesh, edges, [...dir], { up: [...up], layer: VISIBLE_LAYER, hiddenLayer: HIDDEN_LAYER, keepOrigin: true, points: opts.points })!;
     return { r, b: boundsOf([...r.entities, ...r.hidden]) };
   });
   const [front, top, right] = seen.map((s) => s.b);
@@ -90,6 +94,24 @@ export function viewCommand(sheet: ViewSheet, opts: { hidden: boolean }): Comman
   if (b) commands.push({ type: "set-settings", patch: { ltscale: dashScale(Math.max(b.maxX - b.minX, b.maxY - b.minY)) } });
   for (const entity of entities) commands.push({ type: "add-entity", entity });
   return { type: "batch", commands };
+}
+
+/**
+ * `viewCommand` plus a paper sheet that shows the views at the largest standard scale that fits, with a title
+ * block whose Scale field reads that scale. `layout` is null when the sheet is too small to hold anything; the
+ * drawing itself is made either way.
+ */
+export function viewSheetCommand(sheet: ViewSheet, opts: { hidden: boolean; paper: PaperSpec; title: string }): { command: Command; layout: string | null; scale: number } {
+  const draw = viewCommand(sheet, opts);
+  // Planned on a scratch copy, so the views and their sheet come out as one step.
+  const doc = new SketchDocument();
+  const bus = new CommandBus(doc);
+  bus.execute(draw);
+  const plan = planLayoutFromModel(doc, { paper: opts.paper });
+  if (!plan) return { command: draw, layout: null, scale: 1 };
+  for (const c of plan.commands) bus.execute(c);
+  const titled = planSheetSet(doc, {}, { [plan.layoutName]: { title: opts.title } });
+  return { command: { type: "batch", commands: [draw, ...plan.commands, ...titled] }, layout: plan.layoutName, scale: plan.scale };
 }
 
 /** About 40 HIDDEN dashes (4.5 mm each at scale 1) across the drawing, rounded to 1, 2 or 5 times a power of ten. */

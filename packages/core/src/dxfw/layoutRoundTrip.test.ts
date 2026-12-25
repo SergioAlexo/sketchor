@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import "../kinds/builtin";
 import type { BlockDefinition } from "../blocks/types";
+import { CommandBus } from "../commands";
+import { SketchDocument } from "../document";
 import { parseDxf } from "../dxf";
 import type { Entity, ViewportEntity } from "../entities";
 import { newLayout, paperSpec, withSpace } from "../layouts/types";
 import { newViewport } from "../layouts/viewport";
+import { diffToCommands, parseCode, toCode } from "../sketchtext";
 import { entitiesToDxf2018 } from "./index";
 
 /**
@@ -137,5 +140,54 @@ describe("sheets of drawings in cm, m and ft", () => {
     expect(legacy).not.toBe(mm);
     const l = parseDxf(legacy).paperEntities.find((e) => e.type === "line") as Extract<Entity, { type: "line" }>;
     expect(l.a.x).toBeCloseTo(50, 3);
+  });
+});
+
+/** L-07: a window another program turned cannot be drawn turned here; it must say so, show the right place, and be handed back turned. */
+describe("a viewport with a view twist", () => {
+  const vp = (over: Partial<ViewportEntity> = {}): ViewportEntity => ({ ...newViewport({ x: 20, y: 30, w: 150, h: 100 }, { center: { x: 500, y: 250 }, scale: 0.02 }, { id: "vp1", space: "S" }), ...over });
+  const write = (e: ViewportEntity, insUnits = 4, scale = 1) => entitiesToDxf2018([line("m", 0)], { insUnits, scale, layouts: [{ layout: newLayout("S"), entities: [e] }] });
+  const read = (text: string) => {
+    const r = parseDxf(text);
+    return { r, vp: r.paperEntities.find((e): e is ViewportEntity => e.type === "viewport")! };
+  };
+
+  for (const [insUnits, scale] of [[4, 1], [1, 1 / 25.4]]) {
+    it(`keeps the angle and the model point it shows, and warns (unit ${insUnits})`, () => {
+      const { r, vp: back } = read(write(vp({ twist: Math.PI / 6 }), insUnits, scale));
+      expect(back.twist).toBeCloseTo(Math.PI / 6, 6);
+      expect(back.viewCenter.x).toBeCloseTo(500, 3);
+      expect(back.viewCenter.y).toBeCloseTo(250, 3);
+      expect(back.scale).toBeCloseTo(0.02, 8);
+      expect(r.warnings.filter((w) => w.includes("turned by 30 degrees"))).toHaveLength(1);
+    });
+  }
+
+  it("a quarter turn: group 12 is in the turned axes, measured from the target", () => {
+    // Model (500, 250) seen with the view turned +90 degrees lies at (-250, 500) of the view.
+    const text = write(vp({ twist: Math.PI / 2 }));
+    expect(text).toContain("\n12\n-250.0\n22\n500.0\n");
+    const moved = text.replace("\n12\n-250.0\n22\n500.0\n", "\n12\n0.0\n22\n0.0\n").replace(/\n17\n0\.0\n27\n0\.0\n(?=37\n0\.0\n42\n50\.0\n43\n0\.0\n44\n0\.0\n45\n5000)/, "\n17\n500.0\n27\n250.0\n");
+    expect(read(moved).vp.viewCenter).toMatchObject({ x: 500, y: 250 });
+  });
+
+  it("an edit in the code panel keeps the angle", () => {
+    const doc = new SketchDocument();
+    const bus = new CommandBus(doc);
+    bus.execute({ type: "batch", commands: [{ type: "add-layout", layout: newLayout("S") }, { type: "add-entity", entity: vp({ name: "V1", twist: 0.5 }) }] });
+    const code = toCode(doc);
+    expect(code).toContain("150");
+    const commands = diffToCommands(doc, parseCode(code.replace("150", "160")).entities);
+    bus.execute({ type: "batch", commands });
+    expect(doc.get("vp1")).toMatchObject({ width: 160, twist: 0.5 });
+  });
+
+  it("an ordinary viewport neither warns nor gains a twist; a side view warns", () => {
+    const text = write(vp());
+    const plain = read(text);
+    expect(plain.vp).not.toHaveProperty("twist");
+    expect(plain.r.warnings).toEqual([]);
+    const side = read(text.replace(/\n16\n0\.0\n26\n0\.0\n36\n1\.0\n/g, "\n16\n0.0\n26\n-1.0\n36\n0.0\n"));
+    expect(side.r.warnings.some((w) => w.includes("from the side"))).toBe(true);
   });
 });

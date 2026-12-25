@@ -1,8 +1,7 @@
 import { shownText } from "../dimensions/context";
 import type { Entity, TextEntity } from "../entities";
-import { entityPoints, polylineSegments, textWidth } from "../entities";
-import { bulgeToArc, type Point } from "../geometry";
-import { kindTessellate } from "../kinds/registry";
+import { entityPoints, ownColor, textWidth } from "../entities";
+import type { Point } from "../geometry";
 import { insertContents } from "../kinds/insert";
 import { builtinLinetype, effectiveLtscale, screenDashPattern } from "../linetypes";
 import { layoutMText } from "../mtext/layout";
@@ -14,6 +13,7 @@ import type { TableRecord } from "../tables";
 import { canvasFontFamily, resolveTextLook } from "../textStyle";
 import { GREEK_TEXT_PX } from "./cull";
 import { drawHatchEntity } from "./hatch";
+import { traceStroke } from "./strokeBatch";
 import { worldToScreen, type View } from "./view";
 
 /**
@@ -32,6 +32,8 @@ export interface DrawEnv {
   textStyle?: (name: string) => TableRecord | undefined;
   /** A decoded bitmap for an image entity, or null while it isn't ready (a dashed frame is drawn instead). */
   image?: (dataUrl: string) => CanvasImageSource | null;
+  /** AI-01: a screen dash (px) for every outline in place of its linetype, for a preview that must read as one. */
+  dash?: readonly number[];
 }
 
 const shxCache = new WeakMap<TextEntity, { key: string; strokes: Point[][] | null }>();
@@ -77,7 +79,7 @@ export function drawEntity(
 
   if (entity.type === "insert") {
     // B-01: draw what the block stands for; a sub-entity keeps its own colour unless the instance is highlighted.
-    const plain = color === (entity.color ?? env.ink);
+    const plain = color === (ownColor(entity) ?? env.ink);
     for (const part of insertContents(entity)) {
       if (part.fill) drawFillHatch(ctx, view, part, part.fill);
       drawEntity(ctx, view, part, plain ? (part.color ?? color) : color, lineWidth, env, part.linetype ?? linetypeName, ltscale);
@@ -185,13 +187,14 @@ export function drawEntity(
     ctx.strokeStyle = color;
     ctx.fillStyle = dimRunColor(own, -1) ?? color;
     ctx.lineWidth = lineWidth;
-    ctx.setLineDash([]);
+    ctx.setLineDash([...(env.dash ?? [])]);
     layout.lines.forEach((run, i) => {
       ctx.strokeStyle = dimRunColor(own, i) ?? color;
       ctx.beginPath();
       tracePath(ctx, view, run);
       ctx.stroke();
     });
+    ctx.setLineDash([]);
     for (const poly of layout.fills) {
       ctx.beginPath();
       tracePath(ctx, view, poly, true);
@@ -247,28 +250,19 @@ export function drawEntity(
 
   // Infinite construction lines always draw dashed, regardless of linetype — they're a drawing aid, not real geometry.
   ctx.setLineDash(
-    entity.type === "line" && entity.infinite ? [6, 4] : screenDashPattern(builtinLinetype(linetypeName).pattern, effectiveLtscale(ltscale, entity), view.scale),
+    env.dash ? [...env.dash] : entity.type === "line" && entity.infinite ? [6, 4] : screenDashPattern(builtinLinetype(linetypeName).pattern, effectiveLtscale(ltscale, entity), view.scale),
   );
   ctx.beginPath();
-  if (entity.type === "line") {
-    let a = worldToScreen(view, entity.a);
-    let b = worldToScreen(view, entity.b);
-    if (entity.infinite) {
-      // Extend far past any screen the canvas could be; the browser clips the rest.
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const l = Math.hypot(dx, dy) || 1;
-      const reach = 1e5;
-      const ux = (dx / l) * reach;
-      const uy = (dy / l) * reach;
-      a = { x: a.x - ux, y: a.y - uy };
-      b = { x: b.x + ux, y: b.y + uy };
-    }
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-  } else if (entity.type === "circle") {
-    const c = worldToScreen(view, entity.center);
-    ctx.arc(c.x, c.y, entity.radius * view.scale, 0, Math.PI * 2);
+  if (entity.type === "line" && entity.infinite) {
+    // Extend far past any screen the canvas could be; the browser clips the rest.
+    const a = worldToScreen(view, entity.a);
+    const b = worldToScreen(view, entity.b);
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const l = Math.hypot(dx, dy) || 1;
+    const reach = 1e5;
+    ctx.moveTo(a.x - (dx / l) * reach, a.y - (dy / l) * reach);
+    ctx.lineTo(b.x + (dx / l) * reach, b.y + (dy / l) * reach);
   } else if (entity.type === "point") {
     // Fixed screen size regardless of zoom, like a CAD PDMODE marker.
     const p = worldToScreen(view, entity.p);
@@ -276,31 +270,8 @@ export function drawEntity(
     ctx.lineTo(p.x + 5, p.y);
     ctx.moveTo(p.x, p.y - 5);
     ctx.lineTo(p.x, p.y + 5);
-  } else if (entity.type === "arc") {
-    // World angles increase CCW in a Y-up plane; screen Y is flipped, so
-    // angles negate and the sweep direction flips (canvas's own
-    // "counterclockwise" flag already matches our ccw once negated).
-    const c = worldToScreen(view, entity.center);
-    ctx.arc(c.x, c.y, entity.radius * view.scale, -entity.startAngle, -entity.endAngle, entity.ccw);
-  } else if (entity.type !== "polyline") {
-    // A kind outside the built-in seven (kinds/registry.ts): its tessellation to a tenth of a pixel (half a pixel shows as corners on a big ellipse).
-    for (const run of kindTessellate(entity, 0.1 / view.scale)) tracePath(ctx, view, run);
   } else {
-    // One continuous stroke through every vertex; a bulged segment draws as
-    // its real arc rather than the straight chord.
-    polylineSegments(entity).forEach((seg, i) => {
-      const a = worldToScreen(view, seg.a);
-      if (i === 0) ctx.moveTo(a.x, a.y);
-      const bulgeArc = bulgeToArc(seg.a, seg.b, seg.bulge);
-      if (!bulgeArc) {
-        const b = worldToScreen(view, seg.b);
-        ctx.lineTo(b.x, b.y);
-        return;
-      }
-      const c = worldToScreen(view, bulgeArc.center);
-      ctx.arc(c.x, c.y, bulgeArc.radius * view.scale, -bulgeArc.startAngle, -bulgeArc.endAngle, bulgeArc.ccw);
-    });
-    if (entity.closed) ctx.closePath();
+    traceStroke(ctx, view, entity);
   }
   ctx.stroke();
   ctx.setLineDash([]);

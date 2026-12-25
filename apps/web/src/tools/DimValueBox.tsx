@@ -25,7 +25,8 @@ export function DimValueBox({
   onCancel,
 }: {
   label: string;
-  hint: string;
+  /** What Enter would do with the text typed so far. */
+  hint: (text: string) => string;
   initial: string;
   screen: Point;
   over: string | null;
@@ -79,7 +80,7 @@ export function DimValueBox({
           </div>
         </div>
       ) : (
-        <div className="typed-input-hint">{error ?? hint}</div>
+        <div className="typed-input-hint">{error ?? hint(text)}</div>
       )}
     </div>
   );
