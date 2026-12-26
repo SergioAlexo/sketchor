@@ -553,13 +553,18 @@ tables; the model toolbar's "To 2D" opens the result with `openNamedTab` + one
 
 Debug: `window.sketchor.openModel(name, arrayBuffer)` / `getModel()`.
 
+**Inventor parts (`.ipt`)** are exact geometry: `model3d/iptReader.ts` runs our wasm build of cadmpeg
+(`native/ipt-reader/`, vendored gzipped in `apps/web/vendor/ipt-reader/`) and OpenCascade reads the STEP it returns. The
+module is 37 MB, so only *opening* a part may load it, never a thumbnail; each file gets a fresh instance. When it fails,
+the model tab shows the error with the saved picture (`DocSession.modelPreview`).
+
 **SolidWorks and Inventor (`packages/core/src/mcad/`).** `streams.ts` reads both
 envelopes (OLE2 compound file; SolidWorks 2015+ ZIP-like blocks with
 nibble-swapped names), `preview.ts` the saved preview picture, `displayList.ts`
 SolidWorks' cached per-face triangle strips. `assembly.ts`
 places an assembly's per-component meshes (`FaceTessellations/`) with the
 transforms in `swXmlContents/COMPINSTANCETREE`. `.sldprt/.sldasm` go through the
-model worker (`swModel.ts`); `.slddrw/.ipt/.iam/.idw` never reach it -
+model worker (`swModel.ts`); `.slddrw/.iam/.idw` never reach it -
 `openModelBytes` opens their preview as an image in a drawing tab. File-browser
 thumbnails are the saved preview. Not read: exact B-rep (Parasolid / ASM),
 drawing geometry. Test files are public samples

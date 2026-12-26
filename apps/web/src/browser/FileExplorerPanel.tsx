@@ -6,7 +6,7 @@ import { getSessions, importDxfText, importEpsResult, importSvgText, openIntoSes
 import { TextCache, entryMatchesSaved, onFileSaved, type SavedFile } from "../io/savedFiles";
 import { bindDxfVersion, bindSaveHandle, bindSavePath, fileDxfText, openModelBytes } from "../io/drawingFile";
 import { isMcadFile, mcadPreviewUrl } from "../io/mcadPreview";
-import { isModelFile, isPreviewOnlyFile } from "../model3d/stepImport";
+import { isModelFile, isPreviewOnlyFile, modelFormatOf } from "../model3d/stepImport";
 import { acceptList, browserAddFilter, mimeOf } from "../io/formats";
 import { epsThumbnail, fileThumbnail, fileToSvg, isDrawingFile, isEpsFile, queueThumbnail } from "./thumbnail";
 import { blobReader, epsThumbnailDataUrl, importEpsFromReader, tauriReader, type RangeReader } from "../io/epsImport";
@@ -1029,7 +1029,8 @@ function useThumbnail(
                 if (isMcadFile(entry.name)) {
                   // SolidWorks / Inventor files carry their own preview picture.
                   const url = mcadPreviewUrl(new Uint8Array(await readEntryBytes(entry)));
-                  if (url || isPreviewOnlyFile(entry.name)) {
+                  // The Inventor reader is a big download: only opening a part is worth it.
+                  if (url || isPreviewOnlyFile(entry.name) || modelFormatOf(entry.name) === "ipt") {
                     if (!unmounted) setSvg(url ? `<img src="${url}" alt="" draggable="false" />` : fallback);
                     return;
                   }

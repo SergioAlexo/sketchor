@@ -84,7 +84,7 @@ interface Props {
 
 export function ModelViewport({ session }: Props) {
   const model = session.model ?? null;
-  if (session.modelError) return <ModelError name={session.name} message={session.modelError} />;
+  if (session.modelError) return <ModelError name={session.name} message={session.modelError} preview={session.modelPreview} />;
   if (!model) return <ModelLoading name={session.name} />;
   return <OrientedViewer key={model.hash} model={model} />;
 }
@@ -154,12 +154,18 @@ function ModelLoading({ name }: { name: string }) {
   );
 }
 
-function ModelError({ name, message }: { name: string; message: string }) {
+function ModelError({ name, message, preview }: { name: string; message: string; preview?: string | null }) {
   return (
     <div className="model-stage model-loading" data-testid="model-error">
       <div className="model-loading-card error">
         <div className="model-loading-title">{t("model.couldNotOpen", { name })}</div>
         <div className="model-loading-phase">{message}</div>
+        {preview && (
+          <>
+            <img className="model-error-preview" src={preview} alt="" draggable={false} data-testid="model-error-preview" />
+            <div className="model-loading-phase">{t("model.savedPreview")}</div>
+          </>
+        )}
       </div>
     </div>
   );

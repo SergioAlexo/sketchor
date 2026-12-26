@@ -44,8 +44,22 @@ is read by the vendored occt-import-js described below.
 follows (the SolidWorks block container, the compound-file wrappers and the
 DisplayLists face tables) are described in the format specifications of
 [cadmpeg](https://github.com/cadmpeg/cadmpeg) (`docs/formats/`, **CC BY 4.0**).
-No cadmpeg code is included. SolidWorks and Inventor are trademarks of their
-owners; Sketchor is not affiliated with them.
+That folder includes no cadmpeg code; the Inventor part reader below does.
+SolidWorks and Inventor are trademarks of their owners; Sketchor is not
+affiliated with them.
+
+## Inventor part reader - cadmpeg (Apache-2.0)
+
+`.ipt` files are read by [cadmpeg](https://github.com/cadmpeg/cadmpeg) 0.7.17
+(commit `1fed3346eac4a45d8a6cb8d328f78701f07c82ae`, **Apache-2.0**), compiled
+to WebAssembly and vendored at `apps/web/vendor/ipt-reader/` with its licence
+text. It is fetched only when an `.ipt` is opened.
+
+**The build is modified.** `native/ipt-reader/wasm-no-threads.patch` keeps
+cadmpeg's stream hashing on the calling thread. `native/ipt-reader/` holds
+that patch, Sketchor's wrapper and the build script. The Rust crates linked
+into the module, with their licences, are listed in
+`apps/web/vendor/ipt-reader/THIRD-PARTY.md`.
 
 ## STEP / IGES import — LGPL-2.1
 

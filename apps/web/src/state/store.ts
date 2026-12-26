@@ -111,6 +111,8 @@ export interface DocSession {
   model?: Model3D | null;
   modelLoading?: boolean;
   modelError?: string | null;
+  /** The picture saved in the file, shown with `modelError` when its geometry could not be read. */
+  modelPreview?: string | null;
   /** B-04: set on a tab that edits a block definition of another tab (see {@link beginBlockEdit}). */
   blockEdit?: BlockEditSession;
   /** Files loaded into this tab so far: what was bound to it (the file a Save overwrites) belongs to one load only. */
@@ -1398,9 +1400,10 @@ export function openIntoSession(name: string, load: () => void): void {
 /**
  * Opens a 3D model into a tab. The tab appears at once (so the user sees it
  * queued and can keep working elsewhere — reading a big STEP file can take a
- * while) and fills in when `loading` settles. Errors show in the tab too.
+ * while) and fills in when `loading` settles. Errors show in the tab too, with
+ * `preview` (a picture saved in the file) when there is one.
  */
-export function openModelIntoSession(name: string, loading: Promise<Model3D>): void {
+export function openModelIntoSession(name: string, loading: Promise<Model3D>, preview: string | null = null): void {
   let target: DocSession | undefined;
   const started = performance.now();
   const report = (ok: boolean, parts?: number) =>
@@ -1417,6 +1420,7 @@ export function openModelIntoSession(name: string, loading: Promise<Model3D>): v
     target.model = null;
     target.modelLoading = true;
     target.modelError = null;
+    target.modelPreview = preview;
   });
   loading.then(
     (model) => {
