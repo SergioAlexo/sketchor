@@ -41,12 +41,13 @@ export function modelFormatOf(name: string): ModelFormat | null {
   if (/\.glb$/i.test(name)) return "glb";
   if (/\.sldprt$/i.test(name)) return "sldprt";
   if (/\.sldasm$/i.test(name)) return "sldasm";
+  if (/\.ipt$/i.test(name)) return "ipt";
   return null;
 }
 
-/** SolidWorks drawings and all Inventor files: only their saved preview picture can be shown. */
+/** SolidWorks drawings, Inventor assemblies and drawings: only their saved preview picture can be shown. */
 export function isPreviewOnlyFile(name: string): boolean {
-  return /\.(slddrw|ipt|iam|idw)$/i.test(name);
+  return /\.(slddrw|iam|idw)$/i.test(name);
 }
 
 /** Files read as bytes and opened through `openModelBytes`. */

@@ -75,7 +75,7 @@ export interface FreeGeometry {
   pointCount: number;
 }
 
-export type ModelFormat = "step" | "iges" | "brep" | "3dm" | "stl" | "obj" | "ply" | "3mf" | "gltf" | "glb" | "sldprt" | "sldasm";
+export type ModelFormat = "step" | "iges" | "brep" | "3dm" | "stl" | "obj" | "ply" | "3mf" | "gltf" | "glb" | "sldprt" | "sldasm" | "ipt";
 
 export interface ModelPart {
   name: string;

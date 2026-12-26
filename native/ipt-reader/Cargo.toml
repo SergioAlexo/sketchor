@@ -1,0 +1,27 @@
+[package]
+name = "ipt-reader"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Autodesk Inventor part to STEP, as a WebAssembly module (cadmpeg behind four exported functions)"
+
+# Its own workspace: `cadmpeg/` is a checkout with a workspace of its own.
+[workspace]
+exclude = ["cadmpeg"]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+cadmpeg-core = { path = "cadmpeg/crates/cadmpeg-core" }
+cadmpeg-ir = { path = "cadmpeg/crates/cadmpeg-ir" }
+cadmpeg-codec-inventor = { path = "cadmpeg/crates/cadmpeg-codec-inventor" }
+cadmpeg-codec-step = { path = "cadmpeg/crates/cadmpeg-codec-step" }
+
+[profile.release]
+opt-level = "s"
+codegen-units = 16
+panic = "abort"
+strip = true
+# The reader parses untrusted files: an overflow must trap, not wrap.
+overflow-checks = true

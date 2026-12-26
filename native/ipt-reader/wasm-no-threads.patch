@@ -1,0 +1,16 @@
+diff --git a/crates/cadmpeg-core/src/digest_stream.rs b/crates/cadmpeg-core/src/digest_stream.rs
+index ccde8a8..14785f3 100644
+--- a/crates/cadmpeg-core/src/digest_stream.rs
++++ b/crates/cadmpeg-core/src/digest_stream.rs
+@@ -10,7 +10,11 @@ use sha2::{Digest as _, Sha256};
+ 
+ const BATCH_BYTES: usize = 4 << 20;
+ 
++#[cfg(not(target_arch = "wasm32"))]
+ const INLINE_BYTES: usize = 8 << 20;
++/// No threads there: every byte is hashed by the caller.
++#[cfg(target_arch = "wasm32")]
++const INLINE_BYTES: usize = usize::MAX;
+ 
+ const WAITING_BATCHES: usize = 3;
+ 

@@ -3,6 +3,7 @@ import wasmUrl from "../../vendor/occt-import-js/occt-import-js.wasm?url";
 import { gltfUsesDraco, parseAnyMesh, segmentMesh } from "@sketchor/core";
 import { buildModel } from "./buildModel";
 import { describeImportError } from "./importError";
+import { IPT_MESSAGES, iptToStep, loadIptReader } from "./iptReader";
 import { getCachedModel, putCachedModel } from "./modelCache";
 import { rhinoToOcct } from "./rhino3dm";
 import { solidworksToOcct } from "./swModel";
@@ -87,6 +88,7 @@ async function handle(req: ParseRequest): Promise<void> {
   if (req.format !== "step" && req.format !== "iges" && req.format !== "brep") {
     if (req.format === "3dm") await handle3dm(req, t0);
     else if (req.format === "sldprt" || req.format === "sldasm") await handleSolidworks(req, t0);
+    else if (req.format === "ipt") await handleInventor(req, t0);
     else await handleMesh(req, t0);
     return;
   }
@@ -143,7 +145,7 @@ async function handleMesh(req: ParseRequest, t0: number): Promise<void> {
     const bytes = new Uint8Array(req.buffer);
     // Draco-compressed glTF: the decoder (three's bundled Draco wasm) loads only for files that use it.
     const draco = (req.format === "glb" || req.format === "gltf") && gltfUsesDraco(bytes) ? await (await import("@sketchor/embed/three/draco")).loadDracoDecoder() : undefined;
-    parsed = await parseAnyMesh(req.format as Exclude<ModelFormat, "step" | "iges" | "brep" | "3dm" | "sldprt" | "sldasm">, bytes, req.name.replace(/\.[^.]*$/, "") || "Part", { draco });
+    parsed = await parseAnyMesh(req.format as Exclude<ModelFormat, "step" | "iges" | "brep" | "3dm" | "sldprt" | "sldasm" | "ipt">, bytes, req.name.replace(/\.[^.]*$/, "") || "Part", { draco });
   } catch (err) {
     post({ id: req.id, ok: false, error: describeImportError((err as Error)?.message ?? String(err), req.name, byteLength) });
     return;
@@ -183,6 +185,52 @@ async function handleSolidworks(req: ParseRequest, t0: number): Promise<void> {
   model.detectedUp = "y"; // SolidWorks' default front view stands on Y
   model.importNotes = ["Showing SolidWorks' saved display mesh, not exact geometry: measurements on curved faces are approximate."];
   if (req.format === "sldasm" && !result.root?.children?.length) model.importNotes.push("This assembly has no component tree Sketchor can read, so parts may be missing or out of place.");
+  try {
+    await putCachedModel(model);
+  } catch (err) {
+    console.warn("model cache write failed; showing the model uncached", err);
+  }
+  post({ id: req.id, ok: true, model, fromCache: false, ms: performance.now() - t0 }, transferables(model));
+}
+
+/** Inventor parts: our build of cadmpeg writes the part as STEP, and OpenCascade reads that. Fetched only when an .ipt is opened. */
+let iptPromise: Promise<WebAssembly.Module> | null = null;
+function iptReader(): Promise<WebAssembly.Module> {
+  if (!iptPromise) {
+    iptPromise = import("../../vendor/ipt-reader/ipt-reader.wasm.gz.bin?url").then(({ default: url }) => loadIptReader(new URL(url, self.location.href).href));
+    // A failed download must not stick: the next open tries again.
+    iptPromise.catch(() => (iptPromise = null));
+  }
+  return iptPromise;
+}
+
+async function handleInventor(req: ParseRequest, t0: number): Promise<void> {
+  const fail = (error: string, cause: unknown) => {
+    console.warn(`${error}:`, cause);
+    post({ id: req.id, ok: false, error });
+  };
+  let lib: OcctModule;
+  let reader: WebAssembly.Module;
+  try {
+    [lib, reader] = await Promise.all([occt(), iptReader()]);
+  } catch (err) {
+    return fail(IPT_MESSAGES.notLoaded, err);
+  }
+  let result: OcctResult;
+  let hiddenSurfaces: number;
+  try {
+    const part = await iptToStep(reader, new Uint8Array(req.buffer));
+    hiddenSurfaces = part.hiddenSurfaces;
+    result = lib.ReadStepFile(part.step, tessellationFor(part.step.length));
+  } catch (err) {
+    return fail(IPT_MESSAGES.unreadable, err);
+  } finally {
+    req.buffer = EMPTY_BUFFER;
+  }
+  const model = buildModel(result, req.name, req.hash, req.format);
+  if (!result?.success || model.parts.length === 0) return fail(IPT_MESSAGES.unreadable, "OpenCascade found nothing to show");
+  model.detectedUp = "z"; // the file does not say
+  if (hiddenSurfaces > 0) model.importNotes = [IPT_MESSAGES.hiddenSurfaces];
   try {
     await putCachedModel(model);
   } catch (err) {

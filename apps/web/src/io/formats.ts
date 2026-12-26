@@ -41,7 +41,7 @@ export const FORMATS: readonly FormatInfo[] = [
   { ext: ["brep", "brp"], kind: "3d", label: "BREP model", mime: "model/vnd.occt.brep", writable: false, association: false, nativeThumbnail: false },
   // Rhino 3dm (F-06): rhino3dm wasm (MIT) in the model worker; Brep render meshes, meshes and extrusions only. Explorer shows the preview saved in the file.
   { ext: ["3dm"], kind: "3d", label: "Rhino 3dm model", mime: "model/vnd.3dm", writable: false, association: true, nativeThumbnail: true },
-  // SolidWorks and Inventor (core/mcad): display mesh for SolidWorks parts/assemblies, saved preview picture for the rest.
+  // SolidWorks and Inventor (core/mcad): display mesh for SolidWorks parts/assemblies, exact geometry for Inventor parts (model3d/iptReader.ts), saved preview picture for the rest.
   { ext: ["sldprt"], kind: "3d", label: "SolidWorks part", mime: "application/sldworks", writable: false, association: false, nativeThumbnail: true },
   { ext: ["sldasm"], kind: "3d", label: "SolidWorks assembly", mime: "application/sldworks", writable: false, association: false, nativeThumbnail: true },
   { ext: ["slddrw"], kind: "3d", label: "SolidWorks drawing", mime: "application/sldworks", writable: false, association: false, nativeThumbnail: true },

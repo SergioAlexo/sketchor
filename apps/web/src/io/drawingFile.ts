@@ -2,8 +2,8 @@ import { emitFileSaved } from "./savedFiles";
 import { androidSave, isAndroidApp, pickerAccept } from "../android/androidBridge";
 import { foreignLossMessage, MM_PER_INSUNIT, type BlockDefinition, type LayerRecord, importPdf, importFcstd, importKicad, type ForeignRecord, type TextStyle, decodeDxfBytes, sizeWarning, entitiesToDxf, entitiesToDxf2018, entitiesToEps, entitiesToEpsFile, entitiesToSvgDocument, flattenInserts, modelEntities, layoutList, layoutEntities, sheetSetAttributes, annotationViewOf, shownIn, withByLayerStyle } from "@sketchor/core";
 import { dwgUnreadable, dwgToDxfText } from "../browser/dwgImport";
-import { isModelFile, isPreviewOnlyFile, loadModel } from "../model3d/stepImport";
-import { openPreviewTab } from "./mcadPreview";
+import { isModelFile, isPreviewOnlyFile, loadModel, modelFormatOf } from "../model3d/stepImport";
+import { mcadPreviewUrl, openPreviewTab } from "./mcadPreview";
 import { acceptList, allExtensions, formatOf } from "./formats";
 import { importEpsBlob } from "./epsImport";
 import {
@@ -401,8 +401,10 @@ export async function saveAs(format: SaveFormat = activeSaveTarget()?.format ?? 
  */
 export function openModelBytes(name: string, buffer: ArrayBuffer): void {
   if (isPreviewOnlyFile(name)) return openPreviewTab(name, new Uint8Array(buffer));
+  // Taken now: the bytes move to the worker. An Inventor part whose geometry cannot be read still shows its picture.
+  const preview = modelFormatOf(name) === "ipt" ? mcadPreviewUrl(new Uint8Array(buffer)) : null;
   const loading = loadModel(name, buffer, "open");
-  openModelIntoSession(name, loading);
+  openModelIntoSession(name, loading, preview);
   // Once it's in, make sure it has a preview — in the in-app cache and, on
   // the desktop, mirrored for Explorer's file icon (see modelThumbnail.ts).
   loading.then(

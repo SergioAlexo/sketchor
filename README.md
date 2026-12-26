@@ -379,7 +379,8 @@ Editor" prompt, then never again. Declining is respected for a week.
 |---|---|
 | `.sldprt` | the 3D display mesh SolidWorks saved in the file (not exact geometry) |
 | `.sldasm` | the same meshes, placed as a component tree; suppressed and hidden components are left out |
-| `.slddrw`, `.ipt`, `.iam`, `.idw` | the preview picture saved in the file, only |
+| `.ipt` | the part's exact 3D geometry; construction surfaces are left out when the part has solids. The reader (7 MB) is fetched the first time you open one. A part it cannot read shows its saved preview picture |
+| `.slddrw`, `.iam`, `.idw` | the preview picture saved in the file, only |
 
 Their thumbnails in the file browser are that saved preview, and so are their
 Windows Explorer icons unless the CAD program's own thumbnail handler is
