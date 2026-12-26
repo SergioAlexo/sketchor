@@ -39,7 +39,7 @@ import { t } from "../i18n";
  * Everything goes through layout commands, so renaming, deleting and
  * reordering are undoable; which tab is showing is UI state (layoutState.ts).
  */
-export function LayoutTabs() {
+export function LayoutTabs({ viewOnly = false }: { viewOnly?: boolean }) {
   useApp((s) => s.revision);
   const space = useSpaceState();
   const layouts = layoutList(doc);
@@ -117,6 +117,20 @@ export function LayoutTabs() {
     if (layoutEntities(doc, name).length > 0 && !window.confirm(t("layouts.confirmDelete", { name }))) return;
     bus.execute({ type: "delete-layout", name });
   };
+
+  // View mode: switching sheets is all there is, and with none there is nothing to switch.
+  if (viewOnly) {
+    if (layouts.length === 0) return null;
+    return (
+      <div className="layout-tabs" data-testid="layout-tabs">
+        {[null, ...layouts.map((l) => l.name)].map((name) => (
+          <button key={name ?? ""} className={`layout-tab ${space.layout === name ? "active" : ""}`} data-testid={`layout-tab-${name ?? "model"}`} onClick={() => setActiveLayout(name)}>
+            {name ?? t("layouts.model")}
+          </button>
+        ))}
+      </div>
+    );
+  }
 
   return (
     <div className="layout-tabs" data-testid="layout-tabs">

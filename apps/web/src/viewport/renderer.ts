@@ -1,4 +1,4 @@
-import { type ProfileEnd, drawEntity as drawEntityCore, drawFillHatch, type DrawEnv, type TableRecord } from "@sketchor/core";
+import { boundsOf, type ProfileEnd, drawEntity as drawEntityCore, drawFillHatch, type DrawEnv, type TableRecord } from "@sketchor/core";
 import type { AnnotationView, Bounds, BoxSelectMode, CanvasTokens, ClosedRegion, Entity, EntityId, Point, Proposal, SketchDocument } from "@sketchor/core";
 import {
   arcPointAt,
@@ -784,9 +784,8 @@ function drawLengthMeasurement(
   fmtLength: (n: number) => string,
 ): void {
   let lastMid: Point | null = null;
-  for (const id of m.ids) {
-    const entity = doc.get(id);
-    if (!entity || (entity.type !== "line" && entity.type !== "arc" && entity.type !== "polyline")) continue;
+  for (const entity of m.shape ? [m.shape] : m.ids.map((id) => doc.get(id))) {
+    if (!entity || !["line", "arc", "polyline", "ellipse", "spline"].includes(entity.type)) continue;
     drawEntity(ctx, view, entity, COLORS.measure, 3);
     if (entity.type === "line") {
       lastMid = worldToScreen(view, { x: (entity.a.x + entity.b.x) / 2, y: (entity.a.y + entity.b.y) / 2 });
@@ -794,9 +793,12 @@ function drawLengthMeasurement(
       const sweep = arcSweep(entity.startAngle, entity.endAngle, entity.ccw);
       const midAngle = entity.ccw ? entity.startAngle + sweep / 2 : entity.startAngle - sweep / 2;
       lastMid = worldToScreen(view, arcPointAt(entity.center, entity.radius, midAngle));
-    } else {
+    } else if (entity.type === "polyline") {
       // Label near the middle vertex — good enough to sit on the run without extra arc-length math.
       lastMid = worldToScreen(view, entity.points[Math.floor(entity.points.length / 2)]);
+    } else {
+      const bb = boundsOf([entity]);
+      if (bb) lastMid = worldToScreen(view, { x: (bb.minX + bb.maxX) / 2, y: bb.maxY });
     }
   }
   if (!lastMid) return;

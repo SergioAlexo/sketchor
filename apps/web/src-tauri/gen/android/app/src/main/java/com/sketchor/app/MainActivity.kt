@@ -82,7 +82,10 @@ class MainActivity : TauriActivity() {
     // Back would otherwise finish the activity and drop unsaved drawings.
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
       override fun handleOnBackPressed() {
-        moveTaskToBack(true)
+        // View mode closes its open panel or measurement first (viewer/viewerBack.ts).
+        webView.evaluateJavascript("window.__sketchorBack?.() === true") { handled ->
+          if (handled != "true") moveTaskToBack(true)
+        }
       }
     })
   }

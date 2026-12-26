@@ -129,6 +129,8 @@ import { CONSTRAINT_GLYPHS } from "../constraints/ConstraintPanel";
 import { setImageDecodeCallback } from "./imageCache";
 import { startGpuDrawing, useGpuDrawing } from "./gpu/gpuDrawing";
 import { installHatchOffload } from "./hatchOffload";
+import { isViewing, useViewMode } from "../viewer/viewMode";
+import { measureAt, nextDistance, TOUCH_HIT_PX, TOUCH_SNAP_PX } from "../viewer/tapMeasure";
 import { findSnap, snapMovingSelection, snapRotation, SNAP_PX, type Snap } from "./snapping";
 import { acquireLine, acquirePoint, parallelTrack, trackAlignment, trackingAngles, type TrackLine } from "./objectTracking";
 import { fitToBounds, gridStep, screenToWorld, viewTurnedTo, wheelZoomFactor, worldToScreen, zoomAt, type View } from "./view";
@@ -157,7 +159,8 @@ const LONG_PRESS_MS = 500;
 
 type Interaction =
   | { kind: "idle" }
-  | { kind: "pan"; lastX: number; lastY: number }
+  /** `tapAt`: view mode - where the press landed, until it moves far enough to be a drag. */
+  | { kind: "pan"; lastX: number; lastY: number; tapAt?: Point }
   /** Two fingers down: pan by the midpoint, zoom by the spread. Framework tools keep their own half-drawn state meanwhile. */
   | { kind: "pinch" }
   /**
@@ -523,7 +526,7 @@ export function Viewport() {
       selection: new Set(state.selection),
       backdrop: blockEditBackdrop(),
       preview,
-      snap: state.tool === "select" ? null : snap,
+      snap: state.tool === "select" || (isViewing() && state.tool !== "measure") ? null : snap,
       trackingRay: activeTool && !activeTool.plain ? trackingRayRef.current : null,
       trackRays: activeTool && !activeTool.plain ? trackRaysRef.current : [],
       relativeZero: activeTool && !activeTool.plain ? relativeZeroRef.current : null,
@@ -1011,6 +1014,7 @@ export function Viewport() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layoutNow, activeSessionId]);
 
+  const viewing = useViewMode((s) => s.enabled);
   const measurement = useApp((s) => s.measurement);
   const pinnedMeasurements = useApp((s) => s.pinnedMeasurements);
   const referenceEdgeId = useApp((s) => s.referenceEdgeId);
@@ -1159,6 +1163,11 @@ export function Viewport() {
       const target = e.target as HTMLElement;
       if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") return;
       const app = useApp.getState();
+      if (isViewing()) {
+        // No editing key may reach the drawing from here (a tablet can have a keyboard).
+        if (e.key === "Escape") app.setMeasurement(null);
+        return;
+      }
       if (e.key === "F2" && quickEditRef.current) {
         e.preventDefault();
         document.querySelector<HTMLInputElement>('[data-testid="quick-edit"] input')?.focus();
@@ -1514,13 +1523,14 @@ export function Viewport() {
     // Middle/right-drag pans from any tool, and explicitly preserves a
     // half-drawn line/polyline/circle/measurement rather than replacing it.
     // The pan tool does the same with the primary button (one finger).
-    if (e.button === 1 || e.button === 2 || (e.button === 0 && getTool(app.tool)?.panDrag)) {
+    if (e.button === 1 || e.button === 2 || (e.button === 0 && (isViewing() || getTool(app.tool)?.panDrag))) {
       getTool(app.tool)?.abortGesture?.();
       syncPrompt();
       interactionRef.current = {
         kind: "pan",
         lastX: screen.x,
         lastY: screen.y,
+        ...(isViewing() && e.button === 0 ? { tapAt: screen } : {}),
       };
       return;
     }
@@ -1547,6 +1557,27 @@ export function Viewport() {
     }
 
     redraw();
+  };
+
+  /** View mode: a drag always pans, so a tap is the only pick. It places a measuring point, or shows the size of what it hit. */
+  const viewTap = (screen: Point, touch: boolean) => {
+    const view = viewRef.current;
+    const world = screenToWorld(view, screen);
+    const app = useApp.getState();
+    const hidden = hiddenLayerSet();
+    // Unlike a selection, this may read a locked layer; it must not snap to or measure a hidden one.
+    const visible = (e: Entity) => inActiveSpace(e) && !hidden.has(layerOf(e));
+    if (app.tool === "measure") {
+      const settings = { ...useSnapSettings.getState().settings, grid: false };
+      const snap = findSnap(doc, view, world, { settings, entityFilter: visible, shapeOf: shownEntity, aperturePx: touch ? TOUCH_SNAP_PX : SNAP_PX });
+      snapRef.current = snap;
+      app.setMeasurement(nextDistance(app.measurement, snap.point));
+      return;
+    }
+    const shapes = doc.all().filter(visible).flatMap((e) => shownEntity(e) ?? []);
+    const size = measureAt(shapes, world, (touch ? TOUCH_HIT_PX : 6) / view.scale, hidden);
+    const region = size ? null : regionContainingPoint(closedRegionsRef.current, world);
+    app.setMeasurement(size ?? (region && { kind: "area", region }));
   };
 
   /** Opens the floating editor for an existing text entity. */
@@ -1616,7 +1647,8 @@ export function Viewport() {
     if (interaction.kind === "pan") {
       view.ox += screen.x - interaction.lastX;
       view.oy += screen.y - interaction.lastY;
-      interactionRef.current = { ...interaction, lastX: screen.x, lastY: screen.y };
+      const tapAt = interaction.tapAt && dist(interaction.tapAt, screen) < 5 ? interaction.tapAt : undefined;
+      interactionRef.current = { ...interaction, lastX: screen.x, lastY: screen.y, tapAt };
       // Mid-pan there is nothing to snap to or hover: skip the snap search and just move the picture.
       lastScreenRef.current = screen;
       requestRedraw();
@@ -1720,6 +1752,7 @@ export function Viewport() {
     }
     if (interaction.kind === "pan") {
       interactionRef.current = { kind: "idle" };
+      if (interaction.tapAt && e.type !== "pointercancel") viewTap(interaction.tapAt, e.pointerType === "touch");
       redraw();
     }
     try {
@@ -2186,7 +2219,7 @@ export function Viewport() {
           )}
         </div>
       )}
-      {commandLine && (
+      {commandLine && !viewing && (
         <CommandBar
           echo={commandEcho}
           prompt={promptText}

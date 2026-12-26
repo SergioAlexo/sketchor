@@ -72,6 +72,12 @@ export const TRACKED_BUTTONS: Record<string, string> = {
   "sheet-nesting-open": "app.sheetNesting",
   "toggle-shortcuts": "app.shortcuts",
   "toggle-touch-mode": "app.touchMode",
+  "enter-view-mode": "app.viewMode",
+  "viewer-edit": "app.editMode",
+  "viewer-edit-button": "app.editMode",
+  "viewer-open": "file.open",
+  "viewer-measure": "tool.measure",
+  "viewer-fit": "view.fit",
   "check-updates": "app.updateMenu",
   "brand-link": "app.site",
   // Status bar: the drafting aids, and the popovers they open

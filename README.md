@@ -4,7 +4,8 @@ Modern parametric 2D sketching — web-first, desktop-capable, designed for AI i
 
 ## Android
 
-Sketchor also builds as an Android app (Android 7+) with the same UI. Open files with its Open button, or
+Sketchor also builds as an Android app (Android 7+). It starts in view mode: open a drawing or a 3D model, pan and zoom,
+tap an object for its size, or tap **Measure** and two points for a distance. **Edit** brings the full editor, **View** goes back. Open files with its Open button, or
 from another app with "Open with" / "Share". Saving asks where to put the file each time, and printing
 opens the system print dialog. Updates are not installed for you: "Open download page" fetches the new APK,
 and Android asks you to install it.

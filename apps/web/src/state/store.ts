@@ -1,4 +1,5 @@
 import { isNarrowScreen } from "../touchMode";
+import { isViewing } from "../viewer/viewMode";
 import type { HighlightMark, TextStyle } from "@sketchor/core";
 import { COMMAND_DESCRIPTIONS, commandSchema, inspectDrawing, startProfiling, stopProfiling, validateCommand } from "@sketchor/core";
 import { create } from "zustand";
@@ -1153,8 +1154,9 @@ export const useApp = create<AppState>((set, get) => ({
 
 function syncFromBus(): void {
   const session = activeSession();
-  const becameDirty = !session.dirty;
-  session.dirty = true;
+  // View mode can only hide and show layers: looking at a file must not end in "unsaved changes".
+  const becameDirty = !session.dirty && !isViewing();
+  if (becameDirty) session.dirty = true;
 
   useApp.setState((s) => {
     const selection = s.selection.filter((id) => doc.has(id));

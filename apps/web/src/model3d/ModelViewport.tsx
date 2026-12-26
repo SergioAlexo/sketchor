@@ -41,6 +41,7 @@ import type { Model3D } from "./types";
 import { reorientModel, saveUpAxis, savedUpAxis, type UpAxis } from "./upAxis";
 import { isUnitless, MESH_UNITS, MESH_UNIT_LABEL, MM_PER_UNIT, saveMeshUnit, savedMeshUnit, scaleModel, unitHint, type MeshUnit } from "./meshUnits";
 import { useViewer } from "./viewerStore";
+import { useViewMode } from "../viewer/viewMode";
 import { t } from "../i18n";
 
 /**
@@ -256,7 +257,9 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
   const syncOverlayRef = useRef<(() => void) | null>(null);
   const overlayRef = useRef<SVGSVGElement>(null);
   const [measureSlot, setMeasureSlot] = useState<HTMLElement | null>(null);
-  useEffect(() => setMeasureSlot(document.getElementById("model-measure-slot")), []);
+  // View mode has its own bottom bar, so its own slot.
+  const viewing = useViewMode((s) => s.enabled);
+  useEffect(() => setMeasureSlot(document.getElementById("model-measure-slot")), [viewing]);
   const labelRef = useRef<HTMLDivElement>(null);
   const cubeRef = useRef<ViewCubeHandle>(null);
   /** The running view-cube turn, so a new one or a drag can stop it. */
@@ -1160,6 +1163,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
           }}
           testId="model-hide"
         />
+        {!viewing && (<>
         <ToolButton
           title={flatFace === null ? t("model.to2dSelect") : t("model.to2dTitle")}
           label={t("model.to2d")}
@@ -1248,6 +1252,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
             </div>
           )}
         </span>
+        </>)}
         <ToolButton
           title={t("model.showAllTitle")}
           label={t("model.showAll", { hidden: hidden.size > 0 ? ` (${hidden.size})` : "" })}
@@ -1259,7 +1264,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
       </div>
       <div className="model-status" data-testid="model-status">
         <span>{t("model.parts", { count: model.parts.length })}</span>
-        <span>{t("model.triangleCount", { triangles: model.triangleCount.toLocaleString() })}</span>
+        {!viewing && <span>{t("model.triangleCount", { triangles: model.triangleCount.toLocaleString() })}</span>}
         <span title={statusPart !== null ? t("model.partBox") : t("model.box")}>
           {statusPart !== null ? sizeOf(model.parts[statusPart].bounds) : size}
         </span>

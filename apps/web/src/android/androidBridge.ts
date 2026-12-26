@@ -135,6 +135,8 @@ export function initAndroid(): void {
     Object.defineProperty(window, name, { value: undefined, configurable: true });
   }
   routeDownloads();
+  // The Back button asks this first (MainActivity.kt); false lets it leave the app.
+  void import("../viewer/viewerBack").then(({ viewerBack }) => Object.assign(window, { __sketchorBack: viewerBack }));
   const run = async () => {
     const [{ invoke }, { loadDrawingFile }, { useApp }] = await Promise.all([
       import("@tauri-apps/api/core"),
