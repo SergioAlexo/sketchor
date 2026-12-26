@@ -87,6 +87,8 @@ export interface SnapOptions {
   entityFilter?: (e: Entity) => boolean;
   /** D-08: the entity as drawn (annotative objects at the view's scale); null = not shown, so not a target. */
   shapeOf?: (e: Entity) => Entity | null;
+  /** Reach in pixels, when a fingertip needs more than SNAP_PX. */
+  aperturePx?: number;
 }
 
 function shapes(entities: readonly Entity[], shapeOf: (e: Entity) => Entity | null): Entity[] {
@@ -114,7 +116,7 @@ export function findSnap(doc: SketchDocument, view: View, cursor: Point, options
   const opts: SnapOptions = Array.isArray(options) ? { exclude: options as readonly string[] } : (options as SnapOptions);
   const on = opts.settings ?? ALL_SNAPS_ON;
   const excludeIds = opts.exclude;
-  const tol = SNAP_PX / view.scale;
+  const tol = (opts.aperturePx ?? SNAP_PX) / view.scale;
   // While dragging a selection, its own geometry must not act as a snap target
   // — it moves with the cursor, so it would snap to itself and pin the drag.
   const inSpace = opts.entityFilter;

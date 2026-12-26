@@ -1,7 +1,10 @@
-import { useMemo, Fragment, lazy, Suspense, useEffect, useState } from "react";
+import { useMemo, Fragment, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { CONSTRAINT_LABELS, profileEnds, profileSummary, setFieldContext } from "@sketchor/core";
 import { bus, doc, entityMeasurement, getSessions, isModelSession, measurementText, toggleEditLock, useApp, type ToolId } from "./state/store";
 import { isNarrowScreen, useTouchMode } from "./touchMode";
+import { useViewMode } from "./viewer/viewMode";
+import { ViewerBottomBar, ViewerEmpty, ViewerLayers, ViewerTopBar, ViewModeButton } from "./viewer/ViewerChrome";
+import { isAndroidApp } from "./android/androidBridge";
 import { SnapPopover } from "./SnapPopover";
 import { SelectByPopover } from "./SelectByPopover";
 import { POLAR_INCREMENTS, useTracking } from "./tools/tracking";
@@ -629,6 +632,16 @@ export function App() {
   const [showThemeMenu, setShowThemeMenu] = useState(false);
   const themeSetting = useTheme((s) => s.setting);
   const touchMode = useTouchMode((s) => s.enabled);
+  const viewing = useViewMode((s) => s.enabled);
+  const viewerPanel = useViewMode((s) => s.panel);
+  // Entering view mode leaves no tool, selection or measurement behind; leaving it gives the editor its usual start.
+  const wasViewing = useRef(false);
+  useEffect(() => {
+    if (viewing === wasViewing.current) return;
+    wasViewing.current = viewing;
+    setTool(viewing ? "pan" : "select");
+    useApp.setState({ selection: [], measurement: null, pinnedMeasurements: [] });
+  }, [viewing, setTool]);
   const editLocked = useApp((s) => s.editLocked);
   const toggleTouchMode = useTouchMode((s) => s.toggle);
   const prompt = useApp((s) => s.prompt);
@@ -685,6 +698,7 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
       if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") return;
+      if (useViewMode.getState().enabled) return;
       if (matchesBinding(e, "app.commandPalette")) {
         e.preventDefault();
         setShowPalette((v) => !v);
@@ -812,7 +826,8 @@ export function App() {
   };
 
   return (
-    <div className={`app ${touchMode ? "touch" : ""}`}>
+    <div className={`app ${touchMode || viewing ? "touch" : ""} ${viewing ? "viewing" : ""}`}>
+      {viewing ? <ViewerTopBar /> : (
       <header className="topbar">
         <button
           className="brand"
@@ -834,6 +849,7 @@ export function App() {
           Sketchor
         </button>
         <div className="topbar-actions">
+          {(touchMode || isAndroidApp()) && <ViewModeButton />}
           <button
             className="action"
             title={withKey(t("topbar.open"), "file.open")}
@@ -1504,6 +1520,7 @@ export function App() {
           </div>
         </div>
       </header>
+      )}
 
       <UpdateBanner />
       <MetricsNotice />
@@ -1511,13 +1528,13 @@ export function App() {
       <ImportReportBanner />
 
       <div className="body">
-        {!touchMode && <ToolRail layout="side" rebind={rebind} />}
-        <FileExplorerPanel hidden={!showFiles} onClose={() => setShowFiles(false)} />
+        {!touchMode && !viewing && <ToolRail layout="side" rebind={rebind} />}
+        <FileExplorerPanel hidden={!showFiles || viewing} onClose={() => setShowFiles(false)} />
         {/* Plugin panels dock on the left, next to the file browser. */}
-        {showPlugins && <PluginsPanel onClose={() => setShowPlugins(false)} />}
+        {showPlugins && !viewing && <PluginsPanel onClose={() => setShowPlugins(false)} />}
         <PluginPanels />
         <div className="center">
-          <TabStrip />
+          {!viewing && <TabStrip />}
           <main className="stage">
             {modelTab && activeSession ? (
               <Suspense fallback={<div className="model-stage" />}>
@@ -1526,6 +1543,7 @@ export function App() {
             ) : (
               <>
                 <Viewport />
+                {viewing && <ViewerEmpty />}
                 {tool === "straighten" && <StraightenPanel />}
                 {tool === "fill" && <HatchPanel />}
                 {tool === "block" && <BlockPanel />}
@@ -1537,35 +1555,36 @@ export function App() {
               </>
             )}
           </main>
-          {!modelTab && <LayoutTabs />}
+          {!modelTab && <LayoutTabs viewOnly={viewing} />}
         </div>
-        {showDiag && <DiagnosticsPanel onClose={() => setShowDiag(false)} />}
-        {showDup && <DuplicatesPanel onClose={() => setShowDup(false)} />}
-        {showPattern && <PatternPanel onClose={() => setShowPattern(false)} />}
-        {showCode && <CodePanel />}
-        {showAssistant && !modelTab && (
+        {showDiag && !viewing && <DiagnosticsPanel onClose={() => setShowDiag(false)} />}
+        {showDup && !viewing && <DuplicatesPanel onClose={() => setShowDup(false)} />}
+        {showPattern && !viewing && <PatternPanel onClose={() => setShowPattern(false)} />}
+        {showCode && !viewing && <CodePanel />}
+        {showAssistant && !viewing && !modelTab && (
           <Suspense fallback={<aside className="assistant" />}>
             <AssistantPanel onClose={toggleAssistant} />
           </Suspense>
         )}
-        {showProps && !modelTab && <PropertiesPanel onClose={() => setShowProps(false)} />}
-        {showConstraints && !modelTab && <ConstraintPanel onClose={() => setShowConstraints(false)} />}
-        {showVariables && !modelTab && <VariablesPanel onClose={() => setShowVariables(false)} />}
-        {showBlocks && !modelTab && <BlockLibraryPanel onClose={() => setShowBlocks(false)} />}
+        {showProps && !viewing && !modelTab && <PropertiesPanel onClose={() => setShowProps(false)} />}
+        {showConstraints && !viewing && !modelTab && <ConstraintPanel onClose={() => setShowConstraints(false)} />}
+        {showVariables && !viewing && !modelTab && <VariablesPanel onClose={() => setShowVariables(false)} />}
+        {showBlocks && !viewing && !modelTab && <BlockLibraryPanel onClose={() => setShowBlocks(false)} />}
         {/* Rightmost panel: layers for a drawing, the assembly structure for a model. */}
-        {showLayers &&
+        {(viewing ? viewerPanel === "layers" : showLayers) &&
           (modelTab && activeSession?.model ? (
             <Suspense fallback={<aside className="layerpanel" />}>
               <StructurePanel model={activeSession.model} />
             </Suspense>
           ) : (
-            !modelTab && <LayerPanel />
+            !modelTab && (viewing ? <ViewerLayers /> : <LayerPanel />)
           ))}
       </div>
 
       {/* Touch mode: the drawing tools sit along the bottom edge, where thumbs are. A model tab has its own. */}
-      {touchMode && !modelTab && <ToolRail layout="bottom" rebind={rebind} />}
+      {touchMode && !viewing && !modelTab && <ToolRail layout="bottom" rebind={rebind} />}
 
+      {viewing ? <ViewerBottomBar /> : (
       <footer className="statusbar" data-revision={revision}>
         <span data-testid="coords">
           {cursor ? `${formatLength(cursor.x, displayUnit)}, ${formatLength(cursor.y, displayUnit)}` : "--, --"}
@@ -1756,6 +1775,7 @@ export function App() {
           </span>
         )}
       </footer>
+      )}
 
       <PluginCommandPalette open={showPalette} onClose={() => setShowPalette(false)} />
       <DimStyleManager />

@@ -418,6 +418,12 @@ single-instance are desktop-only. The generated project `src-tauri/gen/android` 
 in both intent filters. The web half is `src/android/androidBridge.ts`; file inputs need
 `pickerAccept(...)`, or Android greys out `.dxf` and friends. Window side panels are drawers under 700 px.
 
+**View mode** (`src/viewer/`): the app starts here on every launch (`viewMode.ts`); elsewhere it is the "View" button of touch mode.
+`ViewerChrome.tsx` is its whole interface. In `Viewport.tsx` one finger always pans and a tap goes to `viewTap` (`tapMeasure.ts`: an
+object's size, or two snapped points), never to a tool; editing keys are off. It does not use `bus.locked`, because hiding a layer is a
+command; such a change does not mark the tab unsaved (`syncFromBus`). Back asks `viewerBack.ts` first. A new panel or toolbar in
+`App.tsx` must be left out when `viewing`.
+
 ## 3D model tabs (`apps/web/src/model3d/`)
 
 **E-01:** the pure pieces — `types`, `topology`, `buildModel`, `modelScene`, `upAxis` (and their tests) — live in `packages/embed/src/three/`; the files of the same name in `apps/web/src/model3d/` are one-line re-exports (alias `@sketchor/embed/three` in the app tsconfig, Vite and Vitest configs). Edit them in the embed package. `modelScene` imports `core/src/theme` directly, not `@sketchor/core`, so the embed bundle stays free of the core barrel. The embed (`packages/embed`, README there) parses meshes on the main thread through the same `parseAnyMesh → segmentMesh → buildModel` path as `handleMesh` below.

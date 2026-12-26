@@ -9,7 +9,8 @@ import { formatArea, formatLength, type DisplayUnit } from "../units";
  */
 export type MeasureResult =
   | { kind: "distance"; a: Point; b: Point }
-  | { kind: "length"; ids: EntityId[]; total: number }
+  /** `shape`: what to highlight when `ids` are not in the document (a piece of a block tapped in view mode). */
+  | { kind: "length"; ids: EntityId[]; total: number; shape?: Entity }
   | { kind: "radius"; id: EntityId; center: Point; radius: number; arcLength?: number }
   | { kind: "area"; region: ClosedRegion };
 
