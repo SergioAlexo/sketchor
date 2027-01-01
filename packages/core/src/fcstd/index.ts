@@ -3,6 +3,9 @@ import { dimBetweenPoints, dimOfCircle } from "../dimensions/build";
 import { newEntityId, type Entity, type EntityId } from "../entities";
 import { arcSweep, type Point } from "../geometry";
 import { openZip } from "../mesh/parse2";
+import { tags, type Attrs } from "./xml";
+
+export * from "./model";
 
 /**
  * IO-01: the sketches of a FreeCAD `.FCStd` file, constraints included. The
@@ -30,24 +33,6 @@ const MAX_POLES = 10_000;
 
 /** FreeCAD's `Sketcher::ConstraintType`. */
 const T = { coincident: 1, horizontal: 2, vertical: 3, parallel: 4, tangent: 5, distance: 6, distanceX: 7, distanceY: 8, angle: 9, perpendicular: 10, radius: 11, equal: 12, pointOnObject: 13, symmetric: 14, internal: 15, block: 17, diameter: 18 } as const;
-
-type Attrs = Record<string, string>;
-
-const unescape = (s: string): string =>
-  s.replace(/&(lt|gt|quot|apos|amp|#(\d+)|#x([0-9a-f]+));/gi, (all, name: string, dec?: string, hex?: string) => {
-    const code = dec ? Number(dec) : hex ? parseInt(hex, 16) : null;
-    if (code !== null) return code <= 0x10ffff ? String.fromCodePoint(code) : all;
-    return { lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" }[name.toLowerCase()] ?? all;
-  });
-
-/** Every start tag, in order, with its attributes. FreeCAD writes well-formed XML with double quotes. */
-function* tags(xml: string): Generator<{ name: string; attrs: Attrs }> {
-  for (const m of xml.matchAll(/<([A-Za-z_][\w.:-]*)((?:\s+[\w.:-]+="[^"]*")*)\s*\/?>/g)) {
-    const attrs: Attrs = {};
-    for (const a of m[2].matchAll(/([\w.:-]+)="([^"]*)"/g)) attrs[a[1]] = unescape(a[2]);
-    yield { name: m[1], attrs };
-  }
-}
 
 interface RawGeometry {
   kind: string;
@@ -359,7 +344,7 @@ export async function importFcstd(bytes: Uint8Array): Promise<FcstdImportResult>
     const data = await zip.read("Document.xml");
     if (!data) return fail("Not a FreeCAD file: it has no Document.xml");
     const sketches = readSketches(new TextDecoder().decode(data));
-    if (sketches.length === 0) return fail("This FreeCAD file has no sketches (3D bodies are not imported; export them as STEP)");
+    if (sketches.length === 0) return fail("This FreeCAD file has no sketches");
     const used = new Set<string>();
     for (const sketch of sketches) {
       let layer = sketch.name;

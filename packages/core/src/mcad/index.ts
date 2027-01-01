@@ -39,3 +39,5 @@ export function solidworksAssembly(bytes: Uint8Array): AssemblyNode | null {
     return null;
   }
 }
+
+export * from "./inventorAssembly";

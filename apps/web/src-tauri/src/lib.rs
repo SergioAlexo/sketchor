@@ -42,6 +42,8 @@ fn open_event(path: &str) -> Option<(&'static str, bool)> {
         // Path-only: the UI reads the bytes and picks UTF-8 or the file's
         // $DWGCODEPAGE (a Cyrillic 1251 file is not valid UTF-8).
         ("open-dxf", true)
+    } else if lower.ends_with(".sketchor") {
+        ("open-sketchor", false)
     } else if lower.ends_with(".svg") {
         ("open-svg", false)
     } else if lower.ends_with(".dwg") {
@@ -100,9 +102,9 @@ fn emit_file(app: &AppHandle, path: &str) {
 
 /// Every 3D format the viewer reads (formats.ts `kind: "3d"`; formats.test.ts keeps the two lists equal):
 /// they open through `open-model` and list in the in-app file browser.
-const MODEL_EXTS: [&str; 19] = [
+const MODEL_EXTS: [&str; 20] = [
     ".step", ".stp", ".iges", ".igs", ".brep", ".brp", ".3dm", ".stl", ".obj", ".ply", ".3mf", ".gltf", ".glb",
-    ".sldprt", ".sldasm", ".slddrw", ".ipt", ".iam", ".idw",
+    ".sldprt", ".sldasm", ".slddrw", ".ipt", ".iam", ".idw", ".fcstd",
 ];
 
 fn is_model_path(lower: &str) -> bool {
@@ -205,8 +207,47 @@ async fn list_block_files_in_dir(dir: String) -> Result<Vec<DrawingEntry>, Strin
         .map_err(|e| e.to_string())?
 }
 
+/// The Inventor parts and assemblies in `dir` and its subfolders, as paths below it with "/" between folders: where an
+/// `.iam` finds its parts (FM-02).
+#[tauri::command]
+async fn list_inventor_files_below(dir: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || Ok(inventor_files_below(std::path::Path::new(&dir))))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Stops at a depth and a count no project reaches, so an assembly lying in the root of a disk does not walk all of it.
+/// Links to folders are not followed: they can lead round in a circle.
+fn inventor_files_below(root: &std::path::Path) -> Vec<String> {
+    const MAX_DEPTH: usize = 12;
+    const MAX_ENTRIES: usize = 200_000;
+    let mut out = Vec::new();
+    let mut seen = 0;
+    let mut folders = std::collections::VecDeque::from([(root.to_path_buf(), String::new(), 0)]);
+    while let Some((dir, prefix, depth)) = folders.pop_front() {
+        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        for entry in entries.flatten() {
+            seen += 1;
+            if seen > MAX_ENTRIES {
+                return out;
+            }
+            let Ok(kind) = entry.file_type() else { continue };
+            let name = entry.file_name().to_string_lossy().to_string();
+            let lower = name.to_lowercase();
+            if kind.is_dir() {
+                if depth < MAX_DEPTH {
+                    folders.push_back((entry.path(), format!("{prefix}{name}/"), depth + 1));
+                }
+            } else if lower.ends_with(".ipt") || lower.ends_with(".iam") {
+                out.push(format!("{prefix}{name}"));
+            }
+        }
+    }
+    out
+}
+
 fn is_browsable_drawing(lower: &str) -> bool {
-    lower.ends_with(".dxf") || lower.ends_with(".svg") || lower.ends_with(".eps") || lower.ends_with(".ai") || is_model_path(lower)
+    lower.ends_with(".sketchor") || lower.ends_with(".dxf") || lower.ends_with(".svg") || lower.ends_with(".eps") || lower.ends_with(".ai") || is_model_path(lower)
 }
 
 fn is_block_file(lower: &str) -> bool {
@@ -515,6 +556,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_drawings_in_dir,
             list_block_files_in_dir,
+            list_inventor_files_below,
             read_drawing_file,
             read_file_bytes,
             read_file_range,
@@ -545,6 +587,22 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An assembly opened from the desktop finds its parts through this list; paths are joined back with "/".
+    #[test]
+    fn inventor_files_are_listed_with_their_subfolders() {
+        let root = std::env::temp_dir().join(format!("sketchor-iam-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("sub/deeper")).unwrap();
+        for f in ["Top.iam", "notes.txt", "sub/Pin.IPT", "sub/deeper/Plate.ipt"] {
+            std::fs::write(root.join(f), b"x").unwrap();
+        }
+        let mut found = inventor_files_below(&root);
+        found.sort();
+        let gone = inventor_files_below(&root.join("nowhere"));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(found, ["Top.iam", "sub/Pin.IPT", "sub/deeper/Plate.ipt"]);
+        assert!(gone.is_empty());
+    }
     use base64::Engine;
 
     /// The sidecar cache is what Explorer's thumbnail handler reads; a key that
@@ -591,7 +649,7 @@ mod tests {
             n
         };
         assert_eq!(names(is_block_file), ["a.DXF", "b.sketchor"]);
-        assert_eq!(names(is_browsable_drawing), ["a.DXF", "c.svg", "d.step"]);
+        assert_eq!(names(is_browsable_drawing), ["a.DXF", "b.sketchor", "c.svg", "d.step"]);
         let _ = std::fs::remove_dir_all(&tmp);
         assert!(scan_files(&dir, is_block_file).is_err());
     }
@@ -637,6 +695,7 @@ mod tests {
             ("plate.3mf", "open-model"),
             ("Model.3dm", "open-model"),
             ("a.dxf", "open-dxf"),
+            ("Plate.Sketchor", "open-sketchor"),
             ("Night.sketchor-theme", "open-theme"),
             ("night.Sketchor-Theme.JSON", "open-theme"),
             ("night.sketchor-theme.zip", "open-theme"),

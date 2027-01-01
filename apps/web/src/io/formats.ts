@@ -23,6 +23,8 @@ export interface FormatInfo {
 }
 
 export const FORMATS: readonly FormatInfo[] = [
+  // Sketchor's own file (core/sketchorFile.ts, MD-04a): the whole document, nothing left out. Not yet an OS association.
+  { ext: ["sketchor"], kind: "2d", label: "Sketchor drawing", mime: "application/x-sketchor+json", writable: true, association: false, nativeThumbnail: false },
   { ext: ["dxf"], kind: "2d", label: "DXF drawing", mime: "application/dxf", writable: true, association: true, nativeThumbnail: true },
   { ext: ["svg"], kind: "2d", label: "SVG drawing", mime: "image/svg+xml", writable: true, association: true, nativeThumbnail: true },
   { ext: ["dwg"], kind: "2d", label: "DWG drawing", mime: "application/acad", writable: false, association: true, nativeThumbnail: false },
@@ -31,8 +33,6 @@ export const FORMATS: readonly FormatInfo[] = [
   { ext: ["ai"], kind: "2d", label: "Illustrator drawing", mime: "application/illustrator", writable: false, association: true, nativeThumbnail: true },
   // PDF: vector import of one page (core/pdf, F-08); import-only, no Explorer association yet.
   { ext: ["pdf"], kind: "2d", label: "PDF drawing", mime: "application/pdf", writable: false, association: false, nativeThumbnail: false },
-  // FreeCAD sketches with their constraints (core/fcstd, IO-01); import-only, no OS association.
-  { ext: ["fcstd"], kind: "2d", label: "FreeCAD sketch", mime: "application/x-freecad", writable: false, association: false, nativeThumbnail: false },
   // KiCad board outline and drills (core/kicad, IO-02); import-only.
   { ext: ["kicad_pcb"], kind: "2d", label: "KiCad board", mime: "application/x-kicad-pcb", writable: false, association: false, nativeThumbnail: false },
   { ext: ["step", "stp"], kind: "3d", label: "STEP model", mime: "model/step", writable: false, association: true, nativeThumbnail: true },
@@ -41,6 +41,8 @@ export const FORMATS: readonly FormatInfo[] = [
   { ext: ["brep", "brp"], kind: "3d", label: "BREP model", mime: "model/vnd.occt.brep", writable: false, association: false, nativeThumbnail: false },
   // Rhino 3dm (F-06): rhino3dm wasm (MIT) in the model worker; Brep render meshes, meshes and extrusions only. Explorer shows the preview saved in the file.
   { ext: ["3dm"], kind: "3d", label: "Rhino 3dm model", mime: "model/vnd.3dm", writable: false, association: true, nativeThumbnail: true },
+  // FreeCAD (FM-01): the saved shapes in the 3D viewer; a file with sketches only opens those as a drawing (core/fcstd).
+  { ext: ["fcstd"], kind: "3d", label: "FreeCAD model", mime: "application/x-freecad", writable: false, association: false, nativeThumbnail: false },
   // SolidWorks and Inventor (core/mcad): display mesh for SolidWorks parts/assemblies, exact geometry for Inventor parts (model3d/iptReader.ts), saved preview picture for the rest.
   { ext: ["sldprt"], kind: "3d", label: "SolidWorks part", mime: "application/sldworks", writable: false, association: false, nativeThumbnail: true },
   { ext: ["sldasm"], kind: "3d", label: "SolidWorks assembly", mime: "application/sldworks", writable: false, association: false, nativeThumbnail: true },
@@ -70,6 +72,9 @@ export const allExtensions = (pred: (f: FormatInfo) => boolean = () => true): st
 /** `accept` string for an `<input type=file>`: ".dxf,.svg,…". */
 export const acceptList = (pred?: (f: FormatInfo) => boolean): string =>
   allExtensions(pred).map((e) => `.${e}`).join(",");
+
+/** Formats that can be laid over a drawing: every 2D one, and FreeCAD's sketches. */
+export const overlayFilter = (f: FormatInfo): boolean => f.kind === "2d" || f.ext[0] === "fcstd";
 
 /** MIME for a file name (drag-out, save pickers); DXF is the fallback like before. */
 export const mimeOf = (name: string): string => formatOf(name)?.mime ?? "application/dxf";

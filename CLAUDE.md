@@ -94,7 +94,7 @@ layer), and anything picking at a point should prefer the higher one.
 `displayListOf(doc, space, anno)` (order, colours, linetypes, bounds, a block instance's plain parts) is rebuilt only when `doc.revision` changes; a
 new thing that affects how an entity looks must bump the revision or be read per frame. `StrokeBatcher` shares one path between
 entities that look alike without changing what paints over what (`PaintGrid`); anything that is not a plain stroke goes through
-`other(bounds, draw)`. The opt-in "GPU drawing (experimental)" (`apps/web/src/viewport/gpu/`, off by default, switch in the update popover)
+`other(bounds, draw)`. The opt-in "GPU drawing (experimental)" (`apps/web/src/viewport/gpu/`, off by default, switch in the Settings panel)
 draws `strokeBuffers.ts` data with WebGPU in stages between which the canvas draws its entities; the layer is copied into the one 2D
 canvas, so `render()` stays the interface, and any failure falls back to the canvas. `STROKE_WORDS`/flags are mirrored in `strokes.wgsl.ts`.
 Change how strokes look in both. Measure with `apps/web/bench-render.html` (never `getImageData` the measured canvas: Chromium moves it to the CPU).
@@ -184,6 +184,12 @@ that names a table record must register one). The format is **v3**
 live in the `layers` table: the store's `layers` array is a projection
 (`layerList(doc)`) refreshed after every command, so layer toggles are undoable
 and saved with the drawing.
+
+## `.sketchor` files (`packages/core/src/sketchorFile.ts`, MD-04a)
+
+The whole document as JSON with a small header. Anything stored in the document is saved without extra work, so a new field needs no
+writer, but the reader treats the file as untrusted: unknown or unmeasurable shapes are dropped with a note, and a picture must
+be a `data:` URL. Opening replaces the tab's document (`adoptDocument` in `store.ts`), it does not add entities one by one.
 
 ## DXF writers
 
@@ -577,11 +583,23 @@ nibble-swapped names), `preview.ts` the saved preview picture, `displayList.ts`
 SolidWorks' cached per-face triangle strips. `assembly.ts`
 places an assembly's per-component meshes (`FaceTessellations/`) with the
 transforms in `swXmlContents/COMPINSTANCETREE`. `.sldprt/.sldasm` go through the
-model worker (`swModel.ts`); `.slddrw/.iam/.idw` never reach it -
+model worker (`swModel.ts`), `.iam` too (below); `.slddrw/.idw` never reach it -
 `openModelBytes` opens their preview as an image in a drawing tab. File-browser
 thumbnails are the saved preview. Not read: exact B-rep (Parasolid / ASM),
 drawing geometry. Test files are public samples
 (e.g. cadmpeg's corpus) and are not committed; tests build fixtures inline.
+
+**Inventor assemblies (`.iam`)** hold no geometry: `iptReader.ts` lists components, `mcad/inventorAssembly.ts` finds their files
+in a `PartFolder` (`io/partFolder.ts`: dropped files, a picked folder, or the desktop folder), and the worker asks the main thread
+for each file (`need` / `FileReply`). Never cached: the parts may have changed. **FreeCAD**: `fcstd/model.ts` (pure) + `fcstdModel.ts`.
+
+## 3D modelling (`packages/core/src/modelling/`, `apps/web/src/modelling/`)
+
+Read `docs/modelling-plan.md` before touching it: saved files will depend on its sections 1 to 4. `profile.ts` turns shapes into closed
+regions whose curves are exact and named after the entity they lie on; those names become the face names (`f1/side/<entity>`), so never
+name anything by index or order. Regions that touch are extruded apart and joined (`separateNeighbours`). The engine is our addition to the vendored
+OpenCascade module (`native/occt-import-js-build/modeller/`), used only inside `modelling.worker.ts`; every call returns `error`
+instead of throwing, and every body must be released. The Extrude window and its separate tab are temporary until MD-04.
 
 ## Printing and autosave (`apps/web/src/print/`, `io/autosaveFolder.ts`)
 
@@ -639,6 +657,13 @@ in grayscale).
 **Sheet Nesting reads its layout tab back.** `readManualNest` (`plugins/builtins/nestManual.ts`) compares the layout
 tab with the nest on every edit; report, sheet DXFs, G-code and toolpaths all go through `currentNest()`, never the raw
 `lastNest`. The plugin has one highlight set (`showMarks`): flags on the layout tab, job parts (tone `info`) elsewhere.
+
+## Settings (`apps/web/src/settings/SettingsPanel.tsx`, ST-01)
+
+The gear's panel holds no state: every row reads and writes the store that owns the preference, which also saves it
+(`localStorage`, guarded). A new preference gets a row there, in the three languages, whose test id reports the same action
+id as its button or shortcut. Drawing mode, auto-constraints and the command line are saved by `tools/drawingMode.ts`. View
+mode has no Settings, so its theme menu keeps the language choice.
 
 ## Interface languages (`apps/web/src/i18n/`, plan UX-01)
 

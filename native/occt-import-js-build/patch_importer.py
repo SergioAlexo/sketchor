@@ -289,6 +289,59 @@ HEADER_REPLACEMENTS = [
 ]
 
 
+# FreeCAD can save its shapes in OpenCascade's binary form; the stock importer reads only the text one.
+BREP_REPLACEMENTS = [
+    (
+        "#include <BRepTools.hxx>\n",
+        "#include <BRepTools.hxx>\n#include <BinTools_ShapeSet.hxx>\n\n#include <cstring>\n#include <sstream>\n\n" + r"""
+namespace {
+
+// The shapes are written by OpenCascade, but FreeCAD ends the file in its own way: which shape, which position and which
+// orientation, as three whole numbers (TopoShape::exportBinary), where OpenCascade writes one byte and two numbers.
+void ReadBinary (const std::vector<std::uint8_t>& content, TopoDS_Shape& shape)
+{
+    std::istringstream stream (std::string (content.begin (), content.end ()), std::ios::binary);
+    BinTools_ShapeSet set;
+    set.SetWithTriangles (Standard_True);
+    set.Read (stream);
+    if (!stream.good () || set.NbShapes () < 1) {
+        return;
+    }
+    const std::streamoff at = stream.tellg ();
+    if (at < 0 || content.size () - (size_t) at != 3 * sizeof (std::int32_t)) {
+        set.ReadSubs (shape, stream, set.NbShapes ());
+        return;
+    }
+    std::int32_t end[3];
+    std::memcpy (end, content.data () + at, sizeof (end));
+    if (end[0] < 1 || end[0] > set.NbShapes () || end[1] < 0 || end[1] > set.Locations ().NbLocations () || end[2] < 0 || end[2] > 3) {
+        return;
+    }
+    shape = set.Shape (end[0]);
+    shape.Location (set.Locations ().Location (end[1]));
+    shape.Orientation ((TopAbs_Orientation) end[2]);
+}
+
+}
+
+""",
+    ),
+    (
+        "    BRepTools::Read (shape, inputStream, builder);\n",
+        "    std::string head (fileContent.begin (), fileContent.begin () + std::min<size_t> (fileContent.size (), 64));\n"
+        "    if (head.find (\"Open CASCADE Topology\") != std::string::npos) {\n"
+        "        try {\n"
+        "            ReadBinary (fileContent, shape);\n"
+        "        } catch (...) {\n"
+        "            shape.Nullify (); // a damaged file\n"
+        "        }\n"
+        "    } else {\n"
+        "        BRepTools::Read (shape, inputStream, builder);\n"
+        "    }\n",
+    ),
+]
+
+
 def apply(path: Path, pairs, marker: str = "LabelIndex") -> int:
     text = path.read_text(encoding="utf-8")
     if marker in text:
@@ -308,4 +361,8 @@ if __name__ == "__main__":
     rc = apply(ROOT / "importer-xcaf.cpp", REPLACEMENTS)
     rc |= apply(ROOT / "importer-xcaf.cpp", LEAF_MESH_REPLACEMENTS, "EnsureMeshed")
     rc |= apply(ROOT / "importer-xcaf.hpp", HEADER_REPLACEMENTS)
+    rc |= apply(ROOT / "importer-brep.cpp", BREP_REPLACEMENTS, "ReadBinary")
+    # Sketchor's own modelling calls (extrude, join, cut, intersect, STEP out).
+    modeller = Path(__file__).parent / "modeller" / "js-modeller.cpp"
+    (ROOT / modeller.name).write_bytes(modeller.read_bytes())
     sys.exit(rc)

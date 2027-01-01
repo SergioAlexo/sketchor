@@ -1,9 +1,11 @@
 import occtimportjs from "../../vendor/occt-import-js/occt-import-js.mjs";
 import wasmUrl from "../../vendor/occt-import-js/occt-import-js.wasm?url";
-import { gltfUsesDraco, parseAnyMesh, segmentMesh } from "@sketchor/core";
+import { FCSTD_NOTES, findComponentFile, gltfUsesDraco, parseAnyMesh, planAssembly, readFcstdModel, segmentMesh } from "@sketchor/core";
 import { buildModel } from "./buildModel";
+import { fcstdToOcct } from "./fcstdModel";
 import { describeImportError } from "./importError";
-import { IPT_MESSAGES, iptToStep, loadIptReader } from "./iptReader";
+import { IAM_MESSAGES, iamToOcct } from "./iamModel";
+import { IPT_MESSAGES, iamComponents, iptToStep, loadIptReader } from "./iptReader";
 import { getCachedModel, putCachedModel } from "./modelCache";
 import { rhinoToOcct } from "./rhino3dm";
 import { solidworksToOcct } from "./swModel";
@@ -35,10 +37,20 @@ export interface ParseRequest {
   hash: string;
   format: ModelFormat;
   buffer: ArrayBuffer;
+  /** Inventor assemblies: the files at hand, as paths below one folder. The worker asks for those it needs. */
+  files?: string[];
+}
+
+/** The answer to a `need` message; null when the file could not be read. */
+export interface FileReply {
+  id: number;
+  file: string;
+  bytes: ArrayBuffer | null;
 }
 
 export type ParseResponse =
-  | { id: number; phase: "reading" | "cached" }
+  | { id: number; phase: "reading" | "cached"; done?: number; total?: number }
+  | { id: number; need: string }
   | { id: number; ok: true; model: Model3D; fromCache: boolean; ms: number }
   | { id: number; ok: false; error: string };
 
@@ -74,7 +86,8 @@ function transferables(m: Model3D): Transferable[] {
 
 async function handle(req: ParseRequest): Promise<void> {
   const t0 = performance.now();
-  const cached = await getCachedModel(req.hash);
+  // An assembly depends on files its own bytes say nothing about, so it is read afresh every time.
+  const cached = req.format === "iam" ? null : await getCachedModel(req.hash);
   if (cached) {
     post({ id: req.id, phase: "cached" });
     // Cached models come from the file as it was; the name may differ if
@@ -89,6 +102,8 @@ async function handle(req: ParseRequest): Promise<void> {
     if (req.format === "3dm") await handle3dm(req, t0);
     else if (req.format === "sldprt" || req.format === "sldasm") await handleSolidworks(req, t0);
     else if (req.format === "ipt") await handleInventor(req, t0);
+    else if (req.format === "iam") await handleInventorAssembly(req, t0);
+    else if (req.format === "fcstd") await handleFreecad(req, t0);
     else await handleMesh(req, t0);
     return;
   }
@@ -145,7 +160,7 @@ async function handleMesh(req: ParseRequest, t0: number): Promise<void> {
     const bytes = new Uint8Array(req.buffer);
     // Draco-compressed glTF: the decoder (three's bundled Draco wasm) loads only for files that use it.
     const draco = (req.format === "glb" || req.format === "gltf") && gltfUsesDraco(bytes) ? await (await import("@sketchor/embed/three/draco")).loadDracoDecoder() : undefined;
-    parsed = await parseAnyMesh(req.format as Exclude<ModelFormat, "step" | "iges" | "brep" | "3dm" | "sldprt" | "sldasm" | "ipt">, bytes, req.name.replace(/\.[^.]*$/, "") || "Part", { draco });
+    parsed = await parseAnyMesh(req.format as Exclude<ModelFormat, "step" | "iges" | "brep" | "3dm" | "sldprt" | "sldasm" | "ipt" | "iam" | "fcstd">, bytes, req.name.replace(/\.[^.]*$/, "") || "Part", { draco });
   } catch (err) {
     post({ id: req.id, ok: false, error: describeImportError((err as Error)?.message ?? String(err), req.name, byteLength) });
     return;
@@ -185,6 +200,33 @@ async function handleSolidworks(req: ParseRequest, t0: number): Promise<void> {
   model.detectedUp = "y"; // SolidWorks' default front view stands on Y
   model.importNotes = ["Showing SolidWorks' saved display mesh, not exact geometry: measurements on curved faces are approximate."];
   if (req.format === "sldasm" && !result.root?.children?.length) model.importNotes.push("This assembly has no component tree Sketchor can read, so parts may be missing or out of place.");
+  try {
+    await putCachedModel(model);
+  } catch (err) {
+    console.warn("model cache write failed; showing the model uncached", err);
+  }
+  post({ id: req.id, ok: true, model, fromCache: false, ms: performance.now() - t0 }, transferables(model));
+}
+
+/** FM-01: the shapes saved in a FreeCAD file, where and as FreeCAD shows them (core/fcstd/model.ts). */
+async function handleFreecad(req: ParseRequest, t0: number): Promise<void> {
+  const byteLength = req.buffer.byteLength;
+  const file = await readFcstdModel(new Uint8Array(req.buffer));
+  if (file.error) {
+    post({ id: req.id, ok: false, error: file.error });
+    return;
+  }
+  const lib = await occt();
+  const params = tessellationFor(byteLength);
+  const { result, notes } = await fcstdToOcct(file, (bytes) => lib.ReadBrepFile(bytes, params));
+  req.buffer = EMPTY_BUFFER;
+  const model = buildModel(result, req.name, req.hash, req.format);
+  if (model.parts.length === 0) {
+    post({ id: req.id, ok: false, error: notes[0] ?? FCSTD_NOTES.noShapes });
+    return;
+  }
+  model.detectedUp = "z";
+  if (notes.length) model.importNotes = notes;
   try {
     await putCachedModel(model);
   } catch (err) {
@@ -239,6 +281,64 @@ async function handleInventor(req: ParseRequest, t0: number): Promise<void> {
   post({ id: req.id, ok: true, model, fromCache: false, ms: performance.now() - t0 }, transferables(model));
 }
 
+const replies = new Map<string, (bytes: ArrayBuffer | null) => void>();
+
+/** One of the assembly's files, from the main thread: only it can reach the folder. */
+function askFor(id: number, file: string): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    replies.set(`${id}:${file}`, (bytes) => (bytes ? resolve(new Uint8Array(bytes)) : reject(new Error(file))));
+    post({ id, need: file });
+  });
+}
+
+/** FM-02: an Inventor assembly is a list of other files; each part is read once and placed wherever it is used. */
+async function handleInventorAssembly(req: ParseRequest, t0: number): Promise<void> {
+  const fail = (error: string, cause: unknown) => {
+    console.warn(`${error}:`, cause);
+    post({ id: req.id, ok: false, error });
+  };
+  let lib: OcctModule;
+  let reader: WebAssembly.Module;
+  try {
+    [lib, reader] = await Promise.all([occt(), iptReader()]);
+  } catch (err) {
+    return fail(IPT_MESSAGES.notLoaded, err);
+  }
+  let components;
+  try {
+    components = await iamComponents(reader, new Uint8Array(req.buffer));
+  } catch (err) {
+    return fail(IAM_MESSAGES.empty, err);
+  } finally {
+    req.buffer = EMPTY_BUFFER;
+  }
+  if (components.length === 0) return fail(IAM_MESSAGES.empty, "no components");
+  const files = req.files ?? [];
+  const title = req.name.replace(/\.[^.]*$/, "");
+  const from = findComponentFile(req.name, files) ?? req.name;
+  const plan = await planAssembly(title, components, files, from, async (file) => iamComponents(reader, await askFor(req.id, file)));
+  if (plan.parts.length === 0) return fail(plan.missing.length ? (files.length ? IAM_MESSAGES.noneFound : IAM_MESSAGES.needParts) : IAM_MESSAGES.empty, plan.missing);
+
+  let done = 0;
+  const { result, notes } = await iamToOcct(plan, async (file) => {
+    post({ id: req.id, phase: "reading", done: done++, total: plan.parts.length });
+    try {
+      const { step } = await iptToStep(reader, await askFor(req.id, file));
+      const part = lib.ReadStepFile(step, tessellationFor(step.length));
+      return part?.success ? part.meshes ?? [] : null;
+    } catch (err) {
+      console.warn(`${file}:`, err);
+      return null;
+    }
+  });
+  const model = buildModel(result, req.name, req.hash, req.format);
+  if (model.parts.length === 0) return fail(IPT_MESSAGES.unreadable, notes);
+  model.detectedUp = "z"; // the file does not say
+  if (notes.length) model.importNotes = notes;
+  model.filesMissing = plan.missing.length > 0;
+  post({ id: req.id, ok: true, model, fromCache: false, ms: performance.now() - t0 }, transferables(model));
+}
+
 /** F-06: Rhino 3dm via rhino3dm (MIT wasm, fetched only when a .3dm is opened). */
 let rhinoPromise: Promise<unknown> | null = null;
 function rhino(): Promise<unknown> {
@@ -283,14 +383,21 @@ async function handle3dm(req: ParseRequest, t0: number): Promise<void> {
   post({ id: req.id, ok: true, model, fromCache: false, ms: performance.now() - t0 }, transferables(model));
 }
 
-self.onmessage = (ev: MessageEvent<ParseRequest>) => {
+self.onmessage = (ev: MessageEvent<ParseRequest | FileReply>) => {
+  if ("bytes" in ev.data) {
+    const key = `${ev.data.id}:${ev.data.file}`;
+    replies.get(key)?.(ev.data.bytes);
+    replies.delete(key);
+    return;
+  }
+  const req = ev.data;
   // Captured before handle() runs: it clears req.buffer partway through to
   // free the input bytes early (see the finally block above), so reading
   // it again here after a later failure (e.g. inside buildModel) would see
   // an empty buffer instead of the file's real size.
-  const byteLength = ev.data.buffer.byteLength;
-  void handle(ev.data).catch((err) => {
+  const byteLength = req.buffer.byteLength;
+  void handle(req).catch((err) => {
     const raw = (err as Error)?.message ?? String(err);
-    post({ id: ev.data.id, ok: false, error: describeImportError(raw, ev.data.name, byteLength) });
+    post({ id: req.id, ok: false, error: describeImportError(raw, req.name, byteLength) });
   });
 };

@@ -7,10 +7,15 @@ export const isMcadFile = (name: string): boolean => /\.(sldprt|sldasm|slddrw|ip
 /** The preview picture saved in a SolidWorks or Inventor file, as a data URI. */
 export function mcadPreviewUrl(bytes: Uint8Array): string | null {
   const preview = mcadPreview(bytes);
-  if (!preview) return null;
+  return preview && dataUrl(preview.mime, preview.data);
+}
+
+export const pngUrl = (data: Uint8Array): string => dataUrl("image/png", data);
+
+function dataUrl(mime: string, data: Uint8Array): string {
   let bin = "";
-  for (let i = 0; i < preview.data.length; i += 0x8000) bin += String.fromCharCode(...preview.data.subarray(i, i + 0x8000));
-  return `data:${preview.mime};base64,${btoa(bin)}`;
+  for (let i = 0; i < data.length; i += 0x8000) bin += String.fromCharCode(...data.subarray(i, i + 0x8000));
+  return `data:${mime};base64,${btoa(bin)}`;
 }
 
 /** Opens a drawing tab holding the file's saved preview — all that is readable of these formats so far. */

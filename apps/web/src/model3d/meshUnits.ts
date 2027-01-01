@@ -1,4 +1,4 @@
-import type { Bounds3, Model3D, ModelFormat, Vec3 } from "./types";
+import type { Bounds3, Model3D, Vec3 } from "./types";
 import { t } from "../i18n";
 
 /**
@@ -16,7 +16,7 @@ export const MM_PER_UNIT: Record<MeshUnit, number> = { mm: 1, cm: 10, m: 1000, i
 export const MESH_UNIT_LABEL: Record<MeshUnit, string> = { mm: "mm", cm: "cm", m: "m", in: "inch" };
 
 /** Formats whose files carry no unit (3MF and glTF state theirs; STEP/IGES carry one too). */
-export const isUnitless = (format: ModelFormat): boolean => format === "stl" || format === "obj" || format === "ply";
+export const isUnitless = (format: Model3D["format"]): boolean => format === "stl" || format === "obj" || format === "ply";
 
 const scaleArr = (a: Float32Array, k: number): Float32Array => {
   const o = new Float32Array(a.length);

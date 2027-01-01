@@ -30,6 +30,13 @@ A second patch (`EnsureMeshed`) re-meshes any solid/shell that the compound-wide
 assembly came out with 1,375 of its 2,027 solids empty (one big sub-assembly
 compound meshed to nothing, no error); with it all 2,027 have triangles.
 
+## Modelling
+
+`modeller/js-modeller.cpp` is Sketchor's own addition: extrude, join / cut / intersect, describe, triangles and STEP output
+(`ModelExtrude`, `ModelCombine`, `ModelDescribe`, `ModelMesh`, `ModelStep`, `ModelRelease`, `ModelCount`). Solids stay in the module under a
+number. Every face carries the names of what it was made from; `docs/modelling-plan.md` says why. The patch also lets
+`ReadBrepFile` read OpenCascade's binary form (FreeCAD's `.bin`).
+
 ## Rebuilding (Windows)
 
 One-time setup:
@@ -54,13 +61,15 @@ Then:
 powershell -File build.ps1
 ```
 
-`build.ps1` applies `patch_importer.py` (idempotent), switches Release to
-`-O2`, configures with Ninja + response files (the include list overflows
-the Windows command-line limit otherwise), builds with all cores (~10 min
-on 20 cores, ~4,800 translation units), and copies the result to
-`apps/web/vendor/occt-import-js/` — the `.wasm` and the glue re-emitted as
-an ES module (`.mjs`, `export default occtimportjs`) so Vite can import it
-from outside `node_modules`.
+`build.ps1` applies `patch_importer.py` (idempotent), puts all headers into one folder and sets up a precompiled header
+(`flat_headers.py`, `modeller/common_pch.hxx`), because reading the same headers thousands of times was most of the build. It then
+configures with Ninja and response files (the include list overflows the Windows command line otherwise) and builds with all
+cores: about 4,800 files, some 50 min on 4 cores, and 4 min for the link alone after a small change. `install.py` copies the
+result to `apps/web/vendor/occt-import-js/`: the `.wasm` without the names of your own folders, and the glue as an ES module
+(`.mjs`, `export default occtimportjs`) so that Vite can import it from outside `node_modules`.
+
+After a rebuild run `npx vitest run apps/web/src/modelling`: it asks the vendored module itself for solids, face names, STEP and
+FreeCAD's binary shapes. A file that fails to compile only because of the precompiled header goes into `NO_PCH` in `flat_headers.py`.
 
 `src/`, `emsdk/` and `build/` are git-ignored (several GB).
 

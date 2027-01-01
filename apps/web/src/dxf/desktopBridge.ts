@@ -2,7 +2,8 @@ import { importDxfText, importEntities, importEpsResult, importSvgText, openInto
 import { dwgUnreadable, dwgToDxfText } from "../browser/dwgImport";
 import { importEpsFromReader, tauriReader } from "../io/epsImport";
 import { decodeDxfBytes } from "@sketchor/core";
-import { bindDxfVersion, bindSavePath, openModelBytes } from "../io/drawingFile";
+import { bindDxfVersion, bindSavePath, openModelBytes, openSketchorText } from "../io/drawingFile";
+import { folderBeside } from "../io/partFolder";
 import { installThemeFile } from "../theme/installThemeFile";
 import { openThemeLink } from "../theme/openThemeLink";
 import { t } from "../i18n";
@@ -93,6 +94,13 @@ export function initDesktopFileOpen(): void {
     });
   });
 
+  tauri.event.listen("open-sketchor", ({ payload }) => {
+    if (!payload?.text) return;
+    openSketchorText(payload.name, payload.text);
+    bindOpened(payload.path, payload.name);
+    revealFolder(payload.dir);
+  });
+
   tauri.event.listen("open-svg", ({ payload }) => {
     if (!payload?.text) return;
     const svgText = payload.text;
@@ -116,9 +124,9 @@ export function initDesktopFileOpen(): void {
 
   tauri.event.listen("open-model", ({ payload }) => {
     if (!payload) return;
-    payloadBytes(tauri, payload).then((bytes) => {
+    payloadBytes(tauri, payload).then(async (bytes) => {
       if (!bytes) return;
-      openModelBytes(payload.name, bytes);
+      openModelBytes(payload.name, bytes, payload.path && /\.iam$/i.test(payload.name) ? await folderBeside(payload.path) : null);
       revealFolder(payload.dir);
     });
   });

@@ -15,7 +15,7 @@ AutoCAD's zoom extents. In a layout it fits the sheet.
 Where: `apps/web/src/viewport/Viewport.tsx` (`fitView`), `apps/web/src/model3d/ModelViewport.tsx` (`fitAll`),
 `FIXED_SHORTCUTS` in `apps/web/src/keybindings.ts`.
 
-## [ ] Settings / preferences panel
+## [x] Settings / preferences panel
 
 A gear icon in the top right corner opens one Settings panel. Today these preferences are spread over the top bar,
 the status bar and the update popover.
@@ -35,12 +35,13 @@ Notes:
 - Auto-constraints, Sketch / Drafting mode and the command line are not remembered between launches today.
 - Text is needed in English, Ukrainian and Spanish.
 
-To decide: do the existing buttons stay where they are, or move into the panel?
+Built so: the buttons used while drawing stay in the status bar, and theme, touch mode and shortcuts keep their buttons;
+language, GPU drawing, automatic updates and statistics moved into the panel.
 
 Where: `apps/web/src/App.tsx` (top bar), `apps/web/src/update/UpdatePanel.tsx` (GPU, updates and statistics switches),
 `apps/web/src/ShortcutsPanel.tsx` (a panel to model it on).
 
-## [ ] Open FreeCAD 3D models (`.FCStd`)
+## [x] Open FreeCAD 3D models (`.FCStd`)
 
 Today an `.FCStd` file opens as a 2D drawing: only its sketches are read, each on its own layer, with constraints.
 The solid parts are ignored. Add the 3D model as a view-only 3D tab, like a STEP file: orbit, measure, hide and
@@ -59,7 +60,7 @@ not needed.
 
 To check first, with real files from several FreeCAD versions:
 
-- shapes saved in the binary form (`.bin`), which the BREP reader may not accept
+- shapes saved in the binary form (`.bin`): read since 2027-01-01
 - whether positions are already inside the saved shapes or have to be applied
 - links to other files, and assemblies
 - where colours are stored (`GuiDocument.xml` and the files it names)
@@ -73,7 +74,7 @@ Where: `packages/core/src/fcstd/` (today's sketch import), `apps/web/src/model3d
 `apps/web/src/model3d/stepImport.ts` (`modelFormatOf`), `apps/web/src/io/formats.ts` (listed as 2D only),
 `apps/web/src/io/drawingFile.ts`. The sketch import is item IO-01 in `docs/peer-research-roadmap.md`.
 
-## [ ] Open Inventor assemblies (`.iam`) in 3D
+## [x] Open Inventor assemblies (`.iam`) in 3D
 
 Today an `.iam` shows only the preview picture saved in the file. Inventor parts (`.ipt`) already open as exact 3D.
 Open the whole assembly as one 3D model: every part in its place, sub-assemblies as a tree in the Structure panel.
@@ -115,6 +116,10 @@ Also check Inventor drawings saved as `.dwg`: Sketchor opens DWG files, but nobo
 Until then: say in the picture's tab that only the preview is shown, and suggest exporting DXF, DWG or PDF from Inventor.
 
 Suggested order: assemblies first, because most of the pieces exist; drawings after the research.
+
+Researched 2027-01-01 (`docs/inventor-3d-notes.md`): dimensions, leaders and centre marks can be read exactly, but the lines of the
+views were not found in the file. Advice: do not build it now. Inventor drawings saved as `.dwg` do contain their view lines, but
+Sketchor opens them as an empty sheet today; that can be fixed and is the better next step.
 
 ## [x] View cube that looks like Onshape's (open edges, faceted corners)
 
@@ -367,9 +372,9 @@ feature "Extrude" (
 
 ### Suggested order
 
-1. Trial: a build of OpenCascade that can extrude and cut. Measure its size and speed.
-2. Extrude one drawing into one part, without a feature list: pick regions, give a depth, see the part, export STEP.
-3. One workspace for 2D and 3D with switching tool sets, the `.sketchor` drawing file, then the feature list in every drawing, sketches on planes, saving, undo and rebuilding.
+1. Trial: a build of OpenCascade that can extrude and cut. Measure its size and speed. **Done:** 0.8 MB more to download, ordinary parts well under a second.
+2. Extrude one drawing into one part, without a feature list: pick regions, give a depth, see the part, export STEP. **Done** (the Extrude button).
+3. One workspace for 2D and 3D with switching tool sets, the `.sketchor` drawing file (**done**), then the feature list in every drawing, sketches on planes, saving, undo and rebuilding.
 4. The feature script, with Extrude rewritten in it.
 5. Sketches on faces, Add / Remove / Intersect, the other end types.
 6. More features: revolve, fillet, chamfer, shell, hole, pattern, mirror. Then features written by users.
@@ -380,7 +385,6 @@ Decided: work starts in 2D, with no plane or orientation to choose; planes, extr
 any order. Every drawing can grow 3D features. There is no separate part file or part tab. It is one environment, and only
 the tool sets change.
 
-`docs/peer-research-roadmap.md` lists 3D modelling as out of scope; change that when this starts. This needs a plan
-document of its own in `docs/` before any code.
+The design is in `docs/modelling-plan.md` (2027-01-01).
 
 Decided: sketches are features in the list that behave like groups, and can be rearranged at any time.

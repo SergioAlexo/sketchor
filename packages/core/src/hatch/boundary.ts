@@ -33,6 +33,13 @@ export interface BoundaryResult {
   loops: HatchLoop[];
   /** Ids of the entities the loops follow (the associative sources). */
   sources: EntityId[];
+  /** Per loop, what it walks along in order: a stretch of one entity (null = a bridged gap) with the points passed, ends included. */
+  runs: BoundaryRun[][];
+}
+
+export interface BoundaryRun {
+  source: EntityId | null;
+  points: Point[];
 }
 
 interface Seg {
@@ -307,7 +314,7 @@ function runToEdges(ents: Entity[], run: HE[], pts: Point[], whole: boolean): Ha
   return run.map((h) => ({ type: "line" as const, a: pts[h.from], b: pts[h.to] }));
 }
 
-function faceToLoop(ents: Entity[], pl: Planar, hes: HE[]): { loop: HatchLoop; sources: Set<number> } {
+function faceToLoop(ents: Entity[], pl: Planar, hes: HE[]): { loop: HatchLoop; sources: Set<number>; runs: BoundaryRun[] } {
   const pts = pl.graph.pts;
   // Start at a boundary between entities so a closed entity is not cut in two.
   let rot = 0;
@@ -320,29 +327,33 @@ function faceToLoop(ents: Entity[], pl: Planar, hes: HE[]): { loop: HatchLoop; s
   const seq = [...hes.slice(rot), ...hes.slice(0, rot)];
   const edges: HatchEdge[] = [];
   const sources = new Set<number>();
+  const runs: BoundaryRun[] = [];
   for (let i = 0; i < seq.length; ) {
     let j = i;
     let len = 0;
     while (j < seq.length && seq[j].ent === seq[i].ent) len += seq[j++].len;
     const run = seq.slice(i, j);
     const ent = run[0].ent;
+    runs.push({ source: ent >= 0 ? ents[ent].id : null, points: [pts[run[0].from], ...run.map((h) => pts[h.to])] });
     if (ent >= 0) sources.add(ent);
     const whole = ent >= 0 && Math.abs(len - pl.entLen[ent]) <= 1e-6 * Math.max(1, pl.entLen[ent]);
     edges.push(...runToEdges(ents, run, pts, whole));
     i = j;
   }
-  return { loop: { edges, derived: true }, sources };
+  return { loop: { edges, derived: true }, sources, runs };
 }
 
 function toResult(ents: Entity[], pl: Planar, picks: { hes: HE[] }[]): BoundaryResult {
   const loops: HatchLoop[] = [];
   const src = new Set<number>();
+  const runs: BoundaryRun[][] = [];
   picks.forEach((p, i) => {
-    const { loop, sources } = faceToLoop(ents, pl, p.hes);
+    const { loop, sources, runs: walked } = faceToLoop(ents, pl, p.hes);
     loops.push({ ...loop, outer: i === 0 });
     sources.forEach((s) => src.add(s));
+    runs.push(walked);
   });
-  return { loops, sources: [...src].map((i) => ents[i].id) };
+  return { loops, sources: [...src].map((i) => ents[i].id), runs };
 }
 
 /** The outer boundary of a connected component, as the walk with the most negative area. */

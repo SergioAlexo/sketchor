@@ -1,12 +1,17 @@
 import { emitFileSaved } from "./savedFiles";
 import { androidSave, isAndroidApp, pickerAccept } from "../android/androidBridge";
-import { foreignLossMessage, MM_PER_INSUNIT, type BlockDefinition, type LayerRecord, importPdf, importFcstd, importKicad, type ForeignRecord, type TextStyle, decodeDxfBytes, sizeWarning, entitiesToDxf, entitiesToDxf2018, entitiesToEps, entitiesToEpsFile, entitiesToSvgDocument, flattenInserts, modelEntities, layoutList, layoutEntities, sheetSetAttributes, annotationViewOf, shownIn, withByLayerStyle } from "@sketchor/core";
+import { readSketchorFile, writeSketchorFile, foreignLossMessage, MM_PER_INSUNIT, type BlockDefinition, type LayerRecord, importPdf, fcstdContents, importFcstd, importKicad, type ForeignRecord, type TextStyle, decodeDxfBytes, sizeWarning, entitiesToDxf, entitiesToDxf2018, entitiesToEps, entitiesToEpsFile, entitiesToSvgDocument, flattenInserts, modelEntities, layoutList, layoutEntities, sheetSetAttributes, annotationViewOf, shownIn, withByLayerStyle } from "@sketchor/core";
 import { dwgUnreadable, dwgToDxfText } from "../browser/dwgImport";
 import { isModelFile, isPreviewOnlyFile, loadModel, modelFormatOf } from "../model3d/stepImport";
-import { mcadPreviewUrl, openPreviewTab } from "./mcadPreview";
-import { acceptList, allExtensions, formatOf } from "./formats";
+import { mcadPreviewUrl, openPreviewTab, pngUrl } from "./mcadPreview";
+import { IAM_MESSAGES } from "../model3d/iamModel";
+import { pickPartFolder, type PartFolder } from "./partFolder";
+import { coreText } from "../i18n/coreText";
+import { acceptList, allExtensions, formatOf, overlayFilter } from "./formats";
 import { importEpsBlob } from "./epsImport";
+import { currentVersion } from "../update/updateService";
 import {
+  adoptDocument,
   doc,
   type DocSession,
   finishSessionSave,
@@ -42,9 +47,10 @@ import { t } from "../i18n";
  * download / hidden `<input type=file>` where the API is missing.
  */
 
-export type SaveFormat = "dxf" | "dxf-r12" | "dxf-r12-blocks" | "svg" | "svg-laser" | "eps" | "eps-preview";
+export type SaveFormat = "sketchor" | "dxf" | "dxf-r12" | "dxf-r12-blocks" | "svg" | "svg-laser" | "eps" | "eps-preview";
 
 const saveFormats = (): Record<SaveFormat, { mime: string; description: string }> => ({
+  sketchor: { mime: "application/x-sketchor+json", description: t("filetype.sketchor") },
   dxf: { mime: "application/dxf", description: t("filetype.dxf") },
   "dxf-r12": { mime: "application/dxf", description: t("filetype.dxfR12") },
   "dxf-r12-blocks": { mime: "application/dxf", description: t("filetype.dxfR12Blocks") },
@@ -112,6 +118,7 @@ const openTypes = (): PickerType[] => [
 const OPEN_ACCEPT = acceptList();
 
 function serialize(format: SaveFormat): string | Uint8Array {
+  if (format === "sketchor") return writeSketchorFile(doc, { app: currentVersion(), insUnits: displayUnitToDxfCode(useApp.getState().displayUnit) });
   // B-08: real blocks go to AC1032 DXF, plain SVG and "DXF R12 (keeps blocks)". Plain R12 is what CAM/laser shops read flat
   // (and a tab opened from an R12 file saves back flat), laser SVG goes to software that does not follow <use>, and EPS has no
   // block concept, so those stay flattened on purpose.
@@ -194,7 +201,7 @@ function bindLoaded(target: SaveTarget): void {
 function writableFormat(name: string): SaveFormat | null {
   const f = formatOf(name);
   if (f && !f.writable) return null; // DWG is import-only, 3D models are view-only
-  return f?.ext[0] === "svg" ? "svg" : f?.ext[0] === "eps" ? "eps" : "dxf";
+  return f?.ext[0] === "sketchor" ? "sketchor" : f?.ext[0] === "svg" ? "svg" : f?.ext[0] === "eps" ? "eps" : "dxf";
 }
 
 function activeSessionId(): string {
@@ -288,7 +295,7 @@ function defaultSaveName(format: SaveFormat): string {
   const base = target?.name ?? getSessions().find((s) => s.id === activeSessionId() && s.named)?.name;
   const ext = fileExtension(format);
   if (!base) return `drawing.${ext}`;
-  return `${base.replace(/\.(dxf|svg|dwg|eps|ai|pdf|fcstd|kicad_pcb|step|stp|iges|igs)$/i, "")}.${ext}`;
+  return `${base.replace(/\.(sketchor|dxf|svg|dwg|eps|ai|pdf|fcstd|kicad_pcb|step|stp|iges|igs)$/i, "")}.${ext}`;
 }
 
 /** Saves the current drawing as DXF or SVG. No-op if the location prompt is cancelled. */
@@ -399,12 +406,18 @@ export async function saveAs(format: SaveFormat = activeSaveTarget()?.format ?? 
  * shows immediately and fills in when the (worker-side, cached) read
  * finishes. `buffer` is consumed.
  */
-export function openModelBytes(name: string, buffer: ArrayBuffer): void {
+export function openModelBytes(name: string, buffer: ArrayBuffer, folder: PartFolder | null = null): void {
   if (isPreviewOnlyFile(name)) return openPreviewTab(name, new Uint8Array(buffer));
+  if (modelFormatOf(name) === "iam") return openInventorAssembly(name, buffer, folder);
+  if (modelFormatOf(name) === "fcstd") return void openFreecad(name, buffer);
   // Taken now: the bytes move to the worker. An Inventor part whose geometry cannot be read still shows its picture.
   const preview = modelFormatOf(name) === "ipt" ? mcadPreviewUrl(new Uint8Array(buffer)) : null;
+  openLoadedModel(name, buffer, preview);
+}
+
+function openLoadedModel(name: string, buffer: ArrayBuffer, preview: string | null, sketches: (() => void) | null = null): void {
   const loading = loadModel(name, buffer, "open");
-  openModelIntoSession(name, loading, preview);
+  openModelIntoSession(name, loading, preview, sketches);
   // Once it's in, make sure it has a preview — in the in-app cache and, on
   // the desktop, mirrored for Explorer's file icon (see modelThumbnail.ts).
   loading.then(
@@ -413,12 +426,51 @@ export function openModelBytes(name: string, buffer: ArrayBuffer): void {
   ).catch(() => undefined);
 }
 
+/** FM-02: an assembly with the folder its parts are in, or a tab that asks for that folder. */
+function openInventorAssembly(name: string, buffer: ArrayBuffer, folder: PartFolder | null): void {
+  const preview = mcadPreviewUrl(new Uint8Array(buffer));
+  const ask = async () => {
+    try {
+      const picked = await pickPartFolder();
+      if (picked) openInventorAssembly(name, buffer, picked);
+    } catch (err) {
+      useApp.getState().setSaveNotice({ kind: "error", message: t("notice.couldNotOpen", { name, error: (err as Error).message }), at: Date.now() });
+    }
+  };
+  const loading = folder?.files.length
+    ? loadModel(name, buffer.slice(0), "open", undefined, folder)
+    : Promise.reject(Object.assign(new Error(coreText(folder ? IAM_MESSAGES.noneFound : IAM_MESSAGES.needParts)), { name: "NeedParts" }));
+  openModelIntoSession(name, loading, preview, null, () => void ask());
+}
+
+/** FM-01: a FreeCAD file's 3D objects open as a model with a button for its sketches; a file of sketches only opens as a drawing. */
+async function openFreecad(name: string, buffer: ArrayBuffer): Promise<void> {
+  const bytes = new Uint8Array(buffer);
+  const has = await fcstdContents(bytes);
+  if (has.sketches && !has.solids) {
+    const fc = await importFcstd(bytes);
+    openIntoSession(name, () => importSketchResult(fc.entities, fc.constraints, fc.warnings));
+    return;
+  }
+  // Read now: the bytes move to the worker.
+  const fc = has.sketches ? await importFcstd(bytes) : null;
+  const sketchTab = t("model.sketchesTab", { name: name.replace(/\.fcstd$/i, "") });
+  const openSketches = fc && !fc.error ? () => openIntoSession(sketchTab, () => importSketchResult(fc.entities, fc.constraints, fc.warnings)) : null;
+  openLoadedModel(name, buffer, has.thumbnail ? pngUrl(has.thumbnail) : null, openSketches);
+}
+
 // Debug / automation hook, alongside the drawing ones in state/store.ts.
-window.sketchor.openModel = openModelBytes;
+window.sketchor.openModel = (name, buffer) => openModelBytes(name, buffer);
 
 /** A DXF `File` as text, decoded as UTF-8 or its declared codepage (see `decodeDxfBytes`). */
 export async function fileDxfText(file: File): Promise<string> {
   return decodeDxfBytes(new Uint8Array(await file.arrayBuffer()));
+}
+
+/** Loads the text of a `.sketchor` file into a tab; one that cannot be read gives an empty tab with the reason. */
+export function openSketchorText(name: string, text: string): void {
+  const read = readSketchorFile(text);
+  openIntoSession(name, () => ("error" in read ? importEntities([], [read.error]) : adoptDocument(read.doc, read.warnings)));
 }
 
 /** Loads a DXF/SVG/DWG `File` into a tab (opening or reusing one — see openIntoSession), or a STEP/IGES into a viewer tab. */
@@ -435,6 +487,8 @@ export async function loadDrawingFile(name: string, file: File): Promise<void> {
 async function loadDrawingFileInner(name: string, file: File): Promise<void> {
   if (isModelFile(name)) {
     openModelBytes(name, await file.arrayBuffer());
+  } else if (/\.sketchor$/i.test(name)) {
+    openSketchorText(name, await file.text());
   } else if (/\.svg$/i.test(name)) {
     const text = await file.text();
     openIntoSession(name, () => importSvgText(text));
@@ -447,9 +501,6 @@ async function loadDrawingFileInner(name: string, file: File): Promise<void> {
   } else if (/\.kicad_pcb$/i.test(name)) {
     const board = importKicad(new Uint8Array(await file.arrayBuffer()));
     openIntoSession(name, () => importEpsResult(board.entities, board.warnings));
-  } else if (/\.fcstd$/i.test(name)) {
-    const fc = await importFcstd(new Uint8Array(await file.arrayBuffer()));
-    openIntoSession(name, () => importSketchResult(fc.entities, fc.constraints, fc.warnings));
   } else if (/\.dwg$/i.test(name)) {
     const text = await dwgToDxfText(await file.arrayBuffer());
     openIntoSession(name, () => (text ? importDxfText(text) : importEntities([], [dwgUnreadable()])));
@@ -502,11 +553,23 @@ export async function openDrawing(): Promise<void> {
  * the other and toggle its layer to spot what changed.
  */
 export async function overlayDrawingFile(name: string, file: File): Promise<{ count: number; warnings: string[]; layer: string }> {
-  const label = name.replace(/\.(dxf|svg|dwg|eps|ai|pdf|fcstd|kicad_pcb)$/i, "");
+  const label = name.replace(/\.(sketchor|dxf|svg|dwg|eps|ai|pdf|fcstd|kicad_pcb)$/i, "");
+  if (/\.fcstd$/i.test(name)) {
+    const fc = await importFcstd(new Uint8Array(await file.arrayBuffer()));
+    return overlayEpsResult(fc.entities, fc.warnings, label);
+  }
   if (isModelFile(name)) {
     const warnings = [t("notice.modelOverlay")];
     useApp.getState().setFileWarnings(warnings);
     return { count: 0, warnings, layer: label };
+  }
+  if (/\.sketchor$/i.test(name)) {
+    const read = readSketchorFile(await file.text());
+    if ("error" in read) {
+      useApp.getState().setFileWarnings([read.error]);
+      return { ...overlayEntities([], label), warnings: [read.error] };
+    }
+    return overlayEpsResult(flattenInserts(read.doc, modelEntities(read.doc)), read.warnings, label);
   }
   if (/\.svg$/i.test(name)) {
     const text = await file.text();
@@ -523,10 +586,6 @@ export async function overlayDrawingFile(name: string, file: File): Promise<{ co
   if (/\.kicad_pcb$/i.test(name)) {
     const board = importKicad(new Uint8Array(await file.arrayBuffer()));
     return overlayEpsResult(board.entities, board.warnings, label);
-  }
-  if (/\.fcstd$/i.test(name)) {
-    const fc = await importFcstd(new Uint8Array(await file.arrayBuffer()));
-    return overlayEpsResult(fc.entities, fc.warnings, label);
   }
   if (/\.dwg$/i.test(name)) {
     const text = await dwgToDxfText(await file.arrayBuffer());
@@ -558,7 +617,7 @@ export async function overlayDrawing(): Promise<{ count: number; warnings: strin
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
-    input.accept = pickerAccept(acceptList((f) => f.kind === "2d"));
+    input.accept = pickerAccept(acceptList(overlayFilter));
     input.onchange = async () => {
       const file = input.files?.[0];
       resolve(file ? await overlayDrawingFile(file.name, file) : null);

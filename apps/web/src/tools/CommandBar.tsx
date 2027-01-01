@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
+import { useApp } from "../state/store";
 import { commandSuggestions, pushHistory, recallHistory } from "./commandLine";
 
 export interface CommandEcho {
@@ -34,7 +35,7 @@ export function CommandBar({
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    inputRef.current?.focus();
+    if (useApp.getState().commandLineFocus) inputRef.current?.focus();
   }, []);
 
   const suggestions = commandSuggestions(text);

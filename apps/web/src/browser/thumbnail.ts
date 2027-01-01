@@ -4,7 +4,9 @@ import {
   dxfToSvg,
   entitiesToSvg,
   parseDxf,
+  modelEntities,
   parseSvgText,
+  readSketchorFile,
   withBlocks,
   type BlockDefinition,
   type Entity,
@@ -22,7 +24,7 @@ import { allExtensions } from "../io/formats";
  */
 export function isDrawingFile(name: string): boolean {
   // F-11: every 3D format the viewer opens lists too (its card renders through model3d/modelThumbnail.ts).
-  return /\.(dxf|svg|eps|ai)$/i.test(name) || allExtensions((f) => f.kind === "3d").some((e) => name.toLowerCase().endsWith(`.${e}`));
+  return /\.(sketchor|dxf|svg|eps|ai)$/i.test(name) || allExtensions((f) => f.kind === "3d").some((e) => name.toLowerCase().endsWith(`.${e}`));
 }
 
 /**
@@ -32,6 +34,7 @@ export function isDrawingFile(name: string): boolean {
  */
 export function fileToSvg(name: string, text: string, opts?: ThumbnailOptions): string {
   if (/\.dxf$/i.test(name)) return dxfToSvg(text, opts);
+  if (/\.sketchor$/i.test(name)) return entitiesToSvg(fileToDrawing(name, text).entities, opts);
   try {
     const { entities } = parseSvgText(text);
     return entitiesToSvg(entities, opts);
@@ -54,6 +57,11 @@ export function fileToDrawing(name: string, text: string): ThumbDrawing {
   if (/\.dxf$/i.test(name)) {
     const r = parseDxf(text);
     return { entities: r.entities, blocks: r.blocks, textStyles: r.textStyles };
+  }
+  if (/\.sketchor$/i.test(name)) {
+    const read = readSketchorFile(text);
+    if ("error" in read) return { entities: [], blocks: [], textStyles: [] };
+    return { entities: modelEntities(read.doc), blocks: read.doc.records("blocks") as BlockDefinition[], textStyles: read.doc.records("textStyles") as TextStyle[] };
   }
   const r = parseSvgText(text, { blocks: "keep" });
   return { entities: r.entities, blocks: r.blocks, textStyles: [] };

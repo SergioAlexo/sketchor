@@ -25,7 +25,7 @@
  *
  * Opt-out, not opt-in, like updates: on by default, and a one-time notice on
  * first launch (`MetricsNotice.tsx`) says so and offers the switch; the
- * toolbar's update popover keeps it afterwards.
+ * Settings panel keeps it afterwards.
  *
  * The SDK is a separate chunk that loads lazily on the first event, so
  * start-up never waits on it and an install with statistics off never even

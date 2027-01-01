@@ -1,6 +1,6 @@
 import { LOCALES, t, useLocale, type LocaleSetting } from "./index";
 
-/** UX-01: the language choice, at the foot of the theme menu. */
+/** UX-01: the language choice at the foot of the theme menu in view mode. Elsewhere it is in the Settings panel. */
 export function LanguagePicker() {
   const setting = useLocale((s) => s.setting);
   const locale = useLocale((s) => s.locale);

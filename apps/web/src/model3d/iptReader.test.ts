@@ -68,7 +68,8 @@ describe("Inventor files", () => {
   it("opens parts as models; assemblies and drawings stay pictures", () => {
     expect(modelFormatOf("Bracket.IPT")).toBe("ipt");
     expect(isPreviewOnlyFile("Bracket.ipt")).toBe(false);
-    for (const name of ["a.iam", "a.idw"]) {
+    expect(modelFormatOf("Reel.iam")).toBe("iam");
+    for (const name of ["a.idw"]) {
       expect(modelFormatOf(name)).toBeNull();
       expect(isPreviewOnlyFile(name)).toBe(true);
       expect(isModelFile(name)).toBe(true);

@@ -145,6 +145,7 @@ import { useAssistantUi } from "../assistant/assistantUi";
 import { parseCommand, type AppCommandId } from "../tools/commandLine";
 import { COMMAND_LINE_ACTIONS } from "../metrics/actions";
 import { track } from "../metrics/metrics";
+import { useExtrudeUi } from "../modelling/extrudeUi";
 import { CommandBar, type CommandEcho } from "../tools/CommandBar";
 import { QuickEditBox } from "../tools/QuickEditBox";
 import { DimValueBox } from "../tools/DimValueBox";
@@ -1222,6 +1223,9 @@ export function Viewport() {
             app.setTool("select");
           }
         });
+      } else if (matchesBinding(e, "edit.extrude")) {
+        e.preventDefault();
+        useExtrudeUi.getState().setOpen(true);
       } else if (matchesBinding(e, "edit.duplicate")) {
         if (app.selection.length > 0) {
           e.preventDefault();
@@ -1997,6 +2001,9 @@ export function Viewport() {
       case "assistant":
         useAssistantUi.getState().toggle();
         return t("cmd.assistant");
+      case "extrude":
+        useExtrudeUi.getState().setOpen(true);
+        return t("extrude.title");
       case "dimStyles":
         useDimStyleUi.getState().setOpen(true);
         return t("cmd.dimStyles");

@@ -4,8 +4,9 @@ import { useTheme } from "../theme/themeStore";
 import { decodeDxfBytes, parseSvgText } from "@sketchor/core";
 import { getSessions, importDxfText, importEpsResult, importSvgText, openIntoSession, useApp } from "../state/store";
 import { TextCache, entryMatchesSaved, onFileSaved, type SavedFile } from "../io/savedFiles";
-import { bindDxfVersion, bindSaveHandle, bindSavePath, fileDxfText, openModelBytes } from "../io/drawingFile";
+import { bindDxfVersion, bindSaveHandle, bindSavePath, fileDxfText, openModelBytes, openSketchorText } from "../io/drawingFile";
 import { isMcadFile, mcadPreviewUrl } from "../io/mcadPreview";
+import { folderBeside, folderOfHandle, type FolderHandle } from "../io/partFolder";
 import { isModelFile, isPreviewOnlyFile, modelFormatOf } from "../model3d/stepImport";
 import { acceptList, browserAddFilter, mimeOf } from "../io/formats";
 import { epsThumbnail, fileThumbnail, fileToSvg, isDrawingFile, isEpsFile, queueThumbnail } from "./thumbnail";
@@ -20,6 +21,8 @@ interface Entry {
   file?: File;
   /** Web folder browsing: a handle to lazily read the file's text. */
   handle?: FileSystemFileHandle;
+  /** Web folder browsing: the folder it is in, where an assembly's parts are. */
+  dir?: FolderHandle;
   /** Desktop: a full path passed to the Rust `read_drawing_file` command. */
   path?: string;
   /** Last-modified time (ms epoch), when known. */
@@ -135,10 +138,13 @@ async function openEntry(entry: Entry, text: string): Promise<void> {
   }
   if (isModelFile(entry.name)) {
     // View-only, opens in its own 3D tab; nothing to bind a Save to.
-    openModelBytes(entry.name, await readEntryBytes(entry));
+    const folder = /\.iam$/i.test(entry.name) ? await (entry.dir ? folderOfHandle(entry.dir) : entry.path ? folderBeside(entry.path) : null) : null;
+    openModelBytes(entry.name, await readEntryBytes(entry), folder);
     return;
   }
-  if (/\.svg$/i.test(entry.name)) {
+  if (/\.sketchor$/i.test(entry.name)) {
+    openSketchorText(entry.name, text);
+  } else if (/\.svg$/i.test(entry.name)) {
     openIntoSession(entry.name, () => importSvgText(text));
   } else {
     openIntoSession(entry.name, () => importDxfText(text));
@@ -404,9 +410,9 @@ export function FileExplorerPanel({ hidden, onClose }: { hidden: boolean; onClos
           handles.slice(i, i + METADATA_BATCH).map(async (handle) => {
             try {
               const f = await handle.getFile();
-              return { name: handle.name, handle, mtime: f.lastModified, size: f.size };
+              return { name: handle.name, handle, dir: dir as FolderHandle, mtime: f.lastModified, size: f.size };
             } catch {
-              return { name: handle.name, handle };
+              return { name: handle.name, handle, dir: dir as FolderHandle };
             }
           }),
         );
@@ -1030,7 +1036,7 @@ function useThumbnail(
                   // SolidWorks / Inventor files carry their own preview picture.
                   const url = mcadPreviewUrl(new Uint8Array(await readEntryBytes(entry)));
                   // The Inventor reader is a big download: only opening a part is worth it.
-                  if (url || isPreviewOnlyFile(entry.name) || modelFormatOf(entry.name) === "ipt") {
+                  if (url || isPreviewOnlyFile(entry.name) || /^i(pt|am)$/.test(modelFormatOf(entry.name) ?? "")) {
                     if (!unmounted) setSvg(url ? `<img src="${url}" alt="" draggable="false" />` : fallback);
                     return;
                   }

@@ -3,7 +3,7 @@ import { isViewing } from "../viewer/viewMode";
 import type { HighlightMark, TextStyle } from "@sketchor/core";
 import { COMMAND_DESCRIPTIONS, commandSchema, inspectDrawing, startProfiling, stopProfiling, validateCommand } from "@sketchor/core";
 import { create } from "zustand";
-import { modeDefaults } from "../tools/drawingMode";
+import { loadDraftingPrefs, modeDefaults, saveDraftingPrefs } from "../tools/drawingMode";
 import { importCommands, type ImportExtras, newEntityId, type Group, type Constraint, type TableRecord, scaleBlockDefinition, scaleEntityKeepingInserts, setActiveBlocks, setActiveDimHost, blockEditChanges, blockEditDocument, getBlock, inPlaceBackdrop, instancesOf, type AttributeDef, type BlockDefinition, type DynamicSpec, dynamicSpecOf, specForSave } from "@sketchor/core";
 import type { Model3D } from "../model3d/types";
 import {
@@ -114,6 +114,12 @@ export interface DocSession {
   modelError?: string | null;
   /** The picture saved in the file, shown with `modelError` when its geometry could not be read. */
   modelPreview?: string | null;
+  /** FM-01: opens the sketches of the FreeCAD file this model came from, when it has any. */
+  modelSketches?: (() => void) | null;
+  /** An Inventor assembly: asks for the folder with its parts and opens it again with that. */
+  modelPickParts?: (() => void) | null;
+  /** MD-03: writes a part made in Sketchor as STEP; absent for opened files. */
+  modelStep?: (() => Promise<Uint8Array>) | null;
   /** B-04: set on a tab that edits a block definition of another tab (see {@link beginBlockEdit}). */
   blockEdit?: BlockEditSession;
   /** Files loaded into this tab so far: what was bound to it (the file a Save overwrites) belongs to one load only. */
@@ -900,7 +906,10 @@ interface AppState {
   showConnectivityHint: boolean;
   /** The docked command line (T-08), at the bottom of the drawing area. */
   commandLine: boolean;
-  toggleCommandLine: () => void;
+  /** `focus` false leaves the keyboard where it is. */
+  toggleCommandLine: (focus?: boolean) => void;
+  /** Whether the command line takes the keyboard when it appears: when asked for, not when it was left open last time. */
+  commandLineFocus: boolean;
   /** Draw a glyph beside each constrained entity (T-41). */
   showConstraintGlyphs: boolean;
   /** AUTOCON (T-43): drawing tools add the constraints their snaps imply. Off by default until K-03's Sketch mode. */
@@ -1036,15 +1045,23 @@ export const useApp = create<AppState>((set, get) => ({
   setFileBrowserDesktopDir: (dir) => set({ fileBrowserDesktopDir: dir }),
   showConnectivityHint: false,
   setShowConnectivityHint: (v) => set({ showConnectivityHint: v }),
-  commandLine: false,
-  toggleCommandLine: () => set((s) => ({ commandLine: !s.commandLine })),
+  ...loadDraftingPrefs(),
+  commandLineFocus: false,
+  toggleCommandLine: (focus = true) => {
+    set((s) => ({ commandLine: !s.commandLine, commandLineFocus: focus }));
+    saveDraftingPrefs(get());
+  },
   showConstraintGlyphs: true,
-  autoConstrain: false,
-  drawingMode: "drafting",
-  setDrawingMode: (m) => set({ drawingMode: m, autoConstrain: modeDefaults(m).autoConstrain }),
+  setDrawingMode: (m) => {
+    set({ drawingMode: m, autoConstrain: modeDefaults(m).autoConstrain });
+    saveDraftingPrefs(get());
+  },
   showDofColours: true,
   setShowDofColours: (v) => set({ showDofColours: v }),
-  setAutoConstrain: (v) => set({ autoConstrain: v }),
+  setAutoConstrain: (v) => {
+    set({ autoConstrain: v });
+    saveDraftingPrefs(get());
+  },
   setShowConstraintGlyphs: (v) => set({ showConstraintGlyphs: v }),
   highlightedConstraint: null,
   setHighlightedConstraint: (id) => set((s) => (s.highlightedConstraint === id ? s : { highlightedConstraint: id })),
@@ -1295,6 +1312,37 @@ export function newTab(): void {
   bumpSessionsVersion();
 }
 
+/** MD-04a: makes a document just read from a `.sketchor` file the active tab's drawing. Call inside {@link openIntoSession}. */
+export function adoptDocument(read: SketchDocument, warnings: string[]): void {
+  const s = activeSession();
+  s.doc = read;
+  s.bus = new CommandBus(read);
+  s.selection = [];
+  rebindBus();
+  setActiveBlocks(read);
+  setActiveDimHost(read);
+  const unit = dxfCodeToDisplayUnit(read.settings.insUnits ?? 0);
+  useApp.setState((state) => ({
+    selection: [],
+    activeLayer: "0",
+    revision: state.revision + 1,
+    referenceEdgeId: null,
+    referenceEdgeSegment: null,
+    enteredGroupId: null,
+    healIssues: [],
+    duplicateIssues: [],
+    crossingIssues: [],
+    measurement: null,
+    pinnedMeasurements: [],
+    importReport: null,
+    importUnits: null,
+    ...(unit ? { displayUnit: unit } : {}),
+  }));
+  useApp.getState().syncLayersFromDoc(true);
+  useApp.getState().setFileWarnings(warnings);
+  useApp.getState().requestFit();
+}
+
 /**
  * QA-01: opens a recovered drawing (`SketchDocument.toJSON()` text) as a new unsaved tab. False when the text cannot be
  * read as a document, so the caller keeps the snapshot instead of dropping it.
@@ -1403,9 +1451,10 @@ export function openIntoSession(name: string, load: () => void): void {
  * Opens a 3D model into a tab. The tab appears at once (so the user sees it
  * queued and can keep working elsewhere — reading a big STEP file can take a
  * while) and fills in when `loading` settles. Errors show in the tab too, with
- * `preview` (a picture saved in the file) when there is one.
+ * `preview` (a picture saved in the file) when there is one. `sketches` puts a button for them on the model toolbar, and
+ * `pickParts` offers to look for an assembly's parts elsewhere; `step` writes a part made here as STEP.
  */
-export function openModelIntoSession(name: string, loading: Promise<Model3D>, preview: string | null = null): void {
+export function openModelIntoSession(name: string, loading: Promise<Model3D>, preview: string | null = null, sketches: (() => void) | null = null, pickParts: (() => void) | null = null, step: (() => Promise<Uint8Array>) | null = null): void {
   let target: DocSession | undefined;
   const started = performance.now();
   const report = (ok: boolean, parts?: number) =>
@@ -1423,6 +1472,9 @@ export function openModelIntoSession(name: string, loading: Promise<Model3D>, pr
     target.modelLoading = true;
     target.modelError = null;
     target.modelPreview = preview;
+    target.modelSketches = sketches;
+    target.modelPickParts = pickParts;
+    target.modelStep = step;
   });
   loading.then(
     (model) => {
@@ -1438,6 +1490,7 @@ export function openModelIntoSession(name: string, loading: Promise<Model3D>, pr
       target.modelError = err?.message ?? String(err);
       bumpSessionsVersion();
       report(false);
+      if (err?.name === "NeedParts") return; // a question to the user, not a fault
       // The tab shows the error and nothing rethrows, so this is the only
       // place a bad STEP/IGES read (or a wasm worker crash) gets reported.
       reportError(err, "model_open", { format: formatOf(name) });

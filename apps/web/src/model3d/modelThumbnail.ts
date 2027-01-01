@@ -110,6 +110,7 @@ export async function thumbnailForModelFile(name: string, buffer: ArrayBuffer): 
  * double-click in Explorer gets its Explorer preview too, not only files the
  * in-app browser scrolled past.
  */
+/** For every format but Inventor assemblies, whose picture is the one saved in the file (parts may be missing from ours). */
 export async function ensureThumbnail(model: Model3D): Promise<void> {
   let dataUrl = await getCachedThumb(model.hash);
   if (!dataUrl) {
@@ -122,6 +123,7 @@ export async function ensureThumbnail(model: Model3D): Promise<void> {
 
 /** Re-renders a model's thumbnail unconditionally — after the user flips its up axis, the cached picture is lying on its side. */
 export async function refreshThumbnail(model: Model3D): Promise<void> {
+  if (model.format === "iam") return;
   const dataUrl = renderModelThumbnail(model);
   if (!dataUrl) return;
   await putCachedThumb(model.hash, dataUrl);

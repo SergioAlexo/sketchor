@@ -240,6 +240,37 @@ describe("the file a save overwrites", () => {
     expect(first.content).toBe(before);
   });
 
+  it("is a .sketchor file with everything in it, which Save then overwrites", async () => {
+    draw("a");
+    bus.execute({ type: "put-param", name: "width", expression: "40 mm" });
+    useApp.getState().setDisplayUnit("in");
+    const file = fakeFile("plate.sketchor");
+    picker(file);
+    await saveDrawing("sketchor", undefined, "save-as");
+    const saved = doc.toJSON();
+    newTab();
+    useApp.getState().setDisplayUnit("mm");
+    w.showOpenFilePicker = async () => [fakeFile("again.sketchor", { content: String(file.content) })];
+    await openDrawing();
+    expect({ ...doc.toJSON(), settings: {} }).toEqual({ ...saved, settings: {} });
+    expect(useApp.getState().displayUnit).toBe("in");
+    expect(activeSaveTarget()).toMatchObject({ name: "again.sketchor", format: "sketchor" });
+    expect(getActiveSession().dirty).toBe(false);
+    // The opened document is the one being edited, and its undo starts empty.
+    bus.undo();
+    expect(doc.all()).toHaveLength(1);
+    draw("b");
+    expect(getActiveSession().dirty).toBe(true);
+  });
+
+  it("is not a damaged .sketchor file", async () => {
+    const file = fakeFile("torn.sketchor", { content: '{"format":"sketchor","entities":[{"id"' });
+    w.showOpenFilePicker = async () => [file];
+    await openDrawing();
+    expect(activeSaveTarget()).toBeNull();
+    expect(useApp.getState().fileWarnings.join()).toContain(".sketchor");
+  });
+
   it("is never one that could not be read", async () => {
     const f = fakeFile("broken.dxf", { content: "this is no drawing" });
     await openFile(f);

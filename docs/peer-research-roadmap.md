@@ -729,12 +729,12 @@ Independent tracks: **agents** (AG-xx, mostly `packages/cli`), **sketcher UX** (
 | Idea | Source | Why not |
 |---|---|---|
 | Bind PlanGCS | FreeCAD | Both Rust projects rejected it for the reasons Sketchor did (C++/Eigen closure, LGPL wasm, untestable in node vitest). |
-| Topological naming / lineage layer | FerroCAD `ferrocad_lineage`, SolidCraft | A 3D B-rep problem; Sketchor entities already have stable ids. |
+| Topological naming / lineage layer | FerroCAD `ferrocad_lineage`, SolidCraft | Was set aside as a 3D problem; 3D modelling needs it, see `docs/modelling-plan.md`, section 1. |
 | Positional constraint indices → stable ids | FerroCAD | Sketchor constraints already reference entity ids. |
 | WebAssembly plugin runtime with fuel/memory limits and content-hash approval | SolidCraft `docs/plugins.md` | Sketchor plugins already run sandboxed (a Web Worker per plugin behind a whitelisted RPC, `apps/web/src/plugins/host/PluginHost.ts`; signing in `plugin/signing.ts`). Worth re-reading if native plugins ever arrive. |
 | Ribbon, radial wheel, navigation cube | SolidCraft, FerroCAD | 3D-viewer or layout preferences, not gaps; the 2D viewport has the command line and palette. |
 | In-app agent chat panel | SolidCraft `docs/agent-chat.md` | Do AG-02 first; a chat panel is a UI over it and a separate product decision (keys, providers). |
-| Sheet metal, surfacing, assemblies, rendering, threads | SolidCraft, FreeCAD | 3D modelling; out of Sketchor's 2D scope (the 3D tabs are viewers). |
+| Sheet metal, surfacing, assemblies, rendering, threads | SolidCraft, FreeCAD | Beyond the 3D modelling now planned (`docs/modelling-plan.md`, since 2027-01-01): extrude and other basic features first. |
 | Snell's law, B-spline internal alignment, hyperbola/parabola geometry | FreeCAD Sketcher | Rare in 2D drafting; revisit only on request. |
 | Broken views, projection groups, section views | FreeCAD TechDraw, SolidCraft `drawing-breaks.md` | Need DR-04 first; plan them then. |
 | Surface-finish symbols | — | Not verified in the sources read for this plan; if wanted, add as a DR item after DR-03 (same shape). |

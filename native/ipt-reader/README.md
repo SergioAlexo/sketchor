@@ -7,6 +7,10 @@ doorway. The model worker (`apps/web/src/model3d/iptReader.ts`) feeds the STEP t
 It also leaves out construction surfaces: when a part has solids, its surface bodies are dropped and counted
 (`hidden_surfaces`). A part made only of surfaces keeps them.
 
+A second function, `assembly`, takes the bytes of an `.iam` and lists its components as JSON: the path saved for each file, its name,
+whether it is hidden, and its placement (4 x 4, millimetres). Suppressed components are left out. Finding and reading
+the parts is the app's job (`apps/web/src/model3d/iamModel.ts`).
+
 ## Rebuild (Windows)
 
 ```powershell

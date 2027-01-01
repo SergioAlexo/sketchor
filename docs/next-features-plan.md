@@ -12,6 +12,14 @@ Every item follows the repo's rules: geometry and logic are pure functions with 
 |---|---|---|
 | 2026-12-31 | VW-01, VW-02, VW-03 | Built. |
 | 2026-12-31 | VW-04, VW-05, VW-06 | Built. `OrbitControls` is gone from the app: every movement is a pure change of one pose (`viewPose.ts`), used by both projections. The embed still has its own. |
+| 2026-12-31 | ST-01 | Built, with the suggested answer: language, GPU drawing, updates and statistics moved into the panel; the buttons used while drawing stayed. It also holds the 3D defaults (perspective, Keep Z up). |
+| 2027-01-01 | FM-01 | Built. Saved shapes open as a 3D tab with names, positions, colours and the assembly tree; a button opens the sketches as a drawing. |
+| 2027-01-01 | FM-02 | Built. Components stand where the assembly puts them; missing part files are named. Placement checked by eye against Inventor's pictures, not by number. Not read: flexible sub-assemblies, welds and cuts made in the assembly, substitutes. |
+| 2027-01-01 | FM-03 | Researched, not built: the finished view lines were not found in the `.idw`, only dimension, leader and centre-mark lines. Advice: do not build. Written up in `docs/inventor-3d-notes.md`. |
+| 2027-01-01 | MD-01 | Done: one module reads files and models solids. 0.8 MB more to download, STEP / IGES / BREP results identical to before. FreeCAD's binary shapes are read too. Numbers in `docs/modelling-plan.md`. |
+| 2027-01-01 | MD-02 | Written: `docs/modelling-plan.md`. |
+| 2027-01-01 | MD-03 | Built: the Extrude window makes one part from the drawing, in its own tab; measure it, export STEP / 3MF / STL. |
+| 2027-01-01 | MD-04a | Built ahead of the rest of MD-04: `.sketchor` in Open, Save, overlay and the file browser. No Windows file association or Explorer thumbnail yet. |
 
 ## Order
 

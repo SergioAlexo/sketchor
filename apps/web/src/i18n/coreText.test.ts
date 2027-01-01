@@ -40,6 +40,7 @@ const MESSAGES: [file: string, ...sinks: string[]][] = [
   ["mesh/parse.ts", "warnings.push"],
   ["mesh/parse2.ts", "warnings.push"],
   ["../../../apps/web/src/model3d/rhino3dm.ts", "warnings.push"],
+  ["../../../apps/web/src/model3d/iamModel.ts", "return"],
   ["../../../apps/web/src/model3d/occt.worker.ts", "model.importNotes.push"],
 ];
 

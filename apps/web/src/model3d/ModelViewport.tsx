@@ -4,7 +4,7 @@ import * as THREE from "three";
 import type { DocSession } from "../state/store";
 import { paperSpec, STANDARD_VIEWS, viewCommand, viewSheetCommand } from "@sketchor/core";
 import { setActiveLayout } from "../layouts/layoutState";
-import { bus, openNamedTab, useApp } from "../state/store";
+import { bus, getActiveSession, openNamedTab, useApp } from "../state/store";
 import { matchesBinding } from "../keybindings";
 import { createWheelDoubleClick } from "../wheelDoubleClick";
 import { formatArea, formatLength, formatMass, formatVolume } from "../units";
@@ -92,9 +92,17 @@ interface Props {
 
 export function ModelViewport({ session }: Props) {
   const model = session.model ?? null;
-  if (session.modelError) return <ModelError name={session.name} message={session.modelError} preview={session.modelPreview} />;
+  if (session.modelError) return <ModelError name={session.name} message={session.modelError} preview={session.modelPreview} onPickParts={session.modelPickParts} />;
   if (!model) return <ModelLoading name={session.name} />;
-  return <OrientedViewer key={model.hash} model={model} />;
+  return <OrientedViewer key={keyOf(model)} model={model} onSketches={session.modelSketches ?? null} onPickParts={(model.filesMissing && session.modelPickParts) || null} />;
+}
+
+/** A new viewer for every model loaded: an assembly opened again with another folder has the same hash. */
+const keys = new WeakMap<Model3D, number>();
+let nextKey = 1;
+function keyOf(model: Model3D): number {
+  if (!keys.has(model)) keys.set(model, nextKey++);
+  return keys.get(model)!;
 }
 
 /**
@@ -102,7 +110,7 @@ export function ModelViewport({ session }: Props) {
  * for this file. The viewer is handed the model already turned upright
  * (see upAxis.ts), so nothing below it knows there is a choice.
  */
-function OrientedViewer({ model }: { model: Model3D }) {
+function OrientedViewer({ model, onSketches, onPickParts }: { model: Model3D; onSketches: (() => void) | null; onPickParts: (() => void) | null }) {
   const [up, setUp] = useState<UpAxis>(() => savedUpAxis(model.hash) ?? model.detectedUp ?? "z");
   // F-11: unitless meshes (STL/OBJ/PLY) can be re-read in another unit; the view is scaled, the cache keeps the file as read.
   const [unit, setUnit] = useState<MeshUnit>(() => (isUnitless(model.format) ? savedMeshUnit(model.hash) ?? "mm" : "mm"));
@@ -118,7 +126,7 @@ function OrientedViewer({ model }: { model: Model3D }) {
     // The file browser's picture of this file was drawn the old way up.
     void import("./modelThumbnail").then(({ refreshThumbnail }) => refreshThumbnail(model)).catch(() => undefined);
   };
-  return <Viewer model={shown} up={up} onToggleUp={toggleUp} unit={isUnitless(model.format) ? unit : null} onUnit={changeUnit} />;
+  return <Viewer model={shown} up={up} onToggleUp={toggleUp} unit={isUnitless(model.format) ? unit : null} onUnit={changeUnit} onSketches={onSketches} onPickParts={onPickParts} />;
 }
 
 /* ------------------------------ loading/error --------------------------- */
@@ -142,7 +150,9 @@ function ModelLoading({ name }: { name: string }) {
         ? t("model.fromCache")
         : load?.phase === "hashing"
           ? t("model.readingFile")
-          : t("model.readingGeometry");
+          : load?.total
+            ? t("model.readingParts", { n: load.done! + 1, total: load.total })
+            : t("model.readingGeometry");
   return (
     <div className="model-stage model-loading" data-testid="model-loading">
       <div className="model-loading-card">
@@ -150,7 +160,7 @@ function ModelLoading({ name }: { name: string }) {
         <div className="model-loading-title">{name}</div>
         <div className="model-loading-phase">{phase}</div>
         <div className="model-loading-hint">
-          {t("model.firstTime", { elapsed: seconds > 0 ? `${seconds}s · ` : "" })}
+          {/\.iam$/i.test(name) ? seconds > 0 && `${seconds}s` /* read afresh each time: its parts may have changed */ : t("model.firstTime", { elapsed: seconds > 0 ? `${seconds}s · ` : "" })}
         </div>
         {load && load.bytes > LARGE_FILE_BYTES && (
           <div className="model-loading-hint" data-testid="model-loading-size-hint">
@@ -162,12 +172,17 @@ function ModelLoading({ name }: { name: string }) {
   );
 }
 
-function ModelError({ name, message, preview }: { name: string; message: string; preview?: string | null }) {
+function ModelError({ name, message, preview, onPickParts }: { name: string; message: string; preview?: string | null; onPickParts?: (() => void) | null }) {
   return (
     <div className="model-stage model-loading" data-testid="model-error">
       <div className="model-loading-card error">
         <div className="model-loading-title">{t("model.couldNotOpen", { name })}</div>
         <div className="model-loading-phase">{message}</div>
+        {onPickParts && (
+          <button type="button" className="btn primary" onClick={onPickParts} data-testid="model-pick-parts">
+            {t("model.pickPartsTitle")}
+          </button>
+        )}
         {preview && (
           <>
             <img className="model-error-preview" src={preview} alt="" draggable={false} data-testid="model-error-preview" />
@@ -241,7 +256,7 @@ interface Scene {
   dispose: () => void;
 }
 
-function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: UpAxis; onToggleUp: () => void; unit: MeshUnit | null; onUnit: (u: MeshUnit) => void }) {
+function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts }: { onSketches: (() => void) | null; onPickParts: (() => void) | null; model: Model3D; up: UpAxis; onToggleUp: () => void; unit: MeshUnit | null; onUnit: (u: MeshUnit) => void }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sceneRef = useRef<Scene | null>(null);
@@ -1053,6 +1068,16 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
   const [exportMenu, setExportMenu] = useState(false);
   const [exportUnit, setExportUnit] = useState<MeshExportUnit>("mm");
   const [exportKeep, setExportKeep] = useState(1);
+  const exportStep = async () => {
+    setExportMenu(false);
+    const session = getActiveSession();
+    if (!session.modelStep) return;
+    try {
+      await saveBytesAs(`${session.name}.step`, await session.modelStep(), { description: t("model.exportStep"), mime: "model/step", ext: "step" });
+    } catch (err) {
+      useApp.getState().setSaveNotice({ kind: "error", message: t("model.exportFailed", { error: (err as Error).message }), at: Date.now() });
+    }
+  };
   const exportAs = async (format: MeshExportFormat) => {
     setExportMenu(false);
     let parts = modelToMeshParts(model, hidden);
@@ -1217,7 +1242,9 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
           }}
           testId="model-hide"
         />
+        {onPickParts && <ToolButton title={t("model.pickPartsTitle")} label={t("model.pickParts")} icon={ICONS.folder} onClick={onPickParts} testId="model-pick-parts" />}
         {!viewing && (<>
+        {onSketches && <ToolButton title={t("model.sketchesTitle")} label={t("model.sketches")} icon={ICONS.to2d} onClick={onSketches} testId="model-sketches" />}
         <ToolButton
           title={flatFace === null ? t("model.to2dSelect") : t("model.to2dTitle")}
           label={t("model.to2d")}
@@ -1277,6 +1304,11 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
           />
           {exportMenu && (
             <div className="model-view-menu" data-testid="model-export-menu" style={{ position: "absolute", top: "100%", right: 0, zIndex: 20, display: "flex", flexDirection: "column", gap: 2, background: "var(--panel, #25262b)", border: "1px solid var(--border, #444)", borderRadius: 6, padding: 4, minWidth: 170 }}>
+              {getActiveSession().modelStep && (
+                <button className="btn ghost sm" onClick={() => void exportStep()} data-testid="model-export-step">
+                  {t("model.exportStep")}
+                </button>
+              )}
               <button className="btn ghost sm" onClick={() => void exportAs("3mf")} data-testid="model-export-3mf" title={t("model.export3mfTitle")}>
                 {t("model.export3mf")}
               </button>
@@ -1423,6 +1455,11 @@ function ToolButton({ title, label, icon, active, disabled, onClick, testId }: T
 const stroke = { stroke: "currentColor", strokeWidth: 1.8, fill: "none", strokeLinecap: "round", strokeLinejoin: "round" } as const;
 
 const ICONS = {
+  folder: (
+    <svg viewBox="0 0 24 24" width="18" height="18">
+      <path d="M3 18V6h6l2 2h10v10z" {...stroke} />
+    </svg>
+  ),
   iso: (
     <svg viewBox="0 0 24 24" width="18" height="18">
       <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12L4 7.5M12 12v9" {...stroke} />

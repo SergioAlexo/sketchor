@@ -29,7 +29,7 @@ interface Entry {
   custom: boolean;
 }
 
-function useEntries(): Entry[] {
+export function useThemeEntries(): Entry[] {
   const [installed, setInstalled] = useState(() => listInstalledThemes());
   useEffect(() => onThemesChange(() => setInstalled(listInstalledThemes())), []);
   return [
@@ -81,8 +81,9 @@ function Mini({ tokens }: { tokens: ThemeTokens }) {
   );
 }
 
-export function ThemePicker({ onClose }: { onClose: () => void }) {
-  const entries = useEntries();
+/** `language`: with the language choice at its foot, for view mode, which has no Settings panel. */
+export function ThemePicker({ onClose, language = false }: { onClose: () => void; language?: boolean }) {
+  const entries = useThemeEntries();
   const setting = useTheme((s) => s.setting);
   const pair = useTheme((s) => s.pair);
   const setSetting = useTheme((s) => s.setSetting);
@@ -197,7 +198,7 @@ export function ThemePicker({ onClose }: { onClose: () => void }) {
           </label>
         ))}
       </div>
-      <LanguagePicker />
+      {language && <LanguagePicker />}
     </div>
   );
 }

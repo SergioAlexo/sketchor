@@ -3,7 +3,8 @@ import { t } from "../i18n";
 import { coreText } from "../i18n/coreText";
 import { describeImportError, formatBytes, isOomError } from "./importError";
 import { COARSE_THRESHOLD_BYTES } from "./tessellation";
-import type { ParseRequest, ParseResponse } from "./occt.worker";
+import type { PartFolder } from "../io/partFolder";
+import type { FileReply, ParseRequest, ParseResponse } from "./occt.worker";
 import type { Model3D, ModelFormat } from "./types";
 
 /**
@@ -42,12 +43,14 @@ export function modelFormatOf(name: string): ModelFormat | null {
   if (/\.sldprt$/i.test(name)) return "sldprt";
   if (/\.sldasm$/i.test(name)) return "sldasm";
   if (/\.ipt$/i.test(name)) return "ipt";
+  if (/\.iam$/i.test(name)) return "iam";
+  if (/\.fcstd$/i.test(name)) return "fcstd";
   return null;
 }
 
-/** SolidWorks drawings, Inventor assemblies and drawings: only their saved preview picture can be shown. */
+/** SolidWorks and Inventor drawings: only their saved preview picture can be shown. */
 export function isPreviewOnlyFile(name: string): boolean {
-  return /\.(slddrw|iam|idw)$/i.test(name);
+  return /\.(slddrw|idw)$/i.test(name);
 }
 
 /** Files read as bytes and opened through `openModelBytes`. */
@@ -70,6 +73,9 @@ export interface ModelLoad {
   phase: "queued" | "hashing" | "reading" | "cached";
   startedAt: number;
   bytes: number;
+  /** Assemblies: parts read so far, and how many there are. */
+  done?: number;
+  total?: number;
 }
 
 interface LoadState {
@@ -101,6 +107,9 @@ interface Job {
   resolve: (m: Model3D) => void;
   reject: (e: Error) => void;
   cancelled: boolean;
+  /** The key in `inflight`. */
+  share: string;
+  folder?: PartFolder;
 }
 
 interface Slot {
@@ -144,14 +153,19 @@ function retire(slot: Slot): void {
 /** The job is over, however it ended: its progress goes, and the same file can be tried again. */
 function settle(job: Job): void {
   useModelLoads.getState().remove(job.id);
-  inflight.delete(job.hash);
+  inflight.delete(job.share);
 }
 
 function onMessage(slot: Slot, msg: ParseResponse): void {
   const job = slot.job;
   if (!job || job.id !== msg.id) return;
+  if ("need" in msg) {
+    const reply = (bytes: ArrayBuffer | null) => slot.worker.postMessage({ id: msg.id, file: msg.need, bytes } satisfies FileReply, bytes ? [bytes] : []);
+    (job.folder ? job.folder.read(msg.need) : Promise.reject(new Error("no folder"))).then(reply, () => reply(null));
+    return;
+  }
   if ("phase" in msg) {
-    useModelLoads.getState().set(job.id, { phase: msg.phase });
+    useModelLoads.getState().set(job.id, { phase: msg.phase, done: msg.done, total: msg.total });
     return;
   }
   slot.job = null;
@@ -210,7 +224,7 @@ function pump(): void {
       free.idleTimer = null;
     }
     free.job = job;
-    const req: ParseRequest = { id: job.id, name: job.name, hash: job.hash, format: job.format, buffer: job.buffer };
+    const req: ParseRequest = { id: job.id, name: job.name, hash: job.hash, format: job.format, buffer: job.buffer, files: job.folder?.files };
     free.worker.postMessage(req, [job.buffer]);
   }
 }
@@ -229,13 +243,14 @@ export function shownImportError(message: string, name: string, bytes: number): 
  * before and by parsing otherwise. Concurrent requests for the same content
  * share one parse. `buffer` is transferred to the worker and must not be
  * reused by the caller. Pass `knownHash` when the caller already hashed the
- * bytes (the thumbnail path does, for its own cache lookup).
+ * bytes (the thumbnail path does, for its own cache lookup). `folder` holds an Inventor assembly's parts.
  */
 export function loadModel(
   name: string,
   buffer: ArrayBuffer,
   priority: LoadPriority = "open",
   knownHash?: string,
+  folder?: PartFolder,
 ): Promise<Model3D> {
   const format = modelFormatOf(name);
   if (!format) return Promise.reject(new Error(t("model.notSupported", { name })));
@@ -245,7 +260,9 @@ export function loadModel(
   loads.add({ id, name, priority, phase: "hashing", startedAt: Date.now(), bytes });
 
   return (knownHash ? Promise.resolve(knownHash) : hashBytes(buffer)).then((hash) => {
-    const existing = inflight.get(hash);
+    // The same assembly with another folder is another model.
+    const share = folder ? `${hash}:${id}` : hash;
+    const existing = inflight.get(share);
     if (existing) {
       // Same file already being parsed (typically its thumbnail): ride along,
       // but keep this load visible so an open still shows progress.
@@ -256,12 +273,12 @@ export function loadModel(
       return existing;
     }
     const promise = new Promise<Model3D>((resolve, reject) => {
-      const job: Job = { id, name, hash, format, buffer, bytes, priority, resolve, reject, cancelled: false };
+      const job: Job = { id, name, hash, format, buffer, bytes, priority, resolve, reject, cancelled: false, folder, share };
       loads.set(id, { phase: "queued" });
       enqueue(job);
       pump();
     });
-    inflight.set(hash, promise);
+    inflight.set(share, promise);
     return promise;
   });
 }

@@ -15,6 +15,8 @@ $env:PATH = "$here\emsdk\upstream\emscripten;$here\emsdk;$env:PATH"
 
 python "$here\patch_importer.py"
 if ($LASTEXITCODE -ne 0) { throw "patch failed" }
+python "$here\flat_headers.py"
+if ($LASTEXITCODE -ne 0) { throw "collecting the headers failed" }
 
 $build = "$here\build"
 emcmake cmake -S "$here\src" -B $build -G Ninja -DCMAKE_NINJA_FORCE_RESPONSE_FILE=ON -DEMSCRIPTEN=1 -DCMAKE_BUILD_TYPE=Release
@@ -22,15 +24,6 @@ if ($LASTEXITCODE -ne 0) { throw "configure failed" }
 cmake --build $build --parallel
 if ($LASTEXITCODE -ne 0) { throw "build failed" }
 
-$out = "$here\..\..\apps\web\vendor\occt-import-js"
-New-Item -ItemType Directory -Force $out | Out-Null
-Copy-Item "$build\Release\occt-import-js.wasm" $out -Force
-# The glue is UMD (module.exports / global). Vite only pre-bundles CommonJS
-# from node_modules, so give it a real ES module: in module scope neither
-# `exports` nor `define` exist, the UMD tail is skipped, and the factory is
-# left in `occtimportjs` for the default export.
-$glue = Get-Content "$build\Release\occt-import-js.js" -Raw
-$glue = $glue.TrimEnd() + "`nexport default occtimportjs;`n"
-[IO.File]::WriteAllText("$out\occt-import-js.mjs", $glue)
-Get-ChildItem $out
+python "$here\install.py"
+if ($LASTEXITCODE -ne 0) { throw "install failed" }
 Write-Host "Done."

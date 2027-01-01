@@ -90,6 +90,15 @@ and 100 up from that corner" without drawing anything to measure from. `rz`
 on the command line (or a shortcut you bind to *Set relative zero*) moves it
 to the cursor.
 
+### Settings
+
+The gear in the top right corner (or `Ctrl+,`) opens **Settings**: language, theme,
+display unit and touch mode; drawing mode, auto-constraints, ortho, polar and its
+angle, object snap tracking and the command line; perspective and Keep Z up for 3D
+models; GPU drawing; automatic updates (desktop) and usage statistics; and a button
+to the keyboard shortcuts. A change acts at once and is remembered. The buttons used
+while drawing are also still in the status bar, and always agree with the panel.
+
 ### Constraints (the parametric layer, in progress)
 
 A drawing can carry **constraints** — coincident, horizontal, vertical,
@@ -240,9 +249,14 @@ dropped instead of applied.
 
 ## File formats
 
-Sketchor has no proprietary file format — everything is a standard interchange
-format:
+Sketchor reads and writes standard interchange formats, and has one of its own
+for keeping a drawing whole:
 
+- **.sketchor** — read/write (`packages/core/src/sketchorFile.ts`). The whole
+  drawing as plain JSON text: layers, constraints, variables, blocks, styles,
+  layouts. Nothing is simplified or left out, which DXF and SVG cannot promise.
+  Damaged shapes are skipped with a note, and pictures linked from the internet
+  are never loaded.
 - **DXF** — read/write (`packages/core/src/dxf.ts` + `dxfExport.ts`). Reads
   LINE, CIRCLE, ARC, POINT, ELLIPSE, LWPOLYLINE/POLYLINE (including bulged
   arc segments), SPLINE, **HATCH** (boundary paths, pattern definitions, solid, gradient, associativity; written as real HATCH records in DXF 2018, exploded to lines in R12), TEXT/MTEXT, and **INSERT** — block references are
@@ -262,7 +276,7 @@ format:
   assembly opens in a few seconds. See *3D models* below.
 
 Use the **Open** button (or `Ctrl+O`) to load any of these; **Save**
-(`Ctrl+S`) offers a choice of DXF or SVG. The File System Access API is used
+(`Ctrl+S`) offers a choice of Sketchor, DXF, SVG or EPS. The File System Access API is used
 in the browser and in Tauri's WebView2, with a download / file-input fallback
 elsewhere. Opening a file that's already open in a tab switches to that tab
 (and reloads it) instead of opening a duplicate.
@@ -272,6 +286,14 @@ elsewhere. Opening a file that's already open in a tab switches to that tab
   the render meshes Rhino saved (each Brep face stays one pickable face),
   meshes, extrusions, block instances, curves and points (both can be picked and measured),
   and SubD as an approximate mesh; annotations are not drawn.
+- **FreeCAD `.FCStd`** - the finished solids open as a 3D model with their names,
+  colours, places and groups; the *Sketches* button opens the sketches, with
+  constraints, in a 2D tab. A file with only sketches opens as a drawing.
+- **3D from 2D (first step)** - *Extrude* in the top bar (or `extrude` on the command
+  line) turns the closed shapes of a drawing into a solid part: choose the
+  shapes, give a depth, and the part opens in a 3D tab. Shapes inside shapes are
+  holes. Export it as STEP, 3MF or STL. The part does not yet follow later changes
+  of the drawing, and is not saved with it.
 - **2D from 3D** - select a flat face in a model tab and press *To 2D*: its
   outline (lines, arcs, circles at true size, at the origin) opens in a new
   2D tab, ready to save as DXF for the laser.
@@ -297,7 +319,7 @@ equal sizes look equal at any distance. `Z` switches **Keep Z up**: with it off,
 turns the model freely in any direction, past the top and upside down, and two curved
 arrows above the view cube tilt the picture. A named view, a click on the cube, or
 turning the lock back on puts it straight again. Both switches are also in the view
-cube's menu and are remembered for all models.
+cube's menu and in Settings, and are remembered for all models.
 
 The **view cube** in the corner turns with the model: click a face, an edge or a corner
 to look from there, or an arrow to step 15° (`Shift` 90°, `Ctrl` 5°).
@@ -397,7 +419,8 @@ Editor" prompt, then never again. Declining is respected for a week.
 | `.sldprt` | the 3D display mesh SolidWorks saved in the file (not exact geometry) |
 | `.sldasm` | the same meshes, placed as a component tree; suppressed and hidden components are left out |
 | `.ipt` | the part's exact 3D geometry; construction surfaces are left out when the part has solids. The reader (7 MB) is fetched the first time you open one. A part it cannot read shows its saved preview picture |
-| `.slddrw`, `.iam`, `.idw` | the preview picture saved in the file, only |
+| `.iam` | the whole assembly, every part exact and in its place. An assembly holds no parts itself: the desktop app looks for them beside the file, and in the browser you drop the folder or choose it. Missing parts are listed |
+| `.slddrw`, `.idw` | the preview picture saved in the file, only; export DXF or PDF to get the lines |
 
 Their thumbnails in the file browser are that saved preview, and so are their
 Windows Explorer icons unless the CAD program's own thumbnail handler is
@@ -489,7 +512,7 @@ The desktop app updates itself, without being asked. It checks a few seconds
 after launch, and any time you press the download button in the toolbar; when
 there's something newer it downloads the installer with a progress bar in the
 banner, verifies its signature, installs it and relaunches into the new
-version. Uncheck **Update automatically** in the toolbar's update popover to go
+version. Uncheck **Update automatically** in Settings to go
 back to being asked first.
 
 Installing closes Sketchor, so the automatic install only goes ahead while
@@ -514,7 +537,7 @@ desktop app uses if `latest.json` can't be reached.
 Sketchor sends anonymous usage statistics to [PostHog](https://posthog.com) so
 it's possible to tell how many people use it and which features matter. It's
 on by default; a one-time notice on first launch says so, and **Send anonymous
-usage statistics** in the toolbar's update popover turns it off (or back on)
+usage statistics** in Settings turns it off (or back on)
 at any time. Turning it off also deletes the random id PostHog kept, so
 turning it on again starts as a new anonymous user.
 
@@ -551,7 +574,7 @@ detailed plans, with what is done and what is still open, are
 [`docs/peer-research-roadmap.md`](docs/peer-research-roadmap.md). One larger
 thing is still open: **rendering scale-up**. The bulk strokes of big drawings can
 be drawn with WebGPU behind the same `render()` interface ("GPU drawing
-(experimental)" in the update menu, off by default). It covers hatch
+(experimental)" in Settings, off by default). It covers hatch
 patterns and solid fills too, and an edit updates only what changed. Open: turning
 it on by default, which needs checks on more graphics cards and browsers. Text stays
 on the canvas.

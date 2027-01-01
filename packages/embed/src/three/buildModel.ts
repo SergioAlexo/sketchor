@@ -33,7 +33,7 @@ interface PreparedMesh {
   bounds: Bounds3;
 }
 
-export function buildModel(result: OcctResult, name: string, hash: string, format: ModelFormat): Model3D {
+export function buildModel(result: OcctResult, name: string, hash: string, format: Model3D["format"]): Model3D {
   const free = freeGeometry(result);
   const source: (OcctMesh | undefined)[] = Array.isArray(result?.meshes) ? result.meshes : [];
   // Index into `source` -> index into `prepared` (skipped meshes have none),

@@ -9,7 +9,7 @@ import installScriptRaw from "../../../../native/dxf-thumbnailer/install-thumbna
 import installerHooksRaw from "../../src-tauri/installer-hooks.nsh?raw";
 import desktopMainRaw from "../../src-tauri/src/lib.rs?raw";
 import { describe, expect, it } from "vitest";
-import { FORMATS, acceptList, allExtensions, formatOf, mimeOf } from "./formats";
+import { FORMATS, acceptList, allExtensions, formatOf, mimeOf, overlayFilter } from "./formats";
 
 describe("format registry", () => {
   it("resolves names case-insensitively, including aliases", () => {
@@ -23,7 +23,12 @@ describe("format registry", () => {
     expect(mimeOf("x.unknown")).toBe("application/dxf");
   });
   it("builds accept lists", () => {
-    expect(acceptList((f) => f.kind === "2d")).toBe(".dxf,.svg,.dwg,.eps,.ai,.pdf,.fcstd,.kicad_pcb");
+    expect(acceptList((f) => f.kind === "2d")).toBe(".sketchor,.dxf,.svg,.dwg,.eps,.ai,.pdf,.kicad_pcb");
+  });
+  it("still lays a FreeCAD file's sketches over a drawing, though the file is a 3D one", () => {
+    expect(formatOf("a.FCStd")?.kind).toBe("3d");
+    expect(acceptList(overlayFilter)).toContain(".fcstd");
+    expect(acceptList(overlayFilter)).not.toContain(".step");
   });
   it("tauri.conf.json fileAssociations equal the association-flagged formats", () => {
     const conf = JSON.parse(tauriConfRaw);

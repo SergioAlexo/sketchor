@@ -135,7 +135,7 @@ export function ViewerTopBar() {
             )}
           </div>
         )}
-        {panel === "theme" && <ThemePicker onClose={closePanel} />}
+        {panel === "theme" && <ThemePicker onClose={closePanel} language />}
       </div>
     </header>
   );

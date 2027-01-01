@@ -3,15 +3,10 @@ import {
   checkForUpdates,
   currentVersion,
   dismissUpdate,
-  isTauri,
   resetUpdateState,
-  setAutoUpdate,
   useUpdate,
 } from "./updateService";
-import { isAndroidApp } from "../android/androidBridge";
 import { t } from "../i18n";
-import { useGpuDrawing } from "../viewport/gpu/gpuDrawing";
-import { isMetricsConfigured, setMetricsEnabled, useMetrics } from "../metrics/metrics";
 
 /**
  * The update UI, in two pieces:
@@ -42,9 +37,7 @@ function progressText(received: number, total: number | null): string {
 }
 
 export function UpdateButton({ open, onToggle }: { open: boolean; onToggle: () => void }) {
-  const { phase, version, notes, channel, received, total, message, autoUpdate } = useUpdate();
-  const metricsEnabled = useMetrics((s) => s.enabled);
-  const { enabled: gpuOn, failed: gpuFailed, setEnabled: setGpuOn } = useGpuDrawing();
+  const { phase, version, notes, channel, received, total, message } = useUpdate();
   const busy = phase === "checking" || phase === "downloading" || phase === "installing";
   const downloaded = phase === "downloaded";
 
@@ -162,46 +155,6 @@ export function UpdateButton({ open, onToggle }: { open: boolean; onToggle: () =
             >
               {t("update.checkLabel")}
             </button>
-          )}
-
-          {/* Only the desktop build can install anything by itself. */}
-          {isTauri() && !isAndroidApp() && (
-            <label className="update-auto" title={t("update.autoTitle")}>
-              <input
-                type="checkbox"
-                data-testid="update-auto"
-                checked={autoUpdate}
-                onChange={(e) => setAutoUpdate(e.target.checked)}
-              />
-              {t("update.auto")}
-            </label>
-          )}
-
-          <label className="update-auto" title={gpuFailed ? t("gpu.failed", { reason: gpuFailed }) : t("gpu.title")}>
-            <input
-              type="checkbox"
-              data-testid="gpu-drawing"
-              checked={gpuOn}
-              onChange={(e) => setGpuOn(e.target.checked)}
-            />
-            {gpuFailed ? t("gpu.unavailable") : t("gpu.label")}
-          </label>
-
-          {/* The usage-statistics switch lives here because this popover is
-              the closest thing to a settings panel; see metrics/metrics.ts. */}
-          {isMetricsConfigured() && (
-            <label
-              className="update-auto"
-              title={t("metrics.title")}
-            >
-              <input
-                type="checkbox"
-                data-testid="metrics-enabled"
-                checked={metricsEnabled}
-                onChange={(e) => setMetricsEnabled(e.target.checked)}
-              />
-              {t("metrics.send")}
-            </label>
           )}
         </div>
       )}

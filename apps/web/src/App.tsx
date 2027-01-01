@@ -33,7 +33,10 @@ import { TextPanel } from "./text/TextPanel";
 import { printDrawing } from "./print/printDrawing";
 import { PluginCommandPalette } from "./plugins/PluginCommandPalette";
 import { ShortcutsPanel } from "./ShortcutsPanel";
+import { SettingsPanel } from "./settings/SettingsPanel";
 import { DimStyleManager } from "./dimstyles/DimStyleManager";
+import { ExtrudePanel } from "./modelling/ExtrudePanel";
+import { useExtrudeUi } from "./modelling/extrudeUi";
 import { TextStyleManager } from "./textstyles/TextStyleManager";
 import { MTextEditor } from "./mtext/MTextEditor";
 import { RebindPopover } from "./RebindPopover";
@@ -629,6 +632,7 @@ export function App() {
   const [showPluginMenu, setShowPluginMenu] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [showThemeMenu, setShowThemeMenu] = useState(false);
   const themeSetting = useTheme((s) => s.setting);
   const touchMode = useTouchMode((s) => s.enabled);
@@ -729,6 +733,9 @@ export function App() {
       } else if (matchesBinding(e, "app.shortcuts")) {
         e.preventDefault();
         setShowShortcuts(true);
+      } else if (matchesBinding(e, "app.settings")) {
+        e.preventDefault();
+        setShowSettings(true);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -919,6 +926,15 @@ export function App() {
                   }}
                 >
                   {saveTarget ? t("save.to", { name: saveTarget.name }) : t("save.now")}
+                </button>
+                <button
+                  data-testid="save-as-sketchor"
+                  onClick={() => {
+                    setShowSaveMenu(false);
+                    void saveDrawing("sketchor", undefined, "save-as");
+                  }}
+                >
+                  {t("save.as", { format: t("save.format.sketchor") })}
                 </button>
                 <button
                   data-testid="save-as-dxf"
@@ -1388,6 +1404,20 @@ export function App() {
               />
             </svg>
           </button>
+          {!modelTab && (
+            <button
+              className="action"
+              title={withKey(t("extrude.open"), "edit.extrude")}
+              aria-label={t("extrude.open")}
+              data-testid="open-extrude"
+              onClick={() => useExtrudeUi.getState().setOpen(true)}
+              onContextMenu={rebind("edit.extrude")}
+            >
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                <path d="M4 16l8 4 8-4-8-4zM4 16V9l8 4v7M20 16V9l-8 4M12 9V2m0 0L9 5m3-3l3 3" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          )}
           <div className="action-sep" />
           <button
             className="action"
@@ -1519,6 +1549,26 @@ export function App() {
             {showThemeMenu && <ThemePicker onClose={() => setShowThemeMenu(false)} />}
           </div>
         </div>
+        {/* Outside the wrapping row, so it stays in the corner. */}
+        <button
+          className="action settings-gear"
+          title={withKey(t("settings.title"), "app.settings")}
+          aria-label={t("settings.title")}
+          data-testid="open-settings"
+          onClick={() => setShowSettings(true)}
+          onContextMenu={rebind("app.settings")}
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.8" fill="none" />
+            <path
+              d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-2.8 1.17V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-2.9-1.08l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.65 1.65 0 003.1 14H3a2 2 0 110-4h.09a1.65 1.65 0 001.17-2.8l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 002.8-1.17V3a2 2 0 114 0v.09a1.65 1.65 0 002.8 1.17l.06-.06a2 2 0 112.83 2.83l-.06.06A1.65 1.65 0 0020.9 10H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              fill="none"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
       </header>
       )}
 
@@ -1662,7 +1712,7 @@ export function App() {
               className={`tracking-toggle ${commandLine ? "active" : ""}`}
               title={withKey(t("status.cmdTitle"), "view.commandLine")}
               data-testid="toggle-command-line"
-              onClick={toggleCommandLine}
+              onClick={() => toggleCommandLine()}
               onContextMenu={rebind("view.commandLine")}
             >
               {t("status.cmd")}
@@ -1779,9 +1829,18 @@ export function App() {
 
       <PluginCommandPalette open={showPalette} onClose={() => setShowPalette(false)} />
       <DimStyleManager />
+      <ExtrudePanel />
       <TextStyleManager />
       <MTextEditor />
       <ShortcutsPanel open={showShortcuts} onClose={() => setShowShortcuts(false)} />
+      <SettingsPanel
+        open={showSettings && !viewing}
+        onClose={() => setShowSettings(false)}
+        onShortcuts={() => {
+          setShowSettings(false);
+          setShowShortcuts(true);
+        }}
+      />
       {rebindTarget && (
         <RebindPopover
           actionId={rebindTarget.actionId}

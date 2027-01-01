@@ -17,7 +17,8 @@ export interface Model3D {
   name: string;
   /** SHA-256 of the source bytes — the cache key, and how re-opens are deduplicated. */
   hash: string;
-  format: ModelFormat;
+  /** "part" = made in Sketchor, not read from a file. */
+  format: ModelFormat | "part";
   /** Vertex positions, xyz triplets, in millimeters. */
   positions: Float32Array;
   /** Per-vertex unit normals, xyz triplets, parallel to `positions`. */
@@ -62,6 +63,8 @@ export interface Model3D {
   free?: FreeGeometry;
   /** F-11: what the reader had to say about the file (a truncated STL, support objects left out, textures not shown). Shown once in the viewer. */
   importNotes?: string[];
+  /** An assembly some of whose files were not found: the viewer offers to look in another folder. */
+  filesMissing?: boolean;
 }
 
 /** Where the free curves and points begin; each range runs to the end of its table. */
@@ -75,7 +78,7 @@ export interface FreeGeometry {
   pointCount: number;
 }
 
-export type ModelFormat = "step" | "iges" | "brep" | "3dm" | "stl" | "obj" | "ply" | "3mf" | "gltf" | "glb" | "sldprt" | "sldasm" | "ipt";
+export type ModelFormat = "step" | "iges" | "brep" | "3dm" | "stl" | "obj" | "ply" | "3mf" | "gltf" | "glb" | "sldprt" | "sldasm" | "ipt" | "iam" | "fcstd";
 
 export interface ModelPart {
   name: string;

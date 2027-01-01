@@ -1,7 +1,7 @@
 # Inventor 3D: where the investigation stands (2026-12-26)
 
-`.ipt` opens as 3D (`apps/web/src/model3d/iptReader.ts`, module built by `native/ipt-reader`). `.iam/.idw` show only the
-saved preview picture, as do all thumbnails (app, and Windows Explorer via
+`.ipt` and, since 2027-01-01, `.iam` open as 3D (`apps/web/src/model3d/iptReader.ts` and `iamModel.ts`, module built by
+`native/ipt-reader`). `.idw` shows only the saved preview picture, as do all thumbnails (app, and Windows Explorer via
 `native/file-preview/src/mcad.rs`). Not yet tried in Explorer itself.
 
 ## Found
@@ -128,3 +128,45 @@ Sources: `FIRST1939/2024CAD`, `TWiesendanger/ExtrabbitCode.Inventor.MetaReader`,
 - `openUC2/PyInventor`, folder `_Tutorial_Notebooks`: `Coax Demo`, `Cavity Lattice Demo`, `arc_test`,
   `Half Off-Axis Donut Revolve Demo`, `3DMM Demo`, `Cylindrical Flute Demo`, each as `.ipt` + `.stp`.
 - `Autodesk-Forge/design.automation-python-tutorial`: `sample files/inventor sample file.ipt`.
+
+## Assemblies (2027-01-01): they open, with their parts beside them
+
+The reader module lists an assembly's components (saved path, placement in mm, hidden or not);
+`packages/core/src/mcad/inventorAssembly.ts` finds the files and follows sub-assemblies.
+
+Tried on three complete public assemblies (56 MB, 188 files, not committed):
+
+| Assembly | Result |
+|---|---|
+| Fishing reel (`ExtrabbitCode.Inventor.MetaReader`), 24 `.iam` | 97 parts from 64 files, none missing; looks like Inventor's picture |
+| Robot arm (`Robot-Arm-6---axis`), 29 `.iam` | 123 parts from 63 files; 15 files not in the repository are named in the note; looks like Inventor's picture |
+| ThorLabs breadboard (`losonczylab/Hardware`) | same extents as its STEP export, but it holds one part at the origin, so it says little about placement |
+
+- All 54 assemblies of these sets give a component list. Of 16 loose ones tried earlier, 13 do; the others hold no readable list
+  (`Support Structure.iam`: cadmpeg stops in the model-state table).
+- No public assembly with many parts *and* an Inventor STEP export was found, so placements are checked by eye, not by number.
+- 50 to 60 s for these on a four-core laptop that was compiling something else at the time. Nothing is cached: the parts may
+  have changed.
+- Not read: flexible sub-assemblies' own positions, welds and cuts made in the assembly, substitutes and levels of detail.
+
+## Drawings (2027-01-01): annotations are readable, the views are not
+
+30 public `.idw` files were collected, 11 of them with a PDF of the same sheet; 8 were unpacked and two compared closely
+(`VS-001 (BASE)`, `transit-main-dimensions`), a third (`VS-007`) only by counting.
+
+- **Saved in exact sheet coordinates (cm, 64-bit, 83-byte records in the sheet's `SM` segment):** dimension and extension
+  lines, leaders, centre marks. In the two drawings 338 and 327 of them lie within 0.05 mm of lines in the PDF.
+- **Not found: the lines of the views**, and the border and title block lines. They are not in sheet coordinates in any of the four
+  largest streams. A search for one view's line ends in the view's own coordinates (ten scales, three axis pairs, any offset)
+  gave no match clearly above what made-up points give, except points in the `DC` segment that are probably what dimensions attach to. They may be
+  compressed, built from the 3D model, or stored some other way; this does not prove they are absent.
+- No ready picture of the sheet is inside either: `_DWFSnapshot` holds a control stream of about 1 KB.
+- So reading `.idw` would mean working out an undocumented display format, or projecting the 3D model, which has to be at hand.
+  **Advice: do not build it now.** The preview tab tells the user to export DXF or PDF.
+
+**Inventor drawings saved as `.dwg` are much better off.** The view lines are ordinary blocks (`<name>_Sheet_VIEW1`: lines, arcs,
+ellipses, splines, in model units around the view's centre), and dimensions, border and title block are anonymous blocks `*I<n>` in
+sheet coordinates. But what places them is Autodesk's own entity `ACIDBLOCKREFERENCE`, which LibreDWG does not read, so Sketchor
+today opens such a file as an empty sheet with empty viewports. In the two files looked at, the blocks could be put back: `*I<n>` at
+the sheet's origin, and each view block at the centre its viewport looks at (near -10000, -10000 inches), in the order of the
+viewports. That order is a guess from two files.
