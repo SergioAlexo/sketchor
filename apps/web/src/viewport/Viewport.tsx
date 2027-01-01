@@ -122,6 +122,7 @@ import { openDrawing, saveCurrent } from "../io/drawingFile";
 import { downloadText } from "../blocks/download";
 import { useDimStyleUi } from "../dimstyles/dimStyleUi";
 import { matchesBinding, matchesModifier } from "../keybindings";
+import { createWheelDoubleClick } from "../wheelDoubleClick";
 import { printDrawing } from "../print/printDrawing";
 import { factorFromMm, formatArea, formatLength } from "../units";
 import { CONSTRAINT_GLYPH_OFFSET, CONSTRAINT_GLYPH_SIZE, render } from "./renderer";
@@ -340,6 +341,8 @@ export function Viewport() {
    * it the same way it survives a middle-drag pan.
    */
   const touchesRef = useRef<Map<number, Point>>(new Map());
+  /** Two clicks of the wheel fit everything, from any tool. */
+  const wheelClicksRef = useRef(createWheelDoubleClick());
   /** Last single-finger tap, for double-tap detection (dblclick is unreliable with touch-action: none). */
   const lastTapRef = useRef<{ at: number; screen: Point } | null>(null);
   /**
@@ -1131,12 +1134,20 @@ export function Viewport() {
     const hidden = hiddenLayerSet();
     const visible = doc.all().filter((e) => !hidden.has(layerOf(e)) && inActiveSpace(e));
     const targets = ids && ids.length ? visible.filter((e) => ids.includes(e.id)) : visible;
-    const sheet = getActiveLayoutRecord();
-    // In a layout "zoom extents" frames the sheet, as in AutoCAD.
+    const window = mspaceVpRef.current;
+    const paper = paperViewRef.current;
+    const sheet = window ? null : getActiveLayoutRecord();
+    // In a layout "zoom extents" frames the sheet, as in AutoCAD; inside an entered viewport, the model in its window.
     const bb = sheet && !(ids && ids.length) ? sheetBounds(sheet) : boundsOf(targets.flatMap((e) => shownEntity(e) ?? []));
     if (!bb) return;
     rememberView();
-    viewRef.current = fitToBounds(bb, canvas.clientWidth, canvas.clientHeight);
+    if (window && paper) {
+      const w = window.width * paper.scale;
+      const h = window.height * paper.scale;
+      const c = worldToScreen(paper, window.center);
+      const fit = fitToBounds(bb, w, h);
+      viewRef.current = viewTurnedTo({ ...fit, ox: fit.ox + c.x - w / 2, oy: fit.oy + c.y - h / 2 }, window.twist ?? 0, c);
+    } else viewRef.current = fitToBounds(bb, canvas.clientWidth, canvas.clientHeight);
     useApp.getState().setZoom(viewRef.current.scale);
     redraw();
   };
@@ -1448,6 +1459,7 @@ export function Viewport() {
   const onPointerDown = (e: React.PointerEvent) => {
     setPalletMenu(null);
     rightPressRef.current = e.button === 2 ? screenPos(e) : null;
+    if (e.button === 1) wheelClicksRef.current.down(e.clientX, e.clientY, e.timeStamp);
     try {
       canvasRef.current!.setPointerCapture(e.pointerId);
     } catch {
@@ -1645,6 +1657,7 @@ export function Viewport() {
     }
 
     if (interaction.kind === "pan") {
+      wheelClicksRef.current.move(e.clientX, e.clientY);
       view.ox += screen.x - interaction.lastX;
       view.oy += screen.y - interaction.lastY;
       const tapAt = interaction.tapAt && dist(interaction.tapAt, screen) < 5 ? interaction.tapAt : undefined;
@@ -1753,6 +1766,8 @@ export function Viewport() {
     if (interaction.kind === "pan") {
       interactionRef.current = { kind: "idle" };
       if (interaction.tapAt && e.type !== "pointercancel") viewTap(interaction.tapAt, e.pointerType === "touch");
+      if (e.type === "pointercancel") wheelClicksRef.current.cancel();
+      else if (e.button === 1 && wheelClicksRef.current.up(e.clientX, e.clientY)) fitView();
       redraw();
     }
     try {

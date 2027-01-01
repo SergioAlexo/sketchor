@@ -108,6 +108,7 @@ export function StructurePanel({ model }: { model: Model3D }) {
             <div
               key={r.key}
               className="model-parts-group"
+              onPointerEnter={() => setHover(null)}
               style={{ paddingLeft: 8 + r.depth * 12 }}
               onContextMenu={(e) => {
                 e.preventDefault();

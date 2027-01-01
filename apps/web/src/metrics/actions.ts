@@ -31,7 +31,7 @@
  */
 
 import { CONSTRAINT_LABELS } from "@sketchor/core";
-import { ACTIONS, matchesBinding } from "../keybindings";
+import { ACTIONS, matchesBinding, scopeOf } from "../keybindings";
 import { SNAP_KIND_LABELS } from "../tools/snapSettings";
 import type { AppCommandId } from "../tools/commandLine";
 
@@ -146,6 +146,8 @@ export const TRACKED_BUTTONS: Record<string, string> = {
   "plugins-tab-browse": "plugins.tabBrowse",
   // The 3D viewer: toolbar, and the structure panel's context menu
   "view-cube-fit": "model.fit",
+  "view-cube-perspective": "model.togglePerspective",
+  "view-cube-keep-up": "model.toggleKeepUp",
   "model-fit": "model.fit",
   "model-edges": "model.edges",
   "model-isolate": "model.isolate",
@@ -244,12 +246,14 @@ type KeyLike = { ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: 
 /**
  * The action a keydown fires, by the same rules as the app's handlers:
  * nothing while typing in a field, and "mouse.*" bindings are modifiers
- * held during a click, not shortcuts.
+ * held during a click, not shortcuts. One key can mean two things: `tab` says which kind of tab is in front.
  */
-export function actionForKeydown(e: KeyLike, targetTagName: string): string | null {
+export function actionForKeydown(e: KeyLike, targetTagName: string, tab: "drawing" | "model" = "drawing"): string | null {
   if (targetTagName === "INPUT" || targetTagName === "TEXTAREA") return null;
   for (const a of ACTIONS) {
     if (a.id.startsWith("mouse.")) continue;
+    const scope = scopeOf(a.id);
+    if (scope !== "everywhere" && scope !== tab) continue;
     if (matchesBinding(e, a.id)) return a.id;
   }
   return null;
@@ -324,7 +328,7 @@ export function installActionTracking(report: (id: string, source: ActionSource)
     if (id) report(id, "button");
   };
   const onKey = (e: KeyboardEvent) => {
-    const id = actionForKeydown(e, (e.target as HTMLElement | null)?.tagName ?? "");
+    const id = actionForKeydown(e, (e.target as HTMLElement | null)?.tagName ?? "", document.querySelector('[data-testid="model-viewport"]') ? "model" : "drawing");
     if (id) report(id, "key");
   };
   document.addEventListener("click", onClick);

@@ -1,19 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as THREE from "three";
-import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { DocSession } from "../state/store";
 import { paperSpec, STANDARD_VIEWS, viewCommand, viewSheetCommand } from "@sketchor/core";
 import { setActiveLayout } from "../layouts/layoutState";
 import { bus, openNamedTab, useApp } from "../state/store";
 import { matchesBinding } from "../keybindings";
+import { createWheelDoubleClick } from "../wheelDoubleClick";
 import { formatArea, formatLength, formatMass, formatVolume } from "../units";
 import {
   buildLights,
   buildModelObjects,
   EDGE_COLOR,
   fitClipPlanes,
-  framePerspective,
   HOVER_COLOR,
   SELECT_COLOR,
   STAGE_BACKGROUND,
@@ -29,7 +28,13 @@ import { useTheme } from "../theme/themeStore";
 import { formatBytes } from "./importError";
 import { measureSelection, partOf, refLabel, type MeasureSegment, type SelRef } from "./measure";
 import { ViewCube, type ViewCubeHandle } from "./ViewCube";
-import { anglesOf, directionOf, type Vec } from "./viewCubeMath";
+import { anglesOf, stepAngles, type Vec } from "./viewCubeMath";
+import { attachViewControls } from "./viewControls";
+import {
+  anglesAt, backOf, type Ball, between, eyeOf, fit, isUpright, pixelSize, placeFlat, placePerspective, type Pose, rolled,
+  targetDepth, turnedOnScreen, uprightAt, upOf,
+} from "./viewPose";
+import { useViewPrefs3d } from "./viewPrefs3d";
 import { faceOutlineBlocker, outlineOfFace, type ViewRequest } from "./faceTo2d";
 import { drawModelAsync, loadViewPrefs, saveViewPrefs, VIEW_SHEETS, type ViewPrefs } from "./viewTo2d";
 import { decimateParts, exportBytes, exportFileName, exportProblems, modelToMeshParts, repairParts, type MeshExportFormat, type MeshExportUnit } from "./exportMesh";
@@ -48,7 +53,7 @@ import { t } from "../i18n";
  * The 3D viewer that replaces the drawing canvas in a model tab.
  *
  * Mouse: left-drag orbits, right/middle-drag pans, wheel zooms toward the
- * cursor, double-click frames what is under it. Clicking picks **topology**,
+ * cursor, double-click frames what is under it, double-clicking the wheel fits everything. Clicking picks **topology**,
  * the way Onshape does — the vertex, edge or face under the cursor, in that
  * order of preference — and the bottom bar says what it measures:
  * a length, a radius, an area, or the distance and angle between two picks.
@@ -56,7 +61,9 @@ import { t } from "../i18n";
  * orbits, two fingers pinch-zoom and pan, tap selects, double-tap frames,
  * long-press hides the part under the finger. Keys: F fits all,
  * H hides the selected part, Shift+H shows everything, E toggles edges,
- * M toggles the measure tool, Esc clears the measurement / selection,
+ * Y hides the part under the mouse, Shift+Y brings the last one back,
+ * B turns to isometric and frames the selected parts, P switches perspective,
+ * Z the "Keep Z up" lock (these five can be rebound), Esc clears the measurement / selection,
  * 1/2/3/4 jump to iso/top/front/right; the view cube (ViewCube.tsx) does the rest.
  *
  * Measuring is not a separate mode: selecting *is* measuring. One pick
@@ -212,8 +219,14 @@ function setPositions(g: THREE.BufferGeometry, values: number[]) {
 interface Scene {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
-  camera: THREE.PerspectiveCamera;
-  controls: OrbitControls;
+  /** The camera of the projection in use; both are placed from {@link pose}. */
+  readonly camera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
+  readonly pose: Pose;
+  setPose(pose: Pose): void;
+  /** Turned to `q` and backed off until `bounds` fits. */
+  fitTo(bounds: Model3D["bounds"], q: THREE.Quaternion): void;
+  /** Swap the projection, keeping the direction, the centre and the size of what is in the middle. */
+  setFlat(flat: boolean): void;
   objects: ModelObjects;
   raycaster: THREE.Raycaster;
   partBoxes: THREE.Box3[];
@@ -242,6 +255,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
   const setHover = useViewer((v) => v.setHover);
   const hidePart = useViewer((v) => v.hide);
   const showAllParts = useViewer((v) => v.showAll);
+  const unhideLast = useViewer((v) => v.unhideLast);
   const isolate = useViewer((v) => v.isolate);
   const useModel = useViewer((v) => v.useModel);
   const density = useViewer((v) => v.density);
@@ -262,9 +276,19 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
   useEffect(() => setMeasureSlot(document.getElementById("model-measure-slot")), [viewing]);
   const labelRef = useRef<HTMLDivElement>(null);
   const cubeRef = useRef<ViewCubeHandle>(null);
-  /** The running view-cube turn, so a new one or a drag can stop it. */
+  /** The running view-cube turn, so a new one or a drag can stop it, and where it is going. */
   const turnRef = useRef(0);
+  const turnGoal = useRef<THREE.Quaternion | null>(null);
+  const stopTurn = () => {
+    cancelAnimationFrame(turnRef.current);
+    turnGoal.current = null;
+  };
+  const perspective = useViewPrefs3d((s) => s.perspective);
+  const keepUp = useViewPrefs3d((s) => s.keepUp);
+  const togglePref = useViewPrefs3d((s) => s.toggle);
   const displayUnit = useApp((s) => s.displayUnit);
+  /** Where the mouse rests over the canvas, in client pixels; null when it is elsewhere, and on touch screens. */
+  const cursorRef = useRef<{ x: number; y: number } | null>(null);
   /** Surface point under a client position — refreshed every render so the scene's listeners see current hidden parts. */
   const surfaceRef = useRef<(x: number, y: number) => THREE.Vector3 | null>(() => null);
 
@@ -283,114 +307,64 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
     renderer.setClearColor(STAGE_BACKGROUND, 1);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 1000);
-    camera.up.set(0, 0, 1);
-    scene.add(...buildLights(camera));
+    const cameras = { perspective: new THREE.PerspectiveCamera(), flat: new THREE.OrthographicCamera() };
+    scene.add(...buildLights(cameras.perspective), cameras.flat);
     const objects = buildModelObjects(model);
     scene.add(objects.group);
 
-    const controls = new OrbitControls(camera, canvas);
-    controls.enableDamping = false;
-    controls.zoomToCursor = true;
-    controls.screenSpacePanning = true;
-    controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
-    // One finger orbits; two fingers pinch-zoom and pan together.
-    controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
-    // The opening view. How far back the camera stands depends on the pane's shape, which is only known in `resize`
+    const ball = ballOf(model.bounds);
+    let flat = !useViewPrefs3d.getState().perspective;
+    let aspect = 1;
+    const openingView = () => fit(viewAt("iso"), ball, aspect);
+    let pose = openingView();
+    // How far back the opening view stands depends on the pane's shape, which is only known in `resize`
     // (and settles as panels appear), so it is framed again there until anything else moves the camera.
-    const openedAt = new THREE.Vector3();
-    const frameOpening = () => {
-      controls.target.copy(framePerspective(camera, model.bounds, "iso"));
-      controls.update();
-      openedAt.copy(camera.position);
+    let opening = true;
+
+    const place = () => {
+      if (flat) placeFlat(cameras.flat, pose, aspect, ball);
+      else placePerspective(cameras.perspective, pose, aspect);
+      // The headlight goes with whichever camera is looking.
+      const [on, off] = flat ? [cameras.flat, cameras.perspective] : [cameras.perspective, cameras.flat];
+      if (off.children.length > 0) on.add(...off.children);
+      requestRender();
     };
-    frameOpening();
+    const setPose = (next: Pose) => {
+      opening = false;
+      pose = next;
+      place();
+    };
 
     // ---- navigation feel (Onshape / SolidWorks) -----------------------------
     // Orbit pivots on the surface point under the cursor at drag start, and
-    // that point stays put on screen while the model turns. The wheel dollies
+    // that point stays put on screen while the model turns. The wheel zooms
     // toward the surface point under the cursor by a fixed *fraction* of the
-    // distance to it (OrbitControls' zoomToCursor re-targets on a plane at the
-    // old target depth, which makes close-up zooming lurch).
-    const box = toBox3(model.bounds);
-    const modelCenter = box.getCenter(new THREE.Vector3());
-    const modelRadius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 1e-3);
-    const minPivotDist = modelRadius * 1e-4;
-    const maxTargetDist = modelRadius * 40;
-
-    let pivot: THREE.Vector3 | null = null;
-    const pivotNdc = new THREE.Vector2();
-    const onPivotDown = (e: PointerEvent) => {
-      pivot = null;
-      if (!e.isPrimary || e.button !== 0 || e.ctrlKey || e.shiftKey || e.metaKey) return;
-      const hit = surfaceRef.current(e.clientX, e.clientY);
-      if (!hit) return;
-      camera.updateMatrixWorld();
-      const ndc = hit.clone().project(camera);
-      pivotNdc.set(ndc.x, ndc.y);
-      pivot = hit.clone();
-      controls.target.copy(hit);
-    };
-    const onPivotUp = () => {
-      pivot = null;
-    };
-    /** After OrbitControls turned the view about `pivot`, slide camera and target so it is back where it was on screen. */
-    const holdPivot = () => {
-      if (!pivot) return;
-      camera.updateMatrixWorld();
-      const z = pivot.clone().project(camera).z;
-      const back = new THREE.Vector3(pivotNdc.x, pivotNdc.y, z).unproject(camera);
-      const shift = pivot.clone().sub(back);
-      camera.position.add(shift);
-      controls.target.add(shift);
-      camera.updateMatrixWorld();
-    };
-    controls.addEventListener("change", holdPivot);    canvas.addEventListener("pointerdown", onPivotDown);
-    canvas.addEventListener("pointerup", onPivotUp);
-    canvas.addEventListener("pointercancel", onPivotUp);
-
-    // A wheel or trackpad sends many events per frame, and each zoom step raycasts the model for the
-    // surface under the cursor; on a big assembly doing that per event let the work queue up behind the
-    // user's hand. The steps are summed and applied once per frame instead.
-    let wheelDy = 0;
-    let wheelAt = { x: 0, y: 0 };
-    let wheelQueued = false;
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 120 : 1;
-      wheelDy += Math.max(-240, Math.min(240, e.deltaY * unit));
-      wheelAt = { x: e.clientX, y: e.clientY };
-      if (wheelQueued) return;
-      wheelQueued = true;
-      requestAnimationFrame(() => {
-        wheelQueued = false;
-        const dy = Math.max(-720, Math.min(720, wheelDy));
-        wheelDy = 0;
-        zoomAtCursor(dy, wheelAt.x, wheelAt.y);
-      });
-    };
-    const zoomAtCursor = (dy: number, clientX: number, clientY: number) => {
-      let factor = Math.exp(dy * 0.0012);
-      const rect = canvas.getBoundingClientRect();
-      camera.updateMatrixWorld();
-      const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
-      let at = surfaceRef.current(clientX, clientY);
-      if (!at) {
-        const ray = new THREE.Raycaster();
-        ray.setFromCamera(ndc, camera);
-        at = ray.ray.at(camera.position.distanceTo(controls.target), new THREE.Vector3());
-      }
-      const toPivot = camera.position.distanceTo(at);
-      if (factor < 1) factor = Math.max(factor, Math.min(1, minPivotDist / Math.max(toPivot, 1e-9)));
-      else if (camera.position.distanceTo(controls.target) * factor > maxTargetDist) return;
-      // A homothety about `at`: the point under the cursor does not move on screen.
-      camera.position.sub(at).multiplyScalar(factor).add(at);
-      controls.target.sub(at).multiplyScalar(factor).add(at);
-      controls.update();
-      requestRender();
-    };
-    canvas.addEventListener("wheel", onWheel, { passive: false, capture: true });
+    // distance to it.
+    const nearest = ball.radius * 1e-4;
+    const furthest = ball.radius * 40;
+    const detach = attachViewControls(canvas, {
+      pose: () => pose,
+      move: (next) => {
+        stopTurn();
+        setPose(next);
+      },
+      keepUp: () => useViewPrefs3d.getState().keepUp,
+      surface: (x, y) => surfaceRef.current(x, y),
+      onTargetPlane: (x, y) => {
+        const rect = canvas.getBoundingClientRect();
+        const s = pixelSize(pose, rect.height);
+        const off = new THREE.Vector3((x - rect.left - rect.width / 2) * s, (rect.top + rect.height / 2 - y) * s, 0);
+        return off.applyQuaternion(pose.q).add(pose.target);
+      },
+      holdDepth: (at) => {
+        pose = targetDepth(pose, at, flat);
+      },
+      limit: (factor, at) => {
+        if (factor >= 1) return Math.min(factor, Math.max(1, furthest / pose.dist));
+        const left = flat ? pose.dist : eyeOf(pose).distanceTo(at);
+        return Math.max(factor, Math.min(1, nearest / Math.max(left, 1e-9)));
+      },
+    });
 
     let pending = false;
     const afterRender: Scene["afterRender"] = { current: null };
@@ -401,13 +375,13 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
         pending = false;
         // Clip planes follow the camera: a fixed near plane eats the model once you are close,
         // and a loose one costs depth precision (edges z-fight faces) once you zoom out.
-        fitClipPlanes(camera, modelCenter, modelRadius);
+        if (!flat) fitClipPlanes(cameras.perspective, ball.center, ball.radius);
+        const camera = flat ? cameras.flat : cameras.perspective;
         renderer.render(scene, camera);
         cubeRef.current?.sync(camera.matrixWorldInverse.elements);
         afterRender.current?.();
       });
     };
-    controls.addEventListener("change", requestRender);
 
     const resize = () => {
       const w = Math.max(1, host.clientWidth);
@@ -415,10 +389,9 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
       // Re-read the ratio: the window may have moved to a different-DPI screen.
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.setSize(w, h, false);
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      if (camera.position.distanceTo(openedAt) <= openedAt.distanceTo(controls.target) * 1e-6) frameOpening();
-      requestRender();
+      aspect = w / h;
+      if (opening) pose = openingView();
+      place();
     };
     const observer = new ResizeObserver(resize);
     observer.observe(host);
@@ -452,8 +425,22 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
     const s: Scene = {
       renderer,
       scene,
-      camera,
-      controls,
+      get camera() {
+        return flat ? cameras.flat : cameras.perspective;
+      },
+      get pose() {
+        return pose;
+      },
+      setPose,
+      fitTo: (bounds, q) => setPose(fit(q, ballOf(bounds), aspect)),
+      setFlat: (next) => {
+        if (next === flat) return;
+        // What is in the middle keeps its size: a surface there, else the model's own depth.
+        const rect = canvas.getBoundingClientRect();
+        pose = targetDepth(pose, surfaceRef.current(rect.left + rect.width / 2, rect.top + rect.height / 2) ?? ball.center, flat);
+        flat = next;
+        place();
+      },
       objects,
       raycaster: new THREE.Raycaster(),
       partBoxes,
@@ -465,11 +452,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
       afterRender,
       dispose() {
         observer.disconnect();
-        canvas.removeEventListener("wheel", onWheel, { capture: true });
-        canvas.removeEventListener("pointerdown", onPivotDown);
-        canvas.removeEventListener("pointerup", onPivotUp);
-        canvas.removeEventListener("pointercancel", onPivotUp);
-        controls.dispose();
+        detach();
         objects.dispose();
         for (const o of [selLines, hoverLines, selPoints, hoverPoints]) {
           o.geometry.dispose();
@@ -570,6 +553,11 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
     const { selection: picked, setSelection } = useViewer.getState();
     const kept = picked.filter((r) => !hidden.has(partOf(model, r)));
     if (kept.length !== picked.length) setSelection(kept);
+    // What is under a resting mouse has changed too: light up what a second press would hide.
+    const at = cursorRef.current;
+    const lit = useViewer.getState().hover;
+    if (at) setHover(pickRef(at.x, at.y, false));
+    else if (lit && lit.kind !== "part" && hidden.has(partOf(model, lit))) setHover(null);
   }, [hidden, model]);
 
   // The Structure panel can't drive the camera, so it asks through the store.
@@ -626,13 +614,16 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
     geometry.setDrawRange(0, Infinity);
 
     const v = new THREE.Vector3();
+    const flat = s.camera instanceof THREE.OrthographicCamera;
+    const ahead = backOf(s.pose);
     const project: Projector = (p) => {
       v.set(p[0], p[1], p[2]);
-      const depth = v.distanceTo(s.camera.position);
+      // As the raycaster measures it: along the ray, which in the flat view is straight ahead for every pixel.
+      const depth = flat ? -v.clone().sub(s.camera.position).dot(ahead) : v.distanceTo(s.camera.position);
       v.project(s.camera);
       return { x: ((v.x + 1) / 2) * rect.width, y: ((1 - v.y) / 2) * rect.height, visible: v.z < 1, depth };
     };
-    const worldPerPixel = (d: number) => (2 * d * Math.tan((s.camera.fov * Math.PI) / 360)) / Math.max(1, canvas.clientHeight);
+    const worldPerPixel = (d: number) => pixelSize(flat ? s.pose : { ...s.pose, dist: d }, canvas.clientHeight);
     return { cursor, hit, candidates, project, worldPerPixel };
   };
 
@@ -751,57 +742,62 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model]);
 
-  /** Frames `bounds` from a preset, or from wherever the camera is looking now. */
+  /** Frames `bounds` from a preset, or from wherever the camera is looking now, tilt and all. */
   const frame = (bounds: Model3D["bounds"], preset?: ViewPreset) => {
     const s = sceneRef.current;
     if (!s) return;
-    cancelAnimationFrame(turnRef.current);
-    const from = preset
-      ? new THREE.Vector3(...directionOf(anglesOf(viewDirection(preset).toArray())))
-      : s.camera.position.clone().sub(s.controls.target).normalize();
-    // The orbit controls keep Z up; a different up would tilt every orbit after a top view.
-    s.camera.up.set(0, 0, 1);
-    s.controls.target.copy(framePerspective(s.camera, bounds, from));
-    s.controls.update();
-    s.requestRender();
+    const q = preset ? viewAt(preset) : (turnGoal.current ?? s.pose.q);
+    stopTurn();
+    s.fitTo(bounds, q);
   };
   const fitAll = (preset?: ViewPreset) => frame(visibleBounds(model, hidden), preset);
   const fitPart = (part: number) => frame(model.parts[part].bounds);
 
-  const viewFrom = (): Vec | null => {
-    const s = sceneRef.current;
-    return s ? s.camera.position.clone().sub(s.controls.target).normalize().toArray() : null;
-  };
   /** The view cube's turn: swings round what is on screen, keeping the zoom. */
-  const turnTo = (direction: Vec) => {
+  const turnTo = (goal: THREE.Quaternion) => {
     const s = sceneRef.current;
-    const now = viewFrom();
-    if (!s || !now) return;
-    cancelAnimationFrame(turnRef.current);
-    const a = anglesOf(now);
-    const b = anglesOf(direction);
-    const dAz = Math.atan2(Math.sin(b.az - a.az), Math.cos(b.az - a.az));
-    const dist = s.camera.position.distanceTo(s.controls.target);
+    if (!s) return;
+    stopTurn();
+    turnGoal.current = goal;
+    const from = s.pose.q;
     const start = performance.now();
     const step = () => {
       const t = Math.min(1, Math.max(0, (performance.now() - start) / 250));
-      const k = t * t * (3 - 2 * t);
-      const d = directionOf({ az: a.az + dAz * k, el: a.el + (b.el - a.el) * k });
-      s.camera.position.set(...d).multiplyScalar(dist).add(s.controls.target);
-      s.controls.update();
-      s.requestRender();
+      s.setPose({ ...s.pose, q: between(from, goal, t * t * (3 - 2 * t)) });
       if (t < 1) turnRef.current = requestAnimationFrame(step);
+      else turnGoal.current = null;
     };
     turnRef.current = requestAnimationFrame(step);
   };
-  useEffect(() => () => cancelAnimationFrame(turnRef.current), [model]);
+  /** Where the view is, or is on its way to: quick presses of an arrow add up. */
+  const heading = () => turnGoal.current ?? sceneRef.current?.pose.q ?? null;
+  const stepView = (right: number, up: number, degrees: number) => {
+    const q = heading();
+    if (!q) return;
+    const by = (degrees * Math.PI) / 180;
+    turnTo(keepUp ? uprightAt(stepAngles(anglesAt(q), right, up, degrees)) : turnedOnScreen(q, right * by, up * by));
+  };
+  const rollView = (clockwise: number, degrees: number) => {
+    const q = heading();
+    if (q) turnTo(rolled(q, (clockwise * degrees * Math.PI) / 180));
+  };
+  useEffect(() => stopTurn, [model]);
+
+  useEffect(() => sceneRef.current?.setFlat(!perspective), [perspective]);
+  // Turning the lock on puts a tilted view straight.
+  useEffect(() => {
+    const q = heading();
+    if (keepUp && q && !isUpright(q)) turnTo(uprightAt(anglesAt(q)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keepUp]);
 
   // ---- pointer + keys -----------------------------------------------------
   // Taps and clicks share one path. Touch gets a wider "didn't move" budget
   // (fingers wobble), its own double-tap detection (dblclick is unreliable
   // once touch-action is none), and a long-press to hide the part under the
   // finger — the touch stand-in for the H key. Orbit/pan/pinch themselves are
-  // OrbitControls' built-in one- and two-finger gestures.
+  // viewControls.ts's.
+  const wheelClicks = useRef(createWheelDoubleClick());
   const downAt = useRef<{ x: number; y: number; id: number; touch: boolean } | null>(null);
   const lastTap = useRef<{ at: number; x: number; y: number } | null>(null);
   const longPress = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -813,7 +809,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
 
   const onPointerDown = (e: React.PointerEvent) => {
     const touch = e.pointerType === "touch";
-    cancelAnimationFrame(turnRef.current);
+    if (e.button === 1) wheelClicks.current.down(e.clientX, e.clientY, e.timeStamp);
     // A second finger means a pinch/pan gesture, never a tap.
     if (downAt.current && touch) {
       downAt.current = null;
@@ -838,19 +834,27 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
   const onPointerMove = (e: React.PointerEvent) => {
     const d = downAt.current;
     if (d && d.id === e.pointerId && Math.hypot(e.clientX - d.x, e.clientY - d.y) > slop(d.touch)) cancelLongPress();
-    if (e.pointerType === "touch" || e.buttons !== 0) return;
+    wheelClicks.current.move(e.clientX, e.clientY);
+    if (e.pointerType === "touch") return;
+    cursorRef.current = { x: e.clientX, y: e.clientY };
+    if (e.buttons !== 0) return;
     if (hoverQueued.current) return;
     hoverQueued.current = true;
-    const { clientX, clientY } = e;
     requestAnimationFrame(() => {
       hoverQueued.current = false;
-      setHover(pickRef(clientX, clientY, false));
+      // The mouse may have left the canvas since.
+      const at = cursorRef.current;
+      if (at) setHover(pickRef(at.x, at.y, false));
     });
   };
   const onPointerUp = (e: React.PointerEvent) => {
     cancelLongPress();
     const d = downAt.current;
     downAt.current = null;
+    if (e.button === 1 && wheelClicks.current.up(e.clientX, e.clientY)) {
+      fitAll();
+      return;
+    }
     // A drag is an orbit, not a click.
     if (!d || d.id !== e.pointerId || e.button !== 0 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > slop(d.touch)) return;
     if (d.touch) {
@@ -872,8 +876,25 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
   const onPointerCancel = () => {
     cancelLongPress();
     downAt.current = null;
+    wheelClicks.current.cancel();
   };
-  const onPointerLeave = () => setHover(null);
+  const onPointerLeave = () => {
+    cursorRef.current = null;
+    setHover(null);
+  };
+  /** Y: the part under the mouse, here or in the Structure panel; with nothing under it, the selected parts. */
+  const hideUnderCursor = () => {
+    // Looked up now, not taken from the last hover: a wheel zoom or a view key moves the model under a resting mouse.
+    const at = cursorRef.current;
+    const ref = at ? pickRef(at.x, at.y, false) : useViewer.getState().hover;
+    for (const p of partsOf(model, ref ? [ref] : selection)) hidePart(p);
+  };
+  /** Shift+Y: the hidden part whose Structure row the mouse is on, else the last one hidden. */
+  const unhide = () => {
+    const over = cursorRef.current ? null : useViewer.getState().hover;
+    if (over?.kind === "part" && hidden.has(over.index)) useViewer.getState().toggleHidden(over.index);
+    else unhideLast();
+  };
   /** Double-click / double-tap: frame the part under the cursor, or everything. */
   const frameAt = (clientX: number, clientY: number) => {
     const part = pick(clientX, clientY);
@@ -894,6 +915,30 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
       if (matchesBinding(e, "view.toggleUpAxis")) {
         e.preventDefault();
         onToggleUp();
+        return;
+      }
+      if (matchesBinding(e, "model.hideUnderCursor")) {
+        e.preventDefault();
+        // A held key would strip the model bare.
+        if (!e.repeat) hideUnderCursor();
+        return;
+      }
+      if (matchesBinding(e, "model.unhideLast")) {
+        e.preventDefault();
+        if (!e.repeat) unhide();
+        return;
+      }
+      for (const [id, pref] of [["model.togglePerspective", "perspective"], ["model.toggleKeepUp", "keepUp"]] as const) {
+        if (!matchesBinding(e, id)) continue;
+        e.preventDefault();
+        if (!e.repeat) togglePref(pref);
+        return;
+      }
+      if (matchesBinding(e, "model.isoFocus")) {
+        e.preventDefault();
+        const parts = partsOf(model, selection);
+        if (parts.length > 0) frame(boundsOfParts(model, parts), "iso");
+        else fitAll("iso");
         return;
       }
       switch (e.key) {
@@ -1058,12 +1103,14 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
     else if (preset === "current") {
       const s = sceneRef.current;
       if (!s) return;
-      const d = s.camera.position.clone().sub(s.controls.target).normalize();
+      const d = backOf(s.pose);
+      const u = upOf(s.pose);
       // A top or bottom view sits a hair off the pole; project it exactly, so circles stay circles.
-      const pole = Math.abs(d.z) > 0.999999 ? Math.sign(d.z) : 0;
-      req = pole
-        ? { kind: "view", dir: [0, 0, pole], up: [0, pole, 0], label: "current" }
-        : { kind: "view", dir: [d.x, d.y, d.z], up: [s.camera.up.x, s.camera.up.y, s.camera.up.z], label: "current" };
+      if (Math.abs(d.z) > 0.999999) {
+        d.set(0, 0, Math.sign(d.z));
+        u.setZ(0).normalize();
+      }
+      req = { kind: "view", dir: d.toArray(), up: u.toArray(), label: "current" };
     } else {
       const { dir, up } = STANDARD_VIEWS[preset];
       req = { kind: "view", dir: [...dir], up: [...up], label: preset };
@@ -1124,7 +1171,14 @@ function Viewer({ model, up, onToggleUp, unit, onUnit }: { model: Model3D; up: U
           </button>
         </div>
       )}
-      <ViewCube ref={cubeRef} direction={viewFrom} onDirection={turnTo} onNamed={(p) => fitAll(p)} onFit={() => fitAll()} />
+      <ViewCube
+        ref={cubeRef}
+        onDirection={(d: Vec) => turnTo(uprightAt(anglesOf(d)))}
+        onStep={stepView}
+        onRoll={rollView}
+        onNamed={(p) => fitAll(p)}
+        onFit={() => fitAll()}
+      />
       <div className="model-toolbar" data-testid="model-toolbar">
         <ToolButton
           title={t("model.upAxisTitle")}
@@ -1426,15 +1480,27 @@ const ICONS = {
 /** The parts a selection touches; free curves and points (F-06) belong to none, so they can't be hidden or isolated. */
 const partsOf = (model: Model3D, refs: readonly SelRef[]): number[] => [...new Set(refs.map((r) => partOf(model, r)))].filter((p) => p !== NO_PART);
 
+const viewAt = (preset: ViewPreset): THREE.Quaternion => uprightAt(anglesOf(viewDirection(preset).toArray()));
+
+function ballOf(bounds: Model3D["bounds"]): Ball {
+  const box = toBox3(bounds);
+  return { center: box.getCenter(new THREE.Vector3()), radius: Math.max(box.getSize(new THREE.Vector3()).length() / 2, 1e-3) };
+}
+
 function visibleBounds(model: Model3D, hidden: Set<number>) {
-  const parts = model.parts.filter((_, i) => !hidden.has(i));
-  if (parts.length === 0 || hidden.size === 0) return model.bounds;
+  if (hidden.size === 0) return model.bounds;
+  return boundsOfParts(model, model.parts.flatMap((_, i) => (hidden.has(i) ? [] : [i])));
+}
+
+function boundsOfParts(model: Model3D, parts: readonly number[]): Model3D["bounds"] {
+  if (parts.length === 0) return model.bounds;
   const min: [number, number, number] = [Infinity, Infinity, Infinity];
   const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
-  for (const p of parts) {
+  for (const i of parts) {
+    const { bounds } = model.parts[i];
     for (let k = 0; k < 3; k++) {
-      min[k] = Math.min(min[k], p.bounds.min[k]);
-      max[k] = Math.max(max[k], p.bounds.max[k]);
+      min[k] = Math.min(min[k], bounds.min[k]);
+      max[k] = Math.max(max[k], bounds.max[k]);
     }
   }
   return { min, max };

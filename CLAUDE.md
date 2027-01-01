@@ -498,6 +498,13 @@ the worker imports the vendored `.mjs`/`.wasm` directly. So:
   under 3 px suppressed), re-projected in the `afterRender` hook and also
   synced immediately when the selection changes, so a measurement never
   appears a frame late.
+- **Shortcuts have a scope** (`scopeOf` in `keybindings.ts`): `model.*` work in a 3D tab, `app.*` everywhere, the rest in
+  a drawing, so `B` can be Block in 2D and isometric in 3D. Anything reading `ACTIONS` by key must check it.
+- Every change of `viewerStore.hidden` must keep `hideLog` in step, or `Shift+Y` brings back the wrong part.
+- **Camera** (`viewPose.ts`, pure): the view is one `Pose` (target, orientation, distance) that `placePerspective` or
+  `placeFlat` turns into a camera. Move it only through `Scene.setPose` / `fitTo`; never write to a camera, and never read
+  a distance off `camera.position` (the flat camera just stands clear of the model). `viewControls.ts` maps mouse and
+  fingers to pose changes. Code that measures depth or pixels must handle both projections, and a view may be tilted.
 - **Isolate**: `viewerStore.isolate(parts, partCount)` hides everything
   else and bumps `fitRequest`, which the viewer answers with a fit — the
   point of isolating a screw is to see it. Reachable from the Structure
@@ -799,7 +806,7 @@ finger is the tool (its pointerdown is *deferred* until the finger moves,
 lifts, or is joined — a pinch always starts with one finger down, and the
 tools act on pointerdown), two fingers pan/pinch-zoom from any tool and keep
 a half-drawn entity like a middle-drag pan does, double-tap fits. The 3D
-viewer's touch handling is OrbitControls plus tap/double-tap/long-press.
+viewer's touch handling is `viewControls.ts` plus tap/double-tap/long-press.
 **Touch mode** is only layout: a persisted preference (default: the
 `pointer: coarse` media query, toggle in the topbar) that puts `.app.touch`
 on the root — the tool rail moves to the bottom as big labelled buttons, and

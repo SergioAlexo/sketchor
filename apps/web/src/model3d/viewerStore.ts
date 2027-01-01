@@ -35,6 +35,18 @@ function saveDensity(v: number): void {
   }
 }
 
+/** One entry of the hide history: what it hid, and what it brought back (only an isolate does). */
+interface HideStep {
+  hid: number[];
+  shown: number[];
+}
+
+/** The history once `parts` were shown by hand: undoing must neither count them nor hide them again. */
+const withoutParts = (log: readonly HideStep[], parts: ReadonlySet<number>): HideStep[] =>
+  log
+    .map((s) => ({ hid: s.hid.filter((p) => !parts.has(p)), shown: s.shown.filter((p) => !parts.has(p)) }))
+    .filter((s) => s.hid.length > 0);
+
 interface ViewerState {
   /** Hash of the model this state belongs to; a different model resets it. */
   modelHash: string | null;
@@ -42,6 +54,8 @@ interface ViewerState {
   hover: SelRef | null;
   /** Part indices hidden from the view. */
   hidden: Set<number>;
+  /** How the parts came to be hidden, newest last - what {@link unhideLast} steps back through. */
+  hideLog: HideStep[];
   /** Bumped to ask the viewer to frame a part (the panel can't drive the camera itself). */
   frameRequest: { part: number; n: number } | null;
   /** Bumped to ask the viewer to fit everything still visible — what isolating should end with. */
@@ -65,6 +79,8 @@ interface ViewerState {
    */
   isolate(parts: readonly number[], partCount: number): void;
   showAll(): void;
+  /** Bring back the last part hidden; an isolate is taken back as one step. */
+  unhideLast(): void;
   requestFrame(part: number): void;
 }
 
@@ -73,6 +89,7 @@ export const useViewer = create<ViewerState>((set, get) => ({
   selection: [],
   hover: null,
   hidden: new Set(),
+  hideLog: [],
   frameRequest: null,
   fitRequest: 0,
   density: loadDensity(),
@@ -84,7 +101,7 @@ export const useViewer = create<ViewerState>((set, get) => ({
   },
   useModel: (hash) => {
     if (get().modelHash === hash) return;
-    set({ modelHash: hash, selection: [], hover: null, hidden: new Set(), frameRequest: null, fitRequest: 0 });
+    set({ modelHash: hash, selection: [], hover: null, hidden: new Set(), hideLog: [], frameRequest: null, fitRequest: 0 });
   },
   setSelection: (selection) => set({ selection: selection.slice(-MAX_SELECTION) }),
   pick: (ref, additive) => {
@@ -110,6 +127,7 @@ export const useViewer = create<ViewerState>((set, get) => ({
   hide: (part) =>
     set((s) => ({
       hidden: new Set(s.hidden).add(part),
+      hideLog: s.hidden.has(part) ? s.hideLog : [...s.hideLog, { hid: [part], shown: [] }],
       selection: s.selection.filter((r) => r.kind === "part" && r.index === part ? false : true),
     })),
   isolate: (parts, partCount) => {
@@ -120,15 +138,26 @@ export const useViewer = create<ViewerState>((set, get) => ({
     // Fit afterwards: isolating one screw in a 127-part assembly and
     // leaving the camera where it was shows you an empty screen with a
     // speck in it.
-    set((s) => ({ hidden, fitRequest: s.fitRequest + 1 }));
+    set((s) => {
+      const step = { hid: [...hidden].filter((p) => !s.hidden.has(p)), shown: [...s.hidden].filter((p) => !hidden.has(p)) };
+      return { hidden, hideLog: step.hid.length > 0 ? [...s.hideLog, step] : s.hideLog, fitRequest: s.fitRequest + 1 };
+    });
   },
   toggleHidden: (part) =>
     set((s) => {
       const next = new Set(s.hidden);
-      if (next.has(part)) next.delete(part);
-      else next.add(part);
-      return { hidden: next };
+      if (next.delete(part)) return { hidden: next, hideLog: withoutParts(s.hideLog, new Set([part])) };
+      return { hidden: next.add(part), hideLog: [...s.hideLog, { hid: [part], shown: [] }] };
     }),
-  showAll: () => set({ hidden: new Set() }),
+  showAll: () => set({ hidden: new Set(), hideLog: [] }),
+  unhideLast: () =>
+    set((s) => {
+      const step = s.hideLog[s.hideLog.length - 1];
+      if (!step) return {};
+      const next = new Set(s.hidden);
+      for (const p of step.hid) next.delete(p);
+      for (const p of step.shown) next.add(p);
+      return { hidden: next, hideLog: s.hideLog.slice(0, -1) };
+    }),
   requestFrame: (part) => set((s) => ({ frameRequest: { part, n: (s.frameRequest?.n ?? 0) + 1 } })),
 }));

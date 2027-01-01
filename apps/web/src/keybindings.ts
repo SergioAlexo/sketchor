@@ -19,6 +19,19 @@ export interface ActionDef {
   group: string;
 }
 
+/** Where a shortcut works. A drawing tab and a 3D tab are never both in front, so they may share a key. */
+export type KeyScope = "drawing" | "model" | "everywhere";
+
+export function scopeOf(actionId: string): KeyScope {
+  if (actionId.startsWith("app.")) return "everywhere";
+  return actionId.startsWith("model.") || actionId === "view.toggleUpAxis" ? "model" : "drawing";
+}
+
+const scopesMeet = (a: string, b: string): boolean => {
+  const [x, y] = [scopeOf(a), scopeOf(b)];
+  return x === y || x === "everywhere" || y === "everywhere";
+};
+
 export const ACTIONS: ActionDef[] = [
   { id: "tool.select", label: "Select tool", group: "Tools" },
   { id: "tool.line", label: "Line tool", group: "Tools" },
@@ -65,6 +78,11 @@ export const ACTIONS: ActionDef[] = [
   { id: "view.otrack", label: "Object snap tracking", group: "View" },
   { id: "view.commandLine", label: "Command line", group: "View" },
   { id: "view.toggleUpAxis", label: "3D: toggle Z-up / Y-up", group: "View" },
+  { id: "model.hideUnderCursor", label: "Hide the part under the mouse, else the selected parts", group: "3D viewer" },
+  { id: "model.unhideLast", label: "Bring back the last hidden part", group: "3D viewer" },
+  { id: "model.isoFocus", label: "Isometric view of the selected parts, else of everything", group: "3D viewer" },
+  { id: "model.togglePerspective", label: "Perspective on / off", group: "3D viewer" },
+  { id: "model.toggleKeepUp", label: "Keep Z up on / off (off: free rotation)", group: "3D viewer" },
   { id: "edit.relativeZero", label: "Set relative zero at the cursor", group: "Edit" },
   { id: "view.zoomWindow", label: "Zoom window (two corners)", group: "View" },
   { id: "view.zoomPrevious", label: "Zoom previous", group: "View" },
@@ -109,6 +127,7 @@ export const ACTIONS: ActionDef[] = [
 export const FIXED_SHORTCUTS: { label: string; description: string }[] = [
   { label: "Middle- or right-drag", description: "Pan the view, from any tool, without losing an in-progress line/polyline" },
   { label: "Mouse wheel", description: "Zoom in/out, centered on the cursor" },
+  { label: "Double-click the mouse wheel", description: "Fit everything: the drawing, the layout sheet or the 3D model" },
   { label: "Two fingers (touch)", description: "Pan and pinch-zoom, from any tool, without losing an in-progress line/polyline" },
   { label: "Double-tap (touch)", description: "Fit the drawing — or the tapped entity — to the screen" },
   { label: "Drag left → right on empty canvas", description: "Window-select — picks only what's fully inside the box" },
@@ -169,6 +188,11 @@ export const DEFAULT_BINDINGS: Record<string, string> = {
   "edit.selectBy": "",
   "view.otrack": "f11",
   "view.toggleUpAxis": "shift+u",
+  "model.hideUnderCursor": "y",
+  "model.unhideLast": "shift+y",
+  "model.isoFocus": "b",
+  "model.togglePerspective": "p",
+  "model.toggleKeepUp": "z",
   "view.commandLine": "ctrl+9",
   "edit.relativeZero": "",
   "view.zoomWindow": "z",
@@ -221,6 +245,11 @@ function loadBindings(): Record<string, string> {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const out = { ...DEFAULT_BINDINGS };
     for (const [k, v] of Object.entries(parsed)) if (typeof v === "string") out[k] = v;
+    // An action added since the bindings were saved must not take a key the user has given to another one.
+    for (const id of Object.keys(DEFAULT_BINDINGS)) {
+      if (id in parsed || !out[id]) continue;
+      if (Object.entries(parsed).some(([k, v]) => v === out[id] && scopesMeet(id, k))) out[id] = "";
+    }
     return out;
   } catch {
     return { ...DEFAULT_BINDINGS };
@@ -246,9 +275,9 @@ export const useKeybindings = create<KeybindingsState>((set, get) => ({
   bindings: loadBindings(),
   setBinding: (id, combo) => {
     // A combo can only be bound to one action at a time — stealing it from
-    // whoever had it avoids two buttons silently fighting over one key.
+    // whoever had it avoids two buttons silently fighting over one key. A 2D and a 3D action never fight.
     const bindings = { ...get().bindings };
-    for (const k of Object.keys(bindings)) if (k !== id && bindings[k] === combo && combo !== "") bindings[k] = "";
+    for (const k of Object.keys(bindings)) if (k !== id && bindings[k] === combo && combo !== "" && scopesMeet(k, id)) bindings[k] = "";
     bindings[id] = combo;
     saveBindings(bindings);
     set({ bindings });

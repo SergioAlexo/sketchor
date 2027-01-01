@@ -45,7 +45,7 @@ npm run desktop    # native desktop window via Tauri (needs Rust toolchain)
 | Select tool | `V` — click (Shift adds), drag to move, `Del` deletes; click the same spot again to cycle through whatever overlaps there |
 | Measure tool | `M` — see below (2D drawings; in a 3D tab, selecting is measuring) |
 | Pan | middle- or right-button drag, the Pan tool, or two fingers |
-| Zoom | mouse wheel (at cursor), or pinch |
+| Zoom | mouse wheel (at cursor), or pinch; double-click the wheel to fit everything (in a layout, the sheet) |
 | Save / Save As | `Ctrl+S` overwrites the tab's own file; the Save menu names that file and offers Save As / Save a Copy |
 | Close tab | `Ctrl+W` (desktop only — browsers reserve it for their own tab) |
 | Undo / Redo | `Ctrl+Z` / `Ctrl+Y` |
@@ -282,9 +282,25 @@ Opening a `.step`/`.stp` (or `.iges`/`.igs`) file gives a 3D viewer tab
 instead of a drawing: shaded parts in the colours the file carries, B-rep
 edges drawn as dark outlines, orbit with the left mouse button, pan with the
 right or middle, wheel to zoom toward the cursor. Double-click frames what
-is under the cursor, `H` hides the selected part, `I` isolates it and
-`Shift+H` shows everything again; `E` toggles edges, `F` fits, and `1`–`4` jump to
-isometric / top / front / right.
+is under the cursor, double-clicking the wheel fits the whole model, `H` hides the
+selected part, `I` isolates it and `Shift+H` shows everything again; `E` toggles
+edges, `F` fits, and `1`–`4` jump to isometric / top / front / right.
+
+Five more keys, which can be changed in the Shortcuts panel: `Y` hides the part
+under the mouse, in the model or in the Structure panel (press it again for the one
+behind); `Shift+Y` brings back the last one hidden, or the one whose row the mouse
+is on, and takes back an isolate in one step; `B` turns to isometric and zooms to
+the selected parts, or to everything when nothing is selected.
+
+`P` switches **perspective** off and on. Without it, parallel edges stay parallel and
+equal sizes look equal at any distance. `Z` switches **Keep Z up**: with it off, dragging
+turns the model freely in any direction, past the top and upside down, and two curved
+arrows above the view cube tilt the picture. A named view, a click on the cube, or
+turning the lock back on puts it straight again. Both switches are also in the view
+cube's menu and are remembered for all models.
+
+The **view cube** in the corner turns with the model: click a face, an edge or a corner
+to look from there, or an arrow to step 15° (`Shift` 90°, `Ctrl` 5°).
 
 **Which way is up?** The viewer draws Z up (Onshape's convention), but
 SolidWorks exports Y-up. Sketchor reads the STEP header and stands a

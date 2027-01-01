@@ -183,4 +183,11 @@ describe("actionForKeydown", () => {
     expect(actionForKeydown(key("Shift", { shiftKey: true }), "BODY")).toBeNull();
     expect(ACTIONS.some((a) => a.id === "mouse.addToSelection")).toBe(true);
   });
+
+  it("counts a key shared by a drawing and a 3D tab under the one in front", () => {
+    expect(actionForKeydown(key("b"), "BODY")).toBe("tool.block");
+    expect(actionForKeydown(key("b"), "BODY", "model")).toBe("model.isoFocus");
+    expect(actionForKeydown(key("l"), "BODY", "model")).toBeNull();
+    expect(actionForKeydown(key("k", { ctrlKey: true }), "BODY", "model")).toBe("app.commandPalette");
+  });
 });
