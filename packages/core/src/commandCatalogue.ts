@@ -35,6 +35,10 @@ export const COMMAND_DESCRIPTIONS: Record<Command["type"], string> = {
   "delete-layout": "Delete a layout and what is drawn on it.",
   "reorder-layouts": "Change the order of the layout tabs.",
   "move-to-space": "Move entities between model space and a layout.",
+  "add-feature": "Add a 3D `feature` ({name, id, order, type: \"extrude\", inputs: {regions: \"all\", depth: mm or {expr}, symmetric, flip}}).",
+  "update-feature": "Change inputs of the 3D feature `name` (`changes.inputs`), or suppress it (`changes.suppressed`).",
+  "reorder-features": "Change the order of the 3D features.",
+  "delete-feature": "Delete a 3D feature.",
   batch: "Run `commands` as one undo step.",
 };
 
@@ -95,6 +99,10 @@ const COMMAND_FIELDS: Record<Command["type"], Record<string, Schema>> = {
   "delete-layout": { name: str },
   "reorder-layouts": { names: ids },
   "move-to-space": { ids, space: { type: "string", nullable: true } },
+  "add-feature": { feature: obj, "index?": num },
+  "update-feature": { name: str, changes: obj },
+  "reorder-features": { names: ids },
+  "delete-feature": { name: str },
   batch: { commands: { type: "array", items: obj } },
 };
 

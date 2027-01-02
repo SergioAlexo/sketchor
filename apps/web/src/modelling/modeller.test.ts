@@ -1,11 +1,8 @@
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname } from "node:path";
-import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
 import { beforeAll, describe, expect, it } from "vitest";
 import { extrudeSpec, nameStepParts, profileRegions, solidByDefault, type Entity, type ExtrudeSpec } from "@sketchor/core";
 import { FREECAD_BINARY_BOX } from "../model3d/freecadBinaryBox";
+import { testEngine } from "./testEngine";
 
 /**
  * The shipped OpenCascade module, asked to build real solids. Volumes say that holes are holes and depths are right; the face
@@ -27,11 +24,7 @@ interface Modeller {
 let occ: Modeller;
 
 beforeAll(async () => {
-  const file = fileURLToPath(new URL("../../vendor/occt-import-js/occt-import-js.mjs", import.meta.url));
-  // The glue takes node for a CommonJS host.
-  Object.assign(globalThis, { require: createRequire(import.meta.url), __dirname: dirname(file) });
-  const factory = (await import("../../vendor/occt-import-js/occt-import-js.mjs")).default as unknown as (o: object) => Promise<Modeller>;
-  occ = await factory({ wasmBinary: readFileSync(file.replace(/\.mjs$/, ".wasm")) });
+  occ = await testEngine<Modeller>();
 }, 60_000);
 
 const box = (id: string, x: number, y: number, w: number, h: number): Entity => ({

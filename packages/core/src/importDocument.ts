@@ -15,6 +15,8 @@ export interface ImportExtras {
   params?: TableRecord[];
   configurations?: TableRecord[];
   patterns?: TableRecord[];
+  features?: TableRecord[];
+  sketches?: TableRecord[];
   foreign?: TableRecord[];
   dimStyles?: TableRecord[];
   linetypes?: TableRecord[];
@@ -76,6 +78,7 @@ export function importCommands(
     for (const r of doc.records("params")) commands.push({ type: "delete-table-record", table: "params", name: r.name });
     for (const r of doc.records("configurations")) commands.push({ type: "delete-table-record", table: "configurations", name: r.name });
     for (const r of doc.records("patterns")) commands.push({ type: "delete-table-record", table: "patterns", name: r.name });
+    for (const table of ["features", "sketches"]) for (const r of doc.records(table)) commands.push({ type: "delete-table-record", table, name: r.name });
     for (const r of doc.records("foreign")) commands.push({ type: "delete-table-record", table: "foreign", name: r.name });
     for (const r of doc.records("layouts")) commands.push({ type: "delete-table-record", table: "layouts", name: r.name });
     if (doc.settings.sheetSet) commands.push({ type: "set-settings", patch: { sheetSet: null as unknown as undefined } });
@@ -106,6 +109,8 @@ export function importCommands(
   for (const record of extras.configurations ?? []) if (replace || !doc.hasRecord("configurations", record.name)) commands.push({ type: "put-table-record", table: "configurations", record });
   // SK-09: an added file whose pattern name is taken stays ordinary copies.
   for (const record of extras.patterns ?? []) if (replace || !doc.hasRecord("patterns", record.name)) commands.push({ type: "put-table-record", table: "patterns", record });
+  // MD-04b: only with a file that replaces the drawing; an added one brings its shapes, not its part.
+  for (const table of ["sketches", "features"] as const) for (const record of extras[table] ?? []) commands.push({ type: "put-table-record", table, record });
   for (const record of extras.foreign ?? []) commands.push({ type: "put-table-record", table: "foreign", record });
   for (const g of extras.groups ?? []) commands.push({ type: "group-entities", groupId: g.id, ids: g.members, name: g.name, ...(g.parent ? { parent: g.parent } : {}) });
   for (const constraint of extras.constraints ?? []) commands.push({ type: "add-constraint", constraint });

@@ -20,6 +20,7 @@ Every item follows the repo's rules: geometry and logic are pure functions with 
 | 2027-01-01 | MD-02 | Written: `docs/modelling-plan.md`. |
 | 2027-01-01 | MD-03 | Built: the Extrude window makes one part from the drawing, in its own tab; measure it, export STEP / 3MF / STL. |
 | 2027-01-01 | MD-04a | Built ahead of the rest of MD-04: `.sketchor` in Open, Save, overlay and the file browser. No Windows file association or Explorer thumbnail yet. |
+| 2027-01-01 | MD-04b | Built: the feature list and a 3D view beside the drawing; the part follows the drawing, and is saved in `.sketchor`. Next: MD-04c, sketches on other planes. |
 
 ## Order
 

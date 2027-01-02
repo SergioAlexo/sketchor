@@ -26,7 +26,9 @@ export type TableName =
   | "params"
   | "configurations"
   | "patterns"
-  | "foreign";
+  | "foreign"
+  | "sketches"
+  | "features";
 
 export const TABLE_NAMES: readonly TableName[] = [
   "layers",
@@ -40,6 +42,8 @@ export const TABLE_NAMES: readonly TableName[] = [
   "configurations",
   "patterns",
   "foreign",
+  "sketches",
+  "features",
 ];
 
 /** One row of a table. `name` is its key — unique within the table, case-sensitive. */
@@ -170,12 +174,14 @@ registerRecordRefRewriter("linetypes", "layers", (record, from, to) =>
 /* --------------------------------- migration -------------------------------- */
 
 /** The current document format. */
-export const DOCUMENT_VERSION = 3;
+export const DOCUMENT_VERSION = 4;
+/** MD-04b: what a drawing without 3D features is written as, so that older versions open it without a warning. */
+export const PLAIN_DOCUMENT_VERSION = 3;
 
 /**
  * What `SketchDocument.toJSON()` writes and `fromJSON` reads. v1 had only
  * `entities`; v2 added `groups` and `constraints`; v3 adds `tables` and
- * `settings`. Older files are read as-is with empty tables — nothing about
+ * `settings`; v4 is a v3 with 3D features. Older files are read as-is with empty tables — nothing about
  * their entities changes.
  */
 export interface DocumentJson {

@@ -1,51 +1,97 @@
-import { nameStepParts, type ExtrudeSpec } from "@sketchor/core";
+import { nameStepParts, type PartInput } from "@sketchor/core";
 import type { Model3D } from "../model3d/types";
-import type { BuildRequest, BuildResponse } from "./modelling.worker";
+import type { PartRequest, PartResponse } from "./modelling.worker";
+import type { FeatureState } from "./solids";
 
-/** Main-thread side of the modelling worker: one worker, started at the first part and again after a crash. */
+/**
+ * Main-thread side of the modelling worker: one worker, started at the first part and again after a crash. A feature that stops
+ * the engine twice is not tried a third time; the rest of the list is built without it.
+ */
 
-type Unnumbered<T> = T extends unknown ? Omit<T, "id"> : never;
+type Answer = Extract<PartResponse, { states: FeatureState[] }> | { id: number; overtaken: true };
+interface Job {
+  starting: string | null;
+  resolve: (r: Answer) => void;
+  reject: (e: Error) => void;
+}
 
 let worker: Worker | null = null;
 let nextId = 1;
-const waiting = new Map<number, { resolve: (r: BuildResponse) => void; reject: (e: Error) => void }>();
+const jobs = new Map<number, Job>();
+/** How often building each feature (by key) stopped the engine. */
+const crashes = new Map<string, number>();
+const MAX_CRASHES = 2;
+
+class EngineStopped extends Error {
+  constructor(
+    message: string,
+    readonly at: string | null,
+  ) {
+    super(message);
+  }
+}
+
+function stop(w: Worker, message: string): void {
+  w.terminate();
+  if (worker !== w) return;
+  worker = null;
+  const lost = [...jobs.values()];
+  jobs.clear();
+  for (const job of lost) job.reject(new EngineStopped(message, job.starting));
+}
 
 function start(): Worker {
   const w = new Worker(new URL("./modelling.worker.ts", import.meta.url), { type: "module" });
-  w.onmessage = (ev: MessageEvent<BuildResponse>) => {
-    waiting.get(ev.data.id)?.resolve(ev.data);
-    waiting.delete(ev.data.id);
+  w.onmessage = (ev: MessageEvent<PartResponse>) => {
+    const r = ev.data;
+    const job = jobs.get(r.id);
+    if (!job) return;
+    if ("starting" in r) job.starting = r.starting;
+    else if ("crashed" in r) stop(w, r.crashed);
+    else {
+      jobs.delete(r.id);
+      job.resolve(r);
+    }
   };
-  w.onerror = (ev) => {
-    // The module's memory is not to be trusted after this, so the next request gets a new worker.
-    w.terminate();
-    if (worker === w) worker = null;
-    for (const job of waiting.values()) job.reject(new Error(ev.message || "the modelling engine stopped"));
-    waiting.clear();
-  };
+  w.onerror = (ev) => stop(w, ev.message || "the modelling engine stopped");
   return w;
 }
 
-async function ask(req: Unnumbered<BuildRequest>): Promise<Extract<BuildResponse, { ok: true }>> {
-  const id = nextId++;
-  worker ??= start();
-  const to = worker;
-  const answer = await new Promise<BuildResponse>((resolve, reject) => {
-    waiting.set(id, { resolve, reject });
-    to.postMessage({ ...req, id });
-  });
-  if (!answer.ok) throw new Error(answer.error);
-  return answer;
+async function ask(req: Omit<PartRequest, "id" | "broken">): Promise<Answer> {
+  for (let attempt = 1; ; attempt++) {
+    const id = nextId++;
+    worker ??= start();
+    const to = worker;
+    const broken = [...crashes].filter(([, n]) => n >= MAX_CRASHES).map(([key]) => key);
+    try {
+      return await new Promise<Answer>((resolve, reject) => {
+        jobs.set(id, { starting: null, resolve, reject });
+        to.postMessage({ ...req, id, broken } satisfies PartRequest);
+      });
+    } catch (err) {
+      if (!(err instanceof EngineStopped)) throw err;
+      // Waiting behind the request that stopped it, or stopped by a feature: try again. Each feature gets two tries.
+      if (err.at !== null) crashes.set(err.at, (crashes.get(err.at) ?? 0) + 1);
+      if (attempt >= (err.at === null ? MAX_CRASHES : 12)) throw err;
+    }
+  }
 }
 
-export async function buildPart(specs: ExtrudeSpec[], name: string): Promise<Model3D> {
-  const answer = await ask({ want: "model", specs, name, key: `part:${crypto.randomUUID()}` });
-  if (!("model" in answer)) throw new Error("the modelling engine gave no model");
-  return answer.model;
+export interface Rebuilt {
+  states: FeatureState[];
+  key: string | null;
+  /** Absent when the part is still the one that was there. */
+  model?: Model3D;
 }
 
-export async function partAsStep(specs: ExtrudeSpec[], name: string): Promise<Uint8Array> {
-  const answer = await ask({ want: "step", specs });
-  if (!("step" in answer)) throw new Error("the modelling engine gave no STEP file");
-  return new TextEncoder().encode(nameStepParts(answer.step, name));
+/** Null when a newer call took over. */
+export async function rebuildPart(input: PartInput, rollback: string | null, name: string, have: string | null): Promise<Rebuilt | null> {
+  const r = await ask({ input, rollback, name, want: { what: "model", have } });
+  return "overtaken" in r ? null : r;
+}
+
+export async function partAsStep(input: PartInput, rollback: string | null, name: string): Promise<Uint8Array> {
+  const r = await ask({ input, rollback, name, want: { what: "step" } });
+  if ("overtaken" in r || !r.step) throw new Error("there is no part");
+  return new TextEncoder().encode(nameStepParts(r.step, name));
 }

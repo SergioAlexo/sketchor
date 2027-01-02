@@ -46,6 +46,7 @@ import type { Model3D } from "./types";
 import { reorientModel, saveUpAxis, savedUpAxis, type UpAxis } from "./upAxis";
 import { isUnitless, MESH_UNITS, MESH_UNIT_LABEL, MM_PER_UNIT, saveMeshUnit, savedMeshUnit, scaleModel, unitHint, type MeshUnit } from "./meshUnits";
 import { useViewer } from "./viewerStore";
+import { activePartStep, usePart } from "../modelling/partStore";
 import { useViewMode } from "../viewer/viewMode";
 import { t } from "../i18n";
 
@@ -97,6 +98,21 @@ export function ModelViewport({ session }: Props) {
   return <OrientedViewer key={keyOf(model)} model={model} onSketches={session.modelSketches ?? null} onPickParts={(model.filesMissing && session.modelPickParts) || null} />;
 }
 
+// Shared, never written to: a new one on every render would count as a change.
+const NOTHING: SelRef[] = [];
+const NO_PARTS: Set<number> = new Set();
+
+/**
+ * MD-04b: the part made in the drawing beside it. Every rebuild gives a new model, but it is the same part to the user: the view
+ * stays where it was, and there is no up axis or unit to choose.
+ */
+export function PartViewport({ model, name }: { model: Model3D; name: string }) {
+  // Exports are called after the drawing, which may have been saved under a new name since.
+  const named = useMemo(() => ({ ...model, name }), [model, name]);
+  const active = usePart((s) => s.focus === "model");
+  return <Viewer model={named} up="z" onToggleUp={null} unit={null} onUnit={() => undefined} onSketches={null} onPickParts={null} step={activePartStep} live keys={active} />;
+}
+
 /** A new viewer for every model loaded: an assembly opened again with another folder has the same hash. */
 const keys = new WeakMap<Model3D, number>();
 let nextKey = 1;
@@ -126,7 +142,7 @@ function OrientedViewer({ model, onSketches, onPickParts }: { model: Model3D; on
     // The file browser's picture of this file was drawn the old way up.
     void import("./modelThumbnail").then(({ refreshThumbnail }) => refreshThumbnail(model)).catch(() => undefined);
   };
-  return <Viewer model={shown} up={up} onToggleUp={toggleUp} unit={isUnitless(model.format) ? unit : null} onUnit={changeUnit} onSketches={onSketches} onPickParts={onPickParts} />;
+  return <Viewer model={shown} up={up} onToggleUp={toggleUp} unit={isUnitless(model.format) ? unit : null} onUnit={changeUnit} onSketches={onSketches} onPickParts={onPickParts} step={null} />;
 }
 
 /* ------------------------------ loading/error --------------------------- */
@@ -256,14 +272,31 @@ interface Scene {
   dispose: () => void;
 }
 
-function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts }: { onSketches: (() => void) | null; onPickParts: (() => void) | null; model: Model3D; up: UpAxis; onToggleUp: () => void; unit: MeshUnit | null; onUnit: (u: MeshUnit) => void }) {
+interface ViewerProps {
+  model: Model3D;
+  up: UpAxis;
+  onToggleUp: (() => void) | null;
+  unit: MeshUnit | null;
+  onUnit: (u: MeshUnit) => void;
+  onSketches: (() => void) | null;
+  onPickParts: (() => void) | null;
+  /** Writes the model as exact STEP, for a part made here. */
+  step: (() => Promise<Uint8Array>) | null;
+  /** The next model is this one rebuilt: keep the view. */
+  live?: boolean;
+  /** False while the keyboard belongs to the drawing beside it. */
+  keys?: boolean;
+}
+
+function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts, step, live = false, keys = true }: ViewerProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sceneRef = useRef<Scene | null>(null);
   const themeResolved = useTheme((s) => s.tokens);
-  const selection = useViewer((v) => v.selection);
-  const hover = useViewer((v) => v.hover);
-  const hidden = useViewer((v) => v.hidden);
+  // Numbers picked in the previous model (before a rebuild, or in another tab) mean something else in this one.
+  const selection = useViewer((v) => (v.modelHash === model.hash ? v.selection : NOTHING));
+  const hover = useViewer((v) => (v.modelHash === model.hash ? v.hover : null));
+  const hidden = useViewer((v) => (v.modelHash === model.hash ? v.hidden : NO_PARTS));
   const frameRequest = useViewer((v) => v.frameRequest);
   const fitRequest = useViewer((v) => v.fitRequest);
   const pickInto = useViewer((v) => v.pick);
@@ -307,6 +340,10 @@ function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts }
   /** Surface point under a client position — refreshed every render so the scene's listeners see current hidden parts. */
   const surfaceRef = useRef<(x: number, y: number) => THREE.Vector3 | null>(() => null);
 
+  const lastPose = useRef<Pose | null>(null);
+  const keysRef = useRef(keys);
+  keysRef.current = keys;
+
   // ---- scene lifetime: one per model --------------------------------------
   useEffect(() => {
     const host = hostRef.current;
@@ -331,10 +368,10 @@ function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts }
     let flat = !useViewPrefs3d.getState().perspective;
     let aspect = 1;
     const openingView = () => fit(viewAt("iso"), ball, aspect);
-    let pose = openingView();
+    let pose = (live ? lastPose.current : null) ?? openingView();
     // How far back the opening view stands depends on the pane's shape, which is only known in `resize`
     // (and settles as panels appear), so it is framed again there until anything else moves the camera.
-    let opening = true;
+    let opening = !live || lastPose.current === null;
 
     const place = () => {
       if (flat) placeFlat(cameras.flat, pose, aspect, ball);
@@ -478,6 +515,8 @@ function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts }
     };
     sceneRef.current = s;
     return () => {
+      // Not the framing it opened with, which goes on adapting to the part until the user takes over.
+      lastPose.current = opening ? null : pose;
       s.dispose();
       sceneRef.current = null;
     };
@@ -926,8 +965,8 @@ function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts }
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (matchesBinding(e, "view.toggleUpAxis")) {
+      if (!keysRef.current || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (onToggleUp && matchesBinding(e, "view.toggleUpAxis")) {
         e.preventDefault();
         onToggleUp();
         return;
@@ -1070,10 +1109,9 @@ function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts }
   const [exportKeep, setExportKeep] = useState(1);
   const exportStep = async () => {
     setExportMenu(false);
-    const session = getActiveSession();
-    if (!session.modelStep) return;
+    if (!step) return;
     try {
-      await saveBytesAs(`${session.name}.step`, await session.modelStep(), { description: t("model.exportStep"), mime: "model/step", ext: "step" });
+      await saveBytesAs(`${model.name}.step`, await step(), { description: t("model.exportStep"), mime: "model/step", ext: "step" });
     } catch (err) {
       useApp.getState().setSaveNotice({ kind: "error", message: t("model.exportFailed", { error: (err as Error).message }), at: Date.now() });
     }
@@ -1163,7 +1201,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts }
     .join(" ↔ ");
 
   return (
-    <div className={`model-stage${notes.length > 0 ? " has-notes" : ""}`} ref={hostRef} data-testid="model-viewport">
+    <div className={`model-stage${notes.length > 0 ? " has-notes" : ""}`} ref={hostRef} data-testid="model-viewport" data-keys={keys ? "on" : "off"}>
       <canvas
         ref={canvasRef}
         className="model-canvas"
@@ -1205,15 +1243,19 @@ function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts }
         onFit={() => fitAll()}
       />
       <div className="model-toolbar" data-testid="model-toolbar">
-        <ToolButton
-          title={t("model.upAxisTitle")}
-          label={up === "z" ? t("model.zUp") : t("model.yUp")}
-          icon={ICONS.upAxis}
-          active={up === "y"}
-          onClick={onToggleUp}
-          testId="model-up-axis"
-        />
-        <span className="model-toolbar-sep" />
+        {onToggleUp && (
+          <>
+            <ToolButton
+              title={t("model.upAxisTitle")}
+              label={up === "z" ? t("model.zUp") : t("model.yUp")}
+              icon={ICONS.upAxis}
+              active={up === "y"}
+              onClick={onToggleUp}
+              testId="model-up-axis"
+            />
+            <span className="model-toolbar-sep" />
+          </>
+        )}
         <ToolButton title={t("model.fitTitle")} label={t("model.fit")} icon={ICONS.fit} onClick={() => fitAll()} testId="model-fit" />
         <ToolButton
           title={t("model.edgesTitle")}
@@ -1304,7 +1346,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts }
           />
           {exportMenu && (
             <div className="model-view-menu" data-testid="model-export-menu" style={{ position: "absolute", top: "100%", right: 0, zIndex: 20, display: "flex", flexDirection: "column", gap: 2, background: "var(--panel, #25262b)", border: "1px solid var(--border, #444)", borderRadius: 6, padding: 4, minWidth: 170 }}>
-              {getActiveSession().modelStep && (
+              {step && (
                 <button className="btn ghost sm" onClick={() => void exportStep()} data-testid="model-export-step">
                   {t("model.exportStep")}
                 </button>

@@ -1,69 +1,89 @@
-import type { ExtrudeSpec } from "@sketchor/core";
+import { profileRegions, type Entity, type PartInput, type ProfileRegion } from "@sketchor/core";
 import occtimportjs from "../../vendor/occt-import-js/occt-import-js.mjs";
 import wasmUrl from "../../vendor/occt-import-js/occt-import-js.wasm?url";
 import { buildModel } from "../model3d/buildModel";
 import { modelArrays, type Model3D, type OcctResult } from "../model3d/types";
+import { checked, PartBuilder, type Engine, type FeatureState } from "./solids";
 
 /**
- * The modelling worker (docs/modelling-plan.md, sections 5 and 9): the same OpenCascade module that reads STEP files, kept
- * apart from the import pool so that building a part never waits behind a big file. It holds nothing between requests yet.
+ * The modelling worker (docs/modelling-plan.md, section 5): the same OpenCascade module that reads STEP files, kept apart from
+ * the import pool because the solids live inside it between requests.
  */
 
-export type BuildRequest = { id: number; specs: ExtrudeSpec[] } & ({ want: "model"; name: string; key: string } | { want: "step" });
-
-export type BuildResponse = { id: number; ok: true; model: Model3D } | { id: number; ok: true; step: string } | { id: number; ok: false; error: string };
-
-/** The functions of native/occt-import-js-build/modeller. None throws: a failure comes back as `error`. */
-interface Modeller {
-  ModelExtrude(spec: ExtrudeSpec): { id: number; error?: string };
-  ModelCombine(operation: "join" | "cut" | "intersect", first: number, second: number): { id: number; error?: string };
-  ModelDescribe(id: number): { valid: boolean; box: number[]; error?: string };
-  ModelMesh(id: number, linear: number, angular: number): { meshes: NonNullable<OcctResult["meshes"]>; error?: string };
-  ModelStep(id: number): { step: string; error?: string };
-  ModelRelease(id: number): void;
+export interface PartRequest {
+  id: number;
+  input: PartInput;
+  rollback: string | null;
+  /** What the part is called in an exported file. */
+  name: string;
+  /** Keys of features that stopped the engine before; they are not tried again. */
+  broken: string[];
+  /** `model`: triangles to show, left out when the part is still the one with the key `have`. */
+  want: { what: "model"; have: string | null } | { what: "step" };
 }
 
-let loading: Promise<Modeller> | null = null;
+export type PartResponse =
+  /** A feature is about to be built: should the engine stop now, this is the one to blame. */
+  | { id: number; starting: string }
+  | { id: number; overtaken: true }
+  | { id: number; states: FeatureState[]; key: string | null; model?: Model3D; step?: string }
+  /** The engine threw: this worker is of no more use. */
+  | { id: number; crashed: string };
 
-function modeller(): Promise<Modeller> {
-  loading ??= occtimportjs({ locateFile: () => new URL(wasmUrl, self.location.href).href }) as Promise<Modeller>;
+let loading: Promise<{ engine: Engine; builder: PartBuilder }> | null = null;
+
+function start(): Promise<{ engine: Engine; builder: PartBuilder }> {
+  loading ??= (occtimportjs({ locateFile: () => new URL(wasmUrl, self.location.href).href }) as Promise<Engine>).then((engine) => ({ engine, builder: new PartBuilder(engine) }));
   return loading;
 }
 
-function checked<T extends { error?: string }>(result: T): T {
-  if (result.error) throw new Error(result.error);
-  return result;
+/** The newest request for triangles; an older one gives up before its next feature. */
+let newest = 0;
+
+/** Finding the regions of a big sketch takes longer than a small edit to the list may: the last answer is kept. */
+let lastRegions: { of: string; regions: ProfileRegion[] | null } | null = null;
+function regionsOf(entities: Entity[]): ProfileRegion[] | null {
+  const of = JSON.stringify(entities);
+  if (lastRegions?.of !== of) lastRegions = { of, regions: profileRegions(entities) };
+  return lastRegions.regions;
 }
 
-async function build(req: BuildRequest): Promise<BuildResponse> {
-  const occ = await modeller();
-  const made: number[] = [];
-  const keep = (r: { id: number; error?: string }): number => {
-    made.push(checked(r).id);
-    return r.id;
+async function answer(req: PartRequest): Promise<PartResponse> {
+  const { id, want } = req;
+  const { engine, builder } = await start();
+  const overtaken = async (): Promise<boolean> => {
+    // Lets the messages that have come in meanwhile be read.
+    await new Promise((done) => setTimeout(done, 0));
+    return want.what === "model" && newest !== id;
   };
-  try {
-    let id = keep(occ.ModelExtrude(req.specs[0]));
-    for (const spec of req.specs.slice(1)) id = keep(occ.ModelCombine("join", id, keep(occ.ModelExtrude(spec))));
-    if (req.want === "step") return { id: req.id, ok: true, step: checked(occ.ModelStep(id)).step };
-    const about = checked(occ.ModelDescribe(id));
-    if (!about.valid) throw new Error("the result is not a valid solid");
-    const [x0, y0, z0, x1, y1, z1] = about.box;
-    const size = Math.hypot(x1 - x0, y1 - y0, z1 - z0);
-    const { meshes } = checked(occ.ModelMesh(id, Math.max(size * 0.0005, 0.001), 0.25));
-    meshes.forEach((m, i) => (m.name = meshes.length > 1 ? `${req.name} ${i + 1}` : req.name));
-    const root = { name: req.name, meshes: meshes.map((_, i) => i), children: [] };
-    const model = buildModel({ success: true, root, meshes } as OcctResult, req.name, req.key, "part");
-    return { id: req.id, ok: true, model };
-  } finally {
-    for (const id of made) occ.ModelRelease(id);
-  }
+  if (await overtaken()) return { id, overtaken: true };
+  const starting = (key: string): void => self.postMessage({ id, starting: key } satisfies PartResponse);
+  const part = await builder.build(req.input, req.rollback, { starting, broken: req.broken, overtaken, regionsOf });
+  if (!part) return { id, overtaken: true };
+  const { states, solid } = part;
+  if (!solid) return { id, states, key: null };
+  if (want.what === "step") return { id, states, key: solid.key, step: checked(engine.ModelStep(solid.id)).step };
+  if (want.have === solid.key) return { id, states, key: solid.key };
+  if (await overtaken()) return { id, overtaken: true };
+
+  const [x0, y0, z0, x1, y1, z1] = solid.box;
+  const size = Math.hypot(x1 - x0, y1 - y0, z1 - z0);
+  starting(solid.key);
+  const { meshes } = checked(engine.ModelMesh(solid.id, Math.max(size * 0.0005, 0.001), 0.25));
+  meshes.forEach((m, i) => (m.name = meshes.length > 1 ? `${req.name} ${i + 1}` : req.name));
+  const root = { name: req.name, meshes: meshes.map((_, i) => i), children: [] };
+  return { id, states, key: solid.key, model: buildModel({ success: true, root, meshes } as OcctResult, req.name, `part:${solid.key}`, "part") };
 }
 
-self.onmessage = (ev: MessageEvent<BuildRequest>) => {
-  const { id } = ev.data;
-  build(ev.data).then(
-    (answer) => self.postMessage(answer, { transfer: "model" in answer ? modelArrays(answer.model).map((a) => a.buffer as ArrayBuffer) : [] }),
-    (err: Error) => self.postMessage({ id, ok: false, error: err?.message ?? String(err) } satisfies BuildResponse),
+let queue: Promise<void> = Promise.resolve();
+
+self.onmessage = (ev: MessageEvent<PartRequest>) => {
+  const req = ev.data;
+  if (req.want.what === "model") newest = req.id;
+  queue = queue.then(() =>
+    answer(req).then(
+      (r) => self.postMessage(r, { transfer: "model" in r && r.model ? modelArrays(r.model).map((a) => a.buffer as ArrayBuffer) : [] }),
+      (err: Error) => self.postMessage({ id: req.id, crashed: err?.message ?? String(err) } satisfies PartResponse),
+    ),
   );
 };

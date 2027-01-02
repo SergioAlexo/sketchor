@@ -1,44 +1,60 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { extrudeSpec, paramEnv, PARAMS_TABLE, profileRegions, solidByDefault, typedNumber, type ProfileRegion } from "@sketchor/core";
+import {
+  EXTRUDE_MESSAGES, FEATURE_MESSAGES, featureList, findRegion, lengthInput, MAX_DEPTH, MIN_DEPTH, newFeatureId, nextFeatureName, paramEnv, PARAMS_TABLE, profileRegions,
+  regionsInput, sketchShapes, solidByDefault, type FeatureRecord, type FeatureValue, type ProfileRegion, type RegionRef,
+} from "@sketchor/core";
 import { t } from "../i18n";
 import { coreText } from "../i18n/coreText";
-import { doc, getActiveSession, openModelIntoSession, selectableEntities, useApp } from "../state/store";
+import { bus, doc, useApp } from "../state/store";
 import { factorFromMm, formatArea } from "../units";
 import { useEscape } from "../useEscape";
-import { buildPart, partAsStep } from "./engine";
 import { useExtrudeUi } from "./extrudeUi";
+import { usePart } from "./partStore";
 
 /**
- * MD-03: the closed shapes of the drawing become a solid part, in a 3D tab of its own. A temporary window: once drawings
- * have a feature list (MD-04) regions are picked in the drawing itself and the part stays with it.
+ * Makes an Extrude feature of the drawing's closed shapes, or changes one. The regions are picked in a small picture of the
+ * drawing until the drawing and the part share one view (MD-04d).
  */
 export function ExtrudePanel() {
   const open = useExtrudeUi((s) => s.open);
-  return open ? <Panel onClose={() => useExtrudeUi.getState().setOpen(false)} /> : null;
+  const editing = useExtrudeUi((s) => s.editing);
+  return open ? <Panel editing={editing} onClose={() => useExtrudeUi.getState().setOpen(false)} /> : null;
 }
 
-/** The selected shapes if they enclose anything, else the whole drawing. */
-function findRegions(): ProfileRegion[] | null {
-  const all = selectableEntities();
-  const chosen = new Set(useApp.getState().selection);
-  if (chosen.size > 0) {
-    const some = profileRegions(all.filter((e) => chosen.has(e.id)));
-    if (some && some.length > 0) return some;
+/** Which regions are on to begin with: the feature's own; for a new one those the selected shapes enclose, else the usual ones. */
+function firstChoice(regions: readonly ProfileRegion[], feature: FeatureRecord | undefined): Set<number> {
+  const where = (wanted: (r: ProfileRegion) => boolean): Set<number> => new Set(regions.flatMap((r, i) => (wanted(r) ? [i] : [])));
+  const saved = feature?.inputs.regions;
+  if (Array.isArray(saved)) {
+    const found = new Set((saved as RegionRef[]).map((ref) => findRegion(regions, ref)));
+    return where((r) => found.has(r));
   }
-  return profileRegions(all);
+  const selected = new Set(useApp.getState().selection);
+  if (!feature && selected.size > 0) {
+    const enclosed = where((r) => r.loops[0].every((c) => selected.has(c.name) || selected.has(c.name.replace(/\.\d+$/, ""))));
+    if (enclosed.size > 0) return enclosed;
+  }
+  return where(solidByDefault);
+}
+
+/** A saved length as the user would type it: an expression as it was, a number in the display unit. */
+function lengthText(value: FeatureValue | undefined, factor: number): string {
+  if (typeof value === "object" && "expr" in value) return value.expr;
+  return typeof value === "number" ? String(Math.round(value * factor * 1e6) / 1e6) : "";
 }
 
 function pathOf(region: ProfileRegion): string {
   return [region.outline, ...region.holes].map((ring) => `M${ring.map((p) => `${p.x} ${-p.y}`).join("L")}Z`).join("");
 }
 
-function Panel({ onClose }: { onClose: () => void }) {
+function Panel({ editing, onClose }: { editing: string | null; onClose: () => void }) {
   const unit = useApp((s) => s.displayUnit);
-  const regions = useMemo(findRegions, []);
-  const [on, setOn] = useState<ReadonlySet<number>>(() => new Set((regions ?? []).flatMap((r, i) => (solidByDefault(r) ? [i] : []))));
-  const [depth, setDepth] = useState(unit === "in" ? "0.5" : unit === "mm" ? "10" : "1");
-  const [symmetric, setSymmetric] = useState(false);
-  const [flip, setFlip] = useState(false);
+  const feature = useMemo(() => featureList(doc).find((f) => f.name === editing), [editing]);
+  const regions = useMemo(() => profileRegions(sketchShapes(doc)), []);
+  const [on, setOn] = useState<ReadonlySet<number>>(() => firstChoice(regions ?? [], feature));
+  const [depth, setDepth] = useState(feature ? lengthText(feature.inputs.depth, factorFromMm(unit)) : unit === "in" ? "0.5" : unit === "mm" ? "10" : "1");
+  const [symmetric, setSymmetric] = useState(feature?.inputs.symmetric === true);
+  const [flip, setFlip] = useState(feature?.inputs.flip === true);
   const [error, setError] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
   useEscape(true, onClose);
@@ -66,20 +82,34 @@ function Panel({ onClose }: { onClose: () => void }) {
   };
 
   const create = (): void => {
-    const typed = typedNumber(depth, "length", paramEnv(doc.records(PARAMS_TABLE)), 1 / factorFromMm(unit));
+    const typed = lengthInput(depth, paramEnv(doc.records(PARAMS_TABLE)), 1 / factorFromMm(unit));
     if (!typed.ok) {
       setError(coreText(typed.error));
       return;
     }
-    const made = extrudeSpec((regions ?? []).filter((_, i) => on.has(i)), { depth: typed.value, symmetric, flip });
-    if ("error" in made) {
-      setError(coreText(made.error));
+    const size = Math.abs(typed.mm);
+    if (size < MIN_DEPTH || size > MAX_DEPTH || on.size === 0) {
+      setError(coreText(on.size === 0 ? EXTRUDE_MESSAGES.regions : EXTRUDE_MESSAGES.depth));
       return;
     }
-    // Becomes a file name, so it stays English like every other one.
-    const name = `${getActiveSession().name.replace(/\.[^.]+$/, "")} part`;
+    const chosen = regionsInput(regions!, regions!.filter((_, i) => on.has(i)));
     onClose();
-    openModelIntoSession(name, buildPart(made.specs, name), null, null, null, () => partAsStep(made.specs, name));
+    if (feature) {
+      bus.execute({ type: "update-feature", name: feature.name, changes: { inputs: { regions: chosen, depth: typed.value, symmetric: symmetric || null, flip: flip || null } } });
+      return;
+    }
+    // A new feature goes in above the rollback bar: it is made from the part as it is shown.
+    const rollback = usePart.getState().parts[useApp.getState().activeSessionId]?.rollback ?? null;
+    const index = featureList(doc).findIndex((f) => f.id === rollback);
+    // The name is saved in the file, so it is English like a layer's.
+    const made: FeatureRecord = {
+      name: nextFeatureName(doc, "Extrude"), id: newFeatureId(), order: 0, type: "extrude",
+      inputs: { regions: chosen, depth: typed.value, ...(symmetric ? { symmetric } : {}), ...(flip ? { flip } : {}) },
+    };
+    bus.execute({ type: "add-feature", feature: made, ...(index >= 0 ? { index } : {}) });
+    usePart.setState({ show3d: true });
+    // The 3D view has just taken half of the drawing's width: bring all of the drawing back into what is left.
+    if (featureList(doc).length === 1) requestAnimationFrame(() => requestAnimationFrame(() => useApp.getState().requestFit()));
   };
 
   const none = regions !== null && regions.length === 0;
@@ -100,7 +130,7 @@ function Panel({ onClose }: { onClose: () => void }) {
         }}
       >
         <div className="shortcuts-panel-head">
-          <h2>{t("extrude.title")}</h2>
+          <h2>{feature ? feature.name : t("extrude.title")}</h2>
           <button type="button" className="shortcuts-panel-close" onClick={onClose} aria-label={t("common.close")}>
             &#10005;
           </button>
@@ -108,7 +138,7 @@ function Panel({ onClose }: { onClose: () => void }) {
         <div className="shortcuts-panel-body">
           {view === null ? (
             <p className="extrude-note" data-testid="extrude-none">
-              {t(none ? "extrude.nothingClosed" : "extrude.tooLarge")}
+              {none ? t("extrude.nothingClosed") : coreText(FEATURE_MESSAGES.tooLarge)}
             </p>
           ) : (
             <>
@@ -156,7 +186,7 @@ function Panel({ onClose }: { onClose: () => void }) {
               )}
               <div className="extrude-actions">
                 <button type="submit" className="btn primary" data-testid="extrude-create">
-                  {t("extrude.create")}
+                  {feature ? t("common.save") : featureList(doc).length > 0 ? t("extrude.add") : t("extrude.create")}
                 </button>
               </div>
             </>

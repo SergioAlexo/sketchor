@@ -15,6 +15,8 @@ export function blockEditDocument(parent: SketchDocument, name: string): SketchD
   if (!def) return null;
   const tables: Record<string, TableRecord[]> = {};
   for (const t of parent.tableNames()) {
+    // The part is made from the drawing, not from a block's own shapes.
+    if (t === "features" || t === "sketches") continue;
     tables[t] = parent.records(t).filter((r) => !(t === "blocks" && r.name === name));
   }
   return SketchDocument.fromJSON({

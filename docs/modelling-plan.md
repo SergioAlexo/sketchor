@@ -192,9 +192,23 @@ leaves a working app:
 | Step | Gives |
 |---|---|
 | MD-04a | `.sketchor` in Open and Save, with today's drawings (built 2027-01-01) |
-| MD-04b | `sketches` / `features` tables, their commands, rebuild worker, feature list beside a 3D view of the drawing |
+| MD-04b | `sketches` / `features` tables, their commands, rebuild worker, feature list beside a 3D view of the drawing (built 2027-01-01) |
 | MD-04c | sketches on other planes, moving shapes between sketches |
 | MD-04d | the two views as layers, tool sets that follow the work |
+
+**As built in MD-04b.**
+
+- Until MD-04c there is one sketch: every model-space shape of the drawing, hidden and locked layers included, so that hiding a layer
+  does not change the part.
+- An input's expression is stored as `{ "expr": "h * 2" }`, so that a renamed variable is found in features of any type. An input
+  this build does not know makes the feature "not supported", as an unknown type does: building without it would give another part.
+- Chosen regions are stored by their curves and a point inside. A region is found again by the point if it still shares a curve with what was
+  chosen, else by the one best match of curves; else the feature fails and asks for a new choice.
+- A failed feature is left out and the rest is built; only an unsupported one stops the list.
+- The worker keeps the solid after each feature, by a key made of everything that went into it, so an edit builds from the changed
+  feature on, and undo and the rollback bar build nothing. An engine that stops is started again; a feature that stops it twice is marked as failed.
+- The 3D view keeps its camera through rebuilds and drops its selection: picked faces have no lasting names before section 1 is built.
+- Folders in the list are not built.
 
 ## 8. Feature script (MD-05)
 
@@ -211,7 +225,7 @@ Extrude one drawing into one part. No feature list, nothing saved with the drawi
 - Depth (numbers, units, variables), symmetric, flip.
 - The part opens as a 3D tab with everything the viewer can do, and can be saved as STEP.
 - The code that finds regions and names their curves (`packages/core/src/modelling/profile.ts`) is the final one, as are
-  the worker and the engine calls. The window and the separate tab are temporary: MD-04 replaces them.
+  the engine calls. The separate tab is gone since MD-04b; the window stays until regions are picked in the drawing itself (MD-04d).
 
 ## Not planned here
 

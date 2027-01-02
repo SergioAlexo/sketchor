@@ -118,8 +118,6 @@ export interface DocSession {
   modelSketches?: (() => void) | null;
   /** An Inventor assembly: asks for the folder with its parts and opens it again with that. */
   modelPickParts?: (() => void) | null;
-  /** MD-03: writes a part made in Sketchor as STEP; absent for opened files. */
-  modelStep?: (() => Promise<Uint8Array>) | null;
   /** B-04: set on a tab that edits a block definition of another tab (see {@link beginBlockEdit}). */
   blockEdit?: BlockEditSession;
   /** Files loaded into this tab so far: what was bound to it (the file a Save overwrites) belongs to one load only. */
@@ -280,7 +278,7 @@ export function importDxfText(text: string, replace = true): { count: number; wa
 /** {@link importDxfText} for an already-parsed file. */
 function importParsedDxf(result: DxfParseResult, replace: boolean): { count: number; warnings: string[] } {
   const { entities, warnings, report, insUnits, unitSource } = result;
-  applyImportedEntities(entities, replace, result.blocks, result.textStyles, { groups: result.groups, constraints: result.constraints, params: result.params, configurations: result.configurations, patterns: result.patterns, foreign: result.foreign, dimStyles: result.dimStyles, linetypes: result.linetypes as unknown as TableRecord[], layers: result.layers, layouts: result.layouts, paperEntities: result.paperEntities, ...(result.sheetSet ? { sheetSet: result.sheetSet } : {}), ...(result.annotation ? { annotation: result.annotation } : {}), ...(result.colorNames ? { colorNames: result.colorNames } : {}) });
+  applyImportedEntities(entities, replace, result.blocks, result.textStyles, { groups: result.groups, constraints: result.constraints, params: result.params, configurations: result.configurations, patterns: result.patterns, features: result.features, sketches: result.sketches, foreign: result.foreign, dimStyles: result.dimStyles, linetypes: result.linetypes as unknown as TableRecord[], layers: result.layers, layouts: result.layouts, paperEntities: result.paperEntities, ...(result.sheetSet ? { sheetSet: result.sheetSet } : {}), ...(result.annotation ? { annotation: result.annotation } : {}), ...(result.colorNames ? { colorNames: result.colorNames } : {}) });
   useApp.getState().setImportReport(report);
   useApp.getState().setFileWarnings(warnings.filter((w) => !w.startsWith("unsupported entity")));
   useApp.getState().setImportUnits({ code: insUnits, source: unitSource });
@@ -1452,9 +1450,9 @@ export function openIntoSession(name: string, load: () => void): void {
  * queued and can keep working elsewhere — reading a big STEP file can take a
  * while) and fills in when `loading` settles. Errors show in the tab too, with
  * `preview` (a picture saved in the file) when there is one. `sketches` puts a button for them on the model toolbar, and
- * `pickParts` offers to look for an assembly's parts elsewhere; `step` writes a part made here as STEP.
+ * `pickParts` offers to look for an assembly's parts elsewhere.
  */
-export function openModelIntoSession(name: string, loading: Promise<Model3D>, preview: string | null = null, sketches: (() => void) | null = null, pickParts: (() => void) | null = null, step: (() => Promise<Uint8Array>) | null = null): void {
+export function openModelIntoSession(name: string, loading: Promise<Model3D>, preview: string | null = null, sketches: (() => void) | null = null, pickParts: (() => void) | null = null): void {
   let target: DocSession | undefined;
   const started = performance.now();
   const report = (ok: boolean, parts?: number) =>
@@ -1474,7 +1472,6 @@ export function openModelIntoSession(name: string, loading: Promise<Model3D>, pr
     target.modelPreview = preview;
     target.modelSketches = sketches;
     target.modelPickParts = pickParts;
-    target.modelStep = step;
   });
   loading.then(
     (model) => {

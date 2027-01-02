@@ -304,3 +304,30 @@ describe("the file a save overwrites", () => {
     expect([notice()?.kind, getActiveSession().dirty, activeSaveTarget()?.name]).toEqual(["error", true, "plate.dxf"]);
   });
 });
+
+describe("a drawing with 3D features", () => {
+  const extrude = () => bus.execute({ type: "add-feature", feature: { name: "Extrude 1", id: "fx", order: 0, type: "extrude", inputs: { regions: "all", depth: 10 } } });
+
+  it("is saved as .sketchor unless it already has a file, and comes back with them", async () => {
+    newTab();
+    draw("a");
+    extrude();
+    const f = fakeFile("part.sketchor");
+    const ask = picker(f);
+    await saveCurrent();
+    expect(ask.mock.calls[0][0].suggestedName).toBe("drawing.sketchor");
+    expect(useApp.getState().fileWarnings).toEqual([]);
+    closeTab(getActiveSession().id);
+    await openFile(f);
+    expect(doc.records("features").map((r) => r.id)).toEqual(["fx"]);
+  });
+
+  it("says that a DXF leaves them out for other programs", async () => {
+    newTab();
+    draw("a");
+    extrude();
+    picker(fakeFile("part.dxf"));
+    await saveDrawing("dxf", undefined, "save-as");
+    expect(useApp.getState().fileWarnings.join()).toMatch(/3D features/);
+  });
+});

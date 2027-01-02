@@ -14,6 +14,8 @@ import { planDefineBlock, planDeleteBlock, planExplode, planRenameBlock, planUpd
 import type { AttributeDef, BlockDefinition } from "./blocks/types";
 import { planAddLayout, planDeleteLayout, planMoveToSpace, planRenameLayout, planReorderLayouts } from "./layouts/ops";
 import { withSpace, type LayoutRecord } from "./layouts/types";
+import type { FeatureRecord } from "./modelling/features";
+import { planAddFeature, planDeleteFeature, planReorderFeatures, planUpdateFeature, type FeatureChanges } from "./modelling/ops";
 import { followPatternParams, followPatternSources, patternsWithExpressions, patternSnapshot } from "./patternRecord";
 import { carryRigid, rigidSnapshot } from "./rigidCarry";
 import { followEquation } from "./equationCurve";
@@ -101,6 +103,13 @@ export type Command =
   | { type: "reorder-layouts"; names: string[] }
   /** L-01: move entities to a layout (`space` = its name) or back to model space (`null`), coordinates untouched. */
   | { type: "move-to-space"; ids: EntityId[]; space: string | null }
+  /** MD-04b: add a 3D feature at the end of the list, or at `index`. Refused when its name or id is taken. */
+  | { type: "add-feature"; feature: FeatureRecord; index?: number }
+  /** MD-04b: change some inputs of a feature (`null` removes one), or suppress it. */
+  | { type: "update-feature"; name: string; changes: FeatureChanges }
+  /** MD-04b: new order (features not named keep their relative order after). */
+  | { type: "reorder-features"; names: string[] }
+  | { type: "delete-feature"; name: string }
   | { type: "batch"; commands: Command[] };
 
 interface HistoryEntry {
@@ -504,6 +513,20 @@ export class CommandBus {
                 : command.type === "reorder-layouts"
                   ? planReorderLayouts(doc, command.names)
                   : planMoveToSpace(doc, command.ids, command.space);
+        return plan ? this.apply({ type: "batch", commands: plan }) : [];
+      }
+      case "add-feature":
+      case "update-feature":
+      case "reorder-features":
+      case "delete-feature": {
+        const plan =
+          command.type === "add-feature"
+            ? planAddFeature(doc, command.feature, command.index)
+            : command.type === "update-feature"
+              ? planUpdateFeature(doc, command.name, command.changes)
+              : command.type === "reorder-features"
+                ? planReorderFeatures(doc, command.names)
+                : planDeleteFeature(doc, command.name);
         return plan ? this.apply({ type: "batch", commands: plan }) : [];
       }
       case "batch": {

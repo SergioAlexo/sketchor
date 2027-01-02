@@ -599,7 +599,13 @@ Read `docs/modelling-plan.md` before touching it: saved files will depend on its
 regions whose curves are exact and named after the entity they lie on; those names become the face names (`f1/side/<entity>`), so never
 name anything by index or order. Regions that touch are extruded apart and joined (`separateNeighbours`). The engine is our addition to the vendored
 OpenCascade module (`native/occt-import-js-build/modeller/`), used only inside `modelling.worker.ts`; every call returns `error`
-instead of throwing, and every body must be released. The Extrude window and its separate tab are temporary until MD-04.
+instead of throwing, and every body must be released.
+
+**Features (MD-04b):** the `features` and `sketches` tables hold only inputs (`features.ts`, commands in `ops.ts`); the part is derived and never
+stored. `planPart` (pure, runs in the worker) turns them into extrusions, `solids.ts` `PartBuilder` builds them and keeps solids by key, `partStore.ts`
+(per tab) starts a rebuild when shapes, features or variables change. The rollback bar is view state: it must not make a file "changed". An input a
+feature type does not know must stop the build, so adding one means adding it to the allowed keys. A new message goes in `FEATURE_MESSAGES`. While
+`PartViewport` has the focus (`partHasKeys`), plain keys must not reach the drawing. Every save format but `.sketchor` warns (`lostIn`).
 
 ## Printing and autosave (`apps/web/src/print/`, `io/autosaveFolder.ts`)
 

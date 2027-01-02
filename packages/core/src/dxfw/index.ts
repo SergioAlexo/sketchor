@@ -431,6 +431,8 @@ export interface DxfWriteOptions2018 {
   params?: readonly TableRecord[];
   configurations?: readonly TableRecord[];
   patterns?: readonly TableRecord[];
+  features?: readonly TableRecord[];
+  sketches?: readonly TableRecord[];
   /**
    * L-07: the drawing's layouts with the entities drawn on each (paper-space coordinates, mm like everything else).
    * Each becomes a LAYOUT object, a `*Paper_Space` block and VIEWPORT entities; `entitiesIn` stays model space.
@@ -788,6 +790,8 @@ function entitiesToDxf2018Timed(entitiesIn: Entity[], options: DxfWriteOptions20
   if (options.params?.length) docData.params = [...options.params];
   if (options.configurations?.length) docData.configurations = [...options.configurations];
   if (options.patterns?.length) docData.patterns = [...options.patterns];
+  if (options.features?.length) docData.features = [...options.features];
+  if (options.sketches?.length) docData.sketches = [...options.sketches];
   if (Object.keys(blockExtras).length) docData.blocks = blockExtras;
   // L-07: the exact layout records (plot style, attributes...), each viewport's own fields in mm, and the sheet set.
   if (paperSheets.length) {

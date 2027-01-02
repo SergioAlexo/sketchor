@@ -100,6 +100,18 @@ export const TRACKED_BUTTONS: Record<string, string> = {
   "open-settings": "app.settings",
   "open-extrude": "edit.extrude",
   "extrude-create": "model.extrude",
+  "features-extrude": "edit.extrude",
+  "features-3d": "features.solidView",
+  "features-collapse": "features.panel",
+  "features-expand": "features.panel",
+  "feature-bar-end": "features.rollToEnd",
+  "feature-menu-edit": "features.edit",
+  "feature-menu-rename": "features.rename",
+  "feature-menu-suppress": "features.suppress",
+  "feature-menu-up": "features.move",
+  "feature-menu-down": "features.move",
+  "feature-menu-rollback": "features.rollBack",
+  "feature-menu-delete": "features.delete",
   "model-export-step": "model.exportStep",
   "settings-shortcuts": "app.shortcuts",
   "settings-touch": "app.touchMode",
@@ -345,7 +357,7 @@ export function installActionTracking(report: (id: string, source: ActionSource)
     if (id) report(id, "button");
   };
   const onKey = (e: KeyboardEvent) => {
-    const id = actionForKeydown(e, (e.target as HTMLElement | null)?.tagName ?? "", document.querySelector('[data-testid="model-viewport"]') ? "model" : "drawing");
+    const id = actionForKeydown(e, (e.target as HTMLElement | null)?.tagName ?? "", document.querySelector('[data-testid="model-viewport"]:not([data-keys="off"])') ? "model" : "drawing");
     if (id) report(id, "key");
   };
   document.addEventListener("click", onClick);

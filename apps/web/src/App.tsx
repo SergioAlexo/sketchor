@@ -37,6 +37,9 @@ import { SettingsPanel } from "./settings/SettingsPanel";
 import { DimStyleManager } from "./dimstyles/DimStyleManager";
 import { ExtrudePanel } from "./modelling/ExtrudePanel";
 import { useExtrudeUi } from "./modelling/extrudeUi";
+import { FeatureList } from "./modelling/FeatureList";
+import { PartPane } from "./modelling/PartPane";
+import { followParts, usePart } from "./modelling/partStore";
 import { TextStyleManager } from "./textstyles/TextStyleManager";
 import { MTextEditor } from "./mtext/MTextEditor";
 import { RebindPopover } from "./RebindPopover";
@@ -783,6 +786,12 @@ export function App() {
   // A STEP/IGES tab swaps the drawing canvas for the 3D viewer (see model3d/).
   const hatchTinted = useApp((s) => s.hatchTinted);
   const modelTab = isModelSession(activeSession);
+  // MD-04b: a drawing with 3D features has its part beside it.
+  useEffect(followParts, []);
+  const hasPart = usePart((s) => activeSessionId in s.parts) && !modelTab && !viewing;
+  const show3d = usePart((s) => s.show3d);
+  const part3d = hasPart && show3d;
+  const drawingShare = usePart((s) => 1 - s.share);
   // Attribute fields ({{filename}}) read the file name of the drawing being worked on (a block-editor tab uses its drawing's).
   const fileNameForFields = activeSession?.blockEdit ? getSessions().find((s) => s.id === activeSession.blockEdit?.parentId)?.name : activeSession?.name;
   useEffect(() => {
@@ -1585,13 +1594,15 @@ export function App() {
         <PluginPanels />
         <div className="center">
           {!viewing && <TabStrip />}
-          <main className="stage">
+          <main className={hasPart ? "stage with-part" : "stage"}>
             {modelTab && activeSession ? (
               <Suspense fallback={<div className="model-stage" />}>
                 <ModelViewport session={activeSession} />
               </Suspense>
             ) : (
               <>
+                {hasPart && <FeatureList />}
+                <div className="stage-pane" style={part3d ? { flexGrow: drawingShare } : undefined} onPointerDownCapture={() => part3d && usePart.setState({ focus: "drawing" })}>
                 <Viewport />
                 {viewing && <ViewerEmpty />}
                 {tool === "straighten" && <StraightenPanel />}
@@ -1602,6 +1613,8 @@ export function App() {
                 <AttEditDialog />
                 <BlockEditBar />
                 {tool === "text" && <TextPanel />}
+                </div>
+                {part3d && activeSession && <PartPane name={activeSession.name.replace(/\.[^.]+$/, "")} />}
               </>
             )}
           </main>
@@ -1736,7 +1749,7 @@ export function App() {
         )}
         <span data-testid="entity-count">{modelTab ? t("status.model") : t("status.entities", { count: doc.all().length })}</span>
         {/* The 3D viewer portals its measurement readout in here. */}
-        {modelTab && <span id="model-measure-slot" />}
+        {(modelTab || part3d) && <span id="model-measure-slot" />}
         {!modelTab && solve && (
           <span
             className={`solve-state ${solve.status}`}

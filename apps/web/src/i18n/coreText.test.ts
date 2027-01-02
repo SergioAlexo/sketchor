@@ -26,6 +26,7 @@ const MESSAGES: [file: string, ...sinks: string[]][] = [
   ["layouts/fromModel.ts", "warnings.push"],
   ["sketchtext.ts", "return"],
   ["sketchParams.ts"],
+  ["modelling/features.ts"],
   ["blocks/insertCode.ts", "return"],
   ["hatch/hatchCode.ts", "return"],
   ["hatch/pat.ts"],

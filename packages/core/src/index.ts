@@ -72,6 +72,8 @@ export * from "./mesh/index";
 export * from "./mcad/index";
 export * from "./sketchorFile";
 export * from "./modelling/extrude";
+export * from "./modelling/features";
+export * from "./modelling/ops";
 export * from "./modelling/stepName";
 export * from "./modelling/profile";
 export * from "./dxfw/index";

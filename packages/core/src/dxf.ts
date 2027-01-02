@@ -29,7 +29,7 @@ import { restoreImages } from "./dxfImages";
 import { canBeAnnotative } from "./annotative/annotative";
 import { newGroupId, type Group } from "./groups";
 import type { Constraint } from "./constraints";
-import type { TableRecord } from "./tables";
+import { sanitizeRecords, type TableRecord } from "./tables";
 import { dimensionFromRecord } from "./dimensions/dxfDim";
 import { adoptLeaderStyle, leaderExtras, leaderStyleName, leaderStylesFromDxf } from "./dimensions/dxfLeaderStyle";
 import { arrowKindOf } from "./dimensions/dxfVars";
@@ -747,6 +747,8 @@ export interface DxfParseResult {
   params: TableRecord[];
   configurations?: TableRecord[];
   patterns?: TableRecord[];
+  features?: TableRecord[];
+  sketches?: TableRecord[];
   /** X-09: unmodelled entities kept verbatim for re-save. */
   foreign: ForeignRecord[];
   /** X-04: the LAYER table as layer records (colour, on/off, locked, default linetype and lineweight); layers with only defaults are left out. */
@@ -1889,6 +1891,8 @@ function parseDxfTimed(text: string, options: DxfParseOptions = {}): DxfParseRes
     params: sketchor.data?.params ?? [],
     ...(sketchor.data?.configurations ? { configurations: sketchor.data.configurations } : {}),
     ...(sketchor.data?.patterns ? { patterns: sketchor.data.patterns } : {}),
+    ...(sketchor.data?.features ? { features: sanitizeRecords(sketchor.data.features) } : {}),
+    ...(sketchor.data?.sketches ? { sketches: sanitizeRecords(sketchor.data.sketches) } : {}),
     layouts: paper.layouts,
     // Each sheet has its own order.
     paperEntities: [...new Set(sanePaper.map((e) => spaceOf(e)))].flatMap((sheet) => sortByDrawOrderTable(sanePaper.filter((e) => spaceOf(e) === sheet), handleToId, sortents)),

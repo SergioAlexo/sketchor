@@ -289,11 +289,16 @@ elsewhere. Opening a file that's already open in a tab switches to that tab
 - **FreeCAD `.FCStd`** - the finished solids open as a 3D model with their names,
   colours, places and groups; the *Sketches* button opens the sketches, with
   constraints, in a 2D tab. A file with only sketches opens as a drawing.
-- **3D from 2D (first step)** - *Extrude* in the top bar (or `extrude` on the command
-  line) turns the closed shapes of a drawing into a solid part: choose the
-  shapes, give a depth, and the part opens in a 3D tab. Shapes inside shapes are
-  holes. Export it as STEP, 3MF or STL. The part does not yet follow later changes
-  of the drawing, and is not saved with it.
+- **3D from 2D** - *Extrude* in the top bar (or `extrude` on the command line)
+  turns the closed shapes of a drawing into a solid part: choose the shapes and
+  give a depth (a number, or a variable). Shapes inside shapes are holes. The part
+  shows in a 3D view beside the drawing and follows every change of it. A *Features*
+  list holds the extrudes: double-click one to change it; drag to reorder;
+  right-click to rename, suppress or delete; drag the blue bar up to look at an
+  earlier state. A feature that cannot be built says why, and the rest is still
+  built. All of it can be undone, and is saved in a `.sketchor` file. Export the
+  part as STEP, 3MF or STL. For now every extrude adds to the part, and all shapes
+  lie on one plane.
 - **2D from 3D** - select a flat face in a model tab and press *To 2D*: its
   outline (lines, arcs, circles at true size, at the origin) opens in a new
   2D tab, ready to save as DXF for the laser.

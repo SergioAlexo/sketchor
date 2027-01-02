@@ -4,7 +4,7 @@ import { migrateDashedEntity } from "./entities";
 import { drivingConstraints } from "./dimensions/driving";
 import type { Group, GroupId } from "./groups";
 import type { Constraint, ConstraintId } from "./constraints";
-import { DOCUMENT_VERSION, sanitizeRecords, type DocSettings, type DocumentJson, type TableRecord } from "./tables";
+import { DOCUMENT_VERSION, PLAIN_DOCUMENT_VERSION, sanitizeRecords, type DocSettings, type DocumentJson, type TableRecord } from "./tables";
 
 /**
  * The drawing document: a flat store of entities, a registry of groups
@@ -231,7 +231,7 @@ export class SketchDocument {
   /* ------------------------------ serialisation ------------------------------ */
 
   toJSON(): {
-    version: typeof DOCUMENT_VERSION;
+    version: number;
     entities: Entity[];
     groups: Group[];
     constraints: Constraint[];
@@ -241,7 +241,7 @@ export class SketchDocument {
     const tables: Record<string, TableRecord[]> = {};
     for (const name of this.tableNames()) tables[name] = this.records(name);
     return {
-      version: DOCUMENT_VERSION,
+      version: this.records("features").length > 0 || this.records("sketches").length > 1 ? DOCUMENT_VERSION : PLAIN_DOCUMENT_VERSION,
       entities: this.all(),
       groups: this.groups(),
       constraints: this.constraints(),
@@ -251,7 +251,7 @@ export class SketchDocument {
   }
 
   /**
-   * Reads any document version (1, 2 or 3, or none) and never throws on the
+   * Reads any document version (1 to 4, or none) and never throws on the
    * parts it can skip: a malformed record or an unknown table name is kept or
    * dropped, not fatal — a document from a newer build should still open.
    */

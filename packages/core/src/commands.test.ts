@@ -54,6 +54,7 @@ function fixture(withBlocks = false): { doc: SketchDocument; bus: CommandBus } {
   if (withBlocks) {
     addBlocks(doc);
     addLayouts(doc);
+    for (const [i, id] of ["fa", "fb"].entries()) doc._putRecord("features", { name: id.toUpperCase(), id, order: i + 1, type: "extrude", inputs: { regions: "all", depth: 10 } });
   }
   return { doc, bus: new CommandBus(doc) };
 }
@@ -151,6 +152,10 @@ const CASES: { name: string; command: Command }[] = [
   { name: "move-to-space (back to model)", command: { type: "move-to-space", ids: ["p1"], space: null } },
   { name: "set-settings", command: { type: "set-settings", patch: { insUnits: 1, ltscale: 2.5 } } },
   { name: "set-settings (remove a key)", command: { type: "set-settings", patch: { insUnits: null as unknown as undefined } } },
+  { name: "add-feature (in the middle)", command: { type: "add-feature", feature: { name: "FC", id: "fc", order: 0, type: "extrude", inputs: { regions: "all", depth: { expr: "w" } } }, index: 1 } },
+  { name: "update-feature", command: { type: "update-feature", name: "FA", changes: { inputs: { depth: 4, flip: true }, suppressed: true } } },
+  { name: "reorder-features", command: { type: "reorder-features", names: ["FB", "FA"] } },
+  { name: "delete-feature", command: { type: "delete-feature", name: "FA" } },
   {
     name: "batch",
     command: {

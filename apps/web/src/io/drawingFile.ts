@@ -1,6 +1,6 @@
 import { emitFileSaved } from "./savedFiles";
 import { androidSave, isAndroidApp, pickerAccept } from "../android/androidBridge";
-import { readSketchorFile, writeSketchorFile, foreignLossMessage, MM_PER_INSUNIT, type BlockDefinition, type LayerRecord, importPdf, fcstdContents, importFcstd, importKicad, type ForeignRecord, type TextStyle, decodeDxfBytes, sizeWarning, entitiesToDxf, entitiesToDxf2018, entitiesToEps, entitiesToEpsFile, entitiesToSvgDocument, flattenInserts, modelEntities, layoutList, layoutEntities, sheetSetAttributes, annotationViewOf, shownIn, withByLayerStyle } from "@sketchor/core";
+import { hasFeatures, readSketchorFile, writeSketchorFile, foreignLossMessage, MM_PER_INSUNIT, type BlockDefinition, type LayerRecord, importPdf, fcstdContents, importFcstd, importKicad, type ForeignRecord, type TextStyle, decodeDxfBytes, sizeWarning, entitiesToDxf, entitiesToDxf2018, entitiesToEps, entitiesToEpsFile, entitiesToSvgDocument, flattenInserts, modelEntities, layoutList, layoutEntities, sheetSetAttributes, annotationViewOf, shownIn, withByLayerStyle } from "@sketchor/core";
 import { dwgUnreadable, dwgToDxfText } from "../browser/dwgImport";
 import { isModelFile, isPreviewOnlyFile, loadModel, modelFormatOf } from "../model3d/stepImport";
 import { mcadPreviewUrl, openPreviewTab, pngUrl } from "./mcadPreview";
@@ -145,7 +145,7 @@ function serialize(format: SaveFormat): string | Uint8Array {
     // declared unit so the file's numbers represent real-world size.
     const insUnits = displayUnitToDxfCode(displayUnit);
     const scale = factorFromMm(displayUnit);
-    return r12 ? entitiesToDxf(entities, insUnits, scale, keepBlocks ? blocks : undefined, doc.records("layers") as LayerRecord[]) : entitiesToDxf2018(entities, { insUnits, scale, textStyles: doc.records("textStyles") as TextStyle[], dimStyles: doc.records("dimStyles"), ...(doc.settings.currentDimStyle ? { currentDimStyle: doc.settings.currentDimStyle } : {}), ...(keepBlocks ? { blocks } : {}), groups: doc.groups(), constraints: doc.constraints(), params: doc.records("params"), configurations: doc.records("configurations"), patterns: doc.records("patterns"), foreign: doc.records("foreign") as ForeignRecord[], layerRecords: doc.records("layers") as LayerRecord[], layouts: layoutList(doc).map((layout) => ({ layout, entities: layoutEntities(doc, layout.name) })), sheetSet: sheetSetAttributes(doc), ...(doc.settings.colorNames ? { colorNames: doc.settings.colorNames } : {}), annotation: { ...(doc.settings.annotationScale ? { scale: doc.settings.annotationScale } : {}), ...(doc.settings.annotationScales ? { scales: doc.settings.annotationScales } : {}), ...(doc.settings.annoAllVisible !== undefined ? { allVisible: doc.settings.annoAllVisible } : {}) } });
+    return r12 ? entitiesToDxf(entities, insUnits, scale, keepBlocks ? blocks : undefined, doc.records("layers") as LayerRecord[]) : entitiesToDxf2018(entities, { insUnits, scale, textStyles: doc.records("textStyles") as TextStyle[], dimStyles: doc.records("dimStyles"), ...(doc.settings.currentDimStyle ? { currentDimStyle: doc.settings.currentDimStyle } : {}), ...(keepBlocks ? { blocks } : {}), groups: doc.groups(), constraints: doc.constraints(), params: doc.records("params"), configurations: doc.records("configurations"), patterns: doc.records("patterns"), features: doc.records("features"), sketches: doc.records("sketches"), foreign: doc.records("foreign") as ForeignRecord[], layerRecords: doc.records("layers") as LayerRecord[], layouts: layoutList(doc).map((layout) => ({ layout, entities: layoutEntities(doc, layout.name) })), sheetSet: sheetSetAttributes(doc), ...(doc.settings.colorNames ? { colorNames: doc.settings.colorNames } : {}), annotation: { ...(doc.settings.annotationScale ? { scale: doc.settings.annotationScale } : {}), ...(doc.settings.annotationScales ? { scales: doc.settings.annotationScales } : {}), ...(doc.settings.annoAllVisible !== undefined ? { allVisible: doc.settings.annoAllVisible } : {}) } });
   }
   // True physical size: inches only when the tab works in inches/feet.
   const displayUnit = useApp.getState().displayUnit;
@@ -154,6 +154,12 @@ function serialize(format: SaveFormat): string | Uint8Array {
 
 /** The last {@link dxfLoss} message shown in each tab. */
 const lossShown = new Map<string, string>();
+
+/** What saving in this format leaves out, as sentences for the user: the 3D features (MD-04b), and what {@link dxfLoss} finds. */
+function lostIn(format: SaveFormat): string | null {
+  const features = format !== "sketchor" && !getActiveSession().blockEdit && hasFeatures(doc) ? t("notice.featuresLeftOut") : null;
+  return [features, dxfLoss(format)].filter(Boolean).join(" ") || null;
+}
 
 /** X-09: what a DXF save leaves out of the opened file (objects Sketchor only carries along), as a sentence for the user. */
 function dxfLoss(format: SaveFormat): string | null {
@@ -325,7 +331,7 @@ export async function saveDrawing(format: SaveFormat, suggestedName?: string, mo
   let lost: string | null;
   try {
     text = serialize(format);
-    lost = dxfLoss(format);
+    lost = lostIn(format);
   } catch (err) {
     failed(err, name, "none");
     return;
@@ -390,14 +396,17 @@ export async function saveDrawing(format: SaveFormat, suggestedName?: string, mo
   finish(name);
 }
 
-/** Plain "Save": overwrites the active tab's bound file in its own format, defaulting to DXF if it has none. */
+/** What a drawing without a file of its own is saved as: DXF, unless that would lose its 3D features. */
+const firstFormat = (): SaveFormat => (hasFeatures(doc) ? "sketchor" : "dxf");
+
+/** Plain "Save": overwrites the active tab's bound file in its own format, or asks for one in {@link firstFormat}. */
 export async function saveCurrent(): Promise<void> {
   const target = activeSaveTarget();
-  await saveDrawing(target?.format ?? "dxf", undefined, "save");
+  await saveDrawing(target?.format ?? firstFormat(), undefined, "save");
 }
 
 /** "Save As": always prompts, pre-filled with the current file's name, and rebinds the tab to the result. */
-export async function saveAs(format: SaveFormat = activeSaveTarget()?.format ?? "dxf"): Promise<void> {
+export async function saveAs(format: SaveFormat = activeSaveTarget()?.format ?? firstFormat()): Promise<void> {
   await saveDrawing(format, undefined, "save-as");
 }
 

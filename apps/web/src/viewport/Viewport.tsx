@@ -146,6 +146,7 @@ import { parseCommand, type AppCommandId } from "../tools/commandLine";
 import { COMMAND_LINE_ACTIONS } from "../metrics/actions";
 import { track } from "../metrics/metrics";
 import { useExtrudeUi } from "../modelling/extrudeUi";
+import { partHasKeys } from "../modelling/partStore";
 import { CommandBar, type CommandEcho } from "../tools/CommandBar";
 import { QuickEditBox } from "../tools/QuickEditBox";
 import { DimValueBox } from "../tools/DimValueBox";
@@ -1180,6 +1181,8 @@ export function Viewport() {
         if (e.key === "Escape") app.setMeasurement(null);
         return;
       }
+      // The 3D view beside the drawing was clicked last: plain keys are its own; undo, save and the like go on working.
+      if (partHasKeys() && !(e.ctrlKey || e.metaKey)) return;
       if (e.key === "F2" && quickEditRef.current) {
         e.preventDefault();
         document.querySelector<HTMLInputElement>('[data-testid="quick-edit"] input')?.focus();
