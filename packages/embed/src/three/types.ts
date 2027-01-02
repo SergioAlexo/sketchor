@@ -214,7 +214,8 @@ export interface OcctNode {
 export interface OcctMesh {
   name?: string;
   color?: [number, number, number];
-  brep_faces?: { first: number; last: number; color?: [number, number, number] | null }[];
+  /** `names`: what the faces of a part made here came from. */
+  brep_faces?: { first: number; last: number; color?: [number, number, number] | null; names?: string[] }[];
   attributes?: {
     position?: { array: ArrayLike<number> };
     normal?: { array: ArrayLike<number> };

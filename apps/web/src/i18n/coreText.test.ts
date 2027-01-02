@@ -3,9 +3,10 @@
  * sentence by its English wording. Rewording one in the core without updating its message silently brings English
  * back in every other language, so the core's sources are read here and each message is looked up.
  */
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { evaluateExpr, parseCode, parseLin } from "@sketchor/core";
+import { evaluateExpr, EXTRUDE_MESSAGES, FEATURE_MESSAGES, parseCode, parseLin, PLANE_MESSAGES } from "@sketchor/core";
 import { coreText } from "./coreText";
 import { CATALOGUES, useLocale } from "./index";
 import { parseThemeFileText } from "../theme/themeFileInstall";
@@ -77,6 +78,17 @@ describe("core messages with values", () => {
     expect(coreText("1 shape on hidden layers skipped")).toBe("пропущено 1 фігуру на прихованих шарах");
     expect(coreText('cos(q) at t = 0.5: Unknown parameter "q"')).toBe('cos(q) при t = 0.5: Невідомий параметр "q"');
     expect(coreText("Sketch: Division by zero")).toBe("Sketch: Ділення на нуль");
+  });
+
+  it("translates everything a feature can say, its script's own words included", () => {
+    const library = readFileSync(fileURLToPath(new URL("../../../../packages/core/src/modelling/library.ts", import.meta.url)), "utf8");
+    const said = [...library.matchAll(/fail "([^"]+)"/g)].map((m) => m[1]);
+    expect(said.length).toBeGreaterThan(2);
+    for (const locale of ["uk", "es"] as const) {
+      useLocale.setState({ locale });
+      const all = [...said, ...[EXTRUDE_MESSAGES, FEATURE_MESSAGES, PLANE_MESSAGES].flatMap((m) => Object.values(m).filter((v) => typeof v === "string"))];
+      expect(all.filter((m) => coreText(m) === m), locale).toEqual([]);
+    }
   });
 
   it("leaves unknown text and English alone", () => {

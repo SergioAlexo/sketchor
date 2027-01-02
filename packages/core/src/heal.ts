@@ -1,6 +1,6 @@
 import type { Entity, EntityId, LineEntity } from "./entities";
 import { newEntityId } from "./entities";
-import { spaceOf } from "./layouts/types";
+import { surfaceOf } from "./modelling/sketchOf";
 import { layerOf } from "./entities";
 import type { Point } from "./geometry";
 import { closestPointOnSegment, dist, distToSegment, reduceToHalfTurn } from "./geometry";
@@ -88,8 +88,8 @@ function lineEndpoints(doc: SketchDocument): EndpointRef[] {
   const out: EndpointRef[] = [];
   for (const e of doc.all()) {
     if (!isSegment(e)) continue;
-    out.push({ entityId: e.id, which: "a", point: e.a, layer: layerOf(e), space: spaceOf(e) });
-    out.push({ entityId: e.id, which: "b", point: e.b, layer: layerOf(e), space: spaceOf(e) });
+    out.push({ entityId: e.id, which: "a", point: e.a, layer: layerOf(e), space: surfaceOf(e) });
+    out.push({ entityId: e.id, which: "b", point: e.b, layer: layerOf(e), space: surfaceOf(e) });
   }
   return out;
 }
@@ -252,7 +252,7 @@ export function scanForIssues(doc: SketchDocument, opts: HealOptions): HealIssue
 
     let junction: { target: Entity; projected: Point } | null = null;
     for (const other of doc.all()) {
-      if (!isSegment(other) || other.id === p.entityId || spaceOf(other) !== p.space) continue;
+      if (!isSegment(other) || other.id === p.entityId || surfaceOf(other) !== p.space) continue;
       if (!opts.crossLayer && layerOf(other) !== p.layer) continue;
       const cp = closestPointOnSegment(p.point, other.a, other.b);
       // Close to one of the segment's own ends -> that's an endpoint case, not an interior T-junction.

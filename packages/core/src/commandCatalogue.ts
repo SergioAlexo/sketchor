@@ -37,8 +37,13 @@ export const COMMAND_DESCRIPTIONS: Record<Command["type"], string> = {
   "move-to-space": "Move entities between model space and a layout.",
   "add-feature": "Add a 3D `feature` ({name, id, order, type: \"extrude\", inputs: {regions: \"all\", depth: mm or {expr}, symmetric, flip}}).",
   "update-feature": "Change inputs of the 3D feature `name` (`changes.inputs`), or suppress it (`changes.suppressed`).",
-  "reorder-features": "Change the order of the 3D features.",
+  "reorder-features": "Change the order of the sketches and 3D features (`ids`). Nothing may stand above what it is made from.",
   "delete-feature": "Delete a 3D feature.",
+  "add-sketch": "Add an empty `sketch` ({name, id, order, plane: {on: \"xy\" | \"xz\" | \"yz\", offset, tiltX, tiltY}}).",
+  "update-sketch": "Put the sketch `name` on another plane (`changes.plane`), or hide it (`changes.hidden`).",
+  "delete-sketch": "Delete a sketch and everything drawn in it.",
+  "move-to-sketch": "Move shapes to the sketch with the id `sketch`, keeping their coordinates.",
+  "merge-sketches": "Move all of the sketch `from` into `into` (same plane only).",
   batch: "Run `commands` as one undo step.",
 };
 
@@ -101,8 +106,13 @@ const COMMAND_FIELDS: Record<Command["type"], Record<string, Schema>> = {
   "move-to-space": { ids, space: { type: "string", nullable: true } },
   "add-feature": { feature: obj, "index?": num },
   "update-feature": { name: str, changes: obj },
-  "reorder-features": { names: ids },
+  "reorder-features": { ids },
   "delete-feature": { name: str },
+  "add-sketch": { sketch: obj, "index?": num },
+  "update-sketch": { name: str, changes: obj },
+  "delete-sketch": { name: str },
+  "move-to-sketch": { ids, sketch: str },
+  "merge-sketches": { from: str, into: str },
   batch: { commands: { type: "array", items: obj } },
 };
 

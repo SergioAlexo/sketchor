@@ -94,6 +94,18 @@ describe("sketchor CLI", () => {
     }
   });
 
+  it("says which sketch it wrote when a format holds only one", async () => {
+    await script(
+      { type: "add-entity", entity: line },
+      { type: "add-sketch", sketch: { name: "Side", id: "s2", order: 0, plane: { on: "xz" } } },
+      { type: "add-entity", entity: { ...line, id: "l2", sketch: "s2" } },
+    );
+    const r = await cli("run", "s.json", "--out", "two.dxf");
+    expect([r.code, r.err]).toEqual([0, expect.stringContaining("only Sketch 1 was written")]);
+    expect(parseDxf(await readFile(join(dir, "two.dxf"), "utf8")).entities).toHaveLength(1);
+    expect((await cli("run", "s.json", "--out", "two.sketchor")).err).toBe("");
+  });
+
   it("fails cleanly on a missing file, an unreadable type and an unknown option", async () => {
     expect((await cli("inspect", "nope.dxf")).code).toBe(1);
     await writeFile(join(dir, "x.zzz"), "hello");

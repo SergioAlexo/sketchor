@@ -4,7 +4,7 @@ import { newEntityId, type DimensionEntity, type Entity, type EntityId, type MTe
 import type { Point } from "../geometry";
 import { distToSegment } from "../geometry";
 import { kindBounds, kindSnaps, kindTessellate } from "../kinds/registry";
-import { spaceOf } from "../layouts/types";
+import { carrySurface, surfaceOf } from "../modelling/sketchOf";
 import { refAtPoint } from "./build";
 import { formatNumber } from "./format";
 import { fieldUnitFor } from "./objectFields";
@@ -135,7 +135,7 @@ export function convertHandMadeDimensions(doc: SketchDocument, ids: readonly Ent
   const factors = [...new Set([style.lengthFactor, 1, 1 / MM[fieldUnitFor(doc.settings.insUnits)]])];
   /** Entities that cannot be part of a hand-made dimension: what gets measured. */
   const others = doc.all().filter((e) => e.type !== "text" && e.type !== "mtext" && e.type !== "dimension");
-  const corners = others.flatMap((e) => kindSnaps(e).flatMap((s) => (s.kind === "endpoint" || s.kind === "center" ? [{ id: e.id, space: spaceOf(e), point: s.point, corner: s.kind === "endpoint" }] : [])));
+  const corners = others.flatMap((e) => kindSnaps(e).flatMap((s) => (s.kind === "endpoint" || s.kind === "center" ? [{ id: e.id, space: surfaceOf(e), point: s.point, corner: s.kind === "endpoint" }] : [])));
   const touches = (p: Point, except: (id: EntityId) => boolean): boolean => corners.some((c) => c.corner && !except(c.id) && dist(c.point, p) <= 1e-6);
 
   const analyse = (label: Label): Found | null => {
@@ -143,7 +143,7 @@ export function convertHandMadeDimensions(doc: SketchDocument, ids: readonly Ent
     const centre = centreOf(label);
     if (!centre || !(h > 0)) return null;
     const near = segs
-      .filter((s) => spaceOf(s.e) === spaceOf(label) && distToSegment(centre, s.a, s.b) <= NEAR * h)
+      .filter((s) => surfaceOf(s.e) === surfaceOf(label) && distToSegment(centre, s.a, s.b) <= NEAR * h)
       .sort((p, q) => distToSegment(centre, p.a, p.b) - distToSegment(centre, q.a, q.b));
     const found: Found[] = [];
     for (const line of near) {
@@ -154,7 +154,7 @@ export function convertHandMadeDimensions(doc: SketchDocument, ids: readonly Ent
       const parts: EntityId[] = [label.id, line.id];
       for (const end of [line.a, line.b]) {
         const ext = extensionAt(end, u, line, h);
-        const mark = marks.filter((m) => m.id !== line.id && !ext?.ids.includes(m.id) && spaceOf(m) === spaceOf(label) && isMark(m, end, h));
+        const mark = marks.filter((m) => m.id !== line.id && !ext?.ids.includes(m.id) && surfaceOf(m) === surfaceOf(label) && isMark(m, end, h));
         // Lines meeting in a plain corner are an outline, not a dimension.
         if (mark.length === 0 && !(ext && ext.past > 0.05 * h)) break;
         parts.push(...(ext?.ids ?? []), ...mark.map((m) => m.id));
@@ -183,7 +183,7 @@ export function convertHandMadeDimensions(doc: SketchDocument, ids: readonly Ent
       let measured = far;
       let best = Infinity;
       for (const c of corners) {
-        if (c.id === line.id || twin(c.id) || c.space !== spaceOf(line.e)) continue;
+        if (c.id === line.id || twin(c.id) || c.space !== surfaceOf(line.e)) continue;
         const d = sub(c.point, far);
         const along = dot(d, away);
         if (along < -1e-6 || along > GAP * h || Math.abs(cross(d, away)) > 1e-4 || along >= best) continue;
@@ -252,7 +252,7 @@ function build(f: Found, rest: Entity[], style: DimStyle, styleName: string | un
   const upright = Math.abs(d.x) <= 1e-6 * line.length;
   const aligned = !flat && !upright && Math.abs(cross(d, m)) <= 1e-6 * line.length * Math.hypot(m.x, m.y);
   const at = { x: (line.a.x + line.b.x) / 2, y: (line.a.y + line.b.y) / 2 };
-  const refs = [...f.points.map((p) => refAtPoint(rest.filter((e) => spaceOf(e) === spaceOf(line.e)), p)), null];
+  const refs = [...f.points.map((p) => refAtPoint(rest.filter((e) => surfaceOf(e) === surfaceOf(line.e)), p)), null];
 
   // Everything the text said stays: its size, decimals, unit and the words around the number.
   const overrides: Partial<DimStyle> = {};
@@ -273,7 +273,6 @@ function build(f: Found, rest: Entity[], style: DimStyle, styleName: string | un
   }
   const words = reading.before.trim() !== "" || reading.after.trim() !== "";
   const layer = line.e.layer ?? label.layer;
-  const space = spaceOf(line.e);
   const dim: DimensionEntity = {
     id: newEntityId(),
     type: "dimension",
@@ -287,7 +286,7 @@ function build(f: Found, rest: Entity[], style: DimStyle, styleName: string | un
     ...(Object.keys(overrides).length ? { overrides } : {}),
     ...(layer && layer !== "0" ? { layer } : {}),
     ...(line.e.color ? { color: line.e.color } : {}),
-    ...(space ? { space } : {}),
+    ...carrySurface(line.e),
   };
   // Text that was moved off its usual place (to clear something) stays where it was put.
   const was = centreOf(label);

@@ -7,7 +7,7 @@ import { alignOffset, textStyleOf } from "./textStyle";
 import type { Command } from "./commands";
 import type { SketchDocument } from "./document";
 import { explodeMText } from "./mtext/explode";
-import { spaceOf } from "./layouts/types";
+import { carrySurface } from "./modelling/sketchOf";
 import { ttfFontFor, ttfTextOutlines, type TtfFont } from "./ttf";
 import { shxFontFor, shxTextStrokes, type ShxFont } from "./shx";
 
@@ -167,8 +167,7 @@ export function explodeTextCommands(doc: SketchDocument, ids: readonly string[])
     }
     exploded++;
     gone.push(id);
-    const space = spaceOf(e);
-    for (const p of [...parts, ...others.map((o) => ({ ...o, id: newEntityId() }))]) out.push({ type: "add-entity", entity: space ? ({ ...p, space } as Entity) : p });
+    for (const p of [...parts, ...others.map((o) => ({ ...o, id: newEntityId() }))]) out.push({ type: "add-entity", entity: { ...p, ...carrySurface(e) } as Entity });
   }
   if (gone.length === 0) return { command: null, exploded, skipped };
   return { command: { type: "batch", commands: [{ type: "delete-entities", ids: gone }, ...out] }, exploded, skipped };

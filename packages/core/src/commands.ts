@@ -14,8 +14,12 @@ import { planDefineBlock, planDeleteBlock, planExplode, planRenameBlock, planUpd
 import type { AttributeDef, BlockDefinition } from "./blocks/types";
 import { planAddLayout, planDeleteLayout, planMoveToSpace, planRenameLayout, planReorderLayouts } from "./layouts/ops";
 import { withSpace, type LayoutRecord } from "./layouts/types";
-import type { FeatureRecord } from "./modelling/features";
-import { planAddFeature, planDeleteFeature, planReorderFeatures, planUpdateFeature, type FeatureChanges } from "./modelling/ops";
+import type { FeatureRecord, SketchRecord } from "./modelling/features";
+import {
+  planAddFeature, planAddSketch, planDeleteFeature, planDeleteSketch, planMergeSketches, planMoveToSketch, planReorderFeatures, planUpdateFeature, planUpdateSketch,
+  type FeatureChanges, type SketchChanges,
+} from "./modelling/ops";
+import { FIRST_SKETCH_ID, openSketchOf, withSketch } from "./modelling/sketchOf";
 import { followPatternParams, followPatternSources, patternsWithExpressions, patternSnapshot } from "./patternRecord";
 import { carryRigid, rigidSnapshot } from "./rigidCarry";
 import { followEquation } from "./equationCurve";
@@ -103,13 +107,23 @@ export type Command =
   | { type: "reorder-layouts"; names: string[] }
   /** L-01: move entities to a layout (`space` = its name) or back to model space (`null`), coordinates untouched. */
   | { type: "move-to-space"; ids: EntityId[]; space: string | null }
-  /** MD-04b: add a 3D feature at the end of the list, or at `index`. Refused when its name or id is taken. */
+  /** MD-04b: add a 3D feature at the end of the list, or at `index` (sketches count). Refused when its name or id is taken. */
   | { type: "add-feature"; feature: FeatureRecord; index?: number }
   /** MD-04b: change some inputs of a feature (`null` removes one), or suppress it. */
   | { type: "update-feature"; name: string; changes: FeatureChanges }
-  /** MD-04b: new order (features not named keep their relative order after). */
-  | { type: "reorder-features"; names: string[] }
+  /** MD-04c: new order of sketches and features by `id` (the rest keep their relative order after). Refused when something would stand above what it is made from. */
+  | { type: "reorder-features"; ids: string[] }
   | { type: "delete-feature"; name: string }
+  /** MD-04c: add an empty sketch on a plane, at the end of the list or at `index`. */
+  | { type: "add-sketch"; sketch: SketchRecord; index?: number }
+  /** MD-04c: put a sketch on another plane (`null` = XY), or hide it. Its shapes keep their coordinates on the plane. */
+  | { type: "update-sketch"; name: string; changes: SketchChanges }
+  /** MD-04c: remove a sketch and everything drawn in it. Refused for the only one. */
+  | { type: "delete-sketch"; name: string }
+  /** MD-04c: move shapes to the sketch with the id `sketch`, coordinates untouched. Constraints and dimensions to shapes that stay are removed. */
+  | { type: "move-to-sketch"; ids: EntityId[]; sketch: string }
+  /** MD-04c: move all of one sketch into another on the same plane, and remove it. */
+  | { type: "merge-sketches"; from: string; into: string }
   | { type: "batch"; commands: Command[] };
 
 interface HistoryEntry {
@@ -121,6 +135,17 @@ interface HistoryEntry {
 function stampSpace(command: Command, space: string): Command {
   if (command.type === "add-entity") return (command.entity as { space?: string }).space === undefined ? { ...command, entity: withSpace(command.entity, space) } : command;
   if (command.type === "batch") return { ...command, commands: command.commands.map((c) => stampSpace(c, space)) };
+  return command;
+}
+
+/** Puts new model shapes that name no sketch into `sketch`; those going onto a sheet have none (a viewport there keeps the one it shows). */
+function stampSketch(command: Command, sketch: string): Command {
+  if (command.type === "add-entity") {
+    const { entity } = command;
+    const { space, sketch: own } = entity as { space?: string; sketch?: string };
+    return own !== undefined || (space && entity.type !== "viewport") ? command : { ...command, entity: withSketch(entity, sketch) };
+  }
+  if (command.type === "batch") return { ...command, commands: command.commands.map((c) => stampSketch(c, sketch)) };
   return command;
 }
 
@@ -176,6 +201,8 @@ export class CommandBus {
   execute(command: Command): void {
     if (this.locked) return this.onBlocked?.();
     if (this.activeSpace) command = stampSpace(command, this.activeSpace);
+    const sketch = openSketchOf(this.doc);
+    if (sketch !== FIRST_SKETCH_ID) command = stampSketch(command, sketch);
     setActiveBlocks(this.doc);
     setActiveDimHost(this.doc);
     setActiveLinetypes(this.doc);
@@ -518,15 +545,30 @@ export class CommandBus {
       case "add-feature":
       case "update-feature":
       case "reorder-features":
-      case "delete-feature": {
+      case "delete-feature":
+      case "add-sketch":
+      case "update-sketch":
+      case "delete-sketch":
+      case "move-to-sketch":
+      case "merge-sketches": {
         const plan =
           command.type === "add-feature"
             ? planAddFeature(doc, command.feature, command.index)
             : command.type === "update-feature"
               ? planUpdateFeature(doc, command.name, command.changes)
               : command.type === "reorder-features"
-                ? planReorderFeatures(doc, command.names)
-                : planDeleteFeature(doc, command.name);
+                ? planReorderFeatures(doc, command.ids)
+                : command.type === "delete-feature"
+                  ? planDeleteFeature(doc, command.name)
+                  : command.type === "add-sketch"
+                    ? planAddSketch(doc, command.sketch, command.index)
+                    : command.type === "update-sketch"
+                      ? planUpdateSketch(doc, command.name, command.changes)
+                      : command.type === "delete-sketch"
+                        ? planDeleteSketch(doc, command.name)
+                        : command.type === "move-to-sketch"
+                          ? planMoveToSketch(doc, command.ids, command.sketch)
+                          : planMergeSketches(doc, command.from, command.into);
         return plan ? this.apply({ type: "batch", commands: plan }) : [];
       }
       case "batch": {

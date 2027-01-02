@@ -116,6 +116,18 @@ export function targetDepth(p: Pose, at: THREE.Vector3, flat: boolean): Pose {
   return { ...p, target: p.target.clone().addScaledVector(back, shift), dist };
 }
 
+/** Looks straight down a plane's normal, with its x to the right: `target` in the middle and `unit` of it to a pixel. */
+export function squareTo(x: Vec, normal: Vec, target: Vec, unit: number, height: number): Pose {
+  const [right, back] = [new THREE.Vector3(...x), new THREE.Vector3(...normal)];
+  const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, back.clone().cross(right), back));
+  return { target: new THREE.Vector3(...target), q, dist: (unit * Math.max(1, height)) / (2 * TAN) };
+}
+
+/** Part way from one pose to another, for a turn that also moves and zooms. */
+export function poseBetween(a: Pose, b: Pose, k: number): Pose {
+  return { target: a.target.clone().lerp(b.target, k), q: between(a.q, b.q, k), dist: a.dist * (b.dist / a.dist) ** k };
+}
+
 /** Sees all of `ball`, keeping the orientation. */
 export function fit(q: THREE.Quaternion, ball: Ball, aspect: number): Pose {
   const half = Math.min(Math.atan(TAN), Math.atan(TAN * aspect));

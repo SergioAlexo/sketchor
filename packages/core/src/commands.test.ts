@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { CommandBus, type Command } from "./commands";
 import { SketchDocument } from "./document";
-import type { CircleEntity, LineEntity, PolylineEntity } from "./entities";
+import type { CircleEntity, Entity, LineEntity, PolylineEntity } from "./entities";
 import type { Constraint } from "./constraints";
 import { newLayout, paperSpec } from "./layouts/types";
 
@@ -55,6 +55,9 @@ function fixture(withBlocks = false): { doc: SketchDocument; bus: CommandBus } {
     addBlocks(doc);
     addLayouts(doc);
     for (const [i, id] of ["fa", "fb"].entries()) doc._putRecord("features", { name: id.toUpperCase(), id, order: i + 1, type: "extrude", inputs: { regions: "all", depth: 10 } });
+    doc._putRecord("sketches", { name: "Sketch 1", id: "s1", order: 0 });
+    doc._putRecord("sketches", { name: "SA", id: "sa", order: 0.5, plane: { on: "xy", offset: 0 } });
+    doc._put({ ...circle("e4"), sketch: "sa" } as Entity);
   }
   return { doc, bus: new CommandBus(doc) };
 }
@@ -154,8 +157,13 @@ const CASES: { name: string; command: Command }[] = [
   { name: "set-settings (remove a key)", command: { type: "set-settings", patch: { insUnits: null as unknown as undefined } } },
   { name: "add-feature (in the middle)", command: { type: "add-feature", feature: { name: "FC", id: "fc", order: 0, type: "extrude", inputs: { regions: "all", depth: { expr: "w" } } }, index: 1 } },
   { name: "update-feature", command: { type: "update-feature", name: "FA", changes: { inputs: { depth: 4, flip: true }, suppressed: true } } },
-  { name: "reorder-features", command: { type: "reorder-features", names: ["FB", "FA"] } },
+  { name: "reorder-features", command: { type: "reorder-features", ids: ["s1", "sa", "fb", "fa"] } },
   { name: "delete-feature", command: { type: "delete-feature", name: "FA" } },
+  { name: "add-sketch (on a plane)", command: { type: "add-sketch", sketch: { name: "SB", id: "sb", order: 0, plane: { on: "xz", offset: 5 } }, index: 1 } },
+  { name: "update-sketch", command: { type: "update-sketch", name: "SA", changes: { plane: null, hidden: true } } },
+  { name: "delete-sketch", command: { type: "delete-sketch", name: "SA" } },
+  { name: "move-to-sketch", command: { type: "move-to-sketch", ids: ["e1", "e2"], sketch: "sa" } },
+  { name: "merge-sketches", command: { type: "merge-sketches", from: "SA", into: "Sketch 1" } },
   {
     name: "batch",
     command: {

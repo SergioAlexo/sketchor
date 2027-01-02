@@ -3,7 +3,7 @@ import { inDrawOrder } from "../drawOrder";
 import type { Entity } from "../entities";
 import { layerOf } from "../entities";
 import { shownIn, type AnnotationView } from "../annotative/annotative";
-import { spaceOf } from "../layouts/types";
+import { isSheet, surfaceOf } from "../modelling/sketchOf";
 import { resolveColor, resolveLinetype } from "../layerTable";
 import { effectiveLtscale } from "../linetypes";
 import { activeBlocks } from "../blocks/context";
@@ -14,7 +14,7 @@ import { kindBounds } from "../kinds/registry";
 import { isPlainStroke, plainStrokeBounds } from "./strokeBatch";
 
 /**
- * What one space of a document draws, back to front, with everything a frame needs that only a change of the
+ * What one surface of a document (a sketch or a sheet, see `surfaceOf`) draws, back to front, with everything a frame needs that only a change of the
  * document can change. Pan and zoom run through these arrays instead of asking the document again per entity.
  */
 export interface DisplayList {
@@ -54,10 +54,10 @@ function nextDisplayList(doc: SketchDocument, space: string | null, anno: Annota
   const look = `${doc.tablesRevision}|${fieldRevision()}|${activeBlocks() === doc}|${annoKey(anno)}`;
   const old = before?.list;
   const sameLook = before?.look === look;
-  const all = inDrawOrder(doc.all().filter((x) => (spaceOf(x) ?? null) === space));
+  const all = inDrawOrder(doc.all().filter((x) => (surfaceOf(x) ?? null) === space));
   const drawing = doc.settings.ltscale ?? 1;
   // An edit leaves the list before and after it alone. Sheets are asked entity by entity, for their title blocks.
-  if (old && sameLook && space === null) {
+  if (old && sameLook && !isSheet(space)) {
     const n = all.length, m = old.source.length;
     let head = 0, tail = 0;
     while (head < n && head < m && all[head] === old.source[head]) head++;
@@ -120,7 +120,7 @@ function describe(doc: SketchDocument, space: string | null, anno: AnnotationVie
     linetype.push(kept ? old!.linetype[j] : resolveLinetype(doc, e));
     ltscale[i] = effectiveLtscale(drawing, s);
     // A block instance on a sheet can change without the document's tables changing (its title block's fields).
-    const same = j >= 0 && s === old!.shown[j] && (s.type !== "insert" || (sameLook && space === null));
+    const same = j >= 0 && s === old!.shown[j] && (s.type !== "insert" || (sameLook && !isSheet(space)));
     strokes.push(same ? old!.strokes[j] : strokesOf(s));
     if (same) {
       for (let c = 0; c < 4; c++) bounds[i * 4 + c] = old!.bounds[j * 4 + c];
@@ -135,7 +135,7 @@ function describe(doc: SketchDocument, space: string | null, anno: AnnotationVie
 const annoKey = (anno: AnnotationView | null): string => (anno ? `${anno.scale}|${anno.allVisible}` : "");
 
 const cache = new WeakMap<SketchDocument, (Built & { key: string; space: string | null })[]>();
-/** Model space and the layout beside it, so switching between the two does not rebuild. */
+/** The sketch in front and the surface beside it, so switching between the two does not rebuild. */
 const KEPT = 2;
 
 function strokesOf(e: Entity): readonly Entity[] | null {

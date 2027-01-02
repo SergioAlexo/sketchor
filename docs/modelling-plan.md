@@ -40,14 +40,14 @@ when it was picked).
 The hint only ever chooses between faces of the right origin. It never finds a face by position alone: that is how a hole
 silently moves to another wall.
 
-**Proposed: edges and vertices.** An edge is named by the two faces it separates, a vertex by the faces that meet in it. That
+**Proposed: edges; built: vertices (MD-06, an extrude may end at a corner).** An edge is named by the two faces it separates, a vertex by the faces that meet in it. That
 needs nothing new in the engine. Two edges between the same two faces are told apart by the hint. Needed first by
 fillet (MD-06).
 
 **Sketch entities must keep their ids.** An origin is only as steady as the id in it, so:
 
 - Editing, moving and constraining a shape already keeps its id.
-- Trim, split, fillet and "join" replace shapes today and give new ids. **Proposed rule for MD-04:** the largest remaining
+- Trim, split, fillet and "join" replace shapes today and give new ids. **Proposed, not built:** the largest remaining
   piece keeps the id. Until then, trimming a line that a face reference depends on makes that reference fail, visibly.
 - Moving a shape to another sketch keeps its id, so what was built from it follows. This is what the notes ask for.
 
@@ -83,7 +83,7 @@ interface FeatureRecord extends TableRecord {
   rebuild follows.
 - Variables are used by inputs as expressions, so the table registers a rewriter in `paramRename.ts`.
 - The assistant gets features the same way as shapes: by commands, shown as a proposal. The sketch text grows a `feature` block
-  in MD-05, not before.
+  later; the command line program and the assistant do not see features yet.
 
 ## 3. The `.sketchor` file
 
@@ -129,7 +129,7 @@ is a safety net, not the promise.
 
 **Planes.** A plane is an origin, an x direction and a normal. A sketch's plane is either one of the three main planes, one of
 those with an offset and turns, or a face reference (section 1) and then follows the face. The x direction of a sketch on a face
-is the projection of the model's X (of Y, if the face looks along X), *not* the longest edge: the longest edge changes when the
+is the model's X laid on the plane when the face looks mostly up or down; on walls it runs level, so that y points up. It is *not* the longest edge: the longest edge changes when the
 part is edited, and the sketch would spin.
 
 ## 5. Rebuild speed
@@ -177,7 +177,7 @@ is being dragged the preview should therefore use coarse triangles or only the c
 
 ## 7. One workspace (MD-04)
 
-**Proposed.**
+**Built**, except the single selection store: entities and picked faces still have a store each.
 
 - One component owns the window; `Viewport` (flat canvas) and `ModelViewport` (three.js) become its two layers instead of
   alternatives. With a sketch open, the 2D canvas lies over the 3D view, which is turned square to the sketch and faded. Zoom and
@@ -193,13 +193,12 @@ leaves a working app:
 |---|---|
 | MD-04a | `.sketchor` in Open and Save, with today's drawings (built 2027-01-01) |
 | MD-04b | `sketches` / `features` tables, their commands, rebuild worker, feature list beside a 3D view of the drawing (built 2027-01-01) |
-| MD-04c | sketches on other planes, moving shapes between sketches |
-| MD-04d | the two views as layers, tool sets that follow the work |
+| MD-04c | sketches on other planes, moving shapes between sketches (built 2027-01-01) |
+| MD-04d | the two views as layers, tool sets that follow the work (built 2027-01-01) |
 
 **As built in MD-04b.**
 
-- Until MD-04c there is one sketch: every model-space shape of the drawing, hidden and locked layers included, so that hiding a layer
-  does not change the part.
+- A sketch is every model-space shape that names it, hidden and locked layers included, so that hiding a layer does not change the part.
 - An input's expression is stored as `{ "expr": "h * 2" }`, so that a renamed variable is found in features of any type. An input
   this build does not know makes the feature "not supported", as an unknown type does: building without it would give another part.
 - Chosen regions are stored by their curves and a point inside. A region is found again by the point if it still shares a curve with what was
@@ -207,14 +206,34 @@ leaves a working app:
 - A failed feature is left out and the rest is built; only an unsupported one stops the list.
 - The worker keeps the solid after each feature, by a key made of everything that went into it, so an edit builds from the changed
   feature on, and undo and the rollback bar build nothing. An engine that stops is started again; a feature that stops it twice is marked as failed.
-- The 3D view keeps its camera through rebuilds and drops its selection: picked faces have no lasting names before section 1 is built.
+- The 3D view keeps its camera through rebuilds and drops its selection.
 - Folders in the list are not built.
+
+**As built in MD-04c and MD-04d.**
+
+- The open sketch is view state (`SketchDocument.openSketch`), not saved and not a command. New shapes get its id; selection, snapping,
+  drawing and the flat exports see only its shapes.
+- `PartStage` draws the part below, `Viewport`'s canvas lies over it. With a sketch open the canvas leads and the camera follows
+  (`cameraLink.ts`); otherwise the canvas is away and the 3D view has the mouse. Edges of the part that lie in the sketch plane, and
+  corners seen from it, can be snapped to, but nothing drawn from them follows the part later.
+- While a feature or a sketch's plane is changed, the part is rolled back to just above it.
 
 ## 8. Feature script (MD-05)
 
-**Proposed.** Built-in features are written as data first (a list of inputs and a function), in the shape the script will have, so that
-Extrude can be moved over without changing saved files: a record names the feature type and its inputs, never code. Scripts run in
-the modelling worker in an interpreter of our own with a step budget, not as JavaScript.
+**Built (2027-01-01)** for the features Sketchor comes with. `script.ts` is the language, `library.ts` holds Extrude in it.
+
+- A record names the feature type and its inputs, never code. So a script may be rewritten as long as the same inputs give the same part:
+  a new input needs a default that means "as before", and a default is never changed. An input or choice this version does not know
+  makes the feature "not supported", which stops the build.
+- A script declares its inputs (`regions choice length angle number yesno face corner`, a default, and `when` they matter) and a body.
+  The dialog is made from the inputs; one that does not matter is not saved.
+- It runs in the modelling worker in our own interpreter with a step budget and a depth limit, never as JavaScript. It reaches
+  the engine only through the functions `solids.ts` gives it: `sketches extrude reach distance upto join combine`.
+- Features written by users, and a place to edit them, are not built.
+
+**Results and ends (MD-06).** `result`: add (default), remove, intersect, new. `end`: blind (default), all, next, face, part, corner. Saved
+only when not the default. Not built: draft, start offset, a second end, thin and surface results, choosing which parts are changed.
+A remove that touches nothing gives no warning.
 
 ## 9. MD-03: the first visible step
 

@@ -2,7 +2,7 @@ import type { CircleEntity, Entity, EntityId, LineEntity, PointEntity } from "./
 import { dist, type Point } from "./geometry";
 import type { SketchDocument } from "./document";
 import type { Command } from "./commands";
-import { spaceOf } from "./layouts/types";
+import { surfaceOf } from "./modelling/sketchOf";
 
 /**
  * Finds redundant geometry: circles or points stacked on top of each other
@@ -78,7 +78,7 @@ function scanDuplicateCircles(circles: CircleEntity[], tol: number): DuplicateIs
   const groups = groupsFromPairs(circles.map((c) => c.id), (a, b) => {
     const ca = byId.get(a)!;
     const cb = byId.get(b)!;
-    return spaceOf(ca) === spaceOf(cb) && dist(ca.center, cb.center) <= tol && Math.abs(ca.radius - cb.radius) <= tol;
+    return surfaceOf(ca) === surfaceOf(cb) && dist(ca.center, cb.center) <= tol && Math.abs(ca.radius - cb.radius) <= tol;
   });
   return groups.map((ids, i) => ({
     id: `dup-circle:${i}:${ids[0]}`,
@@ -93,7 +93,7 @@ function scanDuplicatePoints(points: PointEntity[], tol: number): DuplicateIssue
   const groups = groupsFromPairs(points.map((p) => p.id), (a, b) => {
     const pa = byId.get(a)!;
     const pb = byId.get(b)!;
-    return spaceOf(pa) === spaceOf(pb) && dist(pa.p, pb.p) <= tol;
+    return surfaceOf(pa) === surfaceOf(pb) && dist(pa.p, pb.p) <= tol;
   });
   return groups.map((ids, i) => ({
     id: `dup-point:${i}:${ids[0]}`,
@@ -105,7 +105,7 @@ function scanDuplicatePoints(points: PointEntity[], tol: number): DuplicateIssue
 
 /** True if `line2` runs along the same infinite line as `line1` and their spans overlap by more than `tol`. */
 function linesOverlap(line1: LineEntity, line2: LineEntity, tol: number): boolean {
-  if (spaceOf(line1) !== spaceOf(line2)) return false;
+  if (surfaceOf(line1) !== surfaceOf(line2)) return false;
   const dx = line1.b.x - line1.a.x;
   const dy = line1.b.y - line1.a.y;
   const len1 = Math.hypot(dx, dy);

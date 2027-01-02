@@ -17,6 +17,8 @@ import { autoConstrainSuppressed, withAutoConstraints } from "../tools/autoConst
 import type { BoxSelectMode, ClosedRegion, Command, Entity, EntityId, InsertEntity, LayoutRecord, Point, TextEntity, ViewportEntity } from "@sketchor/core";
 import { applyFindings, scanSketch } from "../constraints/validate";
 import {
+  openSketchOf,
+  sketchSurface,
   applyGrip,
   gripPointRef,
   arcSweep,
@@ -146,7 +148,10 @@ import { parseCommand, type AppCommandId } from "../tools/commandLine";
 import { COMMAND_LINE_ACTIONS } from "../metrics/actions";
 import { track } from "../metrics/metrics";
 import { useExtrudeUi } from "../modelling/extrudeUi";
-import { partHasKeys } from "../modelling/partStore";
+import { publishCanvasView } from "../modelling/cameraLink";
+import { partEdges } from "../modelling/partEdges";
+import { stageShowsPart, startExtrude, useSketchUi } from "../modelling/sketchUi";
+import { partHasKeys, usePart } from "../modelling/partStore";
 import { CommandBar, type CommandEcho } from "../tools/CommandBar";
 import { QuickEditBox } from "../tools/QuickEditBox";
 import { DimValueBox } from "../tools/DimValueBox";
@@ -155,7 +160,7 @@ import { EndGripMenu, GripEditBox } from "../tools/EndGripMenu";
 import { parseLength, parseSize } from "../tools/typedInput";
 import { useTheme } from "../theme/themeStore";
 import { useMTextUi } from "../mtext/mtextUi";
-import { getActiveLayoutRecord, getSpaceState, inActiveSpace, saveLayoutView, savedLayoutView, setMspace, useSpaceState } from "../layouts/layoutState";
+import { activeSurface, getActiveLayoutRecord, getSpaceState, inActiveSpace, saveLayoutView, savedLayoutView, setMspace, useSpaceState } from "../layouts/layoutState";
 import { sheetRect, viewportFromModelView, viewportScreenView } from "./sheetRender";
 
 const LONG_PRESS_MS = 500;
@@ -524,7 +529,11 @@ export function Viewport() {
         ? { x: (groupBounds.minX + groupBounds.maxX) / 2, y: (groupBounds.minY + groupBounds.maxY) / 2 }
         : null;
 
+    const overPart = stageShowsPart();
+    if (overPart) publishCanvasView(viewRef.current, w, h);
     render(ctx, w, h, viewRef.current, doc, {
+      sketch: sketchSurface(openSketchOf(doc)),
+      overPart,
       layout: getActiveLayoutRecord(),
       paperView: mspaceVpRef.current ? paperViewRef.current : null,
       mspaceViewport: mspaceVpRef.current,
@@ -729,7 +738,7 @@ export function Viewport() {
     const view = viewRef.current;
     const app = useApp.getState();
     const t = getTool(app.tool);
-    const raw = findSnap(doc, view, world, { anchor: t?.anchor() ?? null, settings: useSnapSettings.getState().settings, entityFilter: inActiveSpace, shapeOf: shownEntity });
+    const raw = findSnap(doc, view, world, { anchor: t?.anchor() ?? null, settings: useSnapSettings.getState().settings, entityFilter: inActiveSpace, shapeOf: shownEntity, extra: partEdges() });
     const tracking = useTracking.getState();
     // Hovering a feature point makes it trackable, as in AutoCAD — no
     // separate gesture, and the acquired list is short enough to stay
@@ -1035,6 +1044,22 @@ export function Viewport() {
   const showSplineCvs = useApp((s) => s.showSplineCvs);
   const spaceState = useSpaceState();
   const proposals = useAssistantUi((s) => s.proposals);
+  const sketchVersion = useSketchUi((s) => s.version);
+  const extruding = useExtrudeUi((s) => s.open);
+  const sketchFrames = usePart((s) => s.parts[activeSessionId]?.frames);
+  const hasPart = usePart((s) => !!s.parts[activeSessionId]?.model);
+  // Another sketch lies elsewhere in space: show all of it.
+  const shownSketch = useRef(openSketchOf(doc));
+  useEffect(() => {
+    const now = openSketchOf(doc);
+    if (stageShowsPart() && shownSketch.current !== now) {
+      // A new sketch on a face gets its place from the next rebuild.
+      if (hasPart && !partEdges.box()) return;
+      fitView();
+    }
+    shownSketch.current = now;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sketchVersion, sketchFrames]);
 
   // Closed-loop detection only needs to rerun when the document changes, not
   // on every redraw (pan/zoom/selection) — cached here. Computed regardless
@@ -1066,6 +1091,8 @@ export function Viewport() {
     themeResolved,
     spaceState,
     proposals,
+    sketchVersion,
+    extruding,
   ]);
 
   // Diagnostics panel row click: frame that finding.
@@ -1140,7 +1167,10 @@ export function Viewport() {
     const paper = paperViewRef.current;
     const sheet = window ? null : getActiveLayoutRecord();
     // In a layout "zoom extents" frames the sheet, as in AutoCAD; inside an entered viewport, the model in its window.
-    const bb = sheet && !(ids && ids.length) ? sheetBounds(sheet) : boundsOf(targets.flatMap((e) => shownEntity(e) ?? []));
+    let bb = sheet && !(ids && ids.length) ? sheetBounds(sheet) : boundsOf(targets.flatMap((e) => shownEntity(e) ?? []));
+    // MD-04d: all there is to see in a sketch includes the part behind it.
+    const behind = !sheet && !window && !ids?.length ? partEdges.box() : null;
+    if (behind) bb = bb ? { minX: Math.min(bb.minX, behind.minX), minY: Math.min(bb.minY, behind.minY), maxX: Math.max(bb.maxX, behind.maxX), maxY: Math.max(bb.maxY, behind.maxY) } : behind;
     if (!bb) return;
     rememberView();
     if (window && paper) {
@@ -1182,7 +1212,7 @@ export function Viewport() {
         return;
       }
       // The 3D view beside the drawing was clicked last: plain keys are its own; undo, save and the like go on working.
-      if (partHasKeys() && !(e.ctrlKey || e.metaKey)) return;
+      if (partHasKeys() && (!(e.ctrlKey || e.metaKey) || /^[axcvdg]$/i.test(e.key))) return;
       if (e.key === "F2" && quickEditRef.current) {
         e.preventDefault();
         document.querySelector<HTMLInputElement>('[data-testid="quick-edit"] input')?.focus();
@@ -1228,7 +1258,7 @@ export function Viewport() {
         });
       } else if (matchesBinding(e, "edit.extrude")) {
         e.preventDefault();
-        useExtrudeUi.getState().setOpen(true);
+        startExtrude();
       } else if (matchesBinding(e, "edit.duplicate")) {
         if (app.selection.length > 0) {
           e.preventDefault();
@@ -1588,7 +1618,7 @@ export function Viewport() {
     const visible = (e: Entity) => inActiveSpace(e) && !hidden.has(layerOf(e));
     if (app.tool === "measure") {
       const settings = { ...useSnapSettings.getState().settings, grid: false };
-      const snap = findSnap(doc, view, world, { settings, entityFilter: visible, shapeOf: shownEntity, aperturePx: touch ? TOUCH_SNAP_PX : SNAP_PX });
+      const snap = findSnap(doc, view, world, { settings, entityFilter: visible, shapeOf: shownEntity, extra: partEdges(), aperturePx: touch ? TOUCH_SNAP_PX : SNAP_PX });
       snapRef.current = snap;
       app.setMeasurement(nextDistance(app.measurement, snap.point));
       return;
@@ -1974,7 +2004,7 @@ export function Viewport() {
       case "drawOrder":
       case "textToFront":
       case "hatchToBack": {
-        const r = id === "drawOrder" ? runDrawOrder(doc, app.selection, argument) : runAnnotationOrder(doc, id, bus.activeSpace);
+        const r = id === "drawOrder" ? runDrawOrder(doc, app.selection, argument) : runAnnotationOrder(doc, id, activeSurface());
         if (r.command) bus.execute(r.command);
         return r.message;
       }
@@ -2005,7 +2035,7 @@ export function Viewport() {
         useAssistantUi.getState().toggle();
         return t("cmd.assistant");
       case "extrude":
-        useExtrudeUi.getState().setOpen(true);
+        startExtrude();
         return t("extrude.title");
       case "dimStyles":
         useDimStyleUi.getState().setOpen(true);

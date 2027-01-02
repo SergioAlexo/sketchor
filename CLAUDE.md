@@ -602,10 +602,17 @@ OpenCascade module (`native/occt-import-js-build/modeller/`), used only inside `
 instead of throwing, and every body must be released.
 
 **Features (MD-04b):** the `features` and `sketches` tables hold only inputs (`features.ts`, commands in `ops.ts`); the part is derived and never
-stored. `planPart` (pure, runs in the worker) turns them into extrusions, `solids.ts` `PartBuilder` builds them and keeps solids by key, `partStore.ts`
+stored. `planPart` (pure, runs in the worker) checks and evaluates their inputs, `solids.ts` `PartBuilder` runs each feature's script and keeps solids by key, `partStore.ts`
 (per tab) starts a rebuild when shapes, features or variables change. The rollback bar is view state: it must not make a file "changed". An input a
-feature type does not know must stop the build, so adding one means adding it to the allowed keys. A new message goes in `FEATURE_MESSAGES`. While
+feature type does not know must stop the build, so adding one means declaring it in the script. A new message goes in `FEATURE_MESSAGES`. While
 `PartViewport` has the focus (`partHasKeys`), plain keys must not reach the drawing. Every save format but `.sketchor` warns (`lostIn`).
+
+**Sketches (MD-04c/d):** an entity's `sketch` names its sketch (absent = the first, `s1`); `SketchDocument.openSketch` is the open one (view state).
+Code that lists model shapes uses `modelEntities(doc)`, which returns one sketch. `PartStage` (3D) lies under the canvas (`.drawing-layer`);
+frames come from `frameOfSketch`, and a sketch on a face has none until the worker built that face.
+
+**Feature script (MD-05/06):** `script.ts` is the language and interpreter, `library.ts` the built-in features. Files store type + inputs, so a new input
+needs a default meaning "as before" and defaults never change. `ExtrudePanel` is built from `activeInputs`; a script's `fail "..."` text needs a `core.*` entry.
 
 ## Printing and autosave (`apps/web/src/print/`, `io/autosaveFolder.ts`)
 

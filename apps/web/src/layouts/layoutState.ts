@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { getLayout, spaceOf, type Entity, type LayoutRecord } from "@sketchor/core";
+import { getLayout, openSketchOf, setOpenSketch, sketchIdOf, sketchSurface, surfaceOf, type Entity, type LayoutRecord } from "@sketchor/core";
 import { bus, doc, useApp } from "../state/store";
 
 /**
@@ -51,11 +51,24 @@ export function getActiveLayoutRecord(): LayoutRecord | null {
   return layout ? (getLayout(doc, layout) ?? null) : null;
 }
 
+/** What is being drawn on: a sheet, or the open sketch of the model - also through an entered viewport. */
+export function activeSurface(): string | null {
+  const { layout, mspace } = getSpaceState();
+  return layout && !mspace ? layout : sketchSurface(openSketchOf(doc));
+}
+
 /** True when the entity is drawn/edited in the space the user is looking at. */
 export function inActiveSpace(e: Entity): boolean {
-  const { layout, mspace } = getSpaceState();
-  // Entering a viewport edits the model; otherwise the layout's own (paper) entities.
-  return mspace ? !spaceOf(e) : (spaceOf(e) ?? null) === layout;
+  return (surfaceOf(e) ?? null) === activeSurface();
+}
+
+/** By tab: the sketch that was open before a viewport showing another one was entered. */
+const sketchBefore = new Map<string, string>();
+function leaveViewport(): void {
+  const tab = useApp.getState().activeSessionId;
+  const before = sketchBefore.get(tab);
+  if (before !== undefined) setOpenSketch(doc, before);
+  sketchBefore.delete(tab);
 }
 
 /** Per-layout pan/zoom, remembered between visits: key `${sessionId}\u0000${layout}`. */
@@ -70,6 +83,7 @@ export function savedLayoutView(sessionId: string, layout: string): { scale: num
 /** Switches the active tab to a layout (or `null` = Model). Clears MSPACE and the selection. */
 export function setActiveLayout(layout: string | null): void {
   const id = useApp.getState().activeSessionId;
+  leaveViewport();
   useLayoutUi.getState().set(id, { layout, mspace: null });
   bus.activeSpace = layout;
   useApp.getState().setSelection([]);
@@ -80,6 +94,12 @@ export function setMspace(viewportId: string | null): void {
   const id = useApp.getState().activeSessionId;
   const cur = spaceStateOf(id);
   if (!cur.layout) return;
+  leaveViewport();
+  const window = viewportId ? doc.get(viewportId) : undefined;
+  if (window) {
+    sketchBefore.set(id, openSketchOf(doc));
+    setOpenSketch(doc, sketchIdOf(window));
+  }
   useLayoutUi.getState().set(id, { layout: cur.layout, mspace: viewportId });
   // Model-space edits inside a viewport must not be stamped onto the sheet.
   bus.activeSpace = viewportId ? null : cur.layout;

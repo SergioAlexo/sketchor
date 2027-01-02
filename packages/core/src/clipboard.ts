@@ -108,8 +108,8 @@ export function pasteCommands(payload: ClipboardPayload, offset: Point, into?: S
   for (const e of payload.entities) idMap.set(e.id, newEntityId());
   for (const e of payload.entities) {
     const id = idMap.get(e.id)!;
-    // A paste lands in the space being drawn in (the bus stamps it), not the space it was copied from.
-    const { name: _dropped, space: _space, ...rest } = e as Entity & { space?: string };
+    // A paste lands on the sheet or sketch being drawn on (the bus stamps it), not the space it was copied from.
+    const { name: _dropped, space: _space, sketch: _sketch, ...rest } = e as Entity & { space?: string; sketch?: string };
     const moved = translated(rewireReferences({ ...rest, id } as Entity, idMap), offset.x, offset.y);
     commands.push({ type: "add-entity", entity: moved });
     ids.push(id);

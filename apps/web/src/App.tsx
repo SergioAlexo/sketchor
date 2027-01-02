@@ -35,11 +35,14 @@ import { PluginCommandPalette } from "./plugins/PluginCommandPalette";
 import { ShortcutsPanel } from "./ShortcutsPanel";
 import { SettingsPanel } from "./settings/SettingsPanel";
 import { DimStyleManager } from "./dimstyles/DimStyleManager";
+import { useSpaceState } from "./layouts/layoutState";
 import { ExtrudePanel } from "./modelling/ExtrudePanel";
 import { useExtrudeUi } from "./modelling/extrudeUi";
 import { FeatureList } from "./modelling/FeatureList";
-import { PartPane } from "./modelling/PartPane";
-import { followParts, usePart } from "./modelling/partStore";
+import { PartStage, SketchBar } from "./modelling/PartStage";
+import { followParts } from "./modelling/partStore";
+import { SketchPanel } from "./modelling/SketchPanel";
+import { sketchIsOpen, stageShowsPart, startExtrude, startSketch, useSketchUi } from "./modelling/sketchUi";
 import { TextStyleManager } from "./textstyles/TextStyleManager";
 import { MTextEditor } from "./mtext/MTextEditor";
 import { RebindPopover } from "./RebindPopover";
@@ -528,6 +531,23 @@ const TOOLS: { id: ToolId; label: string; keyHint: string; icon: JSX.Element; di
   },
 ];
 
+/** MD-04d: the tools follow the work: a plain drawing has them all, a sketch of a part those that make and change shapes, the part its own. */
+type ToolSet = "drafting" | "sketch" | "features";
+const SKETCH_TOOLS = new Set<string>([
+  "select", "pan", "line", "polyline", "rectangle", "circle", "arc", "ellipse", "spline", "polygon", "slot", "point", "measure", "dim",
+  "move", "copy", "rotate", "mirror", "trim", "split", "fillet", "chamfer", "offset",
+]);
+function FeatureTool({ testId, label, text, act, children }: { testId: string; label: string; text: boolean; act: () => void; children: React.ReactNode }) {
+  return (
+    <button className="tool" title={label} aria-label={label} data-testid={testId} onClick={act}>
+      <svg viewBox="0 0 24 24" width="20" height="20">
+        {children}
+      </svg>
+      {text && <span className="tool-label">{label}</span>}
+    </button>
+  );
+}
+
 /**
  * The tool buttons. On the left as a vertical rail by default; in touch
  * mode (see touchMode.ts) the same list is rendered along the bottom as big
@@ -536,16 +556,30 @@ const TOOLS: { id: ToolId; label: string; keyHint: string; icon: JSX.Element; di
 function ToolRail({
   layout,
   rebind,
+  set,
 }: {
   layout: "side" | "bottom";
   rebind: (actionId: string) => (e: React.MouseEvent) => void;
+  set: ToolSet;
 }) {
   const tool = useApp((s) => s.tool);
+  const [all, setAll] = useState(false);
   const setTool = useApp((s) => s.setTool);
   const keyBindings = useKeybindings((s) => s.bindings);
   return (
     <nav className={`toolrail ${layout}`} data-testid={layout === "bottom" ? "toolrail-bottom" : "toolrail"}>
-      {TOOLS.map((item) => {
+      {set === "features" && (
+        <>
+          <FeatureTool testId="tool-new-sketch" label={t("sketches.newTitle")} text={layout === "bottom"} act={() => startSketch({ editing: null, take: [] })}>
+            <path d="M3 17l5-10h13l-5 10z" {...S} />
+            <path d="M9 14l5-4" {...S} />
+          </FeatureTool>
+          <FeatureTool testId="tool-extrude" label={t("extrude.title")} text={layout === "bottom"} act={() => startExtrude()}>
+            <path d="M4 16l8 4 8-4-8-4zM4 16V9l8 4v7M20 16V9l-8 4M12 9V2m0 0L9 5m3-3l3 3" {...S} />
+          </FeatureTool>
+        </>
+      )}
+      {set !== "features" && TOOLS.filter((item) => set === "drafting" || all || SKETCH_TOOLS.has(item.id) || item.id === tool).map((item) => {
         const bound = bindingLabel(keyBindings[`tool.${item.id}`]);
         const label = tOr(`toolrail.${item.id}`, item.label);
         return (
@@ -568,6 +602,12 @@ function ToolRail({
           </Fragment>
         );
       })}
+      {set === "sketch" && (
+        <button className={`tool${all ? " active" : ""}`} aria-pressed={all} title={t("toolrail.allTitle")} data-testid="toolrail-all" onClick={() => setAll(!all)}>
+          <span className="tool-more" aria-hidden="true">&#8943;</span>
+          {layout === "bottom" && <span className="tool-label">{t("toolrail.all")}</span>}
+        </button>
+      )}
     </nav>
   );
 }
@@ -786,12 +826,17 @@ export function App() {
   // A STEP/IGES tab swaps the drawing canvas for the 3D viewer (see model3d/).
   const hatchTinted = useApp((s) => s.hatchTinted);
   const modelTab = isModelSession(activeSession);
-  // MD-04b: a drawing with 3D features has its part beside it.
+  // MD-04d: a drawing that is more than one flat sketch shares the stage with its part.
   useEffect(followParts, []);
-  const hasPart = usePart((s) => activeSessionId in s.parts) && !modelTab && !viewing;
-  const show3d = usePart((s) => s.show3d);
-  const part3d = hasPart && show3d;
-  const drawingShare = usePart((s) => 1 - s.share);
+  useApp((s) => s.revision);
+  useSpaceState();
+  useSketchUi((s) => s.version);
+  useExtrudeUi((s) => s.open);
+  const planning = useSketchUi((s) => s.panel !== null);
+  const arrived = useSketchUi((s) => s.ready);
+  const part3d = stageShowsPart();
+  const drawing = sketchIsOpen();
+  const toolSet: ToolSet = !part3d ? "drafting" : drawing ? "sketch" : "features";
   // Attribute fields ({{filename}}) read the file name of the drawing being worked on (a block-editor tab uses its drawing's).
   const fileNameForFields = activeSession?.blockEdit ? getSessions().find((s) => s.id === activeSession.blockEdit?.parentId)?.name : activeSession?.name;
   useEffect(() => {
@@ -1419,7 +1464,7 @@ export function App() {
               title={withKey(t("extrude.open"), "edit.extrude")}
               aria-label={t("extrude.open")}
               data-testid="open-extrude"
-              onClick={() => useExtrudeUi.getState().setOpen(true)}
+              onClick={() => startExtrude()}
               onContextMenu={rebind("edit.extrude")}
             >
               <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
@@ -1587,22 +1632,24 @@ export function App() {
       <ImportReportBanner />
 
       <div className="body">
-        {!touchMode && !viewing && <ToolRail layout="side" rebind={rebind} />}
+        {!touchMode && !viewing && <ToolRail layout="side" rebind={rebind} set={toolSet} />}
         <FileExplorerPanel hidden={!showFiles || viewing} onClose={() => setShowFiles(false)} />
         {/* Plugin panels dock on the left, next to the file browser. */}
         {showPlugins && !viewing && <PluginsPanel onClose={() => setShowPlugins(false)} />}
         <PluginPanels />
         <div className="center">
           {!viewing && <TabStrip />}
-          <main className={hasPart ? "stage with-part" : "stage"}>
+          <main className={part3d ? `stage with-part${drawing ? " sketching" : ""}` : "stage"}>
             {modelTab && activeSession ? (
               <Suspense fallback={<div className="model-stage" />}>
                 <ModelViewport session={activeSession} />
               </Suspense>
             ) : (
               <>
-                {hasPart && <FeatureList />}
-                <div className="stage-pane" style={part3d ? { flexGrow: drawingShare } : undefined} onPointerDownCapture={() => part3d && usePart.setState({ focus: "drawing" })}>
+                {part3d && <FeatureList />}
+                <div className="stage-pane">
+                {part3d && activeSession && <PartStage name={activeSession.name.replace(/\.[^.]+$/, "")} open={drawing} />}
+                <div className={`drawing-layer${part3d && !(drawing && arrived) ? " away" : ""}`} data-testid="drawing-layer">
                 <Viewport />
                 {viewing && <ViewerEmpty />}
                 {tool === "straighten" && <StraightenPanel />}
@@ -1614,7 +1661,10 @@ export function App() {
                 <BlockEditBar />
                 {tool === "text" && <TextPanel />}
                 </div>
-                {part3d && activeSession && <PartPane name={activeSession.name.replace(/\.[^.]+$/, "")} />}
+                {part3d && drawing && <SketchBar />}
+                {part3d && <ExtrudePanel />}
+                {part3d && planning && <SketchPanel />}
+                </div>
               </>
             )}
           </main>
@@ -1645,7 +1695,7 @@ export function App() {
       </div>
 
       {/* Touch mode: the drawing tools sit along the bottom edge, where thumbs are. A model tab has its own. */}
-      {touchMode && !viewing && !modelTab && <ToolRail layout="bottom" rebind={rebind} />}
+      {touchMode && !viewing && !modelTab && <ToolRail layout="bottom" rebind={rebind} set={toolSet} />}
 
       {viewing ? <ViewerBottomBar /> : (
       <footer className="statusbar" data-revision={revision}>
@@ -1749,7 +1799,7 @@ export function App() {
         )}
         <span data-testid="entity-count">{modelTab ? t("status.model") : t("status.entities", { count: doc.all().length })}</span>
         {/* The 3D viewer portals its measurement readout in here. */}
-        {(modelTab || part3d) && <span id="model-measure-slot" />}
+        {(modelTab || (part3d && !drawing)) && <span id="model-measure-slot" />}
         {!modelTab && solve && (
           <span
             className={`solve-state ${solve.status}`}
@@ -1842,7 +1892,6 @@ export function App() {
 
       <PluginCommandPalette open={showPalette} onClose={() => setShowPalette(false)} />
       <DimStyleManager />
-      <ExtrudePanel />
       <TextStyleManager />
       <MTextEditor />
       <ShortcutsPanel open={showShortcuts} onClose={() => setShowShortcuts(false)} />

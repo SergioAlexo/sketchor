@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as THREE from "three";
 import type { DocSession } from "../state/store";
-import { paperSpec, STANDARD_VIEWS, viewCommand, viewSheetCommand } from "@sketchor/core";
+import { normalOf, offPlane, paperSpec, screenToWorld, STANDARD_VIEWS, viewCommand, viewSheetCommand, xOf, type PlaneFrame, type Vec3 } from "@sketchor/core";
 import { setActiveLayout } from "../layouts/layoutState";
 import { bus, getActiveSession, openNamedTab, useApp } from "../state/store";
 import { matchesBinding } from "../keybindings";
@@ -32,7 +32,7 @@ import { anglesOf, stepAngles, type Vec } from "./viewCubeMath";
 import { attachViewControls } from "./viewControls";
 import {
   anglesAt, backOf, type Ball, between, eyeOf, fit, isUpright, pixelSize, placeFlat, placePerspective, type Pose, rolled,
-  targetDepth, turnedOnScreen, uprightAt, upOf,
+  poseBetween, squareTo, targetDepth, turnedOnScreen, uprightAt, upOf,
 } from "./viewPose";
 import { useViewPrefs3d } from "./viewPrefs3d";
 import { faceOutlineBlocker, outlineOfFace, type ViewRequest } from "./faceTo2d";
@@ -46,7 +46,12 @@ import type { Model3D } from "./types";
 import { reorientModel, saveUpAxis, savedUpAxis, type UpAxis } from "./upAxis";
 import { isUnitless, MESH_UNITS, MESH_UNIT_LABEL, MM_PER_UNIT, saveMeshUnit, savedMeshUnit, scaleModel, unitHint, type MeshUnit } from "./meshUnits";
 import { useViewer } from "./viewerStore";
-import { activePartStep, usePart } from "../modelling/partStore";
+import { canvasView, onCanvasView } from "../modelling/cameraLink";
+import { activePartStep } from "../modelling/partStore";
+import { useSketchUi } from "../modelling/sketchUi";
+import { regionUnder, type Box, type StagePreview, type StageRegion } from "../modelling/stage";
+import { StageObjects } from "../modelling/stageObjects";
+import { buildModel } from "./buildModel";
 import { useViewMode } from "../viewer/viewMode";
 import { t } from "../i18n";
 
@@ -102,15 +107,31 @@ export function ModelViewport({ session }: Props) {
 const NOTHING: SelRef[] = [];
 const NO_PARTS: Set<number> = new Set();
 
+/** MD-04d: what the stage shows besides the part, and the sketch it is seen from. */
+export interface Stage {
+  lines: { numbers: number[]; color: string }[];
+  regions: StageRegion[];
+  preview: StagePreview[];
+  accent: string;
+  /** Part and sketches together: what "fit" frames. */
+  around: Box;
+  /** The plane of the open sketch: the camera looks straight at it and moves with the drawing canvas above. */
+  follow: PlaneFrame | null;
+  followKey: string;
+  onRegion: ((index: number) => void) | null;
+}
+
+/** A stage with sketches and no part yet. */
+const NO_PART_YET: Model3D = buildModel({ success: true, root: { name: "", meshes: [], children: [] }, meshes: [] }, "", "part:none", "part");
+
 /**
- * MD-04b: the part made in the drawing beside it. Every rebuild gives a new model, but it is the same part to the user: the view
+ * MD-04b: the part made from the drawing's sketches. Every rebuild gives a new model, but it is the same part to the user: the view
  * stays where it was, and there is no up axis or unit to choose.
  */
-export function PartViewport({ model, name }: { model: Model3D; name: string }) {
+export function PartViewport({ model, name, stage }: { model: Model3D | null; name: string; stage: Stage }) {
   // Exports are called after the drawing, which may have been saved under a new name since.
-  const named = useMemo(() => ({ ...model, name }), [model, name]);
-  const active = usePart((s) => s.focus === "model");
-  return <Viewer model={named} up="z" onToggleUp={null} unit={null} onUnit={() => undefined} onSketches={null} onPickParts={null} step={activePartStep} live keys={active} />;
+  const named = useMemo(() => ({ ...(model ?? NO_PART_YET), name }), [model, name]);
+  return <Viewer model={named} up="z" onToggleUp={null} unit={null} onUnit={() => undefined} onSketches={null} onPickParts={null} step={model && activePartStep} live keys={!stage.follow} stage={stage} />;
 }
 
 /** A new viewer for every model loaded: an assembly opened again with another folder has the same hash. */
@@ -254,6 +275,11 @@ interface Scene {
   readonly camera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
   readonly pose: Pose;
   setPose(pose: Pose): void;
+  /** Moved and drawn at once, in step with the canvas above. */
+  drawAt(pose: Pose): void;
+  overlay: StageObjects;
+  /** What the whole scene spans, when the sketches change it. */
+  setBall(ball: Ball): void;
   /** Turned to `q` and backed off until `bounds` fits. */
   fitTo(bounds: Model3D["bounds"], q: THREE.Quaternion): void;
   /** Swap the projection, keeping the direction, the centre and the size of what is in the middle. */
@@ -284,11 +310,12 @@ interface ViewerProps {
   step: (() => Promise<Uint8Array>) | null;
   /** The next model is this one rebuilt: keep the view. */
   live?: boolean;
-  /** False while the keyboard belongs to the drawing beside it. */
+  /** False while the keyboard belongs to the drawing above it. */
   keys?: boolean;
+  stage?: Stage;
 }
 
-function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts, step, live = false, keys = true }: ViewerProps) {
+function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts, step, live = false, keys = true, stage }: ViewerProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sceneRef = useRef<Scene | null>(null);
@@ -341,6 +368,8 @@ function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts, 
   const surfaceRef = useRef<(x: number, y: number) => THREE.Vector3 | null>(() => null);
 
   const lastPose = useRef<Pose | null>(null);
+  const stageRef = useRef(stage);
+  stageRef.current = stage;
   const keysRef = useRef(keys);
   keysRef.current = keys;
 
@@ -364,7 +393,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts, 
     const objects = buildModelObjects(model);
     scene.add(objects.group);
 
-    const ball = ballOf(model.bounds);
+    let ball = ballOf(stageRef.current?.around ?? model.bounds);
     let flat = !useViewPrefs3d.getState().perspective;
     let aspect = 1;
     const openingView = () => fit(viewAt("iso"), ball, aspect);
@@ -392,8 +421,6 @@ function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts, 
     // that point stays put on screen while the model turns. The wheel zooms
     // toward the surface point under the cursor by a fixed *fraction* of the
     // distance to it.
-    const nearest = ball.radius * 1e-4;
-    const furthest = ball.radius * 40;
     const detach = attachViewControls(canvas, {
       pose: () => pose,
       move: (next) => {
@@ -412,9 +439,9 @@ function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts, 
         pose = targetDepth(pose, at, flat);
       },
       limit: (factor, at) => {
-        if (factor >= 1) return Math.min(factor, Math.max(1, furthest / pose.dist));
+        if (factor >= 1) return Math.min(factor, Math.max(1, (ball.radius * 40) / pose.dist));
         const left = flat ? pose.dist : eyeOf(pose).distanceTo(at);
-        return Math.max(factor, Math.min(1, nearest / Math.max(left, 1e-9)));
+        return Math.max(factor, Math.min(1, (ball.radius * 1e-4) / Math.max(left, 1e-9)));
       },
     });
 
@@ -424,15 +451,19 @@ function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts, 
       if (pending) return;
       pending = true;
       requestAnimationFrame(() => {
-        pending = false;
-        // Clip planes follow the camera: a fixed near plane eats the model once you are close,
-        // and a loose one costs depth precision (edges z-fight faces) once you zoom out.
-        if (!flat) fitClipPlanes(cameras.perspective, ball.center, ball.radius);
-        const camera = flat ? cameras.flat : cameras.perspective;
-        renderer.render(scene, camera);
-        cubeRef.current?.sync(camera.matrixWorldInverse.elements);
-        afterRender.current?.();
+        // Drawn meanwhile, with the canvas above.
+        if (pending) drawNow();
       });
+    };
+    const drawNow = () => {
+      pending = false;
+      // Clip planes follow the camera: a fixed near plane eats the model once you are close,
+      // and a loose one costs depth precision (edges z-fight faces) once you zoom out.
+      if (!flat) fitClipPlanes(cameras.perspective, ball.center, ball.radius);
+      const camera = flat ? cameras.flat : cameras.perspective;
+      renderer.render(scene, camera);
+      cubeRef.current?.sync(camera.matrixWorldInverse.elements);
+      afterRender.current?.();
     };
 
     const resize = () => {
@@ -471,7 +502,8 @@ function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts, 
     const hoverLines = lineObject(highlightHover());
     const selPoints = pointObject(highlightSelect(), 11);
     const hoverPoints = pointObject(highlightHover(), 9);
-    scene.add(selLines, hoverLines, selPoints, hoverPoints);
+    const overlay = new StageObjects();
+    scene.add(selLines, hoverLines, selPoints, hoverPoints, overlay.group);
 
     const partBoxes = model.parts.map((p) => toBox3(p.bounds));
     const s: Scene = {
@@ -484,6 +516,16 @@ function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts, 
         return pose;
       },
       setPose,
+      drawAt: (next) => {
+        setPose(next);
+        drawNow();
+      },
+      overlay,
+      setBall: (next) => {
+        ball = next;
+        if (opening) pose = openingView();
+        place();
+      },
       fitTo: (bounds, q) => setPose(fit(q, ballOf(bounds), aspect)),
       setFlat: (next) => {
         if (next === flat) return;
@@ -506,6 +548,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts, 
         observer.disconnect();
         detach();
         objects.dispose();
+        overlay.clear();
         for (const o of [selLines, hoverLines, selPoints, hoverPoints]) {
           o.geometry.dispose();
           (o.material as THREE.Material).dispose();
@@ -804,7 +847,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts, 
     stopTurn();
     s.fitTo(bounds, q);
   };
-  const fitAll = (preset?: ViewPreset) => frame(visibleBounds(model, hidden), preset);
+  const fitAll = (preset?: ViewPreset) => frame(stage && hidden.size === 0 ? stage.around : visibleBounds(model, hidden), preset);
   const fitPart = (part: number) => frame(model.parts[part].bounds);
 
   /** The view cube's turn: swings round what is on screen, keeping the zoom. */
@@ -837,7 +880,75 @@ function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts, 
   };
   useEffect(() => stopTurn, [model]);
 
-  useEffect(() => sceneRef.current?.setFlat(!perspective), [perspective]);
+  useEffect(() => {
+    if (!stageRef.current?.follow) sceneRef.current?.setFlat(!perspective);
+  }, [perspective]);
+
+  // ---- the stage's sketches, and looking at one of them square on (MD-04d) --
+  useEffect(() => {
+    const s = sceneRef.current;
+    if (!s || !stage) return;
+    s.overlay.show(stage.lines, stage.regions, stage.preview, stage.accent);
+    s.requestRender();
+  }, [model, stage?.lines, stage?.regions, stage?.preview, stage?.accent]);
+  useEffect(() => {
+    if (stage) sceneRef.current?.setBall(ballOf(stage.around));
+  }, [model, stage?.around]);
+
+  /** The view to go back to when the sketch is finished, and the plane the camera stands square to. */
+  const beforeSketch = useRef<Pose | null>(null);
+  const squareOn = useRef("");
+  const followKey = stage?.followKey ?? "";
+  useEffect(() => {
+    const s = sceneRef.current;
+    const frame = stageRef.current?.follow;
+    if (!s || !stageRef.current) return;
+    const arrive = (goal: () => Pose, then: () => void) => {
+      stopTurn();
+      const from = s.pose;
+      const start = performance.now();
+      const step = () => {
+        const k = Math.min(1, Math.max(0, (performance.now() - start) / 300));
+        s.setPose(poseBetween(from, goal(), k * k * (3 - 2 * k)));
+        if (k < 1) turnRef.current = requestAnimationFrame(step);
+        else then();
+      };
+      turnRef.current = requestAnimationFrame(step);
+    };
+    if (!frame) {
+      const back = beforeSketch.current;
+      if (squareOn.current === "") return;
+      squareOn.current = "";
+      beforeSketch.current = null;
+      const goal = back ?? fit(viewAt("iso"), ballOf(stageRef.current.around), 1);
+      arrive(() => goal, () => s.setFlat(!useViewPrefs3d.getState().perspective));
+      return stopTurn;
+    }
+    const goal = (): Pose => {
+      const v = canvasView();
+      const middle = offPlane(frame, screenToWorld(v, { x: v.width / 2, y: v.height / 2 }));
+      return squareTo(xOf(frame), normalOf(frame), middle, 1 / v.scale, v.height);
+    };
+    s.setFlat(true);
+    let off = (): void => undefined;
+    const settle = () => {
+      squareOn.current = followKey;
+      s.drawAt(goal());
+      off = onCanvasView(() => s.drawAt(goal()));
+      useSketchUi.setState({ ready: true });
+    };
+    if (squareOn.current === followKey) settle(); // rebuilt while the sketch is open
+    else {
+      // From the sketch's own view there is nothing to come back to.
+      if (squareOn.current === "") beforeSketch.current = lastPose.current ?? s.pose;
+      squareOn.current = followKey;
+      arrive(goal, settle);
+    }
+    return () => {
+      stopTurn();
+      off();
+    };
+  }, [model, followKey]);
   // Turning the lock on puts a tilted view straight.
   useEffect(() => {
     const q = heading();
@@ -921,6 +1032,12 @@ function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts, 
       }
       lastTap.current = { at: now, x: e.clientX, y: e.clientY };
     }
+    if (stage?.onRegion) {
+      const ray = probe(e.clientX, e.clientY) && sceneRef.current?.raycaster.ray;
+      const region = ray ? regionUnder(ray.origin.toArray() as Vec3, ray.direction.toArray() as Vec3, stage.regions) : null;
+      if (region !== null) stage.onRegion(region);
+      return;
+    }
     // As in Onshape: each click adds to the selection (again on the same thing
     // removes it), and a click on empty space clears it. A modifier keeps the
     // selection through a miss.
@@ -951,6 +1068,8 @@ function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts, 
   };
   /** Double-click / double-tap: frame the part under the cursor, or everything. */
   const frameAt = (clientX: number, clientY: number) => {
+    // Two quick clicks while choosing regions are two choices.
+    if (stage?.onRegion) return;
     const part = pick(clientX, clientY);
     if (part !== null) fitPart(part);
     else fitAll();
@@ -1043,7 +1162,7 @@ function Viewer({ model, up, onToggleUp, unit, onUnit, onSketches, onPickParts, 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selection, hidden, model]);
+  }, [selection, hidden, model, stage?.around]);
 
   const sizeOf = (b: Model3D["bounds"]) => [0, 1, 2].map((k) => formatLength(b.max[k] - b.min[k], displayUnit)).join(" × ");
   const size = useMemo(() => sizeOf(model.bounds), [model, displayUnit]); // eslint-disable-line react-hooks/exhaustive-deps

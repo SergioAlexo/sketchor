@@ -3,7 +3,7 @@ import type { DimensionEntity, EntityId, InsertEntity } from "../entities";
 import { setItemNumberSource, type DimHost } from "../dimensions/context";
 import { dimStyleFor, resolveGeometry } from "../dimensions/resolve";
 import { kindBounds, kindHitDistance } from "../kinds/registry";
-import { spaceOf } from "../layouts/types";
+import { surfaceOf } from "../modelling/sketchOf";
 import { withBlocks } from "./context";
 import { attributeValue, getBlock } from "./evaluate";
 import { partsListSpec, tableOf, type TableSpec } from "./table";
@@ -95,7 +95,7 @@ export function linkBalloon(doc: SketchDocument, d: DimensionEntity): DimensionE
     const reach = dimStyleFor(d, doc).arrowSize * (d.scale ?? 1);
     let best: { id: EntityId; distance: number; area: number } | null = null;
     for (const e of doc.all()) {
-      if (e.type !== "insert" || spaceOf(e) !== spaceOf(d) || itemNumberOf(doc, e.id) === null) continue;
+      if (e.type !== "insert" || surfaceOf(e) !== surfaceOf(d) || itemNumberOf(doc, e.id) === null) continue;
       const box = kindBounds(e);
       if (!box || tip.x < box.minX - reach || tip.x > box.maxX + reach || tip.y < box.minY - reach || tip.y > box.maxY + reach) continue;
       const distance = kindHitDistance(e, tip);

@@ -1,22 +1,16 @@
 import { describe, expect, it } from "vitest";
 import "../kinds/builtin";
-import { extrudeSpec, separateNeighbours } from "./extrude";
+import { extrudeSpecs, separateNeighbours, sketchPiece } from "./extrude";
+import { MAIN_FRAMES } from "./planes";
 import { profileRegions } from "./profile";
 
 /** The wrong side or half the depth gives a part that looks right until it is made. */
 const regions = profileRegions([{ id: "C", type: "circle", center: { x: 0, y: 0 }, radius: 5 }])!;
-const span = (input: Parameters<typeof extrudeSpec>[1]): number[] | string => {
-  const r = extrudeSpec(regions, input);
-  return "error" in r ? r.error : [r.specs[0].from, r.specs[0].to];
-};
 
-describe("extrudeSpec", () => {
-  it("goes up, down, or both ways by the whole depth", () => {
-    expect(span({ depth: 10 })).toEqual([0, 10]);
-    expect(span({ depth: 10, flip: true })).toEqual([-10, 0]);
-    expect(span({ depth: -10 })).toEqual([-10, 0]);
-    expect(span({ depth: -10, flip: true })).toEqual([0, 10]);
-    expect(span({ depth: 10, symmetric: true })).toEqual([-5, 5]);
+describe("extrusions", () => {
+  it("always run upward, so that the same end keeps its name", () => {
+    const piece = sketchPiece(regions, MAIN_FRAMES.xz);
+    for (const [a, b] of [[0, 8], [8, 0]]) expect(extrudeSpecs(piece, a, b, "f")).toMatchObject([{ name: "f", from: 0, to: 8, frame: MAIN_FRAMES.xz }]);
   });
   it("parts neighbours so that they can be joined, and keeps the rest together", () => {
     const box = { id: "P", type: "polyline" as const, closed: true, points: [{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 20 }, { x: 0, y: 20 }] };
@@ -25,9 +19,5 @@ describe("extrudeSpec", () => {
     const all = profileRegions([box, cut, ...loose])!;
     expect(all).toHaveLength(5);
     expect(separateNeighbours(all).map((g) => g.length)).toEqual([4, 1]);
-  });
-  it("refuses a depth that makes no solid, and an empty choice", () => {
-    for (const depth of [0, NaN, Infinity, 1e-9, 1e12]) expect(span({ depth })).toMatch(/depth/);
-    expect(extrudeSpec([], { depth: 5 })).toHaveProperty("error");
   });
 });

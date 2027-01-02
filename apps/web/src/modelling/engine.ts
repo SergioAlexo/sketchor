@@ -1,6 +1,6 @@
-import { nameStepParts, type PartInput } from "@sketchor/core";
+import { nameStepParts, type PartInput, type PlaneFrame } from "@sketchor/core";
 import type { Model3D } from "../model3d/types";
-import type { PartRequest, PartResponse } from "./modelling.worker";
+import type { PartNames, PartRequest, PartResponse } from "./modelling.worker";
 import type { FeatureState } from "./solids";
 
 /**
@@ -79,9 +79,11 @@ async function ask(req: Omit<PartRequest, "id" | "broken">): Promise<Answer> {
 
 export interface Rebuilt {
   states: FeatureState[];
+  frames: Record<string, PlaneFrame>;
   key: string | null;
   /** Absent when the part is still the one that was there. */
   model?: Model3D;
+  names?: PartNames;
 }
 
 /** Null when a newer call took over. */

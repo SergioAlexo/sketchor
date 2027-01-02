@@ -4,6 +4,7 @@ import { layerOf, ownColor, type Entity, type ViewportEntity } from "../entities
 import { rotatePoint } from "../geometry";
 import { kindBounds } from "../kinds/registry";
 import { spaceOf } from "../layouts/types";
+import { sketchIdOf } from "../modelling/sketchOf";
 import { viewportModelWindow, viewportOutline, viewportShowsLayer } from "../layouts/viewport";
 import { drawEntities, type DrawEntitiesOptions } from "./scene";
 import { turnCanvas, worldToScreen, type View } from "./view";
@@ -54,7 +55,7 @@ export function sheetPasses(layout: string, model: readonly Entity[], paper: rea
     const scale = viewportAnnotationScale(vp);
     const entities: Entity[] = [];
     for (const raw of ordered) {
-      if (!viewportShowsLayer(vp, layerOf(raw))) continue;
+      if (sketchIdOf(raw) !== sketchIdOf(vp) || !viewportShowsLayer(vp, layerOf(raw))) continue;
       const e = annotatedFor(raw, scale, { allVisible: opts.annoAllVisible === true });
       if (!e) continue;
       const b = e.type === "line" && e.infinite ? null : kindBounds(e);

@@ -22,6 +22,9 @@ import {
   inDrawOrder,
   virtualSharpExtensions,
   spaceOf,
+  sketchIdOf,
+  sketchSurface,
+  surfaceOf,
   kindBounds,
   type HighlightMark,
   type LayoutRecord,
@@ -55,6 +58,10 @@ export interface TransformPreview {
 }
 
 export interface RenderUiState {
+  /** MD-04c: the open sketch as a surface (`sketchSurface`); null or absent = the first one. */
+  sketch?: string | null;
+  /** MD-04d: the part shows through from under the canvas, so there is no background. */
+  overPart?: boolean;
   /** L-02: the layout being shown (paper space), or null/absent for model space. */
   layout?: LayoutRecord | null;
   /** L-03 MSPACE: the sheet's own (fixed) view while `view` is the entered viewport's model view. */
@@ -175,8 +182,11 @@ function renderTimed(
   doc: SketchDocument,
   ui: RenderUiState,
 ): void {
-  ctx.fillStyle = COLORS.bg;
-  ctx.fillRect(0, 0, width, height);
+  if (ui.overPart) ctx.clearRect(0, 0, width, height);
+  else {
+    ctx.fillStyle = COLORS.bg;
+    ctx.fillRect(0, 0, width, height);
+  }
 
   // In a layout the sheet, its own entities and the viewport frames are drawn with the paper view; `view` stays
   // the view the user is working in (the entered viewport's model view in MSPACE) for previews, snaps and handles.
@@ -212,7 +222,8 @@ function renderTimed(
   // L-01/L-02: each space draws only its own entities (paper entities never show in model space and vice versa).
   // H-08: lower drawOrder first (stable), so a hatch can sit behind its boundary.
   // D-08: model space draws annotative objects at the current annotation scale (unsupported ones too unless ANNOALLVISIBLE is off).
-  const list = displayListOf(doc, layoutName, layoutName === null ? modelView : null);
+  const surface = layoutName ?? ui.sketch ?? null;
+  const list = displayListOf(doc, surface, layoutName === null ? modelView : null);
   // Entities wholly off-screen are skipped; the margin covers arrowheads, text and line widths that bounds don't.
   const onScreen = viewWorldRect(paperV, width, height, 40);
   /** Sub-pixel entities, one batch per colour/alpha, drawn as single pixels after the loop. */
@@ -338,12 +349,12 @@ function renderTimed(
     ctx.setLineDash([]);
   }
 
-  if (ui.proposal) drawProposal(ctx, view, ui.proposal, ui.mspaceViewport ? null : layoutName, annoView);
+  if (ui.proposal) drawProposal(ctx, view, ui.proposal, ui.mspaceViewport ? sketchSurface(sketchIdOf(ui.mspaceViewport)) : surface, annoView);
 
   // SK-07: faint dashes from the cut legs to the virtual sharp.
   for (const ext of virtualSharpExtensions(doc)) {
     const ends = [doc.get(ext.pointId), doc.get(ext.hostId)];
-    if (ends.some((e) => !e || ui.hiddenLayers.has(layerOf(e)) || (spaceOf(e) ?? null) !== layoutName)) continue;
+    if (ends.some((e) => !e || ui.hiddenLayers.has(layerOf(e)) || (surfaceOf(e) ?? null) !== surface)) continue;
     const a = worldToScreen(paperV, ext.a);
     const b = worldToScreen(paperV, ext.b);
     ctx.save();
@@ -414,7 +425,7 @@ function renderTimed(
 function drawProposal(ctx: CanvasRenderingContext2D, view: View, { diff, result }: Proposal, space: string | null, annoView: AnnotationView | null): void {
   const draw = (entities: readonly Entity[], style: { color: string; dash: readonly number[] }) => {
     for (const stored of entities) {
-      const e = (spaceOf(stored) ?? null) === space ? shownIn(stored, annoView) : null;
+      const e = (surfaceOf(stored) ?? null) === space ? shownIn(stored, annoView) : null;
       if (!e) continue;
       // What would go is still drawn underneath; painted out first, or its own colour fills the gaps between the dots.
       if (style === PROPOSAL_STYLE.removed) drawEntityCore(ctx, view, e, COLORS.bg, 3, { ...ENV, dash: [] });
@@ -478,7 +489,7 @@ function drawViewportContents(ctx: CanvasRenderingContext2D, paper: View, doc: S
   const annoScale = viewportAnnotationScale(vp);
   const batch = new StrokeBatcher(ctx, mv, width, height);
   for (const raw of inDrawOrder(doc.all())) {
-    if (spaceOf(raw)) continue;
+    if (spaceOf(raw) || sketchIdOf(raw) !== sketchIdOf(vp)) continue;
     const layer = layerOf(raw);
     if (ui.hiddenLayers.has(layer) || !viewportShowsLayer(vp, layer)) continue;
     const e = annotatedFor(raw, annoScale, { allVisible: doc.settings.annoAllVisible === true });

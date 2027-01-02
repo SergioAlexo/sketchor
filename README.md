@@ -290,15 +290,22 @@ elsewhere. Opening a file that's already open in a tab switches to that tab
   colours, places and groups; the *Sketches* button opens the sketches, with
   constraints, in a 2D tab. A file with only sketches opens as a drawing.
 - **3D from 2D** - *Extrude* in the top bar (or `extrude` on the command line)
-  turns the closed shapes of a drawing into a solid part: choose the shapes and
-  give a depth (a number, or a variable). Shapes inside shapes are holes. The part
-  shows in a 3D view beside the drawing and follows every change of it. A *Features*
-  list holds the extrudes: double-click one to change it; drag to reorder;
+  turns the closed shapes of a drawing into a solid part: click the shapes and
+  say where it ends: at a depth (a number, or a variable), through all, up to
+  the next face, or up to a face, a part or a corner you click. Shapes inside
+  shapes are holes. The result is added to the part, removed from it, intersected
+  with it, or starts a new part. *New sketch* draws on another plane, or on a flat face
+  of the part: the view turns square to it, the part stays visible behind the
+  drawing, and its corners and edges snap. The tools follow the work: drawing tools
+  while a sketch is open, feature tools when none is. The part follows every change
+  of the drawing. A *Features* list holds the sketches and extrudes: double-click
+  one to change it; drag to reorder;
   right-click to rename, suppress or delete; drag the blue bar up to look at an
   earlier state. A feature that cannot be built says why, and the rest is still
   built. All of it can be undone, and is saved in a `.sketchor` file. Export the
-  part as STEP, 3MF or STL. For now every extrude adds to the part, and all shapes
-  lie on one plane.
+  part as STEP, 3MF or STL. Selected shapes can be moved into another sketch, and sketches
+  split or merged, from the list. DXF, SVG and the other flat formats hold
+  one sketch, the open one; `.sketchor` holds everything.
 - **2D from 3D** - select a flat face in a model tab and press *To 2D*: its
   outline (lines, arcs, circles at true size, at the origin) opens in a new
   2D tab, ready to save as DXF for the laser.

@@ -3,6 +3,7 @@ import { CommandBus, type Command } from "../commands";
 import { SketchDocument } from "../document";
 import { activeDimHost, setActiveDimHost } from "../dimensions/context";
 import { activeLinetypes, setActiveLinetypes } from "../linetypes";
+import { openSketchOf, setOpenSketch } from "../modelling/sketchOf";
 
 /**
  * Runs `fn` with `doc` as the document that blocks, dimension styles and linetypes resolve against, then puts the
@@ -41,6 +42,7 @@ export function replay(doc: SketchDocument, commands: readonly Command[], space:
     const copy = copyDocument(doc);
     const bus = new CommandBus(copy);
     bus.activeSpace = space;
+    setOpenSketch(copy, openSketchOf(doc));
     // The bus keeps what it is given, so it gets its own copy of the commands.
     if (commands.length) bus.execute({ type: "batch", commands: JSON.parse(JSON.stringify(commands)) });
     return copy;

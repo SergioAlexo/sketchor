@@ -374,9 +374,9 @@ feature "Extrude" (
 
 1. Trial: a build of OpenCascade that can extrude and cut. Measure its size and speed. **Done:** 0.8 MB more to download, ordinary parts well under a second.
 2. Extrude one drawing into one part, without a feature list: pick regions, give a depth, see the part, export STEP. **Done** (the Extrude button).
-3. One workspace for 2D and 3D with switching tool sets, the `.sketchor` drawing file (**done**), the feature list with saving, undo and rebuilding (**done**), then sketches on planes and one window.
-4. The feature script, with Extrude rewritten in it.
-5. Sketches on faces, Add / Remove / Intersect, the other end types.
+3. One workspace for 2D and 3D with switching tool sets, the `.sketchor` drawing file (**done**), the feature list with saving, undo and rebuilding (**done**), sketches on planes and one window (**done**).
+4. The feature script, with Extrude rewritten in it. **Done** (built-in features only so far).
+5. Sketches on faces, Add / Remove / Intersect, the other end types. **Done**, except draft, start offset, a second end, and choosing which parts are affected.
 6. More features: revolve, fillet, chamfer, shell, hole, pattern, mirror. Then features written by users.
 
 Build before or with step 3: free rotation, perspective off, the new view cube, and hide / unhide.

@@ -1,4 +1,4 @@
-import { profileRegions, type Entity, type PartInput, type ProfileRegion } from "@sketchor/core";
+import { profileRegions, type Entity, type PartInput, type PartTopology, type PlaneFrame, type ProfileRegion } from "@sketchor/core";
 import occtimportjs from "../../vendor/occt-import-js/occt-import-js.mjs";
 import wasmUrl from "../../vendor/occt-import-js/occt-import-js.wasm?url";
 import { buildModel } from "../model3d/buildModel";
@@ -22,11 +22,18 @@ export interface PartRequest {
   want: { what: "model"; have: string | null } | { what: "step" };
 }
 
+/** What the faces and corners of the shown part are saved as when one is picked. */
+export interface PartNames {
+  /** By face number of the model. */
+  faces: string[][];
+  corners: { at: PartTopology["vertices"][number]["at"]; faces: string[] }[];
+}
+
 export type PartResponse =
   /** A feature is about to be built: should the engine stop now, this is the one to blame. */
   | { id: number; starting: string }
   | { id: number; overtaken: true }
-  | { id: number; states: FeatureState[]; key: string | null; model?: Model3D; step?: string }
+  | { id: number; states: FeatureState[]; frames: Record<string, PlaneFrame>; key: string | null; model?: Model3D; names?: PartNames; step?: string }
   /** The engine threw: this worker is of no more use. */
   | { id: number; crashed: string };
 
@@ -40,12 +47,17 @@ function start(): Promise<{ engine: Engine; builder: PartBuilder }> {
 /** The newest request for triangles; an older one gives up before its next feature. */
 let newest = 0;
 
-/** Finding the regions of a big sketch takes longer than a small edit to the list may: the last answer is kept. */
-let lastRegions: { of: string; regions: ProfileRegion[] | null } | null = null;
+/** Finding the regions of a big sketch takes longer than a small edit to the list may: the last answers are kept. */
+const lastRegions = new Map<string, ProfileRegion[] | null>();
+const KEPT_REGIONS = 12;
 function regionsOf(entities: Entity[]): ProfileRegion[] | null {
   const of = JSON.stringify(entities);
-  if (lastRegions?.of !== of) lastRegions = { of, regions: profileRegions(entities) };
-  return lastRegions.regions;
+  const known = lastRegions.get(of);
+  const regions = known === undefined ? profileRegions(entities) : known;
+  lastRegions.delete(of);
+  lastRegions.set(of, regions);
+  if (lastRegions.size > KEPT_REGIONS) lastRegions.delete(lastRegions.keys().next().value!);
+  return regions;
 }
 
 async function answer(req: PartRequest): Promise<PartResponse> {
@@ -60,10 +72,10 @@ async function answer(req: PartRequest): Promise<PartResponse> {
   const starting = (key: string): void => self.postMessage({ id, starting: key } satisfies PartResponse);
   const part = await builder.build(req.input, req.rollback, { starting, broken: req.broken, overtaken, regionsOf });
   if (!part) return { id, overtaken: true };
-  const { states, solid } = part;
-  if (!solid) return { id, states, key: null };
-  if (want.what === "step") return { id, states, key: solid.key, step: checked(engine.ModelStep(solid.id)).step };
-  if (want.have === solid.key) return { id, states, key: solid.key };
+  const { states, frames, solid } = part;
+  if (!solid) return { id, states, frames, key: null };
+  if (want.what === "step") return { id, states, frames, key: solid.key, step: checked(engine.ModelStep(solid.id)).step };
+  if (want.have === solid.key) return { id, states, frames, key: solid.key };
   if (await overtaken()) return { id, overtaken: true };
 
   const [x0, y0, z0, x1, y1, z1] = solid.box;
@@ -72,7 +84,9 @@ async function answer(req: PartRequest): Promise<PartResponse> {
   const { meshes } = checked(engine.ModelMesh(solid.id, Math.max(size * 0.0005, 0.001), 0.25));
   meshes.forEach((m, i) => (m.name = meshes.length > 1 ? `${req.name} ${i + 1}` : req.name));
   const root = { name: req.name, meshes: meshes.map((_, i) => i), children: [] };
-  return { id, states, key: solid.key, model: buildModel({ success: true, root, meshes } as OcctResult, req.name, `part:${solid.key}`, "part") };
+  const { faces, vertices } = builder.topology(solid.id);
+  const names: PartNames = { faces: meshes.flatMap((m) => (m.brep_faces ?? []).map((f) => f.names ?? [])), corners: vertices.map((v) => ({ at: v.at, faces: v.faces.flatMap((f) => faces[f].names.slice(0, 1)) })) };
+  return { id, states, frames, key: solid.key, names, model: buildModel({ success: true, root, meshes } as OcctResult, req.name, `part:${solid.key}`, "part") };
 }
 
 let queue: Promise<void> = Promise.resolve();

@@ -1,5 +1,6 @@
 import type { Entity } from "../entities";
 import type { SketchDocument } from "../document";
+import { openSketchOf, sketchIdOf } from "../modelling/sketchOf";
 import { registerEntityRefRewriter, type TableRecord } from "../tables";
 
 /**
@@ -152,8 +153,9 @@ export function withSpace<T extends Entity>(e: T, space: string | null | undefin
   return (space ? { ...rest, space } : rest) as T;
 }
 
-export function modelEntities(doc: SketchDocument): Entity[] {
-  return doc.all().filter((e) => !spaceOf(e));
+/** What a 2D export of the model writes: one sketch, the open one unless another is named. */
+export function modelEntities(doc: SketchDocument, sketch: string = openSketchOf(doc)): Entity[] {
+  return doc.all().filter((e) => !spaceOf(e) && sketchIdOf(e) === sketch);
 }
 
 export function layoutEntities(doc: SketchDocument, layout: string): Entity[] {

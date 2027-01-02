@@ -158,6 +158,7 @@ async function dispatch(argv: readonly string[], io: CliIo): Promise<void> {
       }
       if (out) await save(drawing, out, format!);
       else io.out(new TextDecoder().decode(writeDrawing(drawing, "code")));
+      for (const w of drawing.warnings) io.err(`warning: ${w}`);
       return;
     }
     case "code":

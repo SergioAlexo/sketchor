@@ -3,7 +3,7 @@ import type { SketchDocument } from "../document";
 import type { DimensionEntity, Entity } from "../entities";
 import { transformed } from "../entities";
 import { boundsOf } from "../dxf";
-import { spaceOf } from "../layouts/types";
+import { surfaceOf } from "../modelling/sketchOf";
 import { withDimValue } from "./drivingEdit";
 import { dimConstraintId } from "./driving";
 import { measureOf } from "./resolve";
@@ -45,8 +45,8 @@ export function autoscaleFactor(doc: SketchDocument, dimId: string, newValue: nu
   if (!(old > 1e-9) || !(newValue > 1e-9) || !Number.isFinite(old) || !Number.isFinite(newValue)) return null;
   const factor = newValue / old;
   if (Math.abs(factor - 1) < 1e-12) return null;
-  const space = spaceOf(dim) ?? null;
-  return boundsOf(doc.all().filter((e) => e.type !== "dimension" && (spaceOf(e) ?? null) === space)) ? factor : null;
+  const space = surfaceOf(dim) ?? null;
+  return boundsOf(doc.all().filter((e) => e.type !== "dimension" && (surfaceOf(e) ?? null) === space)) ? factor : null;
 }
 
 /**
@@ -57,8 +57,8 @@ export function autoscaleCommands(doc: SketchDocument, dimId: string, newValue: 
   const dim = doc.get(dimId);
   const factor = autoscaleFactor(doc, dimId, newValue);
   if (!dim || dim.type !== "dimension" || factor === null) return null;
-  const space = spaceOf(dim) ?? null;
-  const inSpace = doc.all().filter((e) => (spaceOf(e) ?? null) === space);
+  const space = surfaceOf(dim) ?? null;
+  const inSpace = doc.all().filter((e) => (surfaceOf(e) ?? null) === space);
   // Dimensions follow their geometry through their references; one with none (typed points) is scaled directly.
   const geometry = inSpace.filter((e) => e.type !== "dimension");
   const loose = inSpace.filter((e): e is DimensionEntity => e.type === "dimension" && e.id !== dimId && !e.refs?.length && !e.target && !e.targets?.length);

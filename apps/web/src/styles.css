@@ -2197,35 +2197,74 @@ kbd.shortcut-key-fixed {
   height: 22px;
 }
 
-/* ---------- extrude window ---------- */
+/* ---------- docked feature windows (Extrude, Sketch) ---------- */
 
-.extrude-regions {
-  display: block;
-  width: 100%;
-  height: min(38vh, 320px);
-  margin: 12px 0 4px;
+.feature-dialog {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 16;
+  box-sizing: border-box;
+  width: min(270px, calc(100% - 20px));
+  max-height: calc(100% - 20px);
+  overflow-y: auto;
+  padding: 10px 14px 12px;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
 }
 
-.extrude-regions path {
-  fill: transparent;
-  stroke: var(--text-dim);
-  stroke-width: 1.2px;
-  vector-effect: non-scaling-stroke;
+.feature-dialog h2 {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+
+.feature-dialog .settings-row .extrude-depth,
+.app.touch .feature-dialog .settings-row .extrude-depth {
+  width: 96px;
+}
+
+.feature-dialog .settings-row {
+  gap: 10px;
+}
+
+.feature-dialog .settings-row select {
+  width: 132px;
+  max-width: 60%;
+}
+
+/* The buttons stay in reach when the dialog is taller than the window. */
+.feature-dialog .extrude-actions {
+  position: sticky;
+  bottom: -12px;
+  padding: 6px 0 12px;
+  margin: 6px 0 -12px;
+  background: var(--panel);
+}
+
+.region-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 84px;
+  overflow-y: auto;
+}
+
+.region-chips button {
+  min-width: 26px;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
   cursor: pointer;
 }
 
-.extrude-regions path.on {
-  fill: color-mix(in srgb, var(--accent) 45%, transparent);
-  stroke: var(--accent);
-}
-
-.extrude-regions path:hover,
-.extrude-regions path:focus-visible {
-  stroke: var(--text);
-  outline: none;
+.region-chips button.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  color: var(--text);
 }
 
 .extrude-note {
@@ -2238,7 +2277,8 @@ kbd.shortcut-key-fixed {
   color: var(--danger, #e5736b);
 }
 
-.settings-row .extrude-depth {
+.settings-row .extrude-depth,
+.app.touch .settings-row .extrude-depth {
   width: 150px;
   height: auto;
   padding: 5px;
@@ -2251,13 +2291,16 @@ kbd.shortcut-key-fixed {
 
 .extrude-actions {
   display: flex;
+  gap: 6px;
   justify-content: flex-end;
   margin-top: 12px;
 }
 
-/* ---------- the part beside the drawing (MD-04b) ---------- */
+/* ---------- the part and its sketches on one stage (MD-04d) ---------- */
 
-.stage-pane {
+.stage-pane,
+.drawing-layer,
+.part-stage {
   position: absolute;
   inset: 0;
 }
@@ -2273,42 +2316,53 @@ kbd.shortcut-key-fixed {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  background: var(--bg);
 }
 
-.stage-pane.part.focused {
-  box-shadow: inset 0 2px 0 var(--accent);
+/* Kept in place, not removed: its size and view must go on being right for the camera turning toward it. */
+.drawing-layer.away {
+  visibility: hidden;
+  pointer-events: none;
 }
 
-.stage-pane.part.focused > .model-stage {
-  top: 2px;
+.part-stage.under .model-canvas {
+  opacity: 0.35;
+  transition: opacity 0.3s;
 }
 
-.pane-divider {
-  flex: none;
-  width: 6px;
-  background: var(--border);
-  cursor: col-resize;
-  touch-action: none;
+.part-stage.under .model-toolbar,
+.part-stage.under .model-status,
+.part-stage.under .viewcube {
+  display: none;
 }
 
-.pane-divider:hover {
-  background: var(--accent);
-}
-
-.part-empty {
+.sketch-bar {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  z-index: 11;
   display: flex;
   align-items: center;
-  justify-content: center;
-  padding: 20px;
-  color: var(--text-dim);
-  text-align: center;
+  gap: 10px;
+  transform: translateX(-50%);
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.tool-more {
+  font-size: 20px;
+  line-height: 1;
 }
 
 .featurelist {
   flex: none;
   display: flex;
   flex-direction: column;
-  width: 210px;
+  width: 225px;
   min-height: 0;
   background: var(--panel);
   border-right: 1px solid var(--border);
@@ -2329,8 +2383,9 @@ kbd.shortcut-key-fixed {
   gap: 2px;
 }
 
-.featurelist-actions .btn.active {
-  color: var(--accent);
+.featurelist-actions .btn {
+  padding-inline: 5px;
+  white-space: nowrap;
 }
 
 /* Shown late, so that quick rebuilds do not flicker. */
@@ -2447,6 +2502,15 @@ kbd.shortcut-key-fixed {
   margin: 6px 10px;
 }
 
+.feature-row.unseen .feature-name {
+  color: var(--text-dim);
+}
+
+.feature-row.open .feature-name {
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .feature-bar {
   display: flex;
   justify-content: center;
@@ -2465,64 +2529,24 @@ kbd.shortcut-key-fixed {
   border-bottom: 2px solid var(--text);
 }
 
-/* The 3D view beside a drawing is narrower than one in a tab of its own: icons alone, then one column beside the cube. */
-@container (max-width: 620px) {
-  .app:not(.touch) .stage-pane.part .model-tool-label {
-    display: none;
-  }
-}
-
-@container (max-width: 400px) {
-  .app:not(.touch) .stage-pane.part .model-toolbar {
-    right: auto;
-    margin: 0;
-    flex-direction: column;
-    flex-wrap: nowrap;
-  }
-
-  .stage-pane.part .model-toolbar-sep,
-  .stage-pane.part .model-status {
-    display: none;
-  }
-
-  .stage-pane.part .viewcube {
-    transform: scale(0.75);
-    transform-origin: top right;
-  }
-}
-
-/* Half a phone screen: one low row of icons under the part. */
-@container (max-height: 360px) {
-  .app.touch .stage-pane.part .model-toolbar {
-    bottom: 4px;
-    padding: 2px;
-  }
-
-  .app.touch .stage-pane.part .model-toolbar .btn.sm {
-    min-width: 44px;
-    min-height: 40px;
-    padding: 4px;
-  }
-
-  .app.touch .stage-pane.part .model-tool-label,
-  .stage-pane.part .model-status {
-    display: none;
-  }
-
-  .app .stage-pane.part .viewcube {
-    transform: scale(0.6);
-    transform-origin: top right;
-  }
-}
-
-/* No room left for both: the toolbar stays. */
-@container (max-width: 180px) {
-  .stage-pane.part .viewcube {
-    display: none;
-  }
-}
-
 @media (max-width: 700px) {
+  /* On a phone the dialog lies below the part it previews, and the list makes room for both. */
+  .stage.with-part:has(.feature-dialog) > .featurelist {
+    display: none;
+  }
+
+  .feature-dialog {
+    inset: auto 0 0 0;
+    width: auto;
+    max-height: 55%;
+    border-radius: 8px 8px 0 0;
+  }
+
+  .stage-pane:has(.feature-dialog) .model-toolbar,
+  .stage-pane:has(.feature-dialog) .model-status {
+    display: none;
+  }
+
   .stage.with-part {
     flex-direction: column;
   }
@@ -2536,12 +2560,6 @@ kbd.shortcut-key-fixed {
 
   .featurelist.closed {
     padding: 2px 6px;
-  }
-
-  .pane-divider {
-    width: auto;
-    height: 8px;
-    cursor: row-resize;
   }
 }
 

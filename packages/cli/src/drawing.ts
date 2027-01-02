@@ -24,10 +24,12 @@ import {
   layoutEntities,
   layoutList,
   modelEntities,
+  openSketchOf,
   parseDxf,
   parseSvgText,
   PdfBuilder,
   sheetSetAttributes,
+  sketchList,
   toCode,
   withByLayerStyle,
   decodeDxfBytes,
@@ -209,6 +211,12 @@ export function writeDrawing(drawing: Drawing, format: Format): Uint8Array {
   const textStyles = doc.records("textStyles") as TextStyle[];
   const layerRecords = doc.records("layers") as LayerRecord[];
   const model = modelEntities(doc);
+  // These formats hold one flat drawing: several sketches on top of one another would be nonsense.
+  const sketches = sketchList(doc);
+  if (sketches.length > 1) {
+    const left = `only ${sketches.find((s) => s.id === openSketchOf(doc))?.name ?? sketches[0].name} was written; this format cannot hold several sketches`;
+    if (!drawing.warnings.includes(left)) drawing.warnings.push(left);
+  }
   const scale = 1 / UNIT_MM[insUnits];
 
   if (format === "dxf" || format === "dxf-r12") {

@@ -1,21 +1,25 @@
 import { useEffect, useRef, useState } from "react";
-import { featureList, FEATURES_TABLE, SKETCHES_TABLE, sketchList, type Command, type FeatureRecord } from "@sketchor/core";
+import {
+  FEATURES_TABLE, movedAbove, modelList, newFeatureId, nextFeatureName, openSketchOf, orderProblem, reordered, samePlane, SKETCHES_TABLE, sketchIdOf, sketchList, splitLosses, withTheirDimensions,
+  type Command, type EntityId, type FeatureRecord, type ModelItem, type SketchRecord,
+} from "@sketchor/core";
 import { t } from "../i18n";
 import { coreText } from "../i18n/coreText";
 import { bus, doc, useApp } from "../state/store";
 import { BAR, moved, split, withBar } from "./featureOrder";
-import { useExtrudeUi } from "./extrudeUi";
 import { usePart } from "./partStore";
+import { done, openSketch, sketchIsOpen, startExtrude, startSketch, useSketchUi } from "./sketchUi";
 
 /**
- * MD-04b: the sketch and the features made from it, in the order they are built. It appears with the first extrude. Every change is
+ * MD-04b: the sketches and the features made from them, in the order they are built. It appears with the first extrude. Every change is
  * one command on the drawing; only the rollback bar is not, since it changes what is looked at and not the part.
  */
 export function FeatureList() {
   useApp((s) => s.revision);
   const tab = useApp((s) => s.activeSessionId);
   const part = usePart((s) => s.parts[tab]);
-  const show3d = usePart((s) => s.show3d);
+  useSketchUi((s) => s.version);
+  const selected = useApp((s) => s.selection);
   const setRollback = usePart((s) => s.setRollback);
   const [closed, setClosed] = useState(false);
   const [renaming, setRenaming] = useState<{ table: string; name: string } | null>(null);
@@ -42,32 +46,59 @@ export function FeatureList() {
     };
   }, [menu]);
 
-  const features = featureList(doc);
-  const byId = new Map(features.map((f) => [f.id, f]));
+  const items = modelList(doc);
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const current = sketchIsOpen() ? openSketchOf(doc) : null;
   const rollback = part?.rollback ?? null;
-  const tokens = withBar(features.map((f) => f.id), rollback);
+  const tokens = withBar(items.map((i) => i.id), rollback);
   const states = new Map((part?.states ?? []).map((s) => [s.id, s]));
 
   const apply = (next: string[]): void => {
     const to = split(next);
-    if (to.ids.some((id, i) => id !== features[i].id)) run({ type: "reorder-features", names: to.ids.map((id) => byId.get(id)!.name) });
+    if (to.ids.some((id, i) => id !== items[i].id)) {
+      const problem = orderProblem(doc, reordered(items, to.ids));
+      if (problem) {
+        complain(t("features.orderRefused", { name: problem.item.record.name, needs: problem.needs.record.name }));
+        return;
+      }
+      run({ type: "reorder-features", ids: to.ids });
+    }
     if (to.rollback !== rollback) setRollback(tab, to.rollback);
   };
   const run = (command: Command): void => bus.execute(command);
-  const edit = (f: FeatureRecord): void => {
-    if (f.type === "extrude") useExtrudeUi.getState().setOpen(true, f.name);
+  const complain = (message: string): void => useApp.getState().setSaveNotice({ kind: "error", message, at: Date.now() });
+  const edit = (item: ModelItem): void => {
+    if (item.kind === "sketch") openSketch(item.id);
+    else if (item.record.type === "extrude") startExtrude(item.record.name);
   };
-  const remove = (f: FeatureRecord): void => {
-    const next = tokens.filter((x) => x !== f.id);
-    run({ type: "delete-feature", name: f.name });
-    if (!bus.locked && rollback === f.id) setRollback(tab, split(next).rollback);
+  const remove = (item: ModelItem): void => {
+    const next = tokens.filter((x) => x !== item.id);
+    const gone = done(() => run({ type: item.kind === "sketch" ? "delete-sketch" : "delete-feature", name: item.record.name }));
+    if (gone && rollback === item.id) setRollback(tab, split(next).rollback);
+  };
+  /** Shapes that go to another sketch leave behind what ties them to those that stay; said before it happens. */
+  const agreed = (ids: readonly EntityId[]): boolean => {
+    const { constraints, dimensions, groups } = splitLosses(doc, withTheirDimensions(doc, ids));
+    return constraints.length + dimensions.length + groups.length === 0 || window.confirm(t("sketches.confirmLosses", { constraints: constraints.length, dimensions: dimensions.length, groups: groups.length }));
+  };
+  const moveTo = (sketch: SketchRecord, ids: readonly EntityId[], command: Command): void => {
+    const user = movedAbove(doc, new Set(ids), sketch.id);
+    if (user) complain(t("features.orderRefused", { name: user.record.name, needs: sketch.name }));
+    else if (agreed(ids) && done(() => run(command))) openSketch(sketch.id);
+  };
+  /** The selected shapes in a sketch of their own on the same plane, right after the one they come from. */
+  const splitOff = (from: SketchRecord): void => {
+    if (!agreed(movable)) return;
+    const sketch: SketchRecord = { name: nextFeatureName(doc, "Sketch"), id: newFeatureId(), order: 0, ...(from.plane ? { plane: from.plane } : {}) };
+    const index = items.findIndex((i) => i.id === from.id) + 1;
+    if (done(() => run({ type: "batch", commands: [{ type: "add-sketch", sketch, index }, { type: "move-to-sketch", ids: movable, sketch: sketch.id }] }))) openSketch(sketch.id);
   };
   const rename = (table: string, from: string, typed: string): void => {
     setRenaming(null);
     const to = typed.trim();
     if (!to || to === from) return;
-    if (doc.hasRecord(table, to)) {
-      useApp.getState().setSaveNotice({ kind: "error", message: t("features.nameTaken", { name: to }), at: Date.now() });
+    if (items.some((i) => i.record.name === to)) {
+      complain(t("features.nameTaken", { name: to }));
       return;
     }
     if (doc.hasRecord(table, from)) run({ type: "rename-table-record", table, from, to });
@@ -128,19 +159,39 @@ export function FeatureList() {
     );
   }
 
+  const movable = selected.filter((id) => doc.get(id) && !(doc.get(id) as { space?: string }).space);
   const picked = menu ? byId.get(menu.id) : undefined;
   const at = picked ? tokens.indexOf(picked.id) : -1;
+
+  const sketchItems = (sketch: SketchRecord) => {
+    const close = (): void => setMenu(null);
+    const others = sketchList(doc).filter((s) => s.id !== sketch.id && samePlane(doc, s, sketch));
+    const incoming = movable.filter((id) => sketchIdOf(doc.get(id)!) !== sketch.id);
+    const own = movable.length > 0 && incoming.length === 0;
+    return (
+      <>
+        <MenuItem testId="sketch-menu-plane" label={t("sketches.changePlane")} act={() => startSketch({ editing: sketch.name, take: [] })} close={close} />
+        <MenuItem testId="sketch-menu-hide" label={sketch.hidden ? t("common.show") : t("common.hide")} act={() => run({ type: "update-sketch", name: sketch.name, changes: { hidden: !sketch.hidden } })} close={close} />
+        {incoming.length > 0 && <MenuItem testId="sketch-menu-take" label={t("sketches.moveHere", { count: incoming.length })} act={() => moveTo(sketch, incoming, { type: "move-to-sketch", ids: incoming, sketch: sketch.id })} close={close} />}
+        {own && <MenuItem testId="sketch-menu-split" label={t("sketches.splitOff", { count: movable.length })} act={() => splitOff(sketch)} close={close} />}
+        {others.map((s) => {
+          const ids = doc.all().filter((e) => !(e as { space?: string }).space && sketchIdOf(e) === sketch.id).map((e) => e.id);
+          return <MenuItem key={s.id} testId="sketch-menu-merge" label={t("sketches.mergeInto", { name: s.name })} act={() => moveTo(s, ids, { type: "merge-sketches", from: sketch.name, into: s.name })} close={close} />;
+        })}
+      </>
+    );
+  };
 
   return (
     <aside className="featurelist" data-testid="feature-list" aria-label={t("features.heading")}>
       <div className="layerpanel-header">
         <span>{t("features.heading")}</span>
         <span className="featurelist-actions">
-          <button type="button" className="btn ghost sm" title={t("extrude.open")} data-testid="features-extrude" onClick={() => useExtrudeUi.getState().setOpen(true)}>
-            + {t("extrude.title")}
+          <button type="button" className="btn ghost sm" title={t("sketches.newTitle")} data-testid="features-sketch" onClick={() => startSketch({ editing: null, take: [] })}>
+            + {t("sketches.title")}
           </button>
-          <button type="button" className={`btn ghost sm${show3d ? " active" : ""}`} aria-pressed={show3d} title={t("features.view3dTitle")} data-testid="features-3d" onClick={() => usePart.setState({ show3d: !show3d, focus: "drawing" })}>
-            3D
+          <button type="button" className="btn ghost sm" title={t("extrude.open")} data-testid="features-extrude" onClick={() => startExtrude()}>
+            + {t("extrude.title")}
           </button>
           <button type="button" className="btn ghost sm" title={t("common.hidePanel")} aria-label={t("common.hidePanel")} data-testid="features-collapse" onClick={() => setClosed(true)}>
             &#9666;
@@ -162,14 +213,6 @@ export function FeatureList() {
         }}
         onDragOver={(e) => drag && e.preventDefault()}
       >
-        {sketchList(doc).map((s) => (
-          <div key={s.id} className="feature-row sketch" data-testid="feature-sketch" title={t("features.sketchTitle")} onDoubleClick={() => setRenaming({ table: SKETCHES_TABLE, name: s.name })}>
-            <span className="feature-icon" aria-hidden="true">
-              &#9998;
-            </span>
-            {name(SKETCHES_TABLE, s.name)}
-          </div>
-        ))}
         {tokens.map((token, i) => {
           const mark = drag && drag.token !== token && drag.before === token ? " drop-before" : drag && drag.before === null && i === tokens.length - 1 ? " drop-after" : "";
           if (token === BAR)
@@ -182,29 +225,34 @@ export function FeatureList() {
                 )}
               </div>
             );
-          const f = byId.get(token)!;
+          const item = byId.get(token)!;
+          const { record } = item;
           const state = states.get(token);
-          const status = f.suppressed ? "suppressed" : (state?.status ?? "waiting");
+          const off = item.kind === "feature" && item.record.suppressed === true;
+          const status = off ? "suppressed" : (state?.status ?? "waiting");
+          const hidden = item.kind === "sketch" && item.record.hidden === true;
+          const table = item.kind === "sketch" ? SKETCHES_TABLE : FEATURES_TABLE;
           return (
             <div
               key={token}
-              className={`feature-row ${status}${mark}`}
-              data-testid="feature-row"
+              className={`feature-row ${item.kind} ${status}${token === current ? " open" : ""}${hidden ? " unseen" : ""}${mark}`}
+              data-testid={item.kind === "sketch" ? "feature-sketch" : "feature-row"}
               data-status={status}
-              title={t("features.rowTitle")}
-              onDoubleClick={() => edit(f)}
+              title={item.kind === "sketch" ? t("features.sketchTitle") : t("features.rowTitle")}
+              onDoubleClick={() => edit(item)}
               onContextMenu={(e) => openMenu(e, token)}
               {...dragging(token)}
             >
               <span className="feature-icon" aria-hidden="true">
-                {status === "failed" || status === "unsupported" ? "!" : "▣"}
+                {status === "failed" || status === "unsupported" ? "!" : item.kind === "sketch" ? "✎" : "▣"}
               </span>
               <span className="feature-text">
-                {name(FEATURES_TABLE, f.name)}
-                {status === "suppressed" && <small>{t("features.suppressed")}</small>}
-                {state?.error && !f.suppressed && <small className="feature-why">{coreText(state.error)}</small>}
+                {name(table, record.name)}
+                {off && <small>{t("features.suppressed")}</small>}
+                {hidden && <small>{t("sketches.hidden")}</small>}
+                {state?.error && !off && <small className="feature-why">{coreText(state.error)}</small>}
               </span>
-              <button type="button" className="feature-more" aria-label={t("features.actionsFor", { name: f.name })} data-testid="feature-more" onClick={(e) => openMenu(e, token)} onDoubleClick={(e) => e.stopPropagation()}>
+              <button type="button" className="feature-more" aria-label={t("features.actionsFor", { name: record.name })} data-testid="feature-more" onClick={(e) => openMenu(e, token)} onDoubleClick={(e) => e.stopPropagation()}>
                 &#8942;
               </button>
             </div>
@@ -213,14 +261,15 @@ export function FeatureList() {
       </div>
       {menu && picked && (
         <div ref={menuRef} className="structure-menu" style={{ left: menu.x, top: menu.y }} data-testid="feature-menu">
-          <div className="structure-menu-head">{picked.name}</div>
-          <MenuItem testId="feature-menu-edit" label={t("common.edit")} act={() => edit(picked)} disabled={picked.type !== "extrude"} close={() => setMenu(null)} />
-          <MenuItem testId="feature-menu-rename" label={t("common.rename")} act={() => setRenaming({ table: FEATURES_TABLE, name: picked.name })} close={() => setMenu(null)} />
-          <MenuItem testId="feature-menu-suppress" label={picked.suppressed ? t("features.unsuppress") : t("features.suppress")} act={() => run({ type: "update-feature", name: picked.name, changes: { suppressed: !picked.suppressed } })} close={() => setMenu(null)} />
+          <div className="structure-menu-head">{picked.record.name}</div>
+          <MenuItem testId="feature-menu-edit" label={t("common.edit")} act={() => edit(picked)} disabled={picked.kind === "feature" && picked.record.type !== "extrude"} close={() => setMenu(null)} />
+          {picked.kind === "sketch" && sketchItems(picked.record)}
+          <MenuItem testId="feature-menu-rename" label={t("common.rename")} act={() => setRenaming({ table: picked.kind === "sketch" ? SKETCHES_TABLE : FEATURES_TABLE, name: picked.record.name })} close={() => setMenu(null)} />
+          {picked.kind === "feature" && <MenuItem testId="feature-menu-suppress" label={picked.record.suppressed ? t("features.unsuppress") : t("features.suppress")} act={() => run({ type: "update-feature", name: picked.record.name, changes: { suppressed: !(picked.record as FeatureRecord).suppressed } })} close={() => setMenu(null)} />}
           <MenuItem testId="feature-menu-up" label={t("features.moveUp")} act={() => apply(moved(tokens, picked.id, tokens[at - 1]))} disabled={at <= 0} close={() => setMenu(null)} />
           <MenuItem testId="feature-menu-down" label={t("features.moveDown")} act={() => apply(moved(tokens, picked.id, tokens[at + 2] ?? null))} disabled={at >= tokens.length - 1} close={() => setMenu(null)} />
           <MenuItem testId="feature-menu-rollback" label={t("features.rollBack")} act={() => apply(moved(tokens, BAR, tokens[at + 1] ?? null))} disabled={tokens[at + 1] === BAR} close={() => setMenu(null)} />
-          <MenuItem testId="feature-menu-delete" label={t("common.delete")} act={() => remove(picked)} close={() => setMenu(null)} />
+          <MenuItem testId="feature-menu-delete" label={t("common.delete")} act={() => remove(picked)} disabled={picked.kind === "sketch" && sketchList(doc).length < 2} close={() => setMenu(null)} />
         </div>
       )}
     </aside>

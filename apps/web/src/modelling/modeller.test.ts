@@ -1,6 +1,6 @@
 import { inflateSync } from "node:zlib";
 import { beforeAll, describe, expect, it } from "vitest";
-import { extrudeSpec, nameStepParts, profileRegions, solidByDefault, type Entity, type ExtrudeSpec } from "@sketchor/core";
+import { extrudeSpecs, MAIN_FRAMES, nameStepParts, profileRegions, sketchPiece, solidByDefault, type Entity, type ExtrudeSpec } from "@sketchor/core";
 import { FREECAD_BINARY_BOX } from "../model3d/freecadBinaryBox";
 import { testEngine } from "./testEngine";
 
@@ -36,9 +36,8 @@ const box = (id: string, x: number, y: number, w: number, h: number): Entity => 
 const circle = (id: string, x: number, y: number, radius: number): Entity => ({ id, type: "circle", center: { x, y }, radius });
 
 function part(entities: Entity[], depth: number, feature = "f1", extra: { symmetric?: boolean } = {}): number {
-  const made = extrudeSpec(profileRegions(entities)!.filter(solidByDefault), { depth, ...extra }, feature);
-  if ("error" in made) throw new Error(made.error);
-  const ids = made.specs.map((spec) => {
+  const piece = sketchPiece(profileRegions(entities)!.filter(solidByDefault), MAIN_FRAMES.xy);
+  const ids = extrudeSpecs(piece, extra.symmetric ? -depth / 2 : 0, extra.symmetric ? depth / 2 : depth, feature).map((spec) => {
     const r = occ.ModelExtrude(spec);
     if (r.error) throw new Error(r.error);
     return r.id;
@@ -129,7 +128,7 @@ describe("the modelling engine", () => {
 
   it("answers bad input with an error and lets go of what it held", () => {
     const before = occ.ModelCount();
-    const [spec] = (extrudeSpec(profileRegions([box("P", 0, 0, 4, 2)])!, { depth: 1 }) as { specs: ExtrudeSpec[] }).specs;
+    const [spec] = extrudeSpecs(sketchPiece(profileRegions([box("P", 0, 0, 4, 2)])!, MAIN_FRAMES.xy), 0, 1);
     const open = { ...spec, regions: [[spec.regions[0][0].slice(0, 3)]] };
     for (const bad of [{ ...spec, to: 0 }, { ...spec, regions: [] }, { ...spec, frame: [0] }, open]) expect(occ.ModelExtrude(bad).error).toBeTruthy();
     expect(occ.ModelCombine("join", 99999, 99998).error).toBeTruthy();

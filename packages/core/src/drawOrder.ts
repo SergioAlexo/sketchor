@@ -2,7 +2,7 @@ import type { Command } from "./commands";
 import type { SketchDocument } from "./document";
 import type { Entity, EntityId } from "./entities";
 import { layerOf } from "./entities";
-import { spaceOf } from "./layouts/types";
+import { surfaceOf } from "./modelling/sketchOf";
 
 /**
  * H-08: draw order. An entity's `drawOrder` (absent = 0) says what paints over what: lower first, ties in
@@ -60,10 +60,10 @@ export function drawOrderCommands(doc: SketchDocument, ids: readonly EntityId[],
   if ((move === "above" || move === "under") && !reference) return [];
   const all = doc.all();
   const out: Command[] = [];
-  const spaces = new Set([...moving].map((id) => spaceOf(doc.get(id)!) ?? null));
+  const spaces = new Set([...moving].map((id) => surfaceOf(doc.get(id)!) ?? null));
   for (const space of spaces) {
-    if (reference && (spaceOf(reference) ?? null) !== space) continue;
-    const here = all.filter((e) => (spaceOf(e) ?? null) === space);
+    if (reference && (surfaceOf(reference) ?? null) !== space) continue;
+    const here = all.filter((e) => (surfaceOf(e) ?? null) === space);
     const moved = here.filter((e) => moving.has(e.id));
     const others = here.filter((e) => !moving.has(e.id));
     if (others.length === 0) continue;
@@ -119,6 +119,6 @@ function alreadyThere(here: readonly Entity[], moved: readonly Entity[], move: D
 /** TEXTTOFRONT / HATCHTOBACK: every entity of those kinds in one space goes over (or under) the rest. */
 export function annotationDrawOrderCommands(doc: SketchDocument, which: "textToFront" | "hatchToBack", space: string | null): Command[] {
   const wanted: readonly Entity["type"][] = which === "textToFront" ? ["text", "mtext", "dimension"] : ["hatch"];
-  const ids = doc.all().filter((e) => (spaceOf(e) ?? null) === space && wanted.includes(e.type)).map((e) => e.id);
+  const ids = doc.all().filter((e) => (surfaceOf(e) ?? null) === space && wanted.includes(e.type)).map((e) => e.id);
   return ids.length ? drawOrderCommands(doc, ids, which === "textToFront" ? "front" : "back") : [];
 }

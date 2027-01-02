@@ -1,3 +1,4 @@
+import type { PlaneFrame } from "./planes";
 import type { ProfileCurve, ProfileRegion } from "./profile";
 
 /**
@@ -17,7 +18,7 @@ export function separateNeighbours(regions: readonly ProfileRegion[]): ProfileRe
   return groups.map((g) => g.regions);
 }
 
-/** Extrude as the modelling engine takes it (`ModelExtrude`). Pure, so the rules about direction and depth are testable without it. */
+/** Extrude as the modelling engine takes it (`ModelExtrude`). */
 export interface ExtrudeSpec {
   /** Origin, x direction and normal of the sketch plane. */
   frame: number[];
@@ -28,14 +29,18 @@ export interface ExtrudeSpec {
   regions: ProfileCurve[][][];
 }
 
-/** The XY plane, where every sketch lies until MD-04. */
-export const XY_FRAME: readonly number[] = [0, 0, 0, 1, 0, 0, 0, 0, 1];
+/** The regions of one sketch that a feature uses, as its script hands them around. */
+export interface SketchPiece {
+  frame: PlaneFrame;
+  /** See `separateNeighbours`. */
+  groups: ProfileCurve[][][][];
+}
 
-export interface ExtrudeInput {
-  /** mm; a negative depth goes the other way. */
-  depth: number;
-  symmetric?: boolean;
-  flip?: boolean;
+export const sketchPiece = (regions: readonly ProfileRegion[], frame: PlaneFrame): SketchPiece => ({ frame: [...frame], groups: separateNeighbours(regions).map((group) => group.map((r) => r.loops)) });
+
+/** What to extrude between two heights over the sketch; the bodies of all specs joined are the piece. */
+export function extrudeSpecs(piece: SketchPiece, from: number, to: number, feature = "f1"): ExtrudeSpec[] {
+  return piece.groups.map((regions) => ({ frame: piece.frame, name: feature, from: Math.min(from, to), to: Math.max(from, to), regions }));
 }
 
 /** Thinner than this the engine cannot tell the two ends apart. */
@@ -45,14 +50,5 @@ export const MAX_DEPTH = 1e6;
 export const EXTRUDE_MESSAGES = {
   depth: "The depth must be a number other than zero.",
   regions: "Choose at least one closed region.",
+  target: "Click on the part to say where it ends.",
 } as const;
-
-/** What to extrude; the bodies of all specs joined are the part. */
-export function extrudeSpec(regions: readonly ProfileRegion[], input: ExtrudeInput, feature = "f1"): { specs: ExtrudeSpec[] } | { error: string } {
-  const depth = Math.abs(input.depth);
-  if (!Number.isFinite(depth) || depth < MIN_DEPTH || depth > MAX_DEPTH) return { error: EXTRUDE_MESSAGES.depth };
-  if (regions.length === 0) return { error: EXTRUDE_MESSAGES.regions };
-  const down = input.depth < 0 !== (input.flip ?? false);
-  const [from, to] = input.symmetric ? [-depth / 2, depth / 2] : down ? [-depth, 0] : [0, depth];
-  return { specs: separateNeighbours(regions).map((group) => ({ frame: [...XY_FRAME], name: feature, from, to, regions: group.map((r) => r.loops) })) };
-}

@@ -9,7 +9,8 @@ import { insertContents } from "../kinds/insert";
 import { kindBounds, kindTransform, type Affine } from "../kinds/registry";
 import { entitiesToSvgDocument } from "../svg";
 import { PdfBuilder, type PdfPageSize, type PdfPoint } from "../pdf";
-import { getLayout, modelEntities, paperSizeMm, layoutEntities, type LayoutRecord, type PlotStyle } from "./types";
+import { getLayout, paperSizeMm, spaceOf, layoutEntities, type LayoutRecord, type PlotStyle } from "./types";
+import { sketchIdOf } from "../modelling/sketchOf";
 import { annotatedFor, viewportAnnotationScale } from "../annotative/annotative";
 import { viewportModelWindow, viewportOutline, viewportShowsLayer } from "./viewport";
 
@@ -95,7 +96,7 @@ export function viewportContents(doc: SketchDocument, vp: ViewportEntity, model:
   // L-05: annotative objects are drawn at the window's annotation scale; unsupported ones are left out.
   const annoScale = viewportAnnotationScale(vp);
   const shown = model.flatMap((raw) => {
-    if (!viewportShowsLayer(vp, layerOf(raw))) return [];
+    if (sketchIdOf(raw) !== sketchIdOf(vp) || !viewportShowsLayer(vp, layerOf(raw))) return [];
     const e = annotatedFor(raw, annoScale, { allVisible: doc.settings.annoAllVisible === true });
     if (!e) return [];
     const b = kindBounds(e);
@@ -123,7 +124,7 @@ export function drawLayoutPage(pdf: PdfBuilder, doc: SketchDocument, layout: Lay
   const common = { strokeColor: plotColor("#000000", style) ?? "#000000", strokeWidth: 0.5, widthOf, textStyles: doc.records("textStyles") as { name: string; font: string }[] };
 
   // H-08: each window paints the model back to front.
-  const model = inDrawOrder(modelEntities(doc)).filter((e) => !hidden.has(layerOf(e)));
+  const model = inDrawOrder(doc.all().filter((e) => !spaceOf(e))).filter((e) => !hidden.has(layerOf(e)));
   const paper = layoutEntities(doc, layout.name).filter((e) => !hidden.has(layerOf(e)));
   const viewports = paper.filter((e): e is ViewportEntity => e.type === "viewport");
 
@@ -181,7 +182,7 @@ export function layoutToSvg(doc: SketchDocument, name: string, opts: LayoutSvgOp
     const { w, h } = paperSizeMm(layout.paper);
     const frame = { minX: 0, minY: 0, maxX: w, maxY: h };
     const base = { frame, unit: opts.unit ?? "mm", strokeWidth: 0.25, ...(opts.mode ? { mode: opts.mode } : {}), ...(style !== "as displayed" ? { strokeColor: "#000000" } : {}) } as const;
-    const model = inDrawOrder(modelEntities(doc)).filter((e) => !hidden.has(layerOf(e)));
+    const model = inDrawOrder(doc.all().filter((e) => !spaceOf(e))).filter((e) => !hidden.has(layerOf(e)));
     const paper = layoutEntities(doc, layout.name).filter((e) => !hidden.has(layerOf(e)));
     const inner = (svg: string): { defs: string; body: string } => {
       const defs = /<defs>([\s\S]*?)<\/defs>/.exec(svg)?.[1] ?? "";

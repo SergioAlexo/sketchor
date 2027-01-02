@@ -572,6 +572,8 @@ export interface ViewportEntity extends DrawOrdered {
   fill?: undefined;
   /** The layout this viewport is on (see layouts/types.ts). */
   space?: string;
+  /** MD-04c: the sketch it shows (see modelling/sketchOf.ts); absent = the first one. */
+  sketch?: string;
   /** Window centre and size on the sheet, paper units. */
   center: Point;
   width: number;

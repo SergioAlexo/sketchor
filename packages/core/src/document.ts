@@ -4,6 +4,7 @@ import { migrateDashedEntity } from "./entities";
 import { drivingConstraints } from "./dimensions/driving";
 import type { Group, GroupId } from "./groups";
 import type { Constraint, ConstraintId } from "./constraints";
+import { FIRST_SKETCH_ID, sketchIdOf, withSketch } from "./modelling/sketchOf";
 import { DOCUMENT_VERSION, PLAIN_DOCUMENT_VERSION, sanitizeRecords, type DocSettings, type DocumentJson, type TableRecord } from "./tables";
 
 /**
@@ -17,6 +18,8 @@ import { DOCUMENT_VERSION, PLAIN_DOCUMENT_VERSION, sanitizeRecords, type DocSett
  * AI assistant or a constraint solver.
  */
 export class SketchDocument {
+  /** See `openSketchOf`. */
+  openSketch?: string;
   private entities = new Map<EntityId, Entity>();
   private groupsMap = new Map<GroupId, Group>();
   private constraintsMap = new Map<ConstraintId, Constraint>();
@@ -241,7 +244,7 @@ export class SketchDocument {
     const tables: Record<string, TableRecord[]> = {};
     for (const name of this.tableNames()) tables[name] = this.records(name);
     return {
-      version: this.records("features").length > 0 || this.records("sketches").length > 1 ? DOCUMENT_VERSION : PLAIN_DOCUMENT_VERSION,
+      version: this.records("features").length > 0 || this.records("sketches").length > 1 || this.records("sketches").some((r) => r.plane !== undefined) ? DOCUMENT_VERSION : PLAIN_DOCUMENT_VERSION,
       entities: this.all(),
       groups: this.groups(),
       constraints: this.constraints(),
@@ -266,6 +269,9 @@ export class SketchDocument {
       }
     }
     if (json.settings && typeof json.settings === "object" && !Array.isArray(json.settings)) doc._patchSettings(json.settings);
+    // A shape in a sketch the file does not have could never be seen; it goes to the first one.
+    const sketches = new Set(doc.records("sketches").map((r) => r.id));
+    for (const e of doc.all()) if (sketchIdOf(e) !== FIRST_SKETCH_ID && !sketches.has(sketchIdOf(e))) doc._put(withSketch(e, FIRST_SKETCH_ID));
     return doc;
   }
 }
